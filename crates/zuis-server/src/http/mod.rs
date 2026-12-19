@@ -1,0 +1,65 @@
+//! The HTTP API. It turns each request into a [`Command`] and the result back
+//! into JSON; every rule about bots lives in the core.
+
+mod error;
+mod guard;
+mod routes;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::RwLock;
+use zuis_core::terminal::TerminalEngine;
+use zuis_core::{Caller, Command, CommandOutput, Context, Core, CoreError, ErrorCode};
+
+pub use error::status_of;
+pub use guard::HostRule;
+pub use routes::{openapi, router};
+
+/// What the handlers share.
+pub struct App {
+    core: Arc<Core>,
+    engines: Vec<Arc<dyn TerminalEngine>>,
+    hosts: HostRule,
+    /// Read-held by every command that runs.
+    running: Arc<RwLock<()>>,
+}
+
+impl App {
+    pub fn new(core: Core, engines: Vec<Arc<dyn TerminalEngine>>, hosts: HostRule) -> Self {
+        Self {
+            core: Arc::new(core),
+            engines,
+            hosts,
+            running: Arc::default(),
+        }
+    }
+
+    /// Runs a command in a task of its own, so a client that goes away cannot
+    /// cut it off half done. A start would otherwise lose its new session id.
+    async fn execute(&self, command: Command) -> Result<CommandOutput, CoreError> {
+        let core = Arc::clone(&self.core);
+        let running = Arc::clone(&self.running).read_owned().await;
+        let task = tokio::spawn(async move {
+            let _running = running;
+            let context = Context {
+                caller: Caller::Local,
+            };
+            core.execute(&context, command).await
+        });
+        task.await.unwrap_or_else(|e| {
+            Err(CoreError::new(
+                ErrorCode::Internal,
+                format!("the command failed: {e}"),
+            ))
+        })
+    }
+
+    /// Waits for the commands that are running, up to `limit`. Returns whether
+    /// all of them finished.
+    pub async fn drain(&self, limit: Duration) -> bool {
+        tokio::time::timeout(limit, self.running.write())
+            .await
+            .is_ok()
+    }
+}

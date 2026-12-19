@@ -1,0 +1,414 @@
+//! The router over real HTTP, with real state file and homes and a fake engine.
+
+#[path = "../../zuis-core/tests/support/mod.rs"]
+mod support;
+
+use std::fs;
+use std::sync::Arc;
+use std::time::Duration;
+
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use support::{FakeEngine, agent, stale_idle};
+use zuis_api::{BotStatus, Client, ClientError, CreateBot, SendKeys, SendOutcome};
+use zuis_core::terminal::{EngineKind, KindTable, StateHint, TerminalAgent, builtin_profiles};
+use zuis_core::{Core, ErrorCode};
+use zuis_server::home::HomeDirs;
+use zuis_server::http::{App, HostRule, router, status_of};
+use zuis_server::state::StateStore;
+
+struct Server {
+    dir: tempfile::TempDir,
+    engine: Arc<FakeEngine>,
+    app: Arc<App>,
+    url: String,
+    client: Client,
+}
+
+async fn serve() -> Server {
+    let dir = tempfile::tempdir().expect("dir");
+    let engine = Arc::new(FakeEngine::default());
+    let kinds = KindTable::default();
+    let profiles = builtin_profiles(&kinds).expect("profiles");
+    let core = Core::new(
+        Arc::new(
+            StateStore::open(&dir.path().join("state"), &[EngineKind("fake")]).expect("state"),
+        ),
+        Arc::new(HomeDirs {
+            base: dir.path().join("bots"),
+        }),
+        profiles,
+        vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    let hosts = HostRule::new(address.ip(), address.port(), false);
+    let app = Arc::new(App::new(core, vec![engine.clone()], hosts));
+    let routes = router(Arc::clone(&app));
+    tokio::spawn(async move { axum::serve(listener, routes).await });
+    let url = format!("http://{address}");
+    let client = Client::new(&url).expect("client");
+    Server {
+        dir,
+        engine,
+        app,
+        url,
+        client,
+    }
+}
+
+impl Server {
+    async fn create(&self, name: &str) {
+        let bot = CreateBot {
+            name: name.into(),
+            profile: "claude".into(),
+            home: None,
+        };
+        self.client.create(&bot).await.expect("create");
+    }
+
+    async fn start(&self, name: &str) {
+        self.engine.play([vec![], vec![agent(StateHint::Idle)]]);
+        self.client.start(name, false).await.expect("start");
+    }
+
+    /// A raw request, for what the client would never send.
+    async fn raw(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (StatusCode, Value, reqwest::header::HeaderMap) {
+        let http = reqwest::Client::builder().no_proxy().build().expect("http");
+        let mut request = http
+            .request(method, format!("{}{path}", self.url))
+            .body(body.to_owned());
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = request.send().await.expect("response");
+        let status = response.status();
+        let headers = response.headers().clone();
+        let text = response.text().await.expect("text");
+        let json = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        (status, json, headers)
+    }
+
+    async fn post(&self, path: &str, body: &str) -> (StatusCode, String) {
+        let json = [("content-type", "application/json")];
+        let (status, body, _) = self.raw(Method::POST, path, &json, body).await;
+        (status, body["error"]["code"].as_str().unwrap_or("").into())
+    }
+}
+
+fn api_error<T: std::fmt::Debug>(result: Result<T, ClientError>) -> (u16, String) {
+    match result {
+        Err(ClientError::Api { status, error }) => (status, error.code),
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+#[test]
+fn t10_every_code_has_its_status() {
+    use ErrorCode as C;
+    for (code, status) in [
+        (C::InvalidRequest, 400),
+        (C::InvalidKey, 400),
+        (C::BotNotFound, 404),
+        (C::BotExists, 409),
+        (C::HomeNotEmpty, 409),
+        (C::BotRunning, 409),
+        (C::BotNotStarted, 409),
+        (C::StaleEpoch, 409),
+        (C::BotMissing, 409),
+        (C::BotAmbiguous, 409),
+        (C::BotNotRunning, 409),
+        (C::BotBlocked, 409),
+        (C::NoSession, 409),
+        (C::BotNotReady, 409),
+        (C::BotWorking, 409),
+        (C::MessageTooLarge, 413),
+        (C::ProfileUnknown, 422),
+        (C::ProfileUnknownKind, 422),
+        (C::Unsupported, 422),
+        (C::BotBusy, 429),
+        (C::EngineFailed, 502),
+        (C::StartFailed, 502),
+        (C::ContinueFailed, 502),
+        (C::EngineUnavailable, 503),
+        (C::StartTimeout, 504),
+        (C::Internal, 500),
+    ] {
+        assert_eq!(status_of(code).as_u16(), status, "{}", code.as_str());
+    }
+}
+
+#[tokio::test]
+async fn t10_only_local_host_names_are_served() {
+    let s = serve().await;
+    let port = s.url.rsplit(':').next().expect("port").to_owned();
+    for (host, served) in [
+        (format!("127.0.0.1:{port}"), true),
+        (format!("localhost:{port}"), true),
+        (format!("[::1]:{port}"), true),
+        (format!("evil.example:{port}"), false),
+        (format!("127.0.0.1.evil.example:{port}"), false),
+        (format!("192.168.1.5:{port}"), false),
+        ("127.0.0.1:1".to_owned(), false),
+        ("127.0.0.1".to_owned(), false),
+    ] {
+        let (status, body, _) = s
+            .raw(Method::GET, "/v1/health", &[("host", &host)], "")
+            .await;
+        assert_eq!(status == StatusCode::OK, served, "{host}");
+        if !served {
+            assert_eq!(body["error"]["code"], "forbidden_host");
+        }
+    }
+    let remote = HostRule::new([0, 0, 0, 0].into(), 7420, true);
+    assert!(remote.allows("192.168.1.5:7420") && remote.allows("[fe80::1]:7420"));
+    assert!(remote.allows("localhost:7420"));
+    assert!(!remote.allows("box.example:7420") && !remote.allows("192.168.1.5:80"));
+}
+
+#[tokio::test]
+async fn t10_a_post_needs_json_and_nothing_allows_other_sites() {
+    let s = serve().await;
+    s.create("a").await;
+    s.start("a").await;
+    s.engine.forget();
+    for path in ["/v1/bots/a/stop", "/v1/bots/a/messages", "/v1/bots"] {
+        for headers in [
+            vec![],
+            vec![("content-type", "text/plain")],
+            vec![("content-type", "application/x-www-form-urlencoded")],
+        ] {
+            let (status, body, _) = s
+                .raw(Method::POST, path, &headers, "{\"text\":\"x\"}")
+                .await;
+            assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{path}");
+            assert_eq!(body["error"]["code"], "unsupported_media_type");
+        }
+    }
+    assert!(s.engine.calls().is_empty(), "nothing ran");
+
+    let origin = [
+        ("origin", "http://evil.example"),
+        ("access-control-request-method", "DELETE"),
+    ];
+    let (status, _, headers) = s.raw(Method::OPTIONS, "/v1/bots/a", &origin, "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert!(
+        !headers
+            .keys()
+            .any(|k| k.as_str().starts_with("access-control"))
+    );
+}
+
+#[tokio::test]
+async fn t10_bad_requests_get_the_error_envelope() {
+    let s = serve().await;
+    for (path, body) in [
+        ("/v1/bots", "{"),
+        ("/v1/bots", r#"{"name":"a"}"#),
+        (
+            "/v1/bots",
+            r#"{"name":"a","profile":"claude","pane_id":"w1:p1"}"#,
+        ),
+        ("/v1/bots", r#"{"name":"A","profile":"claude"}"#),
+        ("/v1/bots/a/start", r#"{"session_id":"x"}"#),
+    ] {
+        let answer = s.post(path, body).await;
+        assert_eq!(
+            answer,
+            (StatusCode::BAD_REQUEST, "invalid_request".into()),
+            "{body}"
+        );
+    }
+    let huge = format!(r#"{{"text":"{}"}}"#, "x".repeat(5 * 1024 * 1024));
+    let answer = s.post("/v1/bots/a/messages", &huge).await;
+    assert_eq!(
+        answer,
+        (StatusCode::PAYLOAD_TOO_LARGE, "message_too_large".into())
+    );
+    let answer = s.post("/v1/nothing", "{}").await;
+    assert_eq!(answer, (StatusCode::NOT_FOUND, "not_found".into()));
+    let (status, body, _) = s.raw(Method::PUT, "/v1/bots", &[], "").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(body["error"]["code"], "method_not_allowed");
+    let (status, body, _) = s.raw(Method::GET, "/v1/bots?limit=x", &[], "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "invalid_request");
+    assert_eq!(
+        api_error(s.client.bot("ghost").await),
+        (404, "bot_not_found".into())
+    );
+}
+
+#[tokio::test]
+async fn t10_a_bot_from_create_to_remove() {
+    let s = serve().await;
+    let health = s.client.health().await.expect("health");
+    assert!(health.engines[0].available);
+    let json = [("content-type", "application/json; charset=utf-8")];
+    let body = r#"{"name":"a","profile":"claude"}"#;
+    let (status, created, _) = s.raw(Method::POST, "/v1/bots", &json, body).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["status"], "created");
+    assert_eq!(created["agent"]["expect_process"], "claude");
+    assert!(created["agent"].get("agent_session").is_none());
+
+    s.start("a").await;
+    let bot = s.client.bot("a").await.expect("get");
+    assert_eq!((bot.status, bot.epoch), (BotStatus::Ready, 1));
+    assert!(bot.created_at.ends_with('Z'));
+    let sent = s.client.send("a", "hi\x1b").await.expect("send");
+    assert_eq!(
+        (sent.outcome, sent.bytes, sent.removed_chars),
+        (SendOutcome::Delivered, 2, 1)
+    );
+    let screen = s.client.screen("a", 10).await.expect("screen");
+    assert_eq!((screen.text.as_str(), screen.epoch), ("screen", 1));
+
+    s.engine.set(vec![stale_idle()]);
+    let failed = s.client.send("a", "x").await;
+    let Err(ClientError::Api { status, error }) = failed else {
+        panic!("{failed:?}");
+    };
+    assert_eq!(
+        (status, error.code.as_str(), error.retry_safe),
+        (409, "bot_not_running", true)
+    );
+
+    s.engine.set(vec![agent(StateHint::Idle)]);
+    let refused = api_error(s.client.remove("a", false).await);
+    assert_eq!(refused, (409, "bot_running".into()));
+    s.engine.set(vec![stale_idle()]);
+    let stopped = s.client.stop("a").await.expect("stop");
+    assert_eq!((stopped.status, stopped.detail), (BotStatus::Stopped, None));
+    s.engine.set(vec![]);
+    s.client.remove("a", false).await.expect("remove");
+    assert!(s.dir.path().join("bots/a").is_dir());
+    assert!(
+        s.client
+            .bots(None, None, None)
+            .await
+            .expect("list")
+            .items
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn t15_the_list_pages_over_http() {
+    let s = serve().await;
+    for i in 0..120 {
+        s.create(&format!("b{i:03}")).await;
+    }
+    let mut after = None;
+    let mut sizes = Vec::new();
+    loop {
+        let page = s
+            .client
+            .bots(None, after.as_deref(), Some(500))
+            .await
+            .expect("page");
+        sizes.push(page.items.len());
+        assert!(sizes.len() <= 3, "the cursor does not move on");
+        after = page.next;
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(sizes, [50, 50, 20]);
+    let few = s
+        .client
+        .bots(Some("b11"), None, Some(3))
+        .await
+        .expect("page");
+    let names: Vec<_> = few.items.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, ["b110", "b111", "b112"]);
+    assert_eq!(few.next.as_deref(), Some("b112"));
+}
+
+#[tokio::test]
+async fn t19_bad_keys_are_refused_over_http() {
+    let s = serve().await;
+    s.create("a").await;
+    s.start("a").await;
+    s.engine.set(vec![agent(StateHint::Blocked)]);
+    s.engine.forget();
+    let keys = |keys: Vec<String>, epoch| SendKeys { keys, epoch };
+    for (request, expected) in [
+        (keys(vec!["C-z".into()], None), (400, "invalid_key")),
+        (keys(vec!["\u{3}".into()], None), (400, "invalid_key")),
+        (
+            keys(vec!["Enter".into(); 65], None),
+            (400, "invalid_request"),
+        ),
+        (keys(vec![], None), (400, "invalid_request")),
+        (keys(vec!["Enter".into()], Some(0)), (409, "stale_epoch")),
+    ] {
+        let (status, code) = api_error(s.client.keys("a", &request).await);
+        assert_eq!((status, code.as_str()), expected);
+    }
+    assert!(s.engine.writes().is_empty());
+    s.client
+        .keys("a", &keys(vec!["Down".into(), "Enter".into()], Some(1)))
+        .await
+        .expect("keys");
+    assert_eq!(s.engine.writes(), ["keys"]);
+}
+
+#[tokio::test]
+async fn t21_profiles_never_show_a_command() {
+    let s = serve().await;
+    let (_, body, _) = s.raw(Method::GET, "/v1/profiles", &[], "").await;
+    assert_eq!(
+        body,
+        json!({ "items": [
+            { "name": "claude", "kind": "claude-code", "description": "Claude Code",
+              "model": null, "builtin": true },
+            { "name": "codex", "kind": "codex", "description": "Codex",
+              "model": null, "builtin": true },
+        ]})
+    );
+}
+
+#[tokio::test]
+async fn t18_a_start_goes_on_when_the_client_leaves() {
+    let s = serve().await;
+    s.create("a").await;
+    // Not ready for about a second.
+    let mut finds = vec![vec![]];
+    finds.extend(std::iter::repeat_n(vec![agent(StateHint::Unknown)], 10));
+    finds.push(vec![agent(StateHint::Idle)]);
+    s.engine.play(finds);
+
+    let impatient = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_millis(200))
+        .build()
+        .expect("http");
+    let gone = impatient
+        .post(format!("{}/v1/bots/a/start", s.url))
+        .header("content-type", "application/json")
+        .body("{}")
+        .send()
+        .await;
+    assert!(gone.expect_err("gave up").is_timeout());
+    assert!(
+        !s.app.drain(Duration::from_millis(1)).await,
+        "still running"
+    );
+    assert!(s.app.drain(Duration::from_secs(10)).await);
+
+    let state = fs::read_to_string(s.dir.path().join("state/bots.json")).expect("state");
+    let state: Value = serde_json::from_str(&state).expect("json");
+    assert_eq!(state["bots"][0]["lifecycle"], "started");
+    assert_eq!(state["bots"][0]["epoch"], 1);
+    assert!(state["bots"][0]["agent"]["agent_session"].is_string());
+}

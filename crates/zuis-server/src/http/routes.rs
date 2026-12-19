@@ -1,0 +1,395 @@
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State};
+use axum::http::StatusCode;
+use axum::http::request::Parts;
+use axum::{Json, Router, middleware, routing};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use time::format_description::well_known::Rfc3339;
+use utoipa::{IntoParams, OpenApi};
+use zuis_api::*;
+use zuis_core::{
+    AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Key, ProfileName,
+    StartMode, Timestamp,
+};
+
+use super::App;
+use super::error::Failure;
+
+/// Room for the largest message with every byte escaped in JSON.
+const MAX_BODY: usize = 4 * 1024 * 1024;
+const DEFAULT_LINES: u16 = 80;
+
+type Shared = State<Arc<App>>;
+type Answer<T> = Result<Json<T>, Failure>;
+
+/// A JSON body, with failures in the same shape as every other error.
+struct Body<T>(T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
+    type Rejection = Failure;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Failure> {
+        let bytes = Bytes::from_request(request, state).await.map_err(|e| {
+            if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                CoreError::new(ErrorCode::MessageTooLarge, "the request is too large").into()
+            } else {
+                Failure::invalid(e.body_text())
+            }
+        })?;
+        serde_json::from_slice(&bytes)
+            .map(Body)
+            .map_err(|e| Failure::invalid(format!("invalid body: {e}")))
+    }
+}
+
+/// Query parameters, with the same error shape.
+struct Params<T>(T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Params<T> {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Failure> {
+        Query::from_request_parts(parts, state)
+            .await
+            .map(|Query(value)| Params(value))
+            .map_err(|e| Failure::invalid(e.body_text()))
+    }
+}
+
+#[derive(Deserialize, IntoParams)]
+struct ListQuery {
+    /// Only bots whose name contains this.
+    q: Option<String>,
+    /// The `next` of the page before.
+    after: Option<String>,
+    /// At most 50.
+    limit: Option<u32>,
+}
+
+#[derive(Deserialize, IntoParams)]
+struct RemoveQuery {
+    /// Stop a running bot first.
+    #[serde(default)]
+    force: bool,
+}
+
+#[derive(Deserialize, IntoParams)]
+struct ScreenQuery {
+    /// 1 to 1000, 80 by default.
+    lines: Option<u16>,
+}
+
+fn bot_name(name: String) -> Result<BotName, Failure> {
+    Ok(BotName::new(name)?)
+}
+
+fn time(at: Timestamp) -> Result<String, Failure> {
+    at.format(&Rfc3339)
+        .map_err(|e| CoreError::new(ErrorCode::Internal, e.to_string()).into())
+}
+
+fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
+    let binding = view.binding;
+    let agent = match &binding.agent {
+        AgentBinding::Terminal(t) => AgentInfo {
+            kind: binding.agent.kind().into(),
+            engine: Some(t.engine.0.into()),
+            label: Some(t.label.0.clone()),
+            expect_process: Some(t.expect_process.clone()),
+        },
+        other => AgentInfo {
+            kind: other.kind().into(),
+            engine: None,
+            label: None,
+            expect_process: None,
+        },
+    };
+    Ok(BotInfo {
+        name: binding.bot.to_string(),
+        profile: binding.profile.to_string(),
+        home: binding.home.to_string_lossy().into_owned(),
+        agent,
+        status: zuis_api::BotStatus::from_wire(view.status.as_str()),
+        epoch: binding.epoch,
+        created_at: time(binding.created_at)?,
+        detail,
+    })
+}
+
+/// The core answered a command with another command's output.
+fn unexpected(output: CommandOutput) -> Failure {
+    CoreError::new(
+        ErrorCode::Internal,
+        format!("unexpected output: {output:?}"),
+    )
+    .into()
+}
+
+async fn one_bot(app: &App, command: Command) -> Answer<BotInfo> {
+    match app.execute(command).await? {
+        CommandOutput::Bot(view) => bot_info(view, None).map(Json),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(get, path = "/v1/health", responses((status = 200, body = Health)))]
+async fn health(State(app): Shared) -> Json<Health> {
+    let mut engines = Vec::new();
+    for engine in &app.engines {
+        let version = engine.check().await.ok().map(|info| info.version);
+        engines.push(EngineHealth {
+            kind: engine.kind().0.into(),
+            available: version.is_some(),
+            engine_version: version,
+        });
+    }
+    Json(Health {
+        version: env!("CARGO_PKG_VERSION").into(),
+        engines,
+    })
+}
+
+#[utoipa::path(get, path = "/v1/profiles", responses((status = 200, body = ProfileList)))]
+async fn profiles(State(app): Shared) -> Answer<ProfileList> {
+    match app.execute(Command::ListProfiles).await? {
+        CommandOutput::Profiles(list) => Ok(Json(ProfileList {
+            items: list
+                .into_iter()
+                .map(|p| ProfileInfo {
+                    name: p.name.to_string(),
+                    kind: p.kind.0,
+                    description: p.description,
+                    model: p.model,
+                    builtin: p.builtin,
+                })
+                .collect(),
+        })),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(get, path = "/v1/bots", params(ListQuery), responses(
+    (status = 200, body = BotList), (status = "default", body = ErrorEnvelope)))]
+async fn list(State(app): Shared, Params(query): Params<ListQuery>) -> Answer<BotList> {
+    let command = Command::ListBots {
+        query: query.q,
+        after: query.after.map(bot_name).transpose()?,
+        // The core turns 0 and anything over a page into a full page.
+        limit: query
+            .limit
+            .map_or(0, |l| u8::try_from(l).unwrap_or(u8::MAX)),
+    };
+    match app.execute(command).await? {
+        CommandOutput::Bots { items, next } => Ok(Json(BotList {
+            items: items
+                .into_iter()
+                .map(|view| bot_info(view, None))
+                .collect::<Result<_, _>>()?,
+            next: next.map(|n| n.to_string()),
+        })),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(get, path = "/v1/bots/{name}", params(("name" = String, Path)), responses(
+    (status = 200, body = BotInfo), (status = "default", body = ErrorEnvelope)))]
+async fn get_bot(State(app): Shared, Path(name): Path<String>) -> Answer<BotInfo> {
+    let bot = bot_name(name)?;
+    one_bot(&app, Command::GetBot { bot }).await
+}
+
+#[utoipa::path(post, path = "/v1/bots", request_body = CreateBot, responses(
+    (status = 201, body = BotInfo), (status = "default", body = ErrorEnvelope)))]
+async fn create(
+    State(app): Shared,
+    Body(body): Body<CreateBot>,
+) -> Result<(StatusCode, Json<BotInfo>), Failure> {
+    let command = Command::CreateBot {
+        bot: bot_name(body.name)?,
+        profile: ProfileName::new(body.profile)?,
+        home: body.home.map(Into::into),
+    };
+    let info = one_bot(&app, command).await?;
+    Ok((StatusCode::CREATED, info))
+}
+
+#[utoipa::path(post, path = "/v1/bots/{name}/start", params(("name" = String, Path)),
+    request_body = StartBot, responses(
+    (status = 200, body = BotInfo), (status = "default", body = ErrorEnvelope)))]
+async fn start(
+    State(app): Shared,
+    Path(name): Path<String>,
+    Body(body): Body<StartBot>,
+) -> Answer<BotInfo> {
+    let mode = if body.resume {
+        StartMode::Continue
+    } else {
+        StartMode::Fresh
+    };
+    let bot = bot_name(name)?;
+    one_bot(&app, Command::StartBot { bot, mode }).await
+}
+
+#[utoipa::path(post, path = "/v1/bots/{name}/stop", params(("name" = String, Path)), responses(
+    (status = 200, body = BotInfo), (status = "default", body = ErrorEnvelope)))]
+async fn stop(State(app): Shared, Path(name): Path<String>) -> Answer<BotInfo> {
+    let bot = bot_name(name)?;
+    match app.execute(Command::StopBot { bot }).await? {
+        CommandOutput::Stopped { bot, detail } => bot_info(bot, detail).map(Json),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(delete, path = "/v1/bots/{name}",
+    params(("name" = String, Path), RemoveQuery), responses(
+    (status = 204), (status = "default", body = ErrorEnvelope)))]
+async fn remove(
+    State(app): Shared,
+    Path(name): Path<String>,
+    Params(query): Params<RemoveQuery>,
+) -> Result<StatusCode, Failure> {
+    let command = Command::RemoveBot {
+        bot: bot_name(name)?,
+        force: query.force,
+    };
+    match app.execute(command).await? {
+        CommandOutput::Removed => Ok(StatusCode::NO_CONTENT),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(post, path = "/v1/bots/{name}/messages", params(("name" = String, Path)),
+    request_body = SendMessage, responses(
+    (status = 200, body = SendResult), (status = "default", body = ErrorEnvelope)))]
+async fn send(
+    State(app): Shared,
+    Path(name): Path<String>,
+    Body(body): Body<SendMessage>,
+) -> Answer<SendResult> {
+    let command = Command::SendMessage {
+        bot: bot_name(name)?,
+        text: body.text,
+    };
+    match app.execute(command).await? {
+        CommandOutput::Sent(sent) => Ok(Json(SendResult {
+            bot: sent.bot.to_string(),
+            outcome: SendOutcome::from_wire(sent.outcome.as_str()),
+            bytes: sent.bytes,
+            removed_chars: sent.removed_chars,
+            at: time(sent.at)?,
+            detail: sent.detail,
+        })),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(post, path = "/v1/bots/{name}/keys", params(("name" = String, Path)),
+    request_body = SendKeys, responses(
+    (status = 204), (status = "default", body = ErrorEnvelope)))]
+async fn keys(
+    State(app): Shared,
+    Path(name): Path<String>,
+    Body(body): Body<SendKeys>,
+) -> Result<StatusCode, Failure> {
+    let keys = body
+        .keys
+        .iter()
+        .map(|k| k.parse())
+        .collect::<Result<Vec<Key>, _>>()?;
+    let command = Command::SendKeys {
+        bot: bot_name(name)?,
+        keys,
+        epoch: body.epoch,
+    };
+    match app.execute(command).await? {
+        CommandOutput::KeysSent => Ok(StatusCode::NO_CONTENT),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(get, path = "/v1/bots/{name}/screen", params(("name" = String, Path), ScreenQuery),
+    responses((status = 200, body = Screen), (status = "default", body = ErrorEnvelope)))]
+async fn screen(
+    State(app): Shared,
+    Path(name): Path<String>,
+    Params(query): Params<ScreenQuery>,
+) -> Answer<Screen> {
+    let command = Command::PeekBot {
+        bot: bot_name(name)?,
+        lines: query.lines.unwrap_or(DEFAULT_LINES),
+    };
+    match app.execute(command).await? {
+        CommandOutput::Screen {
+            bot,
+            text,
+            epoch,
+            at,
+        } => Ok(Json(Screen {
+            bot: bot.to_string(),
+            text,
+            epoch,
+            at: time(at)?,
+        })),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[derive(OpenApi)]
+#[openapi(
+    info(title = "zuisd", description = "Run and talk to agent bots."),
+    paths(
+        health, profiles, list, get_bot, create, start, stop, remove, send, keys, screen
+    )
+)]
+struct Document;
+
+/// The OpenAPI document, as committed in `api/openapi.json`.
+pub fn openapi() -> String {
+    let mut json = Document::openapi()
+        .to_pretty_json()
+        .unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"));
+    json.push('\n');
+    json
+}
+
+async fn document() -> ([(&'static str, &'static str); 1], String) {
+    ([("content-type", "application/json")], openapi())
+}
+
+async fn no_route() -> Failure {
+    Failure::new(StatusCode::NOT_FOUND, "not_found", "no such route")
+}
+
+async fn no_method() -> Failure {
+    Failure::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "method_not_allowed",
+        "the route does not take this method",
+    )
+}
+
+/// No CORS headers are sent, so browsers keep other sites from reading answers.
+pub fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/v1/health", routing::get(health))
+        .route("/v1/profiles", routing::get(profiles))
+        .route("/v1/bots", routing::get(list).post(create))
+        .route("/v1/bots/{name}", routing::get(get_bot).delete(remove))
+        .route("/v1/bots/{name}/start", routing::post(start))
+        .route("/v1/bots/{name}/stop", routing::post(stop))
+        .route("/v1/bots/{name}/messages", routing::post(send))
+        .route("/v1/bots/{name}/keys", routing::post(keys))
+        .route("/v1/bots/{name}/screen", routing::get(screen))
+        .route("/openapi.json", routing::get(document))
+        .fallback(no_route)
+        .method_not_allowed_fallback(no_method)
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&app),
+            super::guard::guard,
+        ))
+        .with_state(app)
+}
