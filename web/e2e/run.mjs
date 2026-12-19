@@ -169,8 +169,55 @@ try {
   await begin('history: earlier output holds still, and more comes at the top')
   await send('rows')
   await screenHas('row 600')
-  await page.click('=Earlier output')
   const history = '[data-testid=history]'
+  // Over the text, with the pane as large as the box: nothing is there to
+  // scroll, so the wheel opens what came before, and scrolls in it.
+  const overText = () =>
+    page.js(`(() => { const r = document.querySelector('[data-testid=terminal] .overflow-auto').getBoundingClientRect(); return [r.x + 200, r.y + r.height / 2] })()`)
+  const historyTop = () => page.js(`document.querySelector('${history}')?.scrollTop ?? null`)
+  await until(
+    async () => page.js(`(() => { const b = document.querySelector('[data-testid=terminal] .overflow-auto'); return b.scrollHeight <= b.clientHeight })()`),
+    'the pane to fit the box',
+  )
+  // A wheel turns in large steps, a trackpad in many small ones.
+  for (const [delta, turns] of [[-100, 3], [-4, 30]]) {
+    const [x, y] = await overText()
+    for (let i = 0; i < turns; i++) await page.wheel(x, y, delta)
+    await screenHas('row 450', history)
+    await sleep(500)
+    const from = await historyTop()
+    for (let i = 0; i < turns; i++) await page.wheel(x, y, delta)
+    await until(async () => (await historyTop()) < from, `the history to scroll up by ${delta}`)
+    for (let i = 0; i < 60 && (await historyTop()) !== null; i++) {
+      await page.wheel(x, y, 400)
+      await sleep(50)
+    }
+    await until(async () => (await historyTop()) === null, 'the live screen again at the bottom')
+    await screenHas('? for shortcuts')
+  }
+
+  // A phone, opened on a pane that a taller window had sized: one swipe down
+  // opens what came before.
+  await page.size(1280, 1100)
+  await until(() => page.js(`document.querySelector('[data-testid=terminal] .xterm-screen').offsetHeight > 700`), 'a tall pane')
+  await page.size(390, 844, true)
+  await page.goto(await page.js('location.href'))
+  await page.click('=terminal')
+  await until(() => page.js(`document.querySelector('[data-testid=terminal] .xterm-screen')?.offsetWidth < 400`), 'the narrow pane')
+  await sleep(1500)
+  assert.equal(
+    await page.js(`(() => { const b = document.querySelector('[data-testid=terminal] .overflow-auto'); return b.scrollHeight - b.clientHeight })()`),
+    0,
+    'nothing to scroll past the last row',
+  )
+  const [x, y] = await overText()
+  await page.swipe(x, y, 250)
+  await screenHas('row 450', history)
+  await page.click('=Back to live')
+  await page.size(1280, 800)
+  await until(() => page.js(`document.querySelector('[data-testid=terminal] .xterm-screen').offsetWidth > 600`), 'the wide pane')
+
+  await page.click('=Earlier output')
   await screenHas('row 450', history)
   assert.equal(await page.js(`${textOf(history)}.includes('row 250')`), false, '200 rows at first')
   // The first row of the history that is in view.

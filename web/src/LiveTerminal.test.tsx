@@ -157,6 +157,21 @@ describe('a live Terminal', () => {
     expect(screen.queryByTestId('history')).toBeNull()
   })
 
+  it('opens the history by a wheel over the text, which xterm never gets', async () => {
+    await terminal()
+    const screenEl = screen.getByTestId('terminal').querySelector('.xterm-screen')!
+    // xterm takes what reaches it, so that nothing around it scrolls.
+    let taken = 0
+    screenEl.addEventListener('wheel', (e) => {
+      taken++
+      e.stopPropagation()
+    })
+    fireEvent.wheel(screenEl, { deltaY: -40 })
+    await pass(50)
+    expect(screen.queryByTestId('history')).toBeTruthy()
+    expect(taken).toBe(0)
+  })
+
   it('keeps the history open across the width of a phone, and beside the sessions', async () => {
     await terminal()
     fireEvent.click(screen.getByRole('button', { name: 'Earlier output' }))

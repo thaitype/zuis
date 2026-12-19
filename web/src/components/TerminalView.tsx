@@ -155,7 +155,8 @@ function Live({
             const el = e.currentTarget
             following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8
           }}
-          onWheel={(e: WheelEvent) => {
+          // On the way down: XtermScreen stops it there.
+        onWheelCapture={(e: WheelEvent) => {
             if (e.deltaY < 0 && atTop()) onBack()
           }}
           onTouchStart={(e: TouchEvent) => (touch.current = atTop() ? e.touches[0].clientY : null)}

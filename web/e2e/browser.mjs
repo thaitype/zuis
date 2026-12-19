@@ -113,6 +113,16 @@ export async function openBrowser(profile) {
       await send('Input.dispatchKeyEvent', { type: text && !ctrl ? 'keyDown' : 'rawKeyDown', ...event, ...(ctrl ? {} : { text }) })
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
     },
+    /** A mouse wheel or a trackpad over a point; up is negative. */
+    wheel: (x, y, deltaY) => send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY }),
+    /** One finger moving down (`dy` > 0) or up from a point. */
+    async swipe(x, y, dy) {
+      await send('Emulation.setTouchEmulationEnabled', { enabled: true })
+      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      for (let i = 1; i <= 12; i++) await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + (dy * i) / 12 }] })
+      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await send('Emulation.setTouchEmulationEnabled', { enabled: false })
+    },
     /** Types into what has the focus. */
     type: (text) => send('Input.insertText', { text }),
     choose: (selector, value) =>

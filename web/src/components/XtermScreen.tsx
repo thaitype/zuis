@@ -52,8 +52,11 @@ export function XtermScreen({
   }, [text, cols, rows])
 
   return (
-    <div ref={outer} className="w-full">
-      <div ref={host} className="w-max" style={{ zoom }} />
+    // xterm takes the wheel for itself even with nothing to scroll, which would
+    // leave the view around it unmoved. It is kept from getting there.
+    <div ref={outer} className="w-full" onWheelCapture={(e) => e.stopPropagation()}>
+      {/* Its hidden input sits under the cursor, past the last row: not to be scrolled to. */}
+      <div ref={host} className="w-max overflow-hidden" style={{ zoom }} />
     </div>
   )
 }
