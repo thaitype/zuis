@@ -108,6 +108,9 @@ with open(here + "/input", "ab", buffering=0) as log:
         if not pending.endswith(b"\r") or pending.count(b"\x1b[200~") > pending.count(b"\x1b[201~"):
             continue
         message = PASTE.sub(b"", pending[:-1]).decode(errors="replace")
+        while "\x7f" in message:
+            before, after = message.split("\x7f", 1)
+            message = before[:-1] + after
         pending = b""
         if message == "/exit":
             with open(here + "/exits", "a") as f:

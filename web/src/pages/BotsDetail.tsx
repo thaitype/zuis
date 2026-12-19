@@ -1,8 +1,9 @@
-import { ArrowLeft, Info, PanelRight } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { ArrowLeft, Info, Keyboard, PanelRight } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import { Link, useNavigate, useParams } from 'react-router'
 import { errorText } from '@/api/errors'
+import { useApi } from '@/api/context'
 import { useAction, useSessions, useStart } from '@/api/hooks'
 import { useBotEvents } from '@/api/useBotEvents'
 import type { SessionInfo } from '@/api/types'
@@ -22,7 +23,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Toast } from '@/components/ui/toast'
 import { isRunning, knownStatus, sendBlocker } from '@/lib/botState'
 import { fullWidth } from '@/lib/composerPrefs'
+import { keyQueue } from '@/lib/captureKeys'
 import { forgetBot } from '@/lib/forget'
+import { setKeyCapture, useKeyCapture } from '@/lib/keyCapture'
 import { RESIZE_HANDLE } from '@/lib/panels'
 import { readSessionsOpen, writeLastBot, writeSessionsOpen } from '@/lib/prefs'
 import { useIsDesktop } from '@/lib/useMediaQuery'
@@ -76,6 +79,21 @@ function Bot({ bot }: { bot: BotInfo }) {
   })
   const send = useAction((api, text: string) => api.send(name, text))
   const keys = useAction((api, key: string) => api.keys(name, [key], bot.epoch))
+
+  // Only where the pane that gets the keys is in sight, and there is a real keyboard.
+  const captureOn = useKeyCapture()
+  const capturing = captureOn && desktop && view === 'terminal' && running
+  const [terminalFocused, setTerminalFocused] = useState(false)
+  const armed = capturing && terminalFocused
+  const api = useApi()
+  const type = useMemo(
+    () => keyQueue((items) => api.keys(name, items, bot.epoch), (e) => setError(errorText(e))),
+    [api, name, bot.epoch],
+  )
+  const capture = useMemo(
+    () => (capturing ? { onItems: type, onFocusChange: setTerminalFocused, onRefused: setError } : null),
+    [capturing, type],
+  )
 
   const choose = (chosen: View) => {
     setStoredView(name, chosen)
@@ -153,7 +171,7 @@ function Bot({ bot }: { bot: BotInfo }) {
       {view === 'transcript' ? (
         <TranscriptView name={name} working={status === 'working'} blocked={status === 'blocked'} constrained={!wide} live={live} />
       ) : running ? (
-        <TerminalView key={bot.epoch} name={name} live={live} state={bot.reason} />
+        <TerminalView key={bot.epoch} name={name} live={live} state={bot.reason} capture={capture} />
       ) : (
         <div className="flex flex-1 items-center justify-center bg-terminal-bg text-sm text-terminal-fg">
           {status === 'created' ? 'Not started yet.' : 'The bot is stopped.'}
@@ -169,7 +187,29 @@ function Bot({ bot }: { bot: BotInfo }) {
         )}
         {running ? (
           <>
-            {view === 'terminal' && <KeyBar disabled={keys.isPending} onKey={(key) => keys.mutate(key, failed)} />}
+            {view === 'terminal' && (
+              <div className="flex items-center gap-2">
+                {/* Buttons for touch, and for a keyboard that is not captured. */}
+                {(!desktop || !captureOn) && <KeyBar disabled={keys.isPending} onKey={(key) => keys.mutate(key, failed)} />}
+                {desktop && (
+                  <button
+                    type="button"
+                    aria-pressed={captureOn}
+                    aria-label="Toggle keyboard capture"
+                    onClick={() => setKeyCapture(!captureOn)}
+                    className={cn(
+                      'ml-auto flex shrink-0 items-center gap-1.5 rounded border px-2 py-1 text-xs',
+                      armed ? 'border-accent bg-accent text-accent-fg' : 'border-border text-muted-fg hover:text-foreground',
+                    )}
+                  >
+                    <Keyboard className="h-3 w-3" />
+                    <span className={captureOn ? 'font-bold' : undefined}>
+                      {armed ? 'Capturing…' : `Keyboard capture: ${captureOn ? 'On' : 'Off'}`}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
             <Composer
               name={name}
               blocker={sendBlocker(bot)}

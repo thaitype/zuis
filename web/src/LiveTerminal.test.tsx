@@ -144,7 +144,7 @@ describe('a live Terminal', () => {
 
   it('opens the history above, deeper at each reach of the top, and returns to live', async () => {
     const t = await terminal()
-    fireEvent.wheel(screen.getByTestId('terminal').querySelector('[tabindex]')!, { deltaY: -40 })
+    fireEvent.wheel(screen.getByTestId('terminal').querySelector('.overflow-auto')!, { deltaY: -40 })
     await pass(50)
     expect(t.reads.at(-1)).toBe('?format=ansi&source=recent&lines=200')
     const held = screen.getByTestId('history')

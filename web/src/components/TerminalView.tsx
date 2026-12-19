@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type TouchEv
 import { errorText } from '@/api/errors'
 import { useHistory, useScreen } from '@/api/hooks'
 import type { Screen } from '@/api/types'
+import { CaptureArea, type Capture } from '@/components/CaptureArea'
 import { XtermScreen } from '@/components/XtermScreen'
 import { MAX_LINES, nextDepth } from '@/lib/peekDepth'
 import { findRow, rowsOf } from '@/lib/screenText'
@@ -20,7 +21,18 @@ const size = (screen: Screen) => ({ cols: screen.cols ?? 80, rows: screen.rows ?
  * The screen of a running bot. Scrolling up past it opens what came before,
  * which holds still until the bottom is reached again.
  */
-export function TerminalView({ name, live, state }: { name: string; live: boolean; state: string }) {
+export function TerminalView({
+  name,
+  live,
+  state,
+  capture,
+}: {
+  name: string
+  live: boolean
+  state: string
+  /** `null` while keys are not to be captured. */
+  capture: Capture | null
+}) {
   const screen = useScreen(name, live)
   // Nothing is told when the screen can no longer be read. The list still sees
   // the bot's state change; reading again then shows why, and polls.
@@ -34,13 +46,28 @@ export function TerminalView({ name, live, state }: { name: string; live: boolea
       {history ? (
         <History name={name} onLive={close} />
       ) : (
-        <Live screen={screen.data} error={screen.isError ? errorText(screen.error) : null} onBack={() => setHistory(true)} />
+        <Live
+          screen={screen.data}
+          error={screen.isError ? errorText(screen.error) : null}
+          onBack={() => setHistory(true)}
+          capture={capture}
+        />
       )}
     </div>
   )
 }
 
-function Live({ screen, error, onBack }: { screen: Screen | undefined; error: string | null; onBack: () => void }) {
+function Live({
+  screen,
+  error,
+  onBack,
+  capture,
+}: {
+  screen: Screen | undefined
+  error: string | null
+  onBack: () => void
+  capture: Capture | null
+}) {
   const ref = useRef<HTMLDivElement>(null)
   const touch = useRef<number | null>(null)
   const [drawn, setDrawn] = useState(0)
@@ -61,28 +88,30 @@ function Live({ screen, error, onBack }: { screen: Screen | undefined; error: st
           Earlier output
         </button>
       </div>
-      <div
-        ref={ref}
-        tabIndex={0}
-        className={SCROLLER}
-        onScroll={(e) => {
-          const el = e.currentTarget
-          following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8
-        }}
-        onWheel={(e: WheelEvent) => {
-          if (e.deltaY < 0 && atTop()) onBack()
-        }}
-        onTouchStart={(e: TouchEvent) => (touch.current = atTop() ? e.touches[0].clientY : null)}
-        onTouchMove={(e: TouchEvent) => {
-          if (touch.current !== null && e.touches[0].clientY - touch.current > PULL_PX) onBack()
-        }}
-      >
-        {error ? (
-          <p className="p-3 text-sm">{error}</p>
-        ) : (
-          screen && <XtermScreen text={screen.text} {...size(screen)} onDrawn={() => setDrawn((n) => n + 1)} />
-        )}
-      </div>
+      <CaptureArea capture={capture}>
+        <div
+          ref={ref}
+          tabIndex={capture ? undefined : 0}
+          className={SCROLLER}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8
+          }}
+          onWheel={(e: WheelEvent) => {
+            if (e.deltaY < 0 && atTop()) onBack()
+          }}
+          onTouchStart={(e: TouchEvent) => (touch.current = atTop() ? e.touches[0].clientY : null)}
+          onTouchMove={(e: TouchEvent) => {
+            if (touch.current !== null && e.touches[0].clientY - touch.current > PULL_PX) onBack()
+          }}
+        >
+          {error ? (
+            <p className="p-3 text-sm">{error}</p>
+          ) : (
+            screen && <XtermScreen text={screen.text} {...size(screen)} onDrawn={() => setDrawn((n) => n + 1)} />
+          )}
+        </div>
+      </CaptureArea>
     </>
   )
 }

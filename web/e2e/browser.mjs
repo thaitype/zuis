@@ -105,6 +105,12 @@ export async function openBrowser(profile) {
       }
       await sleep(100)
     },
+    /** One key press, as a keyboard gives it. */
+    async press(key, { keyCode = key.toUpperCase().charCodeAt(0), text = key.length === 1 ? key : undefined, ctrl = false } = {}) {
+      const event = { key, windowsVirtualKeyCode: keyCode, modifiers: ctrl ? 2 : 0 }
+      await send('Input.dispatchKeyEvent', { type: text && !ctrl ? 'keyDown' : 'rawKeyDown', ...event, ...(ctrl ? {} : { text }) })
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
+    },
     /** Types into what has the focus. */
     type: (text) => send('Input.insertText', { text }),
     choose: (selector, value) =>

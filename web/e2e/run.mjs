@@ -105,6 +105,10 @@ async function addProfile(name, command) {
 async function trust() {
   await isStatus('blocked')
   await screenHas('❯ No, exit')
+  // The key bar is what there is with capture off.
+  if (await page.js(`!document.querySelector('[aria-label="Send Down key"]')`)) {
+    await page.click('[aria-label="Toggle keyboard capture"]')
+  }
   await page.click('[aria-label="Send Down key"]')
   await screenHas('❯ Yes')
   await page.click('[aria-label="Send Enter key"]')
@@ -185,6 +189,29 @@ try {
   await page.click('[aria-label="Send BackTab key"]')
   await until(() => stack.read('input').endsWith('\x1b[Z'), 'Shift+Tab to reach the agent')
   await send('after Shift+Tab')
+
+  await begin('keyboard capture: keys typed at the terminal reach the agent, the composer keeps its own')
+  await page.click('[aria-label="Toggle keyboard capture"]')
+  await page.click('[data-testid=terminal] .xterm-screen')
+  await see('Capturing…')
+  await page.press('a')
+  await page.press('b')
+  await page.press('Backspace', { keyCode: 8 })
+  await page.press('Enter', { keyCode: 13, text: '\r' })
+  await until(() => stack.read('input').endsWith('ab\x7f\r'), 'the four keys as typed')
+  if (shots) await page.shot(`${shots}/capture.png`)
+  await page.press('z', { ctrl: true })
+  await see('would suspend')
+  assert.equal(stack.read('input').includes('\x1a'), false, 'Ctrl+Z was not typed')
+  const before = stack.read('input')
+  await page.click('textarea[aria-label=Message]')
+  await page.press('h')
+  await page.press('i')
+  assert.equal(await page.js(`document.querySelector('textarea[aria-label=Message]').value`), 'hi')
+  await sleep(1000)
+  assert.equal(stack.read('input'), before, 'nothing typed in the composer reaches the pane')
+  await page.js(`document.querySelector('textarea[aria-label=Message]').select(); document.execCommand('delete')`)
+  await page.click('[aria-label="Toggle keyboard capture"]')
 
   await begin('7: a permission form, from the Transcript tab')
   await page.click('=transcript')

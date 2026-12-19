@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch'
 import type { paths } from '../../../api/schema'
-import type { ErrorEnvelope, TeamsDoc, Transcript } from './types'
+import type { ErrorEnvelope, KeyItem, TeamsDoc, Transcript } from './types'
 import type { BotInfo, Health, NewProfile, Screen, SendResult, StartBot } from './types'
 
 export class ApiError extends Error {
@@ -70,7 +70,7 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
       unwrap<void>(client.DELETE('/v1/bots/{name}', { params: { ...at(name), query: { force: true } } })),
     send: (name: string, text: string) =>
       unwrap<SendResult>(client.POST('/v1/bots/{name}/messages', { params: at(name), body: { text } })),
-    keys: (name: string, keys: string[], epoch: number) =>
+    keys: (name: string, keys: KeyItem[], epoch: number) =>
       unwrap<void>(client.POST('/v1/bots/{name}/keys', { params: at(name), body: { keys, epoch } })),
     /** With colour codes: what the pane shows, or `lines` rows back from there. */
     screen: (name: string, lines?: number) =>

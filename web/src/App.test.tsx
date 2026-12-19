@@ -44,7 +44,7 @@ describe('the app on the mock', () => {
 
   it('switches a blocked bot to the Terminal and back once it is answered', async () => {
     open('/bots/planner')
-    await screen.findByRole('group', { name: 'Keys' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Toggle keyboard capture' }))
     expect(pressed('terminal')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Send Enter key' }))
     await waitFor(() => expect(pressed('transcript')).toBe('true'))
@@ -213,6 +213,7 @@ describe('the key bar', () => {
       },
     })
     fireEvent.click(await screen.findByRole('button', { name: 'terminal' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle keyboard capture' }))
     fireEvent.click(screen.getByRole('button', { name: 'Send BackTab key' }))
     await waitFor(() => expect(sent.map((body) => JSON.parse(body).keys)).toEqual([['BackTab']]))
   })
