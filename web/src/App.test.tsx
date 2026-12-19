@@ -208,3 +208,22 @@ describe('labels', () => {
     expect(screen.queryByText('claude-code')).toBeNull()
   })
 })
+
+describe('the key bar', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('sends Shift+Tab as BackTab', async () => {
+    const sent: string[] = []
+    const mock = createMock({ delay: 0 })
+    open('/bots/docs-bot', {
+      ...mock,
+      fetch: async (request: Request) => {
+        if (request.url.endsWith('/keys')) sent.push(await request.clone().text())
+        return mock.fetch(request)
+      },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'terminal' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send BackTab key' }))
+    await waitFor(() => expect(sent.map((body) => JSON.parse(body).keys)).toEqual([['BackTab']]))
+  })
+})

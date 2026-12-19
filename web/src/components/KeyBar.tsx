@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils'
 const KEYS = [
   { key: 'Escape', label: 'Esc' },
   { key: 'Tab', label: 'Tab' },
+  { key: 'BackTab', label: 'Shift Tab' },
   { key: 'Up', label: '↑' },
   { key: 'Down', label: '↓' },
   { key: 'Left', label: '←' },

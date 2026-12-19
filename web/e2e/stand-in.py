@@ -90,6 +90,9 @@ with open(here + "/input", "ab", buffering=0) as log:
                 state = "idle"
                 idle("● made")
             continue
+        # A key pressed on its own is no part of a message.
+        if data.startswith(b"\x1b") and not data.startswith(b"\x1b[20"):
+            continue
         pending += data
         # Enter submits, unless it is part of a paste.
         if not pending.endswith(b"\r") or pending.count(b"\x1b[200~") > pending.count(b"\x1b[201~"):

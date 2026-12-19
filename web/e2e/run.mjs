@@ -126,6 +126,11 @@ try {
   // The control characters go; what is left of the sequence is plain text.
   await send('before\x1b[201~after\x03', 'before[201~after')
 
+  // Shift+Tab is how Claude Code changes its permission mode.
+  await page.click('[aria-label="Send BackTab key"]')
+  await until(() => stack.read('input').endsWith('\x1b[Z'), 'Shift+Tab to reach the agent')
+  await send('after Shift+Tab')
+
   await begin('7: a permission form, from the Transcript tab')
   await page.click('=transcript')
   await see('does not serve transcripts yet')
