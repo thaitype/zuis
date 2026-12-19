@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createApi, EVERYTHING, ZUISD } from '@/api/client'
@@ -223,5 +223,96 @@ describe('the key bar', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'terminal' }))
     fireEvent.click(screen.getByRole('button', { name: 'Send BackTab key' }))
     await waitFor(() => expect(sent.map((body) => JSON.parse(body).keys)).toEqual([['BackTab']]))
+  })
+})
+
+describe('picking a session', () => {
+  const older = /Check the sample module/
+  const starts = (calls: string[]) => calls.filter((c) => /\/(stop|start)$/.test(c))
+
+  // On a phone, where the list is a sheet of its own.
+  beforeEach(() => {
+    window.matchMedia = (query: string) =>
+      ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList
+  })
+
+  it('asks first on a running bot, then stops it and starts that session', async () => {
+    const { mock } = open('/bots/docs-bot')
+    fireEvent.click(await screen.findByRole('button', { name: 'Sessions' }))
+    const picker = await screen.findByRole('dialog', { name: 'Sessions' })
+    expect(within(picker).getByTestId('session-id').textContent).toBe('session-docs-bot-2')
+    fireEvent.click(await within(picker).findByRole('button', { name: older }))
+    expect(screen.queryByRole('dialog', { name: 'Sessions' })).toBeNull()
+    expect(starts(mock.calls)).toEqual([])
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
+    await waitFor(() => expect(mock.bot('docs-bot').agent_session).toBe('session-docs-bot-1'))
+    expect(starts(mock.calls)).toEqual(['POST /v1/bots/docs-bot/stop', 'POST /v1/bots/docs-bot/start'])
+  })
+
+  it('starts a stopped bot on it at once', async () => {
+    const mock = createMock({ delay: 0 })
+    Object.assign(mock.bot('docs-bot'), { status: 'stopped', reason: 'stopped' })
+    open('/bots/docs-bot', mock)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sessions' }))
+    fireEvent.click(await screen.findByRole('button', { name: older }))
+    expect(screen.queryByRole('button', { name: 'Switch' })).toBeNull()
+    await waitFor(() => expect(starts(mock.calls)).toEqual(['POST /v1/bots/docs-bot/start']))
+    expect(mock.bot('docs-bot').agent_session).toBe('session-docs-bot-1')
+  })
+
+  it('leaves the active one alone', async () => {
+    const { mock } = open('/bots/docs-bot')
+    fireEvent.click(await screen.findByRole('button', { name: 'Sessions' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Review the retry change/ }))
+    expect(screen.queryByRole('button', { name: 'Switch' })).toBeNull()
+    expect(starts(mock.calls)).toEqual([])
+  })
+
+  it('takes no second pick while one is under way, and says why a start failed', async () => {
+    const mock = createMock({ delay: 0 })
+    Object.assign(mock.bot('docs-bot'), { status: 'stopped', reason: 'stopped' })
+    let answer = () => {}
+    const held = new Promise<void>((ok) => (answer = ok))
+    open('/bots/docs-bot', {
+      ...mock,
+      fetch: async (request: Request) => {
+        if (!request.url.endsWith('/start')) return mock.fetch(request)
+        await held
+        const error = { code: 'start_failed', message: 'the agent exited while starting' }
+        return new Response(JSON.stringify({ error }), { status: 502, headers: { 'Content-Type': 'application/json' } })
+      },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Sessions' }))
+    fireEvent.click(await screen.findByRole('button', { name: older }))
+    await screen.findByRole('button', { name: 'Starting…' })
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions' }))
+    expect(((await screen.findByRole('button', { name: older })) as HTMLButtonElement).disabled).toBe(true)
+    answer()
+    expect(await screen.findByText('the agent exited while starting')).toBeTruthy()
+  })
+})
+
+describe('code in a transcript', () => {
+  const blocks = async (fence: string, code: string) => {
+    const mock = createMock({ delay: 0 })
+    const turns = [{ role: 'agent', timestamp: null, text: '```' + fence + '\n' + code + '\n```', tools: [] }]
+    open('/bots/docs-bot', {
+      ...mock,
+      fetch: async (request: Request) =>
+        request.url.includes('/transcript')
+          ? new Response(JSON.stringify({ session_id: 's', total: 1, turns }), { headers: { 'Content-Type': 'application/json' } })
+          : mock.fetch(request),
+    })
+    return waitFor(() => {
+      const found = screen.getByTestId('transcript').querySelectorAll('pre .token.keyword')
+      expect(found.length, screen.getByTestId('transcript').innerHTML).toBeGreaterThan(0)
+      return [...found].map((t) => t.textContent)
+    })
+  }
+
+  it('is coloured, also in a language that is loaded when first met', async () => {
+    expect(await blocks('rust', 'let x = 1;')).toContain('let')
+    cleanup()
+    expect(await blocks('bash', 'if true; then echo; fi')).toContain('then')
   })
 })

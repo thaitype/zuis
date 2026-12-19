@@ -87,7 +87,7 @@ async function terminal() {
     </ApiContext.Provider>,
   )
   await pass(50)
-  return { reads, pane, shown: () => screen.getByTestId('terminal').textContent }
+  return { reads, pane, calls: mock.calls, shown: () => screen.getByTestId('terminal').textContent }
 }
 
 const notice = () => act(async () => socket().onmessage?.({ data: '{"channel":"terminal"}' }))
@@ -167,5 +167,17 @@ describe('a live Terminal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sessions' }))
     await pass(50)
     expect(screen.getByTestId('history')).toBe(history)
+  })
+
+  it('reads an open list of sessions again when the transcript changes', async () => {
+    const t = await terminal()
+    await act(async () => socket().onopen?.())
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions' }))
+    await pass(50)
+    const listed = () => t.calls.filter((c) => c.endsWith('/sessions')).length
+    const before = listed()
+    await act(async () => socket().onmessage?.({ data: '{"channel":"transcript"}' }))
+    await pass(50)
+    expect(listed()).toBe(before + 1)
   })
 })

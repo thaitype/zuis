@@ -25,7 +25,7 @@ export function useBotEvents(name: string): boolean {
 
     // One read at a time for each kind. A notice during a read leads to another,
     // so that a change is never left unread, however fast they come.
-    async function read(kind: 'screen' | 'transcript') {
+    async function read(kind: 'screen' | 'transcript' | 'sessions') {
       const running = reading.get(kind)
       if (running) {
         running.again = true
@@ -49,6 +49,7 @@ export function useBotEvents(name: string): boolean {
         // Once in full: what changed while there was no socket was not told.
         void read('screen')
         void read('transcript')
+        void read('sessions')
         setConnected(true)
       }
       ws.onmessage = (event) => {
@@ -59,7 +60,10 @@ export function useBotEvents(name: string): boolean {
           return
         }
         if (channel === 'terminal') void read('screen')
-        if (channel === 'transcript') void read('transcript')
+        if (channel !== 'transcript') return
+        void read('transcript')
+        // A first message and a `/clear` both change the list, where it is open.
+        void read('sessions')
       }
       // An error is always followed by a close.
       ws.onclose = () => {

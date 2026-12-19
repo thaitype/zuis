@@ -1,5 +1,5 @@
 import { Prism } from 'prism-react-renderer'
-import { useEffect, useState } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 
 /** Fence tag to a language prism-react-renderer already has. */
 const BUNDLED: Record<string, string> = {
@@ -18,27 +18,29 @@ const LOADERS: Record<string, () => Promise<unknown>> = {
 const ALIASES: Record<string, string> = { sh: 'bash', shell: 'bash', dockerfile: 'docker' }
 
 const loaded = new Set<string>()
+// A store, so that React reads it again: the compiler keeps a plain look at it.
+const listeners = new Set<() => void>()
+const subscribe = (changed: () => void) => {
+  listeners.add(changed)
+  return () => void listeners.delete(changed)
+}
 
 /** The language to highlight with, or `null` for plain text (also while it loads). */
 export function useLanguage(tag: string): string | null {
   const wanted = tag.toLowerCase()
   const id = BUNDLED[wanted] ?? ALIASES[wanted] ?? wanted
-  const [, setVersion] = useState(0)
+  const ready = useSyncExternalStore(subscribe, () => loaded.has(id))
 
   useEffect(() => {
     const load = LOADERS[id]
     if (!load || loaded.has(id)) return
-    let live = true
     // The grammar files add themselves to the global `Prism`.
     ;(globalThis as { Prism?: unknown }).Prism = Prism
     void load().then(() => {
       loaded.add(id)
-      if (live) setVersion((v) => v + 1)
+      listeners.forEach((changed) => changed())
     })
-    return () => {
-      live = false
-    }
   }, [id])
 
-  return BUNDLED[wanted] || loaded.has(id) ? id : null
+  return BUNDLED[wanted] || ready ? id : null
 }

@@ -11,8 +11,8 @@ import { Avatar } from '@/components/Avatar'
 import { BotDetailsModal } from '@/components/BotDetailsModal'
 import { Composer } from '@/components/Composer'
 import { KeyBar } from '@/components/KeyBar'
-import { Modal } from '@/components/Modal'
-import { SessionList } from '@/components/Sessions'
+import { SessionPickerModal } from '@/components/SessionPickerModal'
+import { SessionId, SessionList } from '@/components/Sessions'
 import { StatusBadge } from '@/components/StatusBadge'
 import { TerminalView } from '@/components/TerminalView'
 import { TranscriptView } from '@/components/TranscriptView'
@@ -82,6 +82,12 @@ function Bot({ bot }: { bot: BotInfo }) {
     setViewState(onChoose(next, chosen))
   }
 
+  // One switch at a time: a second one would stop what the first is starting.
+  const switching = stop.isPending || starting
+
+  // Only a running bot loses something by it, so only then is it asked.
+  const pick = (to: SessionInfo) => (running ? setSession(to) : start({ session: to.id }))
+
   async function switchTo(to: SessionInfo) {
     try {
       if (running) await stop.mutateAsync()
@@ -97,7 +103,6 @@ function Bot({ bot }: { bot: BotInfo }) {
     writeSessionsOpen(!sessionsOpen)
   }
 
-  const list = <SessionList sessions={sessions.data ?? []} onPick={(s) => setSession(s)} />
 
   const main = (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -205,7 +210,8 @@ function Bot({ bot }: { bot: BotInfo }) {
             <PanelResizeHandle aria-label="Resize the session list" className={RESIZE_HANDLE} />
             <Panel id="detail-sessions" order={2} defaultSize={26} minSize={16} className="overflow-y-auto p-2">
               <h2 className="px-2 pb-1 text-xs text-muted-fg">Sessions</h2>
-              {list}
+              <SessionId id={bot.agent_session} />
+              <SessionList sessions={sessions.data ?? []} disabled={switching} onPick={pick} />
             </Panel>
           </>
         )}
@@ -213,9 +219,13 @@ function Bot({ bot }: { bot: BotInfo }) {
 
       {dialog === 'details' && <BotDetailsModal bot={bot} onClose={() => setDialog(null)} />}
       {dialog === 'sessions' && (
-        <Modal title="Sessions" onClose={() => setDialog(null)}>
-          {list}
-        </Modal>
+        <SessionPickerModal
+          sessions={sessions.data ?? []}
+          currentId={bot.agent_session}
+          switchDisabled={switching}
+          onSelect={pick}
+          onClose={() => setDialog(null)}
+        />
       )}
       <Confirm
         open={dialog === 'stop'}
@@ -237,10 +247,9 @@ function Bot({ bot }: { bot: BotInfo }) {
       <Confirm
         open={session !== null}
         title="Switch session?"
-        description={running ? `${name} is stopped and started again with "${session?.name}".` : `${name} starts with "${session?.name}".`}
+        description={`${name} is stopped and started again with "${session?.name}".`}
         action="Switch"
         onConfirm={() => {
-          setDialog(null)
           if (session) void switchTo(session)
         }}
         onClose={() => setSession(null)}

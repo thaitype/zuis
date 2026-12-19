@@ -242,6 +242,47 @@ try {
   const id = /--session-id (\S+)/.exec(starts[0])[1]
   assert.ok(starts.at(-1).includes(`--resume ${id}`), `resumed: ${starts.at(-1)}`)
 
+  await begin('4b: pick an earlier session, running and stopped')
+  // The list names a session by the first thing said in it.
+  const older = 'Reply with the word PONG only.'
+  const newer = 'a second conversation'
+  const pickerHas = (name) => `[...document.querySelectorAll('button[title]')].find((b) => b.textContent.includes(${JSON.stringify(name)}))`
+  const pick = async (name) => {
+    await until(() => page.js(`!!(${pickerHas(name)})`), `the session ${name}`)
+    await page.js(`${pickerHas(name)}.click()`)
+  }
+  const lastStart = () => stack.read('argv').trim().split('\n').at(-1)
+  await stop()
+  await page.click('=Start')
+  await isStatus('idle')
+  const second = /--session-id (\S+)/.exec(lastStart())[1]
+  await send(newer)
+  await page.click('=transcript')
+  await transcriptHas(`got: ${newer}`)
+  await page.click('[aria-label=Sessions]')
+  await pick(older)
+  await confirm()
+  await until(() => lastStart().includes(`--resume ${id}`), 'a start on the older session', 40_000)
+  await isStatus('idle')
+  await transcriptHas('got: after Shift+Tab')
+  assert.equal(await page.js(`${textOf('[data-testid=transcript]')}.includes(${JSON.stringify(newer)})`), false, 'only the picked session')
+  assert.equal(await page.js(`document.querySelector('[data-testid=session-id]').textContent`), id)
+  // Stopped, there is nothing to lose: no question, on a phone too.
+  await stop()
+  await page.size(390, 844)
+  await sleep(500)
+  await page.click('[aria-label=Sessions]')
+  if (shots) await page.shot(`${shots}/picker.png`)
+  await pick(newer)
+  assert.equal(await page.js(`!!document.querySelector('[role=alertdialog]')`), false, 'asked about a stopped bot')
+  await until(() => lastStart().includes(`--resume ${second}`), 'a start on the newer session', 40_000)
+  await isStatus('idle')
+  await transcriptHas(`got: ${newer}`)
+  await page.size(1280, 800)
+  await sleep(500)
+  await page.click('[aria-label=Sessions]')
+  await page.click('=terminal')
+
   await begin('11: zuisd restarts')
   await countReads()
   await stack.stopDaemon()
