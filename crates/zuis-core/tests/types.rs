@@ -143,15 +143,51 @@ fn t25_permission_mode_comes_only_from_the_field() {
 
 #[test]
 fn t19_key_names() {
-    assert_eq!("C-c".parse::<Key>().expect("key"), Key::CtrlC);
+    assert_eq!("C-c".parse::<Key>().expect("key"), Key::Ctrl('c'));
     assert_eq!("BackTab".parse::<Key>().expect("key"), Key::BackTab);
     assert_eq!("y".parse::<Key>().expect("key"), Key::Char('y'));
-    for bad in ["enter", "C-z", "", "ab", "\x03", "\n"] {
+    for bad in ["enter", "C-Z", "", "ab", "\x03", "\n"] {
         let error = bad.parse::<Key>().expect_err("bad key");
         assert_eq!(error.code, ErrorCode::InvalidKey, "{bad:?}");
     }
     assert!(BotName::new("a-1").is_ok());
     for bad in ["", "1a", "A", "a_b", &"a".repeat(33)] {
         assert!(BotName::new(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn every_wider_key_name_parses() {
+    let named = [
+        ("Delete", Key::Delete),
+        ("Home", Key::Home),
+        ("End", Key::End),
+        ("PageUp", Key::PageUp),
+        ("PageDown", Key::PageDown),
+        ("Insert", Key::Insert),
+        ("F1", Key::F(1)),
+        ("F12", Key::F(12)),
+        ("F", Key::Char('F')),
+        ("C-a", Key::Ctrl('a')),
+        ("C-z", Key::Ctrl('z')),
+        ("M-b", Key::Alt('b')),
+        ("M-B", Key::Alt('B')),
+        ("M-ก", Key::Alt('ก')),
+        ("M--", Key::Alt('-')),
+        ("M-Enter", Key::AltEnter),
+        ("M-Backspace", Key::AltBackspace),
+        ("M-Up", Key::AltUp),
+        ("M-Down", Key::AltDown),
+        ("M-Left", Key::AltLeft),
+        ("M-Right", Key::AltRight),
+    ];
+    for (name, key) in named {
+        assert_eq!(name.parse::<Key>().expect(name), key, "{name}");
+    }
+    for name in [
+        "C-", "C-A", "C-1", "C-ab", "C-ก", "M-", "M-ab", "M-\x1b", "M-Tab", "F0", "F13", "F05",
+        "F+5", "Del", "home",
+    ] {
+        assert!(name.parse::<Key>().is_err(), "{name:?}");
     }
 }

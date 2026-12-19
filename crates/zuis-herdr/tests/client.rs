@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use zuis_core::terminal::{
     BotLabel, EngineError, SessionRef, SessionSpec, StateHint, TerminalEngine,
 };
-use zuis_core::{Key, PaneSize, ScreenRequest};
+use zuis_core::{Input, Key, PaneSize, ScreenRequest};
 use zuis_herdr::{HerdrConfig, HerdrEngine};
 
 #[derive(Clone)]
@@ -202,6 +202,65 @@ async fn t13_each_failure_has_its_own_error() {
 }
 
 #[tokio::test]
+async fn t13_keys_and_text_keep_their_order() {
+    let server = Server::start();
+    for method in ["pane.send_keys", "pane.send_text"] {
+        server.on(method, line(fixture("ok")));
+    }
+    let keys = [
+        Input::Key(Key::F(5)),
+        Input::Key(Key::Ctrl('a')),
+        Input::Text("ไทย ".to_owned()),
+        Input::Key(Key::Delete),
+        Input::Key(Key::Home),
+        Input::Key(Key::End),
+        Input::Key(Key::PageUp),
+        Input::Key(Key::PageDown),
+        Input::Key(Key::Insert),
+        Input::Key(Key::Alt('b')),
+        Input::Key(Key::Alt(' ')),
+        Input::Key(Key::AltEnter),
+        Input::Key(Key::AltBackspace),
+        Input::Key(Key::AltUp),
+        Input::Key(Key::AltDown),
+        Input::Key(Key::AltLeft),
+        Input::Key(Key::AltRight),
+        Input::Text("Enter".to_owned()),
+    ];
+    server
+        .engine()
+        .send_keys(&pane(), &keys)
+        .await
+        .expect("keys");
+    let press = |keys: &[&str]| {
+        let params = json!({ "pane_id": "w1:p1", "keys": keys });
+        ("pane.send_keys".to_owned(), params)
+    };
+    let text = |text: &str| {
+        let params = json!({ "pane_id": "w1:p1", "text": text });
+        ("pane.send_text".to_owned(), params)
+    };
+    assert_eq!(
+        server.params(),
+        [
+            press(&["F5", "ctrl+a"]),
+            text("ไทย \x1b[3~\x1b[H\x1b[F\x1b[5~\x1b[6~\x1b[2~"),
+            press(&[
+                "alt+b",
+                "alt+Space",
+                "alt+Enter",
+                "alt+Backspace",
+                "alt+Up",
+                "alt+Down",
+                "alt+Left",
+                "alt+Right",
+            ]),
+            text("Enter"),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn t13_each_action_is_one_request() {
     let server = Server::start();
     for method in ["pane.send_input", "pane.send_keys", "pane.close"] {
@@ -213,11 +272,12 @@ async fn t13_each_action_is_one_request() {
     let keys = [
         Key::Down,
         Key::BackTab,
-        Key::CtrlC,
-        Key::CtrlD,
+        Key::Ctrl('c'),
+        Key::Ctrl('d'),
         Key::Char(' '),
         Key::Char('y'),
-    ];
+    ]
+    .map(Input::Key);
     engine.send_keys(&pane(), &keys).await.expect("keys");
     let screen = engine
         .peek(&pane(), &ScreenRequest::text(80))

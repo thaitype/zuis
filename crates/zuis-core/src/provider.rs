@@ -6,7 +6,7 @@ use crate::TranscriptStamp;
 use crate::binding::{AgentBinding, Binding};
 use crate::command::{ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
-use crate::key::Key;
+use crate::key::Input;
 use crate::name::{BotName, SessionId};
 use crate::profile::Profile;
 use crate::status::{Delivery, StatusReason};
@@ -105,8 +105,12 @@ pub trait AgentProvider: Send + Sync {
 #[async_trait]
 pub trait TerminalControl: Send + Sync {
     /// The core has already checked the epoch and holds the bot's lock.
-    async fn send_keys(&self, binding: &Binding, keys: &[Key], epoch: u32)
-    -> Result<(), CoreError>;
+    async fn send_keys(
+        &self,
+        binding: &Binding,
+        keys: &[Input],
+        epoch: u32,
+    ) -> Result<(), CoreError>;
 }
 
 pub(crate) fn unsupported(what: &str) -> CoreError {

@@ -331,6 +331,23 @@ export interface components {
             engines: components["schemas"]["EngineHealth"][];
             version: string;
         };
+        /**
+         * @description One key by name, or a text.
+         *
+         *     The names are `Enter`, `Escape`, `Tab`, `BackTab` (Shift+Tab), `Up`,
+         *     `Down`, `Left`, `Right`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`,
+         *     `PageDown`, `Insert`, `F1` to `F12`, `C-a` to `C-z`, `M-` (Alt) with a
+         *     printable character, `Enter`, `Backspace`, `Up`, `Down`, `Left` or
+         *     `Right`, and any one printable character.
+         */
+        KeyItem: string | components["schemas"]["KeyText"];
+        /**
+         * @description Text typed as it is, with no paste markers around it. It holds no control
+         *     characters, and a request holds at most 10000 characters of it.
+         */
+        KeyText: {
+            text: string;
+        };
         /** @description A profile without its command, which can hold account paths. */
         ProfileInfo: {
             description?: string | null;
@@ -386,11 +403,8 @@ export interface components {
              * @description Refuse the keys if the bot has been started again since this epoch.
              */
             epoch?: number | null;
-            /**
-             * @description `Enter`, `Escape`, `Tab`, `BackTab` (Shift+Tab), `Up`, `Down`, `Left`,
-             *     `Right`, `Backspace`, `C-c`, `C-d` or one printable character.
-             */
-            keys: string[];
+            /** @description 1 to 64 keys and texts, in the order to type them. */
+            keys: components["schemas"]["KeyItem"][];
         };
         SendMessage: {
             text: string;

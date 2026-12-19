@@ -11,7 +11,7 @@ use tokio::sync::OwnedMutexGuard;
 use crate::binding::{Binding, Lifecycle};
 use crate::command::{BotView, Command, CommandOutput, Context, ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
-use crate::key::Key;
+use crate::key::{Input, Key};
 use crate::name::{BotName, ProfileName};
 use crate::profile::ProfileSpec;
 use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
@@ -24,6 +24,8 @@ pub const MAX_MESSAGE_CAP: usize = 512 * 1024;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 const PAGE: usize = 50;
 const MAX_KEYS: usize = 64;
+/// The most characters of literal text in one request.
+const MAX_KEY_TEXT: usize = 10_000;
 const MAX_LINES: u16 = 1000;
 
 type Locks = Mutex<HashMap<BotName, Arc<tokio::sync::Mutex<()>>>>;
@@ -445,7 +447,7 @@ impl Core {
     async fn send_keys(
         &self,
         bot: BotName,
-        keys: &[Key],
+        keys: &[Input],
         epoch: Option<u32>,
     ) -> Result<CommandOutput, CoreError> {
         self.started(&bot)?;
@@ -455,13 +457,30 @@ impl Core {
                 format!("send 1 to {MAX_KEYS} keys"),
             ));
         }
-        if keys
-            .iter()
-            .any(|k| matches!(k, Key::Char(c) if c.is_control()))
-        {
+        let mut text = 0;
+        for input in keys {
+            let typed = match input {
+                Input::Key(Key::Char(c) | Key::Alt(c)) => c.is_control(),
+                Input::Key(_) => false,
+                Input::Text(t) if t.is_empty() => {
+                    return Err(CoreError::new(ErrorCode::InvalidKey, "a text is empty"));
+                }
+                Input::Text(t) => {
+                    text += t.chars().count();
+                    t.chars().any(char::is_control)
+                }
+            };
+            if typed {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidKey,
+                    "control characters are not keys",
+                ));
+            }
+        }
+        if text > MAX_KEY_TEXT {
             return Err(CoreError::new(
-                ErrorCode::InvalidKey,
-                "control characters are not keys",
+                ErrorCode::InvalidRequest,
+                format!("send at most {MAX_KEY_TEXT} characters of text"),
             ));
         }
         let _guard = self.lock(&bot).await?;

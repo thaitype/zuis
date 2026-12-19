@@ -10,7 +10,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use support::{FakeEngine, agent, stale_idle};
 use zuis_api::{
-    Client, ClientError, CreateBot, ProfileSource, SendKeys, SendOutcome, StartBot, StatusReason,
+    Client, ClientError, CreateBot, KeyItem, KeyText, ProfileSource, SendKeys, SendOutcome,
+    StartBot, StatusReason,
 };
 use zuis_core::terminal::{
     EngineKind, Host, KindTable, StateHint, TerminalAgent, builtin_profiles,
@@ -413,9 +414,9 @@ async fn t19_bad_keys_are_refused_over_http() {
     s.start("a").await;
     s.engine.set(vec![agent(StateHint::Blocked)]);
     s.engine.forget();
-    let keys = |keys: Vec<String>, epoch| SendKeys { keys, epoch };
+    let keys = |keys: Vec<KeyItem>, epoch| SendKeys { keys, epoch };
     for (request, expected) in [
-        (keys(vec!["C-z".into()], None), (400, "invalid_key")),
+        (keys(vec!["F13".into()], None), (400, "invalid_key")),
         (keys(vec!["\u{3}".into()], None), (400, "invalid_key")),
         (
             keys(vec!["Enter".into(); 65], None),
@@ -433,6 +434,15 @@ async fn t19_bad_keys_are_refused_over_http() {
         .await
         .expect("keys");
     assert_eq!(s.engine.writes(), ["keys"]);
+    let typed = |text: &str| KeyItem::Text(KeyText { text: text.into() });
+    let bad = keys(vec![typed("a\nb")], None);
+    assert_eq!(
+        api_error(s.client.keys("a", &bad).await),
+        (400, "invalid_key".to_owned())
+    );
+    let mixed = keys(vec![typed("สวัสดี"), "Home".into()], None);
+    s.client.keys("a", &mixed).await.expect("text and a key");
+    assert_eq!(s.engine.writes(), ["keys", "keys"]);
 }
 
 #[tokio::test]

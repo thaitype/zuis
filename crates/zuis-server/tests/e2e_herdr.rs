@@ -14,7 +14,7 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, BotName, Caller, Command, CommandOutput, Context, Core, CoreError, ErrorCode,
-    Key, ProfileName, ProfileSpec, ScreenRequest, StartMode, StatusReason,
+    Input, Key, ProfileName, ProfileSpec, ScreenRequest, StartMode, StatusReason,
 };
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 use zuis_server::home::HomeDirs;
@@ -174,7 +174,7 @@ impl Sandbox {
     async fn keys(&self, bot: &str, keys: &[Key]) -> Result<CommandOutput, CoreError> {
         self.run(Command::SendKeys {
             bot: name(bot),
-            keys: keys.to_vec(),
+            keys: keys.iter().copied().map(Input::Key).collect(),
             epoch: None,
         })
         .await
@@ -261,7 +261,7 @@ async fn t16_nothing_is_typed_into_a_shell() {
     assert_eq!(screen.lines().filter(|l| *l == "q").count(), 2, "{screen}");
 
     let pane = s.panes(&label).await[0].session.clone();
-    s.keys("a", &[Key::CtrlD]).await.expect("end cat");
+    s.keys("a", &[Key::Ctrl('d')]).await.expect("end cat");
     s.wait_for("a", StatusReason::NotRunning).await;
     let target = s.path("pwned");
     let mut keys: Vec<Key> = format!("touch {}", target.display())
@@ -317,13 +317,51 @@ async fn t16_a_recognised_agent_goes_from_start_to_resume() {
     s.send("b", "line one\nบรรทัด two\x1b[201~")
         .await
         .expect("send");
-    s.keys("b", &[Key::Down, Key::CtrlC, Key::Char(' ')])
+    s.keys("b", &[Key::Down, Key::Ctrl('c'), Key::Char(' ')])
         .await
         .expect("keys");
     settle().await;
     let input = read(&s.path("input"));
     assert!(has(&input, "line one\nบรรทัด two[201~\r"), "{input:?}");
     assert!(has(&input, "\x1b[B\x03 "), "{input:?}");
+
+    // The exact bytes of every wider key, in order, between texts.
+    let mut keys: Vec<Input> = [
+        "Delete",
+        "Home",
+        "End",
+        "PageUp",
+        "PageDown",
+        "Insert",
+        "Backspace",
+        "F1",
+        "F5",
+        "F12",
+        "C-a",
+        "C-z",
+        "M-b",
+        "M-B",
+        "M-ก",
+        "M-Enter",
+        "M-Backspace",
+        "M-Left",
+    ]
+    .iter()
+    .map(|k| Input::Key(k.parse().expect("key")))
+    .collect();
+    keys.insert(0, Input::Text("<สวัสดี 👍🏽 Enter".to_owned()));
+    keys.push(Input::Text(">".to_owned()));
+    let command = Command::SendKeys {
+        bot: name("b"),
+        keys,
+        epoch: None,
+    };
+    s.run(command).await.expect("wider keys");
+    settle().await;
+    let input = read(&s.path("input"));
+    let exact = "<สวัสดี 👍🏽 Enter\x1b[3~\x1b[H\x1b[F\x1b[5~\x1b[6~\x1b[2~\x7f\x1bOP\x1b[15~\x1b[24~\
+                 \x01\x1a\x1bb\x1bB\x1bก\x1b\r\x1b\x7f\x1b[1;3D>";
+    assert!(has(&input, exact), "{input:?}");
 
     let stopped = s.run(Command::StopBot { bot: name("b") }).await;
     assert!(matches!(

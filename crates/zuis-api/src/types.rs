@@ -266,12 +266,39 @@ pub struct SendResult {
     pub detail: Option<String>,
 }
 
+/// One key by name, or a text.
+///
+/// The names are `Enter`, `Escape`, `Tab`, `BackTab` (Shift+Tab), `Up`,
+/// `Down`, `Left`, `Right`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`,
+/// `PageDown`, `Insert`, `F1` to `F12`, `C-a` to `C-z`, `M-` (Alt) with a
+/// printable character, `Enter`, `Backspace`, `Up`, `Down`, `Left` or
+/// `Right`, and any one printable character.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(untagged)]
+pub enum KeyItem {
+    Name(String),
+    Text(KeyText),
+}
+
+impl From<&str> for KeyItem {
+    fn from(name: &str) -> Self {
+        Self::Name(name.to_owned())
+    }
+}
+
+/// Text typed as it is, with no paste markers around it. It holds no control
+/// characters, and a request holds at most 10000 characters of it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KeyText {
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendKeys {
-    /// `Enter`, `Escape`, `Tab`, `BackTab` (Shift+Tab), `Up`, `Down`, `Left`,
-    /// `Right`, `Backspace`, `C-c`, `C-d` or one printable character.
-    pub keys: Vec<String>,
+    /// 1 to 64 keys and texts, in the order to type them.
+    pub keys: Vec<KeyItem>,
     /// Refuse the keys if the bot has been started again since this epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub epoch: Option<u32>,

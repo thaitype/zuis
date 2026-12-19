@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::binding::Binding;
 use crate::error::CoreError;
-use crate::key::Key;
+use crate::key::Input;
 use crate::name::{BotName, ProfileName};
 use crate::profile::{ProfileInfo, ProfileSpec};
 use crate::provider::StartMode;
@@ -40,7 +40,7 @@ pub enum Command {
     },
     SendKeys {
         bot: BotName,
-        keys: Vec<Key>,
+        keys: Vec<Input>,
         epoch: Option<u32>,
     },
     PeekBot {

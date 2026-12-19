@@ -22,7 +22,7 @@ pub use command::{
     BotView, Caller, Command, CommandOutput, Context, PaneSize, ScreenRequest, ScreenText,
 };
 pub use error::{CoreError, ErrorCode};
-pub use key::Key;
+pub use key::{Input, Key};
 pub use name::{BotName, ProfileName, SessionId};
 pub use profile::{AgentKind, Profile, ProfileInfo, ProfileSet, ProfileSource, ProfileSpec};
 pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl};

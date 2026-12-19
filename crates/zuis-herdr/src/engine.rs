@@ -8,10 +8,10 @@ use zuis_core::terminal::{
     BotLabel, EngineError, EngineInfo, EngineKind, Found, SessionRef, SessionSpec, StateHint,
     TerminalEngine, command_line, only_a_shell,
 };
-use zuis_core::{Key, ScreenRequest, ScreenText};
+use zuis_core::{Input, ScreenRequest, ScreenText};
 
 use crate::config::HerdrConfig;
-use crate::keys::herdr_name;
+use crate::keys::{Sent, sent};
 use crate::{ENGINE, client, server, wire};
 
 pub struct HerdrEngine {
@@ -140,6 +140,28 @@ impl HerdrEngine {
     }
 }
 
+impl HerdrEngine {
+    async fn press(
+        &self,
+        session: &SessionRef,
+        names: &mut Vec<String>,
+    ) -> Result<(), EngineError> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let params = json!({ "pane_id": session.0, "keys": std::mem::take(names) });
+        self.pane_action("pane.send_keys", params).await
+    }
+
+    async fn type_text(&self, session: &SessionRef, text: &mut String) -> Result<(), EngineError> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let params = json!({ "pane_id": session.0, "text": std::mem::take(text) });
+        self.pane_action("pane.send_text", params).await
+    }
+}
+
 #[async_trait]
 impl TerminalEngine for HerdrEngine {
     fn kind(&self) -> EngineKind {
@@ -237,10 +259,24 @@ impl TerminalEngine for HerdrEngine {
         self.pane_action("pane.send_input", params).await
     }
 
-    async fn send_keys(&self, session: &SessionRef, keys: &[Key]) -> Result<(), EngineError> {
-        let names: Vec<String> = keys.iter().copied().map(herdr_name).collect();
-        let params = json!({ "pane_id": session.0, "keys": names });
-        self.pane_action("pane.send_keys", params).await
+    async fn send_keys(&self, session: &SessionRef, keys: &[Input]) -> Result<(), EngineError> {
+        // Neighbours of one kind go in one call, and the calls keep the order.
+        let mut names = Vec::new();
+        let mut text = String::new();
+        for input in keys {
+            match sent(input) {
+                Sent::Name(name) => {
+                    self.type_text(session, &mut text).await?;
+                    names.push(name);
+                }
+                Sent::Text(more) => {
+                    self.press(session, &mut names).await?;
+                    text.push_str(&more);
+                }
+            }
+        }
+        self.press(session, &mut names).await?;
+        self.type_text(session, &mut text).await
     }
 
     async fn peek(

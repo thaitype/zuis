@@ -4,10 +4,22 @@ status: active
 follows: [PRN-2, PRN-3, PRN-5]
 ---
 
-Key names are `Enter`, `Escape`, `Tab`, `BackTab` (Shift+Tab), `Up`, `Down`, `Left`, `Right`,
-`Backspace`, `C-c`, `C-d` and any one printable character. Anything else is `invalid_key`.
+A request holds 1 to 64 items, typed in order. An item is a key by name or a text.
 
-A request holds 1 to 64 keys.
+The key names are `Enter`, `Escape`, `Tab`, `BackTab` (Shift+Tab), `Up`, `Down`, `Left`, `Right`,
+`Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1` to `F12`, `C-a` to
+`C-z`, `M-` (Alt) with a printable character, `Enter`, `Backspace` or an arrow, and any one
+printable character. Anything else is `invalid_key`.
+
+A text, `{"text": "..."}`, is typed as it is, without paste markers. It is not empty and holds no
+control character, so no newline or tab (`invalid_key`). A request holds at most 10000 characters
+of text (`invalid_request`).
+
+Herdr 0.9.5 has no name for Delete, Home, End, Page Up, Page Down or Insert. They are typed as the
+bytes xterm sends, whatever modes the program has set. Its other keys follow those modes.
+
+Some keys do more than type. In Claude Code, `C-z` suspends it: the bot is then not running and
+takes no more keys, so it has to be stopped.
 
 The request may carry an epoch. If it differs from the epoch of the record, the keys are refused
 with `stale_epoch`, so keys meant for an earlier start do not reach a later one. Without an

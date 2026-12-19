@@ -18,7 +18,7 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, BotView, Caller, Command, CommandOutput, Context,
-    Core, CoreError, ErrorCode, HomeMaker, Key, Lifecycle, PaneSize, Profile, ProfileInfo,
+    Core, CoreError, ErrorCode, HomeMaker, Input, Key, Lifecycle, PaneSize, Profile, ProfileInfo,
     ProfileName, ProfileSet, ProfileSpec, ProfileStore, ScreenRequest, ScreenText,
 };
 
@@ -179,7 +179,7 @@ impl TerminalEngine for FakeEngine {
         script.submit_error.clone().map_or(Ok(()), Err)
     }
 
-    async fn send_keys(&self, _session: &SessionRef, _keys: &[Key]) -> Result<(), EngineError> {
+    async fn send_keys(&self, _session: &SessionRef, _keys: &[Input]) -> Result<(), EngineError> {
         let mut script = self.script();
         script.calls.push("keys".into());
         script.keys_error.clone().map_or(Ok(()), Err)
@@ -395,7 +395,7 @@ impl World {
     ) -> Result<CommandOutput, CoreError> {
         self.run(Command::SendKeys {
             bot: name(bot),
-            keys: keys.to_vec(),
+            keys: keys.iter().copied().map(Input::Key).collect(),
             epoch,
         })
         .await

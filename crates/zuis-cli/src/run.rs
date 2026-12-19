@@ -3,8 +3,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use zuis_api::{
-    BotInfo, BotList, Call, Client, ClientError, CreateBot, SendKeys, SendOutcome, SendResult,
-    StartBot,
+    BotInfo, BotList, Call, Client, ClientError, CreateBot, KeyItem, SendKeys, SendOutcome,
+    SendResult, StartBot,
 };
 
 use crate::output::{self, clean, print, warn, word};
@@ -310,7 +310,7 @@ async fn perform(client: &Client, command: Action, json: bool) -> Result<u8, Fai
                 None => client.bot(&name).await.map_err(Failure::Lookup)?.epoch,
             };
             let request = SendKeys {
-                keys,
+                keys: keys.into_iter().map(KeyItem::Name).collect(),
                 epoch: Some(epoch),
             };
             client.keys(&name, &request).await?;

@@ -12,8 +12,8 @@ use time::format_description::well_known::Rfc3339;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use zuis_api::*;
 use zuis_core::{
-    AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Key, ProfileName,
-    ProfileSpec, ScreenRequest, SessionId, StartMode, Timestamp,
+    AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Input, Key,
+    ProfileName, ProfileSpec, ScreenRequest, SessionId, StartMode, Timestamp,
 };
 
 use super::App;
@@ -420,9 +420,12 @@ async fn keys(
 ) -> Result<StatusCode, Failure> {
     let keys = body
         .keys
-        .iter()
-        .map(|k| k.parse())
-        .collect::<Result<Vec<Key>, _>>()?;
+        .into_iter()
+        .map(|item| match item {
+            KeyItem::Name(name) => name.parse::<Key>().map(Input::Key),
+            KeyItem::Text(text) => Ok(Input::Text(text.text)),
+        })
+        .collect::<Result<Vec<Input>, _>>()?;
     let command = Command::SendKeys {
         bot,
         keys,

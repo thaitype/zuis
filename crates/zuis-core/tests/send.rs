@@ -9,7 +9,7 @@ use support::*;
 use zuis_core::terminal::{EngineError, KindTable, StateHint, builtin_profiles};
 use zuis_core::{
     AgentProvider, Binding, BotName, Command, CommandOutput, Core, CoreError, Delivery, ErrorCode,
-    Key, NewAgent, Profile, ScreenRequest, ScreenText, SendOutcome, StartMode, Started,
+    Input, Key, NewAgent, Profile, ScreenRequest, ScreenText, SendOutcome, StartMode, Started,
     StatusReason,
 };
 
@@ -328,12 +328,49 @@ async fn t19_keys_check_epoch_and_process_but_not_the_hint() {
     assert_eq!(code(many), ErrorCode::InvalidRequest);
     let control = w.keys("a", &[Key::Char('\x03')], None).await;
     assert_eq!(code(control), ErrorCode::InvalidKey);
+    let alt = w.keys("a", &[Key::Alt('\x1b')], None).await;
+    assert_eq!(code(alt), ErrorCode::InvalidKey);
     assert!(w.engine.writes().is_empty());
 
     w.engine.set(vec![agent(StateHint::Idle)]);
     w.engine.script().keys_error = Some(EngineError::Lost);
     let error = w.keys("a", &[Key::Enter], None).await.expect_err("lost");
     assert!(!error.retry_safe);
+}
+
+#[tokio::test]
+async fn t19_text_prints_and_has_a_limit() {
+    let w = world();
+    w.started("a").await;
+    w.engine.set(vec![agent(StateHint::Blocked)]);
+    let typed = |text: &str| Command::SendKeys {
+        bot: name("a"),
+        keys: vec![Input::Text(text.to_owned())],
+        epoch: None,
+    };
+    for bad in ["", "a\nb", "a\tb", "\x1b[A", "a\u{9b}"] {
+        assert_eq!(
+            code(w.run(typed(bad)).await),
+            ErrorCode::InvalidKey,
+            "{bad:?}"
+        );
+    }
+    let long = "ก".repeat(10_001);
+    assert_eq!(code(w.run(typed(&long)).await), ErrorCode::InvalidRequest);
+    let split = Command::SendKeys {
+        bot: name("a"),
+        keys: vec![
+            Input::Text("a".repeat(5_000)),
+            Input::Text("b".repeat(5_001)),
+        ],
+        epoch: None,
+    };
+    assert_eq!(code(w.run(split).await), ErrorCode::InvalidRequest);
+    assert!(w.engine.writes().is_empty());
+
+    w.run(typed(&"ก".repeat(10_000))).await.expect("the limit");
+    w.run(typed("สวัสดี 👍🏽")).await.expect("text");
+    assert_eq!(w.engine.writes(), ["keys", "keys"]);
 }
 
 #[tokio::test]

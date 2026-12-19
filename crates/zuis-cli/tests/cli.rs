@@ -144,10 +144,12 @@ async fn t14_keys_carry_the_epoch_the_bot_has() {
     assert_eq!(s.ok(&["keys", "a", "Down", "Enter"]).await, "");
     s.ok(&["keys", "a", "y", "--epoch", "1"]).await;
     assert_eq!(s.engine.writes(), ["keys", "keys"]);
+    s.ok(&["keys", "a", "C-z", "M-Enter", "Delete", "F12"])
+        .await;
     let old = s.run(&["keys", "a", "y", "--epoch", "7"]).await;
     assert_eq!(old.code, 1);
     assert!(old.err.starts_with("error: stale_epoch: "), "{}", old.err);
-    let bad = s.run(&["keys", "a", "C-z"]).await;
+    let bad = s.run(&["keys", "a", "F13"]).await;
     assert_eq!(bad.code, 1);
     assert!(bad.err.starts_with("error: invalid_key: "), "{}", bad.err);
 }

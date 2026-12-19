@@ -21,7 +21,7 @@ use crate::Timestamp;
 use crate::binding::{AgentBinding, Binding};
 use crate::command::{ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
-use crate::key::Key;
+use crate::key::Input;
 use crate::name::BotName;
 use crate::profile::Profile;
 use crate::provider::{
@@ -846,7 +846,7 @@ impl TerminalControl for TerminalAgent {
     async fn send_keys(
         &self,
         binding: &Binding,
-        keys: &[Key],
+        keys: &[Input],
         _epoch: u32,
     ) -> Result<(), CoreError> {
         let (terminal, engine) = self.terminal(binding)?;

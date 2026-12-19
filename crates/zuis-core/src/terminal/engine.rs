@@ -6,7 +6,7 @@ use async_trait::async_trait;
 
 use super::{BotLabel, EngineKind};
 use crate::command::{ScreenRequest, ScreenText};
-use crate::key::Key;
+use crate::key::Input;
 
 /// A pane, as the engine names it. Good for one request only; never stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,7 +91,7 @@ pub trait TerminalEngine: Send + Sync {
     async fn stop_session(&self, session: &SessionRef) -> Result<(), EngineError>;
     /// Gives `text` to the program as one input, then presses Enter.
     async fn submit(&self, session: &SessionRef, text: &str) -> Result<(), EngineError>;
-    async fn send_keys(&self, session: &SessionRef, keys: &[Key]) -> Result<(), EngineError>;
+    async fn send_keys(&self, session: &SessionRef, keys: &[Input]) -> Result<(), EngineError>;
     async fn peek(
         &self,
         session: &SessionRef,

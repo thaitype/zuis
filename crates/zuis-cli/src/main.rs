@@ -81,7 +81,9 @@ pub enum Action {
         lines: u16,
     },
     /// Press keys: Enter, Escape, Tab, BackTab (Shift+Tab), Up, Down, Left,
-    /// Right, Backspace, C-c, C-d or single characters.
+    /// Right, Backspace, Delete, Home, End, PageUp, PageDown, Insert, F1 to
+    /// F12, C-a to C-z, M-x (Alt, also with Enter, Backspace and the arrows)
+    /// or single characters.
     Keys {
         name: String,
         #[arg(required = true)]
