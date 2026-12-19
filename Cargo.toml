@@ -14,7 +14,10 @@ zuis-api = { path = "crates/zuis-api", version = "0.1.0" }
 zuis-core = { path = "crates/zuis-core", version = "0.1.0" }
 zuis-herdr = { path = "crates/zuis-herdr", version = "0.1.0" }
 async-trait = "0.1"
+axum = "0.8"
+clap = { version = "4", features = ["derive"] }
 libc = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 shlex = "1"
@@ -23,4 +26,5 @@ thiserror = "2"
 time = { version = "0.3", features = ["formatting", "parsing"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 toml = "0.9"
+utoipa = "5"
 uuid = { version = "1", features = ["v4"] }
