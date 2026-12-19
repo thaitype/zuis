@@ -205,6 +205,51 @@ fn a_session_id_is_only_a_uuid() {
     }
 }
 
+fn no_agent_view() -> (String, String) {
+    ("CLAUDE_CODE_DISABLE_AGENT_VIEW".into(), "1".into())
+}
+
+#[tokio::test(start_paused = true)]
+async fn claude_code_always_starts_without_the_agent_view() {
+    let kinds = KindTable::default();
+    let mut profiles = builtin_profiles(&kinds).expect("profiles");
+    let spec = ProfileSpec {
+        kind: "claude-code".into(),
+        command: "CLAUDE_CODE_DISABLE_AGENT_VIEW=0 OTHER=x claude".into(),
+        ..ProfileSpec::default()
+    };
+    let on = ProfileName::new("on").expect("name");
+    profiles.insert(resolve_profile(&on, spec, &kinds, Path::new("/srv/u")).expect("profile"));
+    let mut w = world();
+    let provider = TerminalAgent::new(vec![w.engine.clone()], kinds);
+    w.core = Core::new(
+        w.registry.clone(),
+        w.homes.clone(),
+        Arc::new(MemoryProfiles::new(profiles)),
+        vec![Arc::new(provider)],
+    );
+    for (bot, profile) in [("a", "claude"), ("b", "on"), ("c", "codex")] {
+        w.create(bot, profile).await.expect("create");
+        let mut up = agent(StateHint::Idle);
+        if profile == "codex" {
+            up.foreground = vec!["codex".into()];
+            up.agent = Some("codex".into());
+        }
+        w.engine.play([vec![], vec![up]]);
+        start(&w, bot, StartMode::Fresh, None).await.expect("start");
+        let (env, _) = typed(&w);
+        let view: Vec<_> = env
+            .iter()
+            .filter(|(k, _)| *k == no_agent_view().0)
+            .collect();
+        if profile == "codex" {
+            assert!(view.is_empty(), "{env:?}");
+        } else {
+            assert_eq!(view, [&no_agent_view()], "{profile}: {env:?}");
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_config_dir_is_always_said_in_the_command() {
     let var = "CLAUDE_CONFIG_DIR".to_owned();
@@ -218,7 +263,8 @@ async fn the_config_dir_is_always_said_in_the_command() {
         w.create("a", profile).await.expect("create");
         comes_up(&w, StateHint::Idle);
         start(&w, "a", StartMode::Fresh, None).await.expect("start");
-        let (env, argv) = typed(&w);
+        let (mut env, argv) = typed(&w);
+        assert_eq!(env.remove(0), no_agent_view());
         match expected {
             Some(dir) => {
                 assert_eq!(env, [(var.clone(), dir.to_owned())]);
@@ -257,6 +303,7 @@ async fn a_conversation_is_looked_for_where_it_was_written() {
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(provider)],
     );
+    let var = "CLAUDE_CONFIG_DIR".to_owned();
     for mode in [StartMode::Continue, resume(ID)] {
         *files.there.lock().expect("lock") = "/srv/first".into();
         w.engine.play([
@@ -265,7 +312,7 @@ async fn a_conversation_is_looked_for_where_it_was_written() {
             vec![agent(StateHint::Idle)],
         ]);
         start(&w, "a", mode, None).await.expect("start");
-        assert_eq!(typed(&w).0[0].1, "/srv/first");
+        assert_eq!(typed(&w).0[1], (var.clone(), "/srv/first".to_owned()));
     }
     // A fresh start takes what holds now.
     w.engine.play([
@@ -274,7 +321,7 @@ async fn a_conversation_is_looked_for_where_it_was_written() {
         vec![agent(StateHint::Idle)],
     ]);
     start(&w, "a", StartMode::Fresh, None).await.expect("start");
-    assert_eq!(typed(&w).0[0].1, "/srv/second");
+    assert_eq!(typed(&w).0[1].1, "/srv/second");
 }
 
 #[test]

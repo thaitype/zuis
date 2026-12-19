@@ -25,6 +25,8 @@ pub struct KindSpec {
     pub settings_flag: Option<&'static str>,
     /// Typed to ask the agent to exit.
     pub exit_text: Option<&'static str>,
+    /// Set for every start, over what a profile says.
+    pub fixed_env: &'static [(&'static str, &'static str)],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +56,9 @@ const CLAUDE_CODE: KindSpec = KindSpec {
     }),
     settings_flag: Some("--settings"),
     exit_text: Some("/exit"),
+    // One Left key opens the agent view and moves the conversation to the
+    // background, where stop and remove do not reach it (measured on 2.1.353).
+    fixed_env: &[("CLAUDE_CODE_DISABLE_AGENT_VIEW", "1")],
 };
 
 /// Not measured with a real agent. A wrong process or agent name only makes
@@ -70,6 +75,7 @@ const CODEX: KindSpec = KindSpec {
     config_dir: None,
     settings_flag: None,
     exit_text: None,
+    fixed_env: &[],
 };
 
 #[derive(Debug, Clone)]

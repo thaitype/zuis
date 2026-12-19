@@ -17,6 +17,11 @@ zuis refuse to write. The behaviour of `manual` is not measured either.
 
 The built-in profiles are `claude` and `codex`.
 
+Every start of `claude-code` sets `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, over what a profile says.
+With the agent view, one Left key in an empty prompt moves the conversation to a background
+process that stop and remove do not reach, and the next message starts another conversation there
+(measured on 2.1.353). A command that unsets the variable itself, with `env`, is not stopped.
+
 A command is split into words as a POSIX shell quotes them, but no shell runs it, so nothing is
 expanded. Leading `KEY=VALUE` words are the environment. A value that starts with `~/` gets the
 user's home. A profile is refused if it has a control character, no program, an unknown kind, a

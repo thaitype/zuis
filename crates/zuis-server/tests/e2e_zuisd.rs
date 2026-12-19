@@ -80,6 +80,9 @@ async fn t16_a_bot_over_http() {
         .await
         .expect("start");
     assert_eq!((started.reason, started.epoch), (StatusReason::Ready, 1));
+    // The variable reached the program in the pane, over what Herdr's own has.
+    let env = fs::read_to_string(herdr.base().join("env")).expect("env");
+    assert_eq!(env.trim(), "CLAUDE_CODE_DISABLE_AGENT_VIEW=1");
     assert!(client.health().await.expect("health").engines[0].available);
 
     let sent = client.send("a", "hello from http").await.expect("send");

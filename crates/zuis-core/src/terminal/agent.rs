@@ -544,6 +544,12 @@ impl AgentProvider for TerminalAgent {
             argv.extend([flag.to_owned(), hook_settings(log)]);
         }
         let mut env = profile.env.clone();
+        env.retain(|(key, _)| !kind.fixed_env.iter().any(|(fixed, _)| key == fixed));
+        env.extend(
+            kind.fixed_env
+                .iter()
+                .map(|&(k, v)| (k.to_owned(), v.to_owned())),
+        );
         let config = config.map(|(var, config)| {
             env.retain(|(key, _)| key != var.var);
             if config.explicit {

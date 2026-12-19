@@ -36,6 +36,7 @@ const CAT: KindSpec = KindSpec {
     config_dir: None,
     settings_flag: None,
     exit_text: None,
+    fixed_env: &[],
 };
 
 struct Sandbox {

@@ -19,6 +19,9 @@ ctypes.CDLL(None).prctl(15, b"claude", 0, 0, 0)
 here = os.path.dirname(os.path.abspath(__file__))
 with open(here + "/argv", "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\n")
+with open(here + "/env", "w") as f:
+    view = "CLAUDE_CODE_DISABLE_AGENT_VIEW"
+    f.write(view + "=" + os.environ.get(view, "") + "\n")
 tty.setraw(0)
 os.write(1, b"stand-in ready\r\n> ")
 seen = b""
