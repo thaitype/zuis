@@ -1,0 +1,1 @@
+{"id": "1", "result": {"type": "pane_read", "read": {"pane_id": "w1:p1", "workspace_id": "w1", "tab_id": "w1:t1", "source": "recent_unwrapped", "format": "text", "text": "user@host:/srv/work$ '/srv/work/bin/claude' '--session-id' 'x'\nstand-in ready\n>", "revision": 0, "truncated": true}}}

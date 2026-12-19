@@ -11,6 +11,7 @@ pub use agent::{TerminalAgent, Timing};
 pub use cmdline::command_line;
 pub use engine::{
     EngineError, EngineInfo, Found, SessionRef, SessionSpec, StateHint, TerminalEngine,
+    only_a_shell,
 };
 pub use kind::{KindSpec, KindTable, SessionFlags};
 pub use profiles::{ProfileError, builtin_profiles, resolve_profile};

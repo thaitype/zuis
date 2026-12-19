@@ -1,0 +1,219 @@
+//! The engine against a socket server that answers from fixtures.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use zuis_core::Key;
+use zuis_core::terminal::{BotLabel, EngineError, SessionRef, StateHint, TerminalEngine};
+use zuis_herdr::{HerdrConfig, HerdrEngine};
+
+#[derive(Clone)]
+enum Reply {
+    Line(String),
+    /// Reads the request, then closes.
+    Close,
+    /// Never answers.
+    Silent,
+}
+
+fn fixture(name: &str) -> Value {
+    let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).expect("fixture");
+    serde_json::from_str(&text).expect("json")
+}
+
+fn line(value: Value) -> Reply {
+    Reply::Line(value.to_string())
+}
+
+struct Server {
+    requests: Arc<Mutex<Vec<Value>>>,
+    replies: Arc<Mutex<HashMap<String, Reply>>>,
+    socket: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+impl Server {
+    fn start() -> Self {
+        // Under /tmp: a socket path may only be about 100 bytes long.
+        let dir = tempfile::tempdir_in("/tmp").expect("dir");
+        let socket = dir.path().join("s.sock");
+        let listener = UnixListener::bind(&socket).expect("bind");
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let replies = Arc::new(Mutex::new(HashMap::new()));
+        let (seen, answers) = (Arc::clone(&requests), Arc::clone(&replies));
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.expect("stream");
+                let mut request = String::new();
+                BufReader::new(&stream)
+                    .read_line(&mut request)
+                    .expect("request");
+                let request: Value = serde_json::from_str(&request).expect("json");
+                let method = request["method"].as_str().expect("method").to_owned();
+                seen.lock().expect("lock").push(request);
+                let reply = answers.lock().expect("lock").get(&method).cloned();
+                match reply.unwrap_or(Reply::Close) {
+                    Reply::Line(text) => {
+                        writeln!(stream, "{text}").expect("reply");
+                    }
+                    Reply::Close => {}
+                    Reply::Silent => {
+                        thread::spawn(move || {
+                            thread::sleep(Duration::from_secs(5));
+                            drop(stream);
+                        });
+                    }
+                }
+            }
+        });
+        Self {
+            requests,
+            replies,
+            socket,
+            _dir: dir,
+        }
+    }
+
+    fn on(&self, method: &str, reply: Reply) {
+        self.replies
+            .lock()
+            .expect("lock")
+            .insert(method.into(), reply);
+    }
+
+    fn engine(&self) -> HerdrEngine {
+        let config = HerdrConfig::socket(self.socket.clone());
+        HerdrEngine::new(config.with_timeout(Duration::from_millis(300)))
+    }
+
+    fn params(&self) -> Vec<(String, Value)> {
+        self.requests
+            .lock()
+            .expect("lock")
+            .iter()
+            .map(|r| {
+                (
+                    r["method"].as_str().expect("method").to_owned(),
+                    r["params"].clone(),
+                )
+            })
+            .collect()
+    }
+}
+
+fn pane() -> SessionRef {
+    SessionRef("w1:p1".into())
+}
+
+fn label() -> BotLabel {
+    BotLabel("zuis-a-0a1b2c3d".into())
+}
+
+#[tokio::test]
+async fn t13_find_reads_the_captured_answers() {
+    let server = Server::start();
+    server.on("ping", line(fixture("ping")));
+    server.on("pane.list", line(fixture("pane_list")));
+    server.on("pane.get", line(fixture("pane_get")));
+    server.on("pane.process_info", line(fixture("process_info")));
+    let engine = server.engine();
+    assert_eq!(engine.check().await.expect("ping").version, "0.9.5");
+
+    let found = engine.find(&label()).await.expect("find");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].session, pane());
+    assert_eq!(found[0].foreground, ["claude"]);
+    assert_eq!(found[0].agent.as_deref(), Some("claude"));
+    assert_eq!(found[0].hint, StateHint::Idle);
+
+    let other = BotLabel("zuis-a-0a1b2c3".into());
+    assert!(engine.find(&other).await.expect("find").is_empty());
+
+    let mut gone = fixture("pane_get");
+    for (status, hint) in [
+        ("done", StateHint::Idle),
+        ("working", StateHint::Working),
+        ("blocked", StateHint::Blocked),
+        ("sleeping", StateHint::Unknown),
+    ] {
+        gone["result"]["pane"]["agent_status"] = json!(status);
+        gone["result"]["pane"]["new_field"] = json!({ "x": 1 });
+        server.on("pane.get", line(gone.clone()));
+        assert_eq!(engine.find(&label()).await.expect(status)[0].hint, hint);
+    }
+    server.on("pane.get", line(fixture("pane_not_found")));
+    assert!(engine.find(&label()).await.expect("gone").is_empty());
+}
+
+#[tokio::test]
+async fn t13_each_failure_has_its_own_error() {
+    let server = Server::start();
+    let engine = server.engine();
+    let submit = || async { engine.submit(&pane(), "hi").await.expect_err("error") };
+
+    server.on("pane.send_input", line(fixture("pane_not_found")));
+    assert_eq!(submit().await, EngineError::NotFound);
+    server.on("pane.send_input", line(fixture("invalid_key")));
+    let EngineError::Rejected { code, message } = submit().await else {
+        panic!("not rejected");
+    };
+    assert_eq!(code, "invalid_key");
+    assert!(message.contains("C-d"));
+    server.on("pane.send_input", Reply::Close);
+    assert_eq!(submit().await, EngineError::Lost);
+    server.on("pane.send_input", Reply::Line("{\"id\":".into()));
+    assert_eq!(submit().await, EngineError::Lost);
+    server.on("pane.send_input", Reply::Silent);
+    assert_eq!(submit().await, EngineError::Timeout);
+
+    let nobody = HerdrEngine::new(HerdrConfig::socket("/nonexistent/s.sock".into()));
+    let error = nobody.submit(&pane(), "hi").await.expect_err("no server");
+    assert!(matches!(error, EngineError::Unavailable(_)), "{error}");
+}
+
+#[tokio::test]
+async fn t13_each_action_is_one_request() {
+    let server = Server::start();
+    for method in ["pane.send_input", "pane.send_keys", "pane.close"] {
+        server.on(method, line(fixture("ok")));
+    }
+    server.on("pane.read", line(fixture("pane_read")));
+    let engine = server.engine();
+    engine.submit(&pane(), "a\nb ไทย").await.expect("submit");
+    let keys = [
+        Key::Down,
+        Key::CtrlC,
+        Key::CtrlD,
+        Key::Char(' '),
+        Key::Char('y'),
+    ];
+    engine.send_keys(&pane(), &keys).await.expect("keys");
+    let screen = engine.peek(&pane(), 80).await.expect("peek");
+    assert!(screen.contains("stand-in ready"));
+    engine.stop_session(&pane()).await.expect("close");
+    assert_eq!(
+        server.params(),
+        [
+            (
+                "pane.send_input".to_owned(),
+                json!({ "pane_id": "w1:p1", "text": "a\nb ไทย", "keys": ["Enter"] })
+            ),
+            (
+                "pane.send_keys".to_owned(),
+                json!({ "pane_id": "w1:p1", "keys": ["Down", "ctrl+c", "ctrl+d", "Space", "y"] })
+            ),
+            (
+                "pane.read".to_owned(),
+                json!({ "pane_id": "w1:p1", "source": "recent_unwrapped", "lines": 80, "format": "text" })
+            ),
+            ("pane.close".to_owned(), json!({ "pane_id": "w1:p1" })),
+        ]
+    );
+}

@@ -61,6 +61,13 @@ pub enum EngineError {
     Lost,
 }
 
+/// Whether a pane's foreground is nothing but a shell, so that typed text is
+/// read as a command.
+pub fn only_a_shell(foreground: &[String]) -> bool {
+    const SHELLS: [&str; 6] = ["bash", "sh", "zsh", "fish", "dash", "ksh"];
+    !foreground.is_empty() && foreground.iter().all(|p| SHELLS.contains(&p.as_str()))
+}
+
 #[async_trait]
 pub trait TerminalEngine: Send + Sync {
     fn kind(&self) -> EngineKind;

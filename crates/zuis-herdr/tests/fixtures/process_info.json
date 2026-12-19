@@ -1,0 +1,1 @@
+{"id": "1", "result": {"type": "pane_process_info", "process_info": {"pane_id": "w1:p1", "shell_pid": 3396342, "foreground_process_group_id": 3396374, "foreground_processes": [{"pid": 3396374, "name": "claude", "argv": ["python3", "/srv/work/bin/claude", "--session-id", "x"], "cmdline": "python3 /srv/work/bin/claude --session-id x", "cwd": "/srv/work"}]}}}

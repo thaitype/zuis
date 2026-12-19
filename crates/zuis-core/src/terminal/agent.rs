@@ -10,7 +10,7 @@ use tokio::time::{Instant, sleep};
 
 use super::{
     BotLabel, EngineError, Found, KindSpec, KindTable, SessionRef, SessionSpec, StateHint,
-    TerminalBinding, TerminalEngine, clean_text, command_line,
+    TerminalBinding, TerminalEngine, clean_text, command_line, only_a_shell,
 };
 use crate::binding::{AgentBinding, Binding};
 use crate::error::{CoreError, ErrorCode};
@@ -57,17 +57,8 @@ fn runs(found: &Found, process: &str) -> bool {
     found.foreground.iter().any(|p| p == process)
 }
 
-const SHELLS: [&str; 6] = ["bash", "sh", "zsh", "fish", "dash", "ksh"];
 /// Screen lines kept with a failed start.
 const FAILURE_LINES: u16 = 200;
-
-fn only_a_shell(found: &Found) -> bool {
-    !found.foreground.is_empty()
-        && found
-            .foreground
-            .iter()
-            .all(|p| SHELLS.contains(&p.as_str()))
-}
 
 fn engine_error(error: EngineError) -> CoreError {
     let code = match error {
@@ -232,7 +223,8 @@ impl TerminalAgent {
                     } else {
                         // Right after typing, the shell is still there.
                         gone = seen
-                            || (only_a_shell(found) && began.elapsed() >= self.timing.shell_grace);
+                            || (only_a_shell(&found.foreground)
+                                && began.elapsed() >= self.timing.shell_grace);
                     }
                 }
                 Ok([]) => gone = true,
@@ -372,7 +364,7 @@ impl AgentProvider for TerminalAgent {
                     format!("{} is running", binding.bot),
                 ));
             }
-            [pane] if only_a_shell(pane) => {}
+            [pane] if only_a_shell(&pane.foreground) => {}
             [pane] => {
                 return Err(CoreError::new(
                     ErrorCode::StartFailed,
