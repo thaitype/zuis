@@ -14,7 +14,8 @@ started bot the reason is worked out on every request, in this order.
 
 | Condition | Reason |
 | --- | --- |
-| The engine cannot be asked | `unavailable` |
+| The engine has no server | `missing` |
+| The engine does not answer as it should | `unavailable` |
 | No pane has the label | `missing` |
 | More than one pane has the label | `ambiguous` |
 | The expected process is not in the foreground | `not_running` |
@@ -23,6 +24,9 @@ started bot the reason is worked out on every request, in this order.
 | Hint working | `working` |
 | Hint blocked | `blocked` |
 | Hint unknown | `unknown` |
+
+Without a server there is no pane and no agent, so the bot is stopped and can be started again. A
+server that is slow or answers oddly may still hold the agent, so nothing is concluded.
 
 `unknown` means the agent runs and its readiness cannot be told. A kind without an engine agent
 name is always `unknown` while it runs.

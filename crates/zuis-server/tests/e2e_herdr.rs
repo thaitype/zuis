@@ -283,7 +283,7 @@ async fn t16_nothing_is_typed_into_a_shell() {
 
     // A server that went away: the panes come back as plain shells.
     assert!(s.herdr.run(&["server", "stop"]).status.success());
-    assert_eq!(s.status("a").await, StatusReason::Unavailable);
+    assert_eq!(s.status("a").await, StatusReason::Missing);
     s.engine.ensure_running().await.expect("restart");
     s.wait_for("a", StatusReason::NotRunning).await;
     assert!(!s.screen("a").await.contains("never"));

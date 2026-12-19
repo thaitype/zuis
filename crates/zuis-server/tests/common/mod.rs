@@ -55,6 +55,21 @@ def heard(line):
         tell("clear")
     elif line and session:
         append(said("user", line), said("assistant", "heard: " + line))
+# The screen of Claude Code 2.1.353 when it offers its fullscreen renderer.
+if os.path.exists(here + "/dialog"):
+    rule = "\u2500" * 100
+    screen = ["\x1b]0;\u2733 Claude Code\x07" + rule,
+              "  Try the new fullscreen renderer?",
+              "",
+              "  \u00b7 Flicker-free output: no more flashing during long responses",
+              "  \u00b7 Mouse support: click to move your cursor or expand results",
+              "  \u00b7 Selected text auto-copies to your clipboard",
+              "",
+              "  \u276f 1. Yes, try it",
+              "    2. Not now",
+              "",
+              "  enter to confirm \u00b7 esc to cancel"]
+    os.write(1, "\r\n".join(screen).encode())
 if session:
     tell("resume" if value("--resume") else "startup")
 typed = b""

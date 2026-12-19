@@ -49,6 +49,10 @@ pub enum EngineError {
     /// The engine could not be reached. Nothing was sent.
     #[error("engine unavailable: {0}")]
     Unavailable(String),
+    /// Nothing is listening: there is no server, so no pane and no agent
+    /// either. Nothing was sent.
+    #[error("engine unavailable: {0}")]
+    NoServer(String),
     #[error("pane not found")]
     NotFound,
     #[error("engine refused ({code}): {message}")]

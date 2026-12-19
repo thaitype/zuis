@@ -46,6 +46,8 @@ pub struct Script {
     /// Answers of `find`; the last one stays.
     pub finds: VecDeque<Vec<Found>>,
     pub down: bool,
+    /// There is no server at all.
+    pub gone: bool,
     /// `ensure_running` brings a down engine back.
     pub can_start: bool,
     pub submit_error: Option<EngineError>,
@@ -109,7 +111,8 @@ impl TerminalEngine for FakeEngine {
     async fn ensure_running(&self) -> Result<(), EngineError> {
         let mut script = self.script();
         script.down &= !script.can_start;
-        if script.down {
+        script.gone &= !script.can_start;
+        if script.down || script.gone {
             return Err(EngineError::Unavailable("down".into()));
         }
         Ok(())
@@ -118,6 +121,9 @@ impl TerminalEngine for FakeEngine {
     async fn find(&self, label: &BotLabel) -> Result<Vec<Found>, EngineError> {
         let mut script = self.script();
         script.calls.push("find".into());
+        if script.gone {
+            return Err(EngineError::NoServer(label.0.clone()));
+        }
         if script.down {
             return Err(EngineError::Unavailable(label.0.clone()));
         }

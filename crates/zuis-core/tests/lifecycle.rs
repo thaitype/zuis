@@ -295,3 +295,70 @@ async fn t18_a_start_brings_a_gone_engine_back() {
     comes_up(&w);
     start(&w, "b", StartMode::Fresh).await.expect("first start");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_bot_whose_server_is_gone_is_stopped_and_can_be_started() {
+    let w = world();
+    w.create("a", "claude").await.expect("create");
+    comes_up(&w);
+    start(&w, "a", StartMode::Fresh).await.expect("start");
+
+    // A server that does not answer may still hold the agent.
+    w.engine.script().down = true;
+    assert_eq!(reason(&w, "a").await, StatusReason::Unavailable);
+    w.engine.script().down = false;
+
+    w.engine.script().gone = true;
+    assert_eq!(reason(&w, "a").await, StatusReason::Missing);
+
+    // It can be started again, which may bring the server back.
+    w.engine.script().can_start = true;
+    comes_up(&w);
+    start(&w, "a", StartMode::Continue).await.expect("continue");
+
+    w.engine.script().can_start = false;
+    w.engine.script().gone = true;
+    stop(&w, "a").await;
+    assert_eq!(reason(&w, "a").await, StatusReason::Stopped);
+    let command = Command::RemoveBot {
+        bot: name("a"),
+        force: true,
+    };
+    w.run(command).await.expect("remove");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_start_is_refused_while_one_is_under_way() {
+    let w = world();
+    w.create("a", "claude").await.expect("create");
+    w.create("b", "claude").await.expect("create");
+    // The agent is typed and leaves at once: the first start fails after a while.
+    w.engine
+        .play([vec![], vec![agent(StateHint::Unknown)], vec![stale_idle()]]);
+    let first = start(&w, "a", StartMode::Fresh);
+    let second = async {
+        tokio::task::yield_now().await;
+        let began = tokio::time::Instant::now();
+        let refused = start(&w, "a", StartMode::Fresh).await;
+        (refused, began.elapsed())
+    };
+    let (first, (second, waited)) = tokio::join!(first, second);
+    assert_eq!(code(first), ErrorCode::StartFailed);
+    let second = second.expect_err("refused");
+    assert_eq!(second.code, ErrorCode::BotBusy);
+    assert_eq!(waited, std::time::Duration::ZERO, "it did not queue");
+    assert_eq!(w.engine.script().specs.len(), 1);
+
+    // Once the first has ended, another try is taken. Another bot never waits.
+    comes_up(&w);
+    start(&w, "a", StartMode::Fresh).await.expect("start");
+    comes_up(&w);
+    start(&w, "b", StartMode::Fresh).await.expect("start");
+}
+
+async fn reason(w: &World, bot: &str) -> StatusReason {
+    match w.run(Command::GetBot { bot: name(bot) }).await {
+        Ok(CommandOutput::Bot(view)) => view.reason,
+        other => panic!("{other:?}"),
+    }
+}

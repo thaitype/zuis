@@ -19,7 +19,8 @@ connection each time. Herdr promises no compatibility, so unknown fields are ign
 
 The agent status `idle` and `done` are the hint idle. `done` is idle that nobody has looked at.
 
-One answer is waited for 5 seconds and read up to 16 MiB. A failed connect is `Unavailable`. Once
+One answer is waited for 5 seconds and read up to 16 MiB. A connect that finds no socket, or one that nothing listens on, is
+`NoServer`; any other failed connect is `Unavailable`. Once
 the request is being written, a broken, cut off or unreadable answer is `Lost`. The error
 `pane_not_found` is `NotFound`; any other error is `Rejected`, and so is a result without the
 expected fields.

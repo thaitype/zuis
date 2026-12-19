@@ -23,7 +23,10 @@ A shell is `bash`, `sh`, `zsh`, `fish`, `dash` or `ksh`.
 
 | Engine error | Meaning | Core code |
 | --- | --- | --- |
+| `NoServer` | nothing is listening, so there are no panes; nothing sent | `engine_unavailable`, except as below |
 | `Unavailable` | not reached, nothing sent | `engine_unavailable` |
 | `Timeout`, `Lost` | the request may have been carried out | `engine_unavailable`, except for send and keys (`CORE-4`, `CORE-5`) |
 | `NotFound` | no such pane | `bot_missing` |
 | `Rejected` | the engine refused | `engine_failed` |
+
+With `NoServer` the reason of a bot is `missing`, and stop has nothing to close and succeeds.

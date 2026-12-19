@@ -11,6 +11,10 @@ The name must be free (`bot_exists`), the profile known (`profile_unknown`) and 
 
 ## Start
 
+While a start of a bot is under way, another start of it is refused at once (`bot_busy`). It does
+not wait, because it would run a second time if the first failed. Once the first has ended, also
+by failing, a new start is taken.
+
 A started bot can be started again only if its reason is `not_running`, `missing` or
 `unavailable`. Otherwise the error is `bot_running` or `bot_ambiguous`.
 
@@ -66,6 +70,6 @@ Stopping twice is not an error.
 ## Remove
 
 A running bot needs `force`, which stops it first. An ambiguous bot cannot be removed. A started
-bot whose engine cannot be reached cannot be removed either, because its agent might live on
-unknown. If the pane cannot be closed, the record is kept (`engine_failed`). The home is never
-removed.
+bot whose engine does not answer cannot be removed either, because its agent might live on
+unknown; one whose engine has no server can. If the pane cannot be closed, the record is kept
+(`engine_failed`). The home is never removed.

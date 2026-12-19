@@ -379,3 +379,98 @@ async fn t20_the_transcript_follows_clear() {
         "{told:?}"
     );
 }
+
+/// `zuisd` with the stand-in as the profile `stand-in`.
+fn serve(herdr: &Herdr) -> (Daemon, String) {
+    let stand_in = herdr.stand_in();
+    let config = herdr.base().join("c/zuis");
+    fs::create_dir(&config).expect("dir");
+    fs::write(
+        config.join("config.toml"),
+        format!(
+            "[profiles.stand-in]\nkind = \"claude-code\"\ncommand = \"{}\"\n",
+            stand_in.display()
+        ),
+    )
+    .expect("config");
+    let path = format!(
+        "{}:/usr/local/bin:/usr/bin:/bin",
+        herdr.program.parent().expect("dir").display()
+    );
+    let mut daemon = Daemon(
+        Command::new(build_zuisd())
+            .args(["--listen", "127.0.0.1:0", "--herdr-session", &herdr.session])
+            .env_clear()
+            .envs(herdr.env.clone())
+            .env("PATH", path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("zuisd"),
+    );
+    let mut line = String::new();
+    BufReader::new(daemon.0.stdout.take().expect("stdout"))
+        .read_line(&mut line)
+        .expect("line");
+    let url = line
+        .trim()
+        .strip_prefix("zuisd listening on ")
+        .expect("url");
+    (daemon, url.to_owned())
+}
+
+#[tokio::test]
+#[ignore = "needs a real Herdr"]
+async fn t21_a_bot_comes_back_after_herdr_is_gone() {
+    let herdr = Herdr::new();
+    let (_daemon, url) = serve(&herdr);
+    let url = url.as_str();
+    let api = zuis_api::Client::new(url).expect("client");
+    ok(url, &["create", "a", "--profile", "stand-in"]).await;
+    ok(url, &["start", "a"]).await;
+    ok(url, &["send", "a", "one"]).await;
+    last_turn(&api, "heard: one").await;
+
+    let stopped = Command::new(&herdr.program)
+        .args(["--session", &herdr.session, "server", "stop"])
+        .env_clear()
+        .envs(herdr.env.clone())
+        .status()
+        .expect("herdr");
+    assert!(stopped.success());
+    let mut bot = api.bot("a").await.expect("bot");
+    for _ in 0..50 {
+        if bot.reason == zuis_api::StatusReason::Missing
+            || bot.reason == zuis_api::StatusReason::NotRunning
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        bot = api.bot("a").await.expect("bot");
+    }
+    assert_eq!(bot.status, zuis_api::BotStatus::Stopped, "{:?}", bot.reason);
+    assert_eq!(bot.reason, zuis_api::StatusReason::Missing);
+
+    let again = ok(url, &["start", "a", "--continue"]).await;
+    assert_eq!(again, "a: idle (ready, epoch 2)\n");
+    ok(url, &["rm", "a", "--force"]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a real Herdr"]
+async fn t21_the_renderer_question_is_a_blocked_start() {
+    let herdr = Herdr::new();
+    let (_daemon, url) = serve(&herdr);
+    let url = url.as_str();
+    fs::write(herdr.base().join("dialog"), "").expect("dialog");
+    ok(url, &["create", "a", "--profile", "stand-in"]).await;
+    let started = zuis(url, &["start", "a", "a message"], "").await;
+    assert!(
+        started.out.contains("a: blocked (epoch 1)"),
+        "{}",
+        started.out
+    );
+    let kept = "the message was not sent: bot_blocked";
+    assert!(started.err.contains(kept), "{}", started.err);
+    let input = fs::read_to_string(herdr.base().join("input")).expect("input");
+    assert_eq!(input, "", "nothing answered the question");
+}

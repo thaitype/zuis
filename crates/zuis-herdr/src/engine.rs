@@ -159,7 +159,9 @@ impl TerminalEngine for HerdrEngine {
         };
         // Only an unreachable server is started; one that answers oddly or
         // slowly is there.
-        let (EngineError::Unavailable(_), Some(session)) = (&down, &self.config.spawn) else {
+        let (EngineError::Unavailable(_) | EngineError::NoServer(_), Some(session)) =
+            (&down, &self.config.spawn)
+        else {
             return Err(down);
         };
         server::spawn(&self.config, session)

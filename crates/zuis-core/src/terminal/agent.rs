@@ -135,9 +135,10 @@ async fn blocking<T: Send + 'static>(
 
 fn engine_error(error: EngineError) -> CoreError {
     let code = match error {
-        EngineError::Unavailable(_) | EngineError::Timeout | EngineError::Lost => {
-            ErrorCode::EngineUnavailable
-        }
+        EngineError::Unavailable(_)
+        | EngineError::NoServer(_)
+        | EngineError::Timeout
+        | EngineError::Lost => ErrorCode::EngineUnavailable,
         EngineError::NotFound => ErrorCode::BotMissing,
         EngineError::Rejected { .. } => ErrorCode::EngineFailed,
     };
@@ -619,7 +620,11 @@ impl AgentProvider for TerminalAgent {
 
     async fn stop(&self, binding: &Binding) -> Result<Option<String>, CoreError> {
         let (terminal, engine) = self.terminal(binding)?;
-        let panes = engine.find(&terminal.label).await.map_err(engine_error)?;
+        let panes = match engine.find(&terminal.label).await {
+            // Without a server there is nothing to close.
+            Err(EngineError::NoServer(_)) => return Ok(None),
+            found => found.map_err(engine_error)?,
+        };
         match panes.as_slice() {
             [] => return Ok(None),
             [pane] => self.ask_to_exit(engine, terminal, pane).await,
@@ -637,7 +642,7 @@ impl AgentProvider for TerminalAgent {
             Err(e) => Err(e.clone()),
         };
         Ok(match closed {
-            Ok(()) | Err(EngineError::NotFound) => None,
+            Ok(()) | Err(EngineError::NotFound | EngineError::NoServer(_)) => None,
             Err(e) => Some(format!("the pane could not be closed: {e}")),
         })
     }
@@ -770,8 +775,9 @@ impl AgentProvider for TerminalAgent {
             return StatusReason::Unavailable;
         };
         match engine.find(&terminal.label).await.as_deref() {
+            // A server that is gone took its panes with it.
+            Ok([]) | Err(EngineError::NoServer(_)) => StatusReason::Missing,
             Err(_) => StatusReason::Unavailable,
-            Ok([]) => StatusReason::Missing,
             Ok([found]) => self.assess(terminal, found),
             Ok(_) => StatusReason::Ambiguous,
         }

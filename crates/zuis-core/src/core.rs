@@ -1,7 +1,7 @@
 //! The layer every kind of bot shares. It knows bots, profiles, locks and
 //! limits, and nothing about where an agent runs (CORE-1).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -38,6 +38,8 @@ pub struct Core {
     providers: Vec<Arc<dyn AgentProvider>>,
     max_message: usize,
     locks: Locks,
+    /// The bots a start is under way for.
+    starting: std::sync::Mutex<HashSet<BotName>>,
 }
 
 impl Core {
@@ -55,6 +57,7 @@ impl Core {
             providers,
             max_message: DEFAULT_MAX_MESSAGE,
             locks: Locks::default(),
+            starting: std::sync::Mutex::default(),
         }
     }
 
@@ -250,6 +253,8 @@ impl Core {
         mode: StartMode,
         message: Option<&str>,
     ) -> Result<CommandOutput, CoreError> {
+        // Not queued behind the first: it would start again if that one failed.
+        let _starting = Starting::claim(&self.starting, &bot)?;
         let _guard = self.lock(&bot).await?;
         // Before the start empties what the last run reported.
         let mut binding = self.refresh(self.record(&bot)?)?;
@@ -471,6 +476,36 @@ impl Core {
             items.push(self.view(self.followed(binding)?).await?);
         }
         Ok(CommandOutput::Bots { items, next })
+    }
+}
+
+/// The mark of a start under way, removed when it ends in any way.
+struct Starting<'a> {
+    bots: &'a std::sync::Mutex<HashSet<BotName>>,
+    bot: BotName,
+}
+
+impl<'a> Starting<'a> {
+    fn claim(
+        bots: &'a std::sync::Mutex<HashSet<BotName>>,
+        bot: &BotName,
+    ) -> Result<Self, CoreError> {
+        let mut claimed = bots.lock().unwrap_or_else(PoisonError::into_inner);
+        if !claimed.insert(bot.clone()) {
+            let message = format!("{bot} is already being started");
+            return Err(CoreError::new(ErrorCode::BotBusy, message));
+        }
+        Ok(Self {
+            bots,
+            bot: bot.clone(),
+        })
+    }
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        let mut claimed = self.bots.lock().unwrap_or_else(PoisonError::into_inner);
+        claimed.remove(&self.bot);
     }
 }
 

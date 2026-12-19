@@ -1,6 +1,7 @@
 //! One JSON line per request and per answer, on a new connection each time.
 //! Herdr promises no compatibility, so unknown fields are ignored (HERDR-1).
 
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 
@@ -43,7 +44,13 @@ pub(crate) async fn call(
     let stream = timeout(limit, UnixStream::connect(socket))
         .await
         .map_err(|_| unavailable("connecting took too long".into()))?
-        .map_err(|e| unavailable(e.to_string()))?;
+        .map_err(|e| match e.kind() {
+            // No socket, or one that nothing listens on any more.
+            ErrorKind::NotFound | ErrorKind::ConnectionRefused => {
+                EngineError::NoServer(e.to_string())
+            }
+            _ => unavailable(e.to_string()),
+        })?;
     let mut request = json!({ "id": "1", "method": method, "params": params }).to_string();
     request.push('\n');
     let reply = timeout(limit, exchange(stream, request.as_bytes()))

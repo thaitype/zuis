@@ -180,6 +180,24 @@ async fn t13_each_failure_has_its_own_error() {
 
     let nobody = HerdrEngine::new(HerdrConfig::socket("/nonexistent/s.sock".into()));
     let error = nobody.submit(&pane(), "hi").await.expect_err("no server");
+    assert!(matches!(error, EngineError::NoServer(_)), "{error}");
+
+    // A socket file that a server left behind.
+    let dir = tempfile::tempdir().expect("dir");
+    let left = dir.path().join("s.sock");
+    drop(std::os::unix::net::UnixListener::bind(&left).expect("bind"));
+    let stale = HerdrEngine::new(HerdrConfig::socket(left));
+    let error = stale.submit(&pane(), "hi").await.expect_err("refused");
+    assert!(matches!(error, EngineError::NoServer(_)), "{error}");
+
+    // Something else at the path: a server may be there.
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").expect("file");
+    let odd = HerdrEngine::new(HerdrConfig::socket(file.join("s.sock")));
+    let error = odd
+        .submit(&pane(), "hi")
+        .await
+        .expect_err("not a directory");
     assert!(matches!(error, EngineError::Unavailable(_)), "{error}");
 }
 
@@ -323,7 +341,7 @@ async fn t22_a_new_pane_without_a_shell_is_closed() {
 /// A stand-in for the `herdr` program that notes how it was run.
 fn noting_program(dir: &std::path::Path) -> (PathBuf, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
-    let program = dir.join("herdr");
+    let program = dir.join("noting-herdr");
     let notes = dir.join("notes");
     let script = format!(
         "#!/bin/sh\nread -r _ _ _ _ _ sid _ < /proc/$$/stat\necho \"$* mark=$MARK leader=$((sid == $$))\" >> {}\n",
@@ -351,10 +369,7 @@ async fn t16_a_missing_server_is_started_detached() {
     assert!(!notes.exists(), "not allowed to start");
 
     let error = HerdrEngine::new(config).ensure_running().await;
-    assert!(
-        matches!(error, Err(EngineError::Unavailable(_))),
-        "{error:?}"
-    );
+    assert!(matches!(error, Err(EngineError::NoServer(_))), "{error:?}");
     let noted = std::fs::read_to_string(&notes).expect("notes");
     assert_eq!(noted, "--session zuis-try-unit server mark=1 leader=1\n");
 }

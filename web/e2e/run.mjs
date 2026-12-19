@@ -184,11 +184,11 @@ try {
   await begin('13: Herdr restarts')
   const typed = stack.read('input').length
   stack.stopHerdr()
-  await isStatus('unknown', 40_000)
-  await see('engine unavailable')
-  stack.startHerdr()
   await isStatus('stopped', 40_000)
-  await isReason('not_running')
+  await isReason('missing')
+  stack.startHerdr()
+  // The restored pane holds a plain shell.
+  await until(async () => (await page.js(`document.querySelector('header [data-status]').title`)) === 'not_running', 'reason not_running', 40_000)
   assert.equal(stack.read('input').length, typed, 'nothing was typed')
   await page.click('=Continue')
   await isStatus('idle', 40_000)
