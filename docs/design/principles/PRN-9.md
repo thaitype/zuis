@@ -12,10 +12,10 @@ New agent kinds and engines add values, and a client has to keep working when th
 
 ## What follows
 
-- Status and outcome travel as strings. A client keeps a value it does not know and treats it
+- Status, reason and outcome travel as strings. A client keeps a value it does not know and treats it
   like `unknown`.
 - Unknown fields in an answer are ignored.
-- The TypeScript types leave status and outcome open.
+- The TypeScript types leave status, reason and outcome open.
 - An outcome that is not `delivered` is treated as unsure.
 
 ## Where it stops

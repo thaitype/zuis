@@ -10,11 +10,15 @@ Without `--json`, text that came from zuisd is printed without control character
 hold what an agent put on its screen. A screen keeps newlines and tabs. A single value on a line
 keeps neither.
 
-`ls` prints `NAME`, `PROFILE`, `STATUS`, `EPOCH` and `HOME`. `profiles` prints `NAME`, `KIND`,
-`MODEL` and `DESCRIPTION`. A status or outcome this build does not know is printed as it came.
+`ls` prints `NAME`, `STATUS`, `REASON`, `PROFILE` and `HOME`. `profiles` prints `NAME`, `KIND`,
+`MODEL` and `DESCRIPTION`. A status, reason or outcome this build does not know is printed as it came.
+
+`ls` sorts by status, in the order of `CORE-3`, then by name. A status this build does not know
+sorts with `unknown`. `REASON` is `-` when it is the same word as the status. `start` and `stop`
+print the status, and the reason in brackets when it says more.
 
 With `--json`, a successful answer is printed as zuisd sent it, with fields this build does not
-know. `ls` over several pages prints one object with all items and `next` set to null. A refusal
+know. It has both `status` and `reason`, and `ls` keeps the order of the server, which is by name. `ls` over several pages prints one object with all items and `next` set to null. A refusal
 prints zuisd's error body to standard error. Other failures stay plain text. `rm` and `keys`
 print nothing on success.
 

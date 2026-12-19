@@ -11,7 +11,7 @@ A send passes these steps in order. A step that fails writes nothing.
 3. The bot's lock is taken (`bot_busy`), and step 1 is checked again.
 4. The text is cleaned. If nothing is left, `invalid_request`.
 5. Exactly one pane has the label (`bot_missing`, `bot_ambiguous`).
-6. The status is `ready`. Otherwise `bot_not_running`, `bot_blocked`, `bot_working` or
+6. The reason is `ready`. Otherwise `bot_not_running`, `bot_blocked`, `bot_working` or
    `bot_not_ready`.
 7. The engine gets the text as one input, followed by Enter.
 

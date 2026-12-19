@@ -10,7 +10,7 @@ A record holds the name, the profile name, the home, the agent binding, the life
 and the creation time.
 
 The lifecycle is what the user asked for last: `created`, `started` or `stopped`. It is not the
-live state, which is the status.
+live state, which is the status and its reason (`CORE-3`).
 
 The epoch starts at 0 and goes up by one on every successful start. A start that times out stores
 the record as `started` and leaves the epoch as it was.

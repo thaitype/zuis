@@ -11,7 +11,7 @@ The name must be free (`bot_exists`), the profile known (`profile_unknown`) and 
 
 ## Start
 
-A started bot can be started again only if its status is `not_running`, `missing` or
+A started bot can be started again only if its reason is `not_running`, `missing` or
 `unavailable`. Otherwise the error is `bot_running` or `bot_ambiguous`.
 
 A fresh start makes a new session id. Continue passes the stored one; without it the error is
@@ -23,7 +23,7 @@ the pane:
 
 | What is seen | Result |
 | --- | --- |
-| Ready or blocked | success, with that status |
+| Ready or blocked | success, with that reason |
 | The process was there and has left, the pane is gone, or only a shell for 5 seconds | `start_failed`, or `continue_failed`, with the screen |
 | 30 seconds pass | `start_timeout` with the screen; the record is stored as `started` |
 
