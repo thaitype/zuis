@@ -9,10 +9,10 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use zuis_core::Key;
 use zuis_core::terminal::{
     BotLabel, EngineError, SessionRef, SessionSpec, StateHint, TerminalEngine,
 };
+use zuis_core::{Key, PaneSize, ScreenRequest};
 use zuis_herdr::{HerdrConfig, HerdrEngine};
 
 #[derive(Clone)]
@@ -219,8 +219,11 @@ async fn t13_each_action_is_one_request() {
         Key::Char('y'),
     ];
     engine.send_keys(&pane(), &keys).await.expect("keys");
-    let screen = engine.peek(&pane(), 80).await.expect("peek");
-    assert!(screen.contains("stand-in ready"));
+    let screen = engine
+        .peek(&pane(), &ScreenRequest::text(80))
+        .await
+        .expect("peek");
+    assert!(screen.text.contains("stand-in ready"));
     engine.stop_session(&pane()).await.expect("close");
     assert_eq!(
         server.params(),
@@ -390,4 +393,47 @@ fn t16_the_default_session_has_its_own_socket_path() {
     };
     assert_eq!(at("default"), PathBuf::from("/srv/c/herdr/herdr.sock"));
     assert_eq!(at("x"), PathBuf::from("/srv/c/herdr/sessions/x/herdr.sock"));
+}
+
+#[tokio::test]
+async fn t23_a_screen_to_draw_again_keeps_colours_and_row_breaks() {
+    let server = Server::start();
+    server.on("pane.read", line(fixture("pane_read")));
+    let layout = json!({ "id": "1", "result": { "type": "pane_layout", "layout": { "panes": [
+        { "pane_id": "w1:p2", "rect": { "width": 10, "height": 5 } },
+        { "pane_id": "w1:p1", "rect": { "width": 120, "height": 40 } },
+    ] } } });
+    server.on("pane.layout", line(layout));
+    let engine = server.engine();
+
+    let mut ask = ScreenRequest::text(200);
+    ask.ansi = true;
+    let history = engine.peek(&pane(), &ask).await.expect("history");
+    assert_eq!(history.size, None);
+
+    ask.visible = true;
+    ask.size = true;
+    let live = engine.peek(&pane(), &ask).await.expect("live");
+    assert_eq!(
+        live.size,
+        Some(PaneSize {
+            cols: 120,
+            rows: 40
+        })
+    );
+
+    assert_eq!(
+        server.params(),
+        [
+            (
+                "pane.read".to_owned(),
+                json!({ "pane_id": "w1:p1", "source": "recent", "format": "ansi", "lines": 200 })
+            ),
+            (
+                "pane.read".to_owned(),
+                json!({ "pane_id": "w1:p1", "source": "visible", "format": "ansi" })
+            ),
+            ("pane.layout".to_owned(), json!({ "pane_id": "w1:p1" })),
+        ]
+    );
 }

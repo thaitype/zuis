@@ -36,6 +36,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/bots/{name}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bots/{name}/keys": {
         parameters: {
             query?: never;
@@ -279,6 +295,15 @@ export interface components {
         ErrorEnvelope: {
             error: components["schemas"]["ApiError"];
         };
+        /** @description One message of `GET /v1/bots/{name}/events`. */
+        Event: {
+            channel: components["schemas"]["EventChannel"];
+        };
+        /**
+         * @description What changed for the bot whose events are being listened to.
+         * @enum {string}
+         */
+        EventChannel: "terminal" | "transcript";
         Health: {
             engines: components["schemas"]["EngineHealth"][];
             version: string;
@@ -302,8 +327,15 @@ export interface components {
         Screen: {
             at: string;
             bot: string;
+            /**
+             * Format: int32
+             * @description The pane's size, told with `format=ansi`.
+             */
+            cols?: number | null;
             /** Format: int32 */
             epoch: number;
+            /** Format: int32 */
+            rows?: number | null;
             text: string;
         };
         SendKeys: {
@@ -544,6 +576,36 @@ export interface operations {
             };
         };
     };
+    events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A WebSocket that sends `Event` messages */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     keys: {
         parameters: {
             query?: never;
@@ -613,6 +675,16 @@ export interface operations {
             query?: {
                 /** @description 1 to 1000, 80 by default. */
                 lines?: number;
+                /**
+                 * @description `visible` reads only what the pane shows now; `recent`, the default,
+                 *     goes back `lines` rows.
+                 */
+                source?: "recent" | "visible";
+                /**
+                 * @description `ansi` keeps the colour codes and the pane's row breaks, and tells the
+                 *     pane's size. `text` by default.
+                 */
+                format?: "text" | "ansi";
             };
             header?: never;
             path: {

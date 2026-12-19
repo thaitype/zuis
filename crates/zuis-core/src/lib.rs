@@ -17,7 +17,9 @@ pub mod transcript;
 
 pub use self::core::{Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
 pub use binding::{AgentBinding, Binding, Lifecycle};
-pub use command::{BotView, Caller, Command, CommandOutput, Context};
+pub use command::{
+    BotView, Caller, Command, CommandOutput, Context, PaneSize, ScreenRequest, ScreenText,
+};
 pub use error::{CoreError, ErrorCode};
 pub use key::Key;
 pub use name::{BotName, ProfileName, SessionId};

@@ -14,7 +14,7 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, BotName, Caller, Command, CommandOutput, Context, Core, CoreError, ErrorCode,
-    Key, ProfileName, ProfileSpec, StartMode, StatusReason,
+    Key, ProfileName, ProfileSpec, ScreenRequest, StartMode, StatusReason,
 };
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 use zuis_server::home::HomeDirs;
@@ -182,7 +182,7 @@ impl Sandbox {
     async fn screen(&self, bot: &str) -> String {
         let command = Command::PeekBot {
             bot: name(bot),
-            lines: 100,
+            screen: ScreenRequest::text(100),
         };
         match self.run(command).await {
             Ok(CommandOutput::Screen { text, .. }) => text,

@@ -641,3 +641,65 @@ async fn t20_the_web_ui_from_a_directory() {
         .expect("read");
     assert!(!answer.ends_with("secret"), "{answer}");
 }
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn listen(server: &Server, bot: &str, origin: Option<&str>) -> Result<Socket, u16> {
+    use tokio_tungstenite::tungstenite::{Error, client::IntoClientRequest};
+    let url = format!("{}/v1/bots/{bot}/events", server.url.replace("http", "ws"));
+    let mut request = url.into_client_request().expect("request");
+    if let Some(origin) = origin {
+        let value = origin.parse().expect("origin");
+        request.headers_mut().insert("origin", value);
+    }
+    match tokio_tungstenite::connect_async(request).await {
+        Ok((socket, _)) => Ok(socket),
+        Err(Error::Http(answer)) => Err(answer.status().as_u16()),
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// The next message, or `None` when nothing comes for three samples.
+async fn heard(socket: &mut Socket) -> Option<String> {
+    use futures_util::StreamExt;
+    let next = tokio::time::timeout(Duration::from_millis(800), socket.next()).await;
+    next.ok()
+        .map(|m| m.expect("open").expect("message").to_string())
+}
+
+#[tokio::test]
+async fn t22_events_tell_of_a_changed_screen() {
+    let server = serve().await;
+    server.create("a").await;
+    server.start("a").await;
+
+    let mut socket = listen(&server, "a", Some(&server.url))
+        .await
+        .expect("socket");
+    assert_eq!(
+        heard(&mut socket).await,
+        None,
+        "nothing while nothing changes"
+    );
+    server.engine.script().screen = Some("more".into());
+    assert_eq!(
+        heard(&mut socket).await.as_deref(),
+        Some(r#"{"channel":"terminal"}"#)
+    );
+    assert_eq!(heard(&mut socket).await, None, "told once");
+
+    assert_eq!(
+        listen(&server, "a", Some("http://evil.example"))
+            .await
+            .err(),
+        Some(403)
+    );
+    assert_eq!(listen(&server, "ghost", None).await.err(), Some(404));
+
+    // zuisd closes what is open when it goes.
+    server.app.close_sockets();
+    use futures_util::StreamExt;
+    let end = tokio::time::timeout(Duration::from_secs(2), socket.next()).await;
+    assert!(!matches!(end.expect("still open"), Some(Ok(m)) if m.is_text()));
+}

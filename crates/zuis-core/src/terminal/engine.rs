@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 
 use super::{BotLabel, EngineKind};
+use crate::command::{ScreenRequest, ScreenText};
 use crate::key::Key;
 
 /// A pane, as the engine names it. Good for one request only; never stored.
@@ -91,5 +92,9 @@ pub trait TerminalEngine: Send + Sync {
     /// Gives `text` to the program as one input, then presses Enter.
     async fn submit(&self, session: &SessionRef, text: &str) -> Result<(), EngineError>;
     async fn send_keys(&self, session: &SessionRef, keys: &[Key]) -> Result<(), EngineError>;
-    async fn peek(&self, session: &SessionRef, lines: u16) -> Result<String, EngineError>;
+    async fn peek(
+        &self,
+        session: &SessionRef,
+        request: &ScreenRequest,
+    ) -> Result<ScreenText, EngineError>;
 }

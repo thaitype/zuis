@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::sync::OwnedMutexGuard;
 
 use crate::binding::{Binding, Lifecycle};
-use crate::command::{BotView, Command, CommandOutput, Context};
+use crate::command::{BotView, Command, CommandOutput, Context, ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
 use crate::key::Key;
 use crate::name::{BotName, ProfileName};
@@ -81,7 +81,7 @@ impl Core {
             Command::RemoveBot { bot, force } => self.remove(bot, force).await,
             Command::SendMessage { bot, text } => self.send(bot, &text).await,
             Command::SendKeys { bot, keys, epoch } => self.send_keys(bot, &keys, epoch).await,
-            Command::PeekBot { bot, lines } => self.peek(bot, lines).await,
+            Command::PeekBot { bot, screen } => self.peek(bot, screen).await,
             Command::GetBot { bot } => {
                 let binding = self.followed(self.record(&bot)?)?;
                 Ok(CommandOutput::Bot(self.view(binding).await?))
@@ -435,18 +435,19 @@ impl Core {
         Ok(CommandOutput::KeysSent)
     }
 
-    async fn peek(&self, bot: BotName, lines: u16) -> Result<CommandOutput, CoreError> {
+    async fn peek(&self, bot: BotName, request: ScreenRequest) -> Result<CommandOutput, CoreError> {
         let binding = self.started(&bot)?;
-        if !(1..=MAX_LINES).contains(&lines) {
+        if !(1..=MAX_LINES).contains(&request.lines) {
             return Err(CoreError::new(
                 ErrorCode::InvalidRequest,
                 format!("lines must be 1 to {MAX_LINES}"),
             ));
         }
-        let text = self.provider(&binding)?.peek(&binding, lines).await?;
+        let ScreenText { text, size } = self.provider(&binding)?.peek(&binding, &request).await?;
         Ok(CommandOutput::Screen {
             bot,
             text,
+            size,
             epoch: binding.epoch,
             at: crate::Timestamp::now_utc(),
         })

@@ -44,7 +44,7 @@ pub enum Command {
     },
     PeekBot {
         bot: BotName,
-        lines: u16,
+        screen: ScreenRequest,
     },
     GetBot {
         bot: BotName,
@@ -69,6 +69,42 @@ pub enum Command {
     RemoveProfile {
         profile: ProfileName,
     },
+}
+
+/// What to read off a bot's screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenRequest {
+    /// Rows to go back, when not only what is visible is wanted.
+    pub lines: u16,
+    pub visible: bool,
+    /// With the colour codes, and rows as wide as the pane.
+    pub ansi: bool,
+    /// Also ask how large the pane is.
+    pub size: bool,
+}
+
+impl ScreenRequest {
+    /// Plain text, with wrapped lines joined.
+    pub fn text(lines: u16) -> Self {
+        Self {
+            lines,
+            visible: false,
+            ansi: false,
+            size: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaneSize {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenText {
+    pub text: String,
+    pub size: Option<PaneSize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +142,7 @@ pub enum CommandOutput {
     Screen {
         bot: BotName,
         text: String,
+        size: Option<PaneSize>,
         epoch: u32,
         at: crate::Timestamp,
     },

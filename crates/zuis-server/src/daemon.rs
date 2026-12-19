@@ -209,9 +209,11 @@ impl Daemon {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> io::Result<()> {
         let (stopping, stopped) = oneshot::channel();
+        let app = Arc::clone(&self.app);
         let server = axum::serve(self.listener, router(Arc::clone(&self.app)))
             .with_graceful_shutdown(async move {
                 shutdown.await;
+                app.close_sockets();
                 let _ = stopping.send(());
             });
         // A client that never finishes its request must not hold zuisd open.

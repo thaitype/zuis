@@ -345,8 +345,27 @@ pub struct SessionInfo {
 pub struct Screen {
     pub bot: String,
     pub text: String,
+    /// The pane's size, told with `format=ansi`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cols: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u16>,
     pub epoch: u32,
     pub at: String,
+}
+
+/// What changed for the bot whose events are being listened to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum EventChannel {
+    Terminal,
+    Transcript,
+}
+
+/// One message of `GET /v1/bots/{name}/events`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Event {
+    pub channel: EventChannel,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

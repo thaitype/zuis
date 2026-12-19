@@ -181,6 +181,46 @@
         }
       }
     },
+    "/v1/bots/{name}/events": {
+      "get": {
+        "tags": [
+          "crate::http::events"
+        ],
+        "operationId": "events",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "A WebSocket that sends `Event` messages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/bots/{name}/keys": {
       "post": {
         "tags": [],
@@ -292,6 +332,32 @@
               "type": "integer",
               "format": "int32",
               "minimum": 0
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "description": "`visible` reads only what the pane shows now; `recent`, the default,\ngoes back `lines` rows.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "recent",
+                "visible"
+              ]
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "`ansi` keeps the colour codes and the pane's row breaks, and tells the\npane's size. `text` by default.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "text",
+                "ansi"
+              ]
             }
           }
         ],
@@ -880,6 +946,26 @@
           }
         }
       },
+      "Event": {
+        "type": "object",
+        "description": "One message of `GET /v1/bots/{name}/events`.",
+        "required": [
+          "channel"
+        ],
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/EventChannel"
+          }
+        }
+      },
+      "EventChannel": {
+        "type": "string",
+        "description": "What changed for the bot whose events are being listened to.",
+        "enum": [
+          "terminal",
+          "transcript"
+        ]
+      },
       "Health": {
         "type": "object",
         "required": [
@@ -968,8 +1054,25 @@
           "bot": {
             "type": "string"
           },
+          "cols": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The pane's size, told with `format=ansi`.",
+            "minimum": 0
+          },
           "epoch": {
             "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32",
             "minimum": 0
           },

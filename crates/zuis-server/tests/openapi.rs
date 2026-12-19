@@ -33,6 +33,7 @@ fn t11_every_route_is_in_the_document() {
             "delete /v1/profiles/{name}",
             "get /v1/bots",
             "get /v1/bots/{name}",
+            "get /v1/bots/{name}/events",
             "get /v1/bots/{name}/screen",
             "get /v1/bots/{name}/sessions",
             "get /v1/bots/{name}/transcript",
@@ -70,7 +71,7 @@ fn t11_query_parameters_are_optional_and_in_the_query() {
     assert_eq!(
         queries,
         [
-            "after", "force", "limit", "limit", "lines", "offset", "q", "since"
+            "after", "force", "format", "limit", "limit", "lines", "offset", "q", "since", "source"
         ]
     );
 }

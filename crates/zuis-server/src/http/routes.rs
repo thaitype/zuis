@@ -9,15 +9,16 @@ use axum::{Json, Router, middleware, routing};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use time::format_description::well_known::Rfc3339;
-use utoipa::{IntoParams, OpenApi};
+use utoipa::{IntoParams, OpenApi, ToSchema};
 use zuis_api::*;
 use zuis_core::{
     AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Key, ProfileName,
-    ProfileSpec, SessionId, StartMode, Timestamp,
+    ProfileSpec, ScreenRequest, SessionId, StartMode, Timestamp,
 };
 
 use super::App;
 use super::error::Failure;
+use super::events::events;
 
 /// Room for the largest message with every byte escaped in JSON.
 const MAX_BODY: usize = 4 * 1024 * 1024;
@@ -84,13 +85,35 @@ struct RemoveQuery {
 struct ScreenQuery {
     /// 1 to 1000, 80 by default.
     lines: Option<u16>,
+    /// `visible` reads only what the pane shows now; `recent`, the default,
+    /// goes back `lines` rows.
+    #[param(inline)]
+    source: Option<ScreenSource>,
+    /// `ansi` keeps the colour codes and the pane's row breaks, and tells the
+    /// pane's size. `text` by default.
+    #[param(inline)]
+    format: Option<ScreenFormat>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+enum ScreenSource {
+    Recent,
+    Visible,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+enum ScreenFormat {
+    Text,
+    Ansi,
 }
 
 fn bot_name(name: String) -> Result<BotName, Failure> {
     Ok(BotName::new(name)?)
 }
 
-struct Name(BotName);
+pub(super) struct Name(pub(super) BotName);
 
 impl<S: Send + Sync> FromRequestParts<S> for Name {
     type Rejection = Failure;
@@ -407,17 +430,26 @@ async fn screen(
     Name(bot): Name,
     Params(query): Params<ScreenQuery>,
 ) -> Answer<Screen> {
+    let ansi = query.format == Some(ScreenFormat::Ansi);
     let command = Command::PeekBot {
         bot,
-        lines: query.lines.unwrap_or(DEFAULT_LINES),
+        screen: ScreenRequest {
+            lines: query.lines.unwrap_or(DEFAULT_LINES),
+            visible: query.source == Some(ScreenSource::Visible),
+            ansi,
+            size: ansi,
+        },
     };
     match app.execute(command).await? {
         CommandOutput::Screen {
             bot,
             text,
+            size,
             epoch,
             at,
         } => Ok(Json(Screen {
+            cols: size.map(|s| s.cols),
+            rows: size.map(|s| s.rows),
             bot: bot.to_string(),
             text,
             epoch,
@@ -532,7 +564,8 @@ async fn sessions(State(app): Shared, Name(bot): Name) -> Answer<SessionList> {
         keys,
         screen,
         transcript,
-        sessions
+        sessions,
+        crate::http::events::events
     )
 )]
 struct Document;
@@ -587,6 +620,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bots/{name}/messages", routing::post(send))
         .route("/v1/bots/{name}/keys", routing::post(keys))
         .route("/v1/bots/{name}/screen", routing::get(screen))
+        .route("/v1/bots/{name}/events", routing::get(events))
         .route("/openapi.json", routing::get(document))
         .fallback(elsewhere)
         .method_not_allowed_fallback(no_method)

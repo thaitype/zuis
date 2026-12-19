@@ -15,7 +15,9 @@ zuis-core = { path = "crates/zuis-core", version = "0.1.0" }
 zuis-herdr = { path = "crates/zuis-herdr", version = "0.1.0" }
 zuis-store = { path = "crates/zuis-store", version = "0.1.0" }
 async-trait = "0.1"
-axum = "0.8"
+# Tests only, to read a WebSocket.
+futures-util = { version = "0.3", default-features = false }
+axum = { version = "0.8", features = ["ws"] }
 clap = { version = "4", features = ["derive", "env"] }
 libc = "0.2"
 regex = "1"
@@ -29,6 +31,7 @@ tempfile = "3"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting", "parsing"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = "0.29"
 toml = "0.9"
 utoipa = "5"
 uuid = { version = "1", features = ["v4"] }

@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 
 use crate::binding::{AgentBinding, Binding};
+use crate::command::{ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
 use crate::key::Key;
 use crate::name::{BotName, SessionId};
@@ -63,7 +64,11 @@ pub trait AgentProvider: Send + Sync {
     }
     async fn send(&self, binding: &Binding, text: &str) -> Result<Delivery, CoreError>;
     async fn reason(&self, binding: &Binding) -> StatusReason;
-    async fn peek(&self, binding: &Binding, lines: u16) -> Result<String, CoreError>;
+    async fn peek(
+        &self,
+        binding: &Binding,
+        request: &ScreenRequest,
+    ) -> Result<ScreenText, CoreError>;
 
     /// The record to keep if the agent has turned to another conversation.
     fn follow(&self, _binding: &Binding) -> Option<AgentBinding> {

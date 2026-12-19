@@ -2,6 +2,7 @@
 //! into JSON; every rule about bots lives in the core.
 
 mod error;
+mod events;
 mod guard;
 mod routes;
 mod ui;
@@ -9,7 +10,7 @@ mod ui;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, watch};
 use zuis_core::terminal::TerminalEngine;
 use zuis_core::{Caller, Command, CommandOutput, Context, Core, CoreError, ErrorCode};
 
@@ -23,6 +24,8 @@ pub struct App {
     engines: Vec<Arc<dyn TerminalEngine>>,
     hosts: HostRule,
     ui: Ui,
+    /// Turns true when zuisd is on its way out: open sockets then close.
+    closing: watch::Sender<bool>,
     /// Read-held by every command that runs.
     running: Arc<RwLock<()>>,
 }
@@ -34,6 +37,7 @@ impl App {
             engines,
             hosts,
             ui: Ui::default(),
+            closing: watch::Sender::new(false),
             running: Arc::default(),
         }
     }
@@ -61,6 +65,11 @@ impl App {
                 format!("the command failed: {e}"),
             ))
         })
+    }
+
+    /// Ends what would otherwise stay open for as long as its client likes.
+    pub fn close_sockets(&self) {
+        self.closing.send_replace(true);
     }
 
     /// Waits for the commands that are running, up to `limit`. Returns whether

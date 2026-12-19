@@ -17,8 +17,8 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, BotView, Caller, Command, CommandOutput, Context,
-    Core, CoreError, ErrorCode, HomeMaker, Key, Lifecycle, Profile, ProfileInfo, ProfileName,
-    ProfileSet, ProfileSpec, ProfileStore,
+    Core, CoreError, ErrorCode, HomeMaker, Key, Lifecycle, PaneSize, Profile, ProfileInfo,
+    ProfileName, ProfileSet, ProfileSpec, ProfileStore, ScreenRequest, ScreenText,
 };
 
 pub fn agent(hint: StateHint) -> Found {
@@ -42,6 +42,8 @@ pub fn stale_idle() -> Found {
 
 #[derive(Default)]
 pub struct Script {
+    /// What the screen shows; `screen` when not set.
+    pub screen: Option<String>,
     pub calls: Vec<String>,
     /// Answers of `find`; the last one stays.
     pub finds: VecDeque<Vec<Found>>,
@@ -182,9 +184,20 @@ impl TerminalEngine for FakeEngine {
         script.keys_error.clone().map_or(Ok(()), Err)
     }
 
-    async fn peek(&self, _session: &SessionRef, _lines: u16) -> Result<String, EngineError> {
+    async fn peek(
+        &self,
+        _session: &SessionRef,
+        request: &ScreenRequest,
+    ) -> Result<ScreenText, EngineError> {
         self.script().calls.push("peek".into());
-        Ok("screen".into())
+        Ok(ScreenText {
+            text: self
+                .script()
+                .screen
+                .clone()
+                .unwrap_or_else(|| "screen".into()),
+            size: request.size.then_some(PaneSize { cols: 80, rows: 24 }),
+        })
     }
 }
 

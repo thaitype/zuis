@@ -18,6 +18,7 @@ use super::{
 };
 use crate::Timestamp;
 use crate::binding::{AgentBinding, Binding};
+use crate::command::{ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
 use crate::key::Key;
 use crate::name::BotName;
@@ -403,8 +404,9 @@ impl TerminalAgent {
             }
             if gone || began.elapsed() >= self.timing.start {
                 let screen = engine
-                    .peek(&session, FAILURE_LINES)
+                    .peek(&session, &ScreenRequest::text(FAILURE_LINES))
                     .await
+                    .map(|screen| screen.text)
                     .unwrap_or_default();
                 if !gone {
                     return Ok(StartEnd::TimedOut(screen));
@@ -783,11 +785,15 @@ impl AgentProvider for TerminalAgent {
         }
     }
 
-    async fn peek(&self, binding: &Binding, lines: u16) -> Result<String, CoreError> {
+    async fn peek(
+        &self,
+        binding: &Binding,
+        request: &ScreenRequest,
+    ) -> Result<ScreenText, CoreError> {
         let (terminal, engine) = self.terminal(binding)?;
         let found = self.pane(engine, &terminal.label).await?;
         engine
-            .peek(&found.session, lines)
+            .peek(&found.session, request)
             .await
             .map_err(engine_error)
     }

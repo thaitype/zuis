@@ -9,7 +9,8 @@ use support::*;
 use zuis_core::terminal::{EngineError, KindTable, StateHint, builtin_profiles};
 use zuis_core::{
     AgentProvider, Binding, BotName, Command, CommandOutput, Core, CoreError, Delivery, ErrorCode,
-    Key, NewAgent, Profile, SendOutcome, StartMode, Started, StatusReason,
+    Key, NewAgent, Profile, ScreenRequest, ScreenText, SendOutcome, StartMode, Started,
+    StatusReason,
 };
 
 /// A provider with no terminal, no label and no process.
@@ -45,8 +46,15 @@ impl AgentProvider for PlainProvider {
     async fn reason(&self, _binding: &Binding) -> StatusReason {
         StatusReason::Ready
     }
-    async fn peek(&self, _binding: &Binding, _lines: u16) -> Result<String, CoreError> {
-        Ok("plain".into())
+    async fn peek(
+        &self,
+        _binding: &Binding,
+        _request: &ScreenRequest,
+    ) -> Result<ScreenText, CoreError> {
+        Ok(ScreenText {
+            text: "plain".into(),
+            size: None,
+        })
     }
 }
 
@@ -338,7 +346,7 @@ async fn t23_nothing_reaches_a_bot_that_is_not_started() {
         zuis_core::BotRegistry::save(&*w.registry, &binding).expect("save");
         let peek = Command::PeekBot {
             bot: name("a"),
-            lines: 10,
+            screen: ScreenRequest::text(10),
         };
         assert_eq!(code(w.send("a", "hi").await), ErrorCode::BotNotStarted);
         assert_eq!(

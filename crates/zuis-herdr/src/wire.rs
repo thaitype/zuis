@@ -1,6 +1,39 @@
 //! The fields zuis reads from Herdr's answers.
 
 use serde::Deserialize;
+use zuis_core::PaneSize;
+
+#[derive(Deserialize)]
+pub(crate) struct PaneLayout {
+    pub layout: Layout,
+}
+
+impl PaneLayout {
+    pub(crate) fn size_of(&self, pane: &str) -> Option<PaneSize> {
+        let found = self.layout.panes.iter().find(|p| p.pane_id == pane)?;
+        Some(PaneSize {
+            cols: found.rect.width,
+            rows: found.rect.height,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Layout {
+    pub panes: Vec<LayoutPane>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct LayoutPane {
+    pub pane_id: String,
+    pub rect: Rect,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Rect {
+    pub width: u16,
+    pub height: u16,
+}
 
 #[derive(Deserialize)]
 pub(crate) struct Pong {

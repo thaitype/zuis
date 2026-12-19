@@ -4,11 +4,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
-use zuis_core::Key;
 use zuis_core::terminal::{
     BotLabel, EngineError, EngineInfo, EngineKind, Found, SessionRef, SessionSpec, StateHint,
     TerminalEngine, command_line, only_a_shell,
 };
+use zuis_core::{Key, ScreenRequest, ScreenText};
 
 use crate::config::HerdrConfig;
 use crate::keys::herdr_name;
@@ -243,14 +243,37 @@ impl TerminalEngine for HerdrEngine {
         self.pane_action("pane.send_keys", params).await
     }
 
-    async fn peek(&self, session: &SessionRef, lines: u16) -> Result<String, EngineError> {
-        let params = json!({
+    async fn peek(
+        &self,
+        session: &SessionRef,
+        request: &ScreenRequest,
+    ) -> Result<ScreenText, EngineError> {
+        // Rows that are drawn again must stay as wide as the pane: only plain
+        // text joins the wrapped ones.
+        let source = match (request.visible, request.ansi) {
+            (true, _) => "visible",
+            (false, true) => "recent",
+            (false, false) => "recent_unwrapped",
+        };
+        let mut params = json!({
             "pane_id": session.0,
-            "source": "recent_unwrapped",
-            "lines": lines,
-            "format": "text",
+            "source": source,
+            "format": if request.ansi { "ansi" } else { "text" },
         });
+        if !request.visible {
+            params["lines"] = json!(request.lines);
+        }
         let reply: wire::PaneRead = client::read(self.call("pane.read", params).await?)?;
-        Ok(reply.read.text)
+        let size = if request.size {
+            let params = json!({ "pane_id": session.0 });
+            let reply: wire::PaneLayout = client::read(self.call("pane.layout", params).await?)?;
+            reply.size_of(&session.0)
+        } else {
+            None
+        };
+        Ok(ScreenText {
+            text: reply.read.text,
+            size,
+        })
     }
 }
