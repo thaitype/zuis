@@ -5,10 +5,12 @@ pnpm install
 pnpm --filter web dev
 ```
 
-The UI runs on a mock of zuisd held in the browser (`src/mock/`), with made-up
-data. `VITE_API=real` sends requests to a zuisd on `127.0.0.1:7420` instead.
-Some routes and fields the UI uses are not in zuisd yet; they are listed in
-`src/api/pending.ts`.
+The dev server sends `/v1` to a `zuisd` on `127.0.0.1:7420`. `VITE_API=mock pnpm --filter web dev`
+runs on a mock held in the browser instead, with made-up data.
+
+`zuisd` does not serve every route the UI knows (they are listed in `src/api/pending.ts`). Against
+`zuisd`, a bot opens on its Terminal, the transcript and the session list are not there, and teams
+are kept in the browser.
 
 `pnpm --filter web notices` rewrites the package list in `THIRD-PARTY-NOTICES.md`;
 run it when the contents of the build change.

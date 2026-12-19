@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createApi } from '@/api/client'
+import { createApi, EVERYTHING, ZUISD } from '@/api/client'
 import { ApiContext } from '@/api/context'
 import { createMock } from '@/mock/server'
 import { makeBot } from '@/mock/fixtures'
@@ -19,10 +19,10 @@ beforeEach(() => {
   }
 })
 
-function open(path: string, mock = createMock({ delay: 0 })) {
+function open(path: string, mock = createMock({ delay: 0 }), served = EVERYTHING) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
-    <ApiContext.Provider value={createApi(mock.fetch, 'http://zuis.test')}>
+    <ApiContext.Provider value={createApi(mock.fetch, 'http://zuis.test', served)}>
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={[path]}>
           <App />
@@ -114,5 +114,27 @@ describe('the app on the mock', () => {
     const many = Array.from({ length: 120 }, (_, i) => makeBot(`bot-${i}`, 'idle', 'ready'))
     open('/bots', createMock({ delay: 0, bots: many }))
     await waitFor(() => expect(screen.getAllByTestId('bot-row')).toHaveLength(120))
+  })
+})
+
+describe('the app on what zuisd serves', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('opens a bot on its Terminal and asks for no route zuisd lacks', async () => {
+    localStorage.setItem('zuis-bot-view:docs-bot', 'transcript')
+    const { mock } = open('/bots/docs-bot', createMock({ delay: 0 }), ZUISD)
+    await screen.findByRole('button', { name: 'terminal' })
+    expect(pressed('terminal')).toBe('true')
+    expect(screen.queryByRole('button', { name: 'Sessions' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'transcript' }))
+    expect(screen.getByText(/does not serve transcripts yet/)).toBeTruthy()
+    expect(mock.calls.filter((c) => /transcript|sessions|teams/.test(c))).toEqual([])
+  })
+
+  it('keeps teams in the browser', async () => {
+    const api = createApi(createMock({ delay: 0 }).fetch, 'http://zuis.test', ZUISD)
+    expect((await api.teams()).teams).toEqual([])
+    await api.putTeams({ version: 1, rev: 0, teams: [{ id: 't1', name: 'Docs', members: ['docs-bot'] }] })
+    expect((await api.teams()).teams.map((t) => t.name)).toEqual(['Docs'])
   })
 })

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import { Link, useNavigate, useParams } from 'react-router'
 import { errorText } from '@/api/errors'
+import { useApi } from '@/api/context'
 import { useAction, useSessions } from '@/api/hooks'
 import type { SessionInfo } from '@/api/pending'
 import type { BotInfo, StartBot } from '@/api/types'
@@ -46,8 +47,10 @@ function Bot({ bot }: { bot: BotInfo }) {
   const navigate = useNavigate()
   const status = knownStatus(bot.status)
   const running = isRunning(bot)
+  const { served } = useApi()
 
-  const [viewState, setViewState] = useState(() => initialView(getStoredView(name)))
+  // With no transcript to read, a bot opens on its Terminal.
+  const [viewState, setViewState] = useState(() => initialView(served.transcript ? getStoredView(name) : 'terminal'))
   const next = onBlocked(viewState, status === 'blocked')
   if (next !== viewState) setViewState(next)
   const view = shownView(next)
@@ -56,7 +59,7 @@ function Bot({ bot }: { bot: BotInfo }) {
   const [dialog, setDialog] = useState<'details' | 'stop' | 'remove' | 'sessions' | null>(null)
   const [session, setSession] = useState<SessionInfo | null>(null)
   const [sessionsOpen, setSessionsOpen] = useState(readSessionsOpen)
-  const sessions = useSessions(name, desktop ? sessionsOpen : dialog === 'sessions')
+  const sessions = useSessions(name, served.sessions && (desktop ? sessionsOpen : dialog === 'sessions'))
   const wide = fullWidth.useValue()
   const dismiss = useCallback(() => setError(null), [])
   const failed = { onError: (e: unknown) => setError(errorText(e)) }
@@ -76,7 +79,7 @@ function Bot({ bot }: { bot: BotInfo }) {
   const keys = useAction((api, key: string) => api.keys(name, [key], bot.epoch))
 
   const choose = (chosen: View) => {
-    setStoredView(name, chosen)
+    if (served.transcript) setStoredView(name, chosen)
     setViewState(onChoose(next, chosen))
   }
 
@@ -138,12 +141,16 @@ function Bot({ bot }: { bot: BotInfo }) {
             </button>
           ))}
         </div>
-        <Button variant="ghost" size="icon" aria-label="Sessions" title="Sessions" onClick={toggleSessions}>
-          <PanelRight className="h-4 w-4" />
-        </Button>
+        {served.sessions && (
+          <Button variant="ghost" size="icon" aria-label="Sessions" title="Sessions" onClick={toggleSessions}>
+            <PanelRight className="h-4 w-4" />
+          </Button>
+        )}
       </header>
 
-      {view === 'transcript' ? (
+      {view === 'transcript' && !served.transcript ? (
+        <p className="flex-1 p-4 text-sm text-muted-fg">zuisd does not serve transcripts yet. The Terminal shows the bot.</p>
+      ) : view === 'transcript' ? (
         <TranscriptView name={name} working={status === 'working'} blocked={status === 'blocked'} constrained={!wide} />
       ) : running ? (
         <TerminalView key={bot.epoch} name={name} />
@@ -188,7 +195,7 @@ function Bot({ bot }: { bot: BotInfo }) {
 
   return (
     <>
-      {desktop && sessionsOpen ? (
+      {served.sessions && desktop && sessionsOpen ? (
         <PanelGroup direction="horizontal" autoSaveId="zuis-bots-detail-h" className="min-h-0 flex-1">
           <Panel id="detail-main" order={1} minSize={50} className="flex min-h-0 flex-col">
             {main}

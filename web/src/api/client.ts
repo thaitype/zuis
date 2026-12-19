@@ -1,4 +1,5 @@
 import createClient from 'openapi-fetch'
+import { readJson, write } from '../lib/storage'
 import type { paths } from '../../../api/schema'
 import type { SessionInfo, TeamsDoc, Transcript } from './pending'
 import type { BotInfo, Health, NewProfile, Screen, SendResult, StartBot } from './types'
@@ -20,7 +21,22 @@ function toError(status: number, body: unknown): ApiError {
   return new ApiError(status, error?.code ?? 'internal', error?.message ?? `zuisd answered ${status}`)
 }
 
-export function createApi(fetch: Fetch, baseUrl: string) {
+/** Which of the routes in `pending.ts` the other end answers. */
+export interface Served {
+  transcript: boolean
+  sessions: boolean
+  /** When not, teams are kept in this browser. */
+  teams: boolean
+}
+
+/** The mock answers everything. */
+export const EVERYTHING: Served = { transcript: true, sessions: true, teams: true }
+export const ZUISD: Served = { transcript: false, sessions: false, teams: false }
+
+const TEAMS_KEY = 'zuis-teams'
+const NO_TEAMS: TeamsDoc = { version: 1, rev: 0, teams: [] }
+
+export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYTHING) {
   // zuisd refuses a POST that is not labelled as JSON, with or without a body.
   const send: Fetch = (request) => {
     if (request.method === 'POST') request.headers.set('Content-Type', 'application/json')
@@ -53,6 +69,7 @@ export function createApi(fetch: Fetch, baseUrl: string) {
   const bot = (name: string) => `/v1/bots/${encodeURIComponent(name)}`
 
   return {
+    served,
     health: () => unwrap<Health>(client.GET('/v1/health')),
     /** Every page of the list. */
     async bots(): Promise<BotInfo[]> {
@@ -85,8 +102,14 @@ export function createApi(fetch: Fetch, baseUrl: string) {
     transcript: (name: string, limit: number, offset: number) =>
       pending<Transcript>('GET', `${bot(name)}/transcript?limit=${limit}&offset=${offset}`),
     sessions: async (name: string) => (await pending<{ items: SessionInfo[] }>('GET', `${bot(name)}/sessions`)).items,
-    teams: () => pending<TeamsDoc>('GET', '/v1/teams'),
-    putTeams: (doc: TeamsDoc) => pending<TeamsDoc>('PUT', '/v1/teams', doc),
+    teams: async () =>
+      served.teams ? pending<TeamsDoc>('GET', '/v1/teams') : (readJson<TeamsDoc>(TEAMS_KEY) ?? NO_TEAMS),
+    async putTeams(doc: TeamsDoc) {
+      if (served.teams) return pending<TeamsDoc>('PUT', '/v1/teams', doc)
+      const saved = { ...doc, rev: doc.rev + 1 }
+      write(TEAMS_KEY, JSON.stringify(saved))
+      return saved
+    },
   }
 }
 

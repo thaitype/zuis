@@ -22,3 +22,11 @@ export function readFlag(key: string, fallback: boolean): boolean {
 }
 
 export const writeFlag = (key: string, value: boolean): void => write(key, value ? '1' : '0')
+
+export function readJson<T>(key: string): T | null {
+  try {
+    return JSON.parse(read(key) ?? 'null') as T | null
+  } catch {
+    return null
+  }
+}
