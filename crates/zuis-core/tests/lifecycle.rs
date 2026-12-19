@@ -139,6 +139,7 @@ async fn t18_a_slow_start_is_recorded_without_a_new_epoch() {
     assert_eq!(began.elapsed().as_secs(), 30);
     let record = w.record("a");
     assert_eq!((record.lifecycle, record.epoch), (Lifecycle::Started, 0));
+    assert!(record.last_active_at.is_some());
     assert_eq!(flag(&w, "--session-id").len(), 1);
 }
 
