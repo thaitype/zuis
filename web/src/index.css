@@ -1,0 +1,78 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Components use these tokens, never raw palette colors. */
+:root {
+  --background: oklch(0.985 0 0);
+  --foreground: oklch(0.09 0 0);
+  --surface:    oklch(0.96 0 0);
+  --border:     oklch(0.88 0 0);
+  --accent:     oklch(0.73 0.18 162);
+  --accent-fg:  oklch(0.09 0 0);
+  --muted:      oklch(0.93 0 0);
+  --muted-fg:   oklch(0.46 0 0);
+  --status-running: oklch(0.73 0.18 162);
+  --status-blocked: oklch(0.65 0.22 28);
+  --status-created: oklch(0.83 0.17 85);
+  --status-standby: oklch(0.72 0.14 230);
+  --radius: 0.5rem;
+  --font-mono: ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace;
+  --terminal-bg: oklch(0.09 0.005 253);
+  --terminal-fg: oklch(0.92 0 0);
+  --scrollbar-thumb: #c7cbd1;
+  --scrollbar-thumb-hover: #9aa1ab;
+}
+
+.dark {
+  --background: oklch(0.09 0.005 253);
+  --foreground: oklch(0.97 0 0);
+  --surface:    oklch(0.13 0.005 253);
+  --border:     oklch(0.22 0.005 253);
+  --accent:     oklch(0.73 0.18 162);
+  --accent-fg:  oklch(0.09 0 0);
+  --muted:      oklch(0.22 0.005 253);
+  --muted-fg:   oklch(0.64 0.005 253);
+  --status-running: oklch(0.73 0.18 162);
+  --status-blocked: oklch(0.65 0.22 28);
+  --status-created: oklch(0.83 0.17 85);
+  --status-standby: oklch(0.72 0.14 230);
+  --scrollbar-thumb: #30343a;
+  --scrollbar-thumb-hover: #4a5058;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-muted: var(--muted);
+  --color-muted-fg: var(--muted-fg);
+  --color-status-running: var(--status-running);
+  --color-status-blocked: var(--status-blocked);
+  --color-status-created: var(--status-created);
+  --color-status-standby: var(--status-standby);
+  --color-terminal-bg: var(--terminal-bg);
+  --color-terminal-fg: var(--terminal-fg);
+  --font-mono: var(--font-mono);
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  margin: 0;
+}
+
+/* Tailwind's reset drops the pointer on buttons. */
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}

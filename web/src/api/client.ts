@@ -1,0 +1,93 @@
+import createClient from 'openapi-fetch'
+import type { paths } from '../../../api/schema'
+import type { SessionInfo, TeamsDoc, Transcript } from './pending'
+import type { BotInfo, Health, NewProfile, Screen, SendResult, StartBot } from './types'
+
+export class ApiError extends Error {
+  readonly code: string
+  readonly status: number
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+export type Fetch = (request: Request) => Promise<Response>
+
+function toError(status: number, body: unknown): ApiError {
+  const error = (body as { error?: { code?: string; message?: string } } | undefined)?.error
+  return new ApiError(status, error?.code ?? 'internal', error?.message ?? `zuisd answered ${status}`)
+}
+
+export function createApi(fetch: Fetch, baseUrl: string) {
+  // zuisd refuses a POST that is not labelled as JSON, with or without a body.
+  const send: Fetch = (request) => {
+    if (request.method === 'POST') request.headers.set('Content-Type', 'application/json')
+    return fetch(request)
+  }
+  const client = createClient<paths>({ baseUrl, fetch: send })
+
+  async function unwrap<T>(call: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
+    const { data, error, response } = await call
+    if (!response.ok) throw toError(response.status, error)
+    return data as T
+  }
+
+  /** For the routes of `pending.ts`. */
+  async function pending<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await send(
+      new Request(new URL(path, baseUrl), {
+        method,
+        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+    )
+    const text = await response.text()
+    const parsed: unknown = text ? JSON.parse(text) : undefined
+    if (!response.ok) throw toError(response.status, parsed)
+    return parsed as T
+  }
+
+  const at = (name: string) => ({ path: { name } })
+  const bot = (name: string) => `/v1/bots/${encodeURIComponent(name)}`
+
+  return {
+    health: () => unwrap<Health>(client.GET('/v1/health')),
+    /** Every page of the list. */
+    async bots(): Promise<BotInfo[]> {
+      const all: BotInfo[] = []
+      let after: string | undefined
+      for (;;) {
+        const page = await unwrap(client.GET('/v1/bots', { params: { query: { after } } }))
+        all.push(...page.items)
+        // A cursor that does not move would never end.
+        if (!page.next || page.next === after) return all
+        after = page.next
+      }
+    },
+    createBot: (name: string, profile: string) => unwrap<BotInfo>(client.POST('/v1/bots', { body: { name, profile } })),
+    start: (name: string, body: StartBot) =>
+      unwrap<BotInfo>(client.POST('/v1/bots/{name}/start', { params: at(name), body })),
+    stop: (name: string) => unwrap<BotInfo>(client.POST('/v1/bots/{name}/stop', { params: at(name) })),
+    remove: (name: string) =>
+      unwrap<void>(client.DELETE('/v1/bots/{name}', { params: { ...at(name), query: { force: true } } })),
+    send: (name: string, text: string) =>
+      unwrap<SendResult>(client.POST('/v1/bots/{name}/messages', { params: at(name), body: { text } })),
+    keys: (name: string, keys: string[], epoch: number) =>
+      unwrap<void>(client.POST('/v1/bots/{name}/keys', { params: at(name), body: { keys, epoch } })),
+    screen: (name: string, lines: number) =>
+      unwrap<Screen>(client.GET('/v1/bots/{name}/screen', { params: { ...at(name), query: { lines } } })),
+    profiles: async () => (await unwrap(client.GET('/v1/profiles'))).items,
+
+    addProfile: (profile: NewProfile) => unwrap(client.POST('/v1/profiles', { body: profile })),
+    removeProfile: (name: string) => unwrap<void>(client.DELETE('/v1/profiles/{name}', { params: at(name) })),
+    transcript: (name: string, limit: number, offset: number) =>
+      pending<Transcript>('GET', `${bot(name)}/transcript?limit=${limit}&offset=${offset}`),
+    sessions: async (name: string) => (await pending<{ items: SessionInfo[] }>('GET', `${bot(name)}/sessions`)).items,
+    teams: () => pending<TeamsDoc>('GET', '/v1/teams'),
+    putTeams: (doc: TeamsDoc) => pending<TeamsDoc>('PUT', '/v1/teams', doc),
+  }
+}
+
+export type Api = ReturnType<typeof createApi>

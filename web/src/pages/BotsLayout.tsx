@@ -1,0 +1,46 @@
+import { useState } from 'react'
+import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
+import { Outlet, useParams } from 'react-router'
+import { errorText } from '@/api/errors'
+import { useBots } from '@/api/hooks'
+import { AddBotDialog } from '@/components/AddBotDialog'
+import { BotList } from '@/components/BotList'
+import { RESIZE_HANDLE } from '@/lib/panels'
+import { useIsDesktop } from '@/lib/useMediaQuery'
+import type { BotsContext } from './botsContext'
+
+/** The list on the left and the bot on the right; on a phone, one of the two. */
+export function BotsLayout() {
+  const desktop = useIsDesktop()
+  const open = useParams().name !== undefined
+  const query = useBots()
+  const [adding, setAdding] = useState(false)
+  const context: BotsContext = { bots: query.data ?? [], loaded: query.data !== undefined, addBot: () => setAdding(true) }
+  const list = <BotList bots={context.bots} loading={query.isPending} onAdd={context.addBot} />
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {query.isError && (
+        <p role="alert" className="bg-status-blocked/15 px-3 py-1 text-sm text-status-blocked">
+          {errorText(query.error)}
+        </p>
+      )}
+      {desktop ? (
+        <PanelGroup direction="horizontal" autoSaveId="zuis-bots-h" className="min-h-0 flex-1">
+          <Panel id="bots-list" order={1} defaultSize={26} minSize={18} className="flex min-h-0 flex-col">
+            {list}
+          </Panel>
+          <PanelResizeHandle aria-label="Resize the bot list" className={RESIZE_HANDLE} />
+          <Panel id="bots-main" order={2} minSize={40} className="flex min-h-0 flex-col">
+            <Outlet context={context} />
+          </Panel>
+        </PanelGroup>
+      ) : open ? (
+        <Outlet context={context} />
+      ) : (
+        list
+      )}
+      {adding && <AddBotDialog onClose={() => setAdding(false)} />}
+    </div>
+  )
+}

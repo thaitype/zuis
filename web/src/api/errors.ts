@@ -1,0 +1,20 @@
+import { ApiError } from './client'
+
+const TEXT: Record<string, string> = {
+  bot_blocked: 'The bot is blocked. Answer it in the Terminal.',
+  bot_working: 'The bot is working. Send when it is idle.',
+  bot_not_ready: 'The bot is not ready for a message.',
+  bot_not_running: 'The bot is not running.',
+  bot_busy: 'The bot is busy. Try again.',
+  profile_exists: 'A profile with this name exists.',
+  profile_read_only: 'This profile cannot be changed here.',
+  profile_in_use: 'A bot still uses this profile.',
+  profile_not_found: 'There is no profile with this name.',
+  profile_unknown_kind: 'zuisd does not know this kind of agent.',
+  stale_epoch: 'The bot was started again. Look at it before pressing keys.',
+}
+
+export function errorText(error: unknown): string {
+  if (error instanceof ApiError) return TEXT[error.code] ?? error.message
+  return 'zuisd cannot be reached.'
+}

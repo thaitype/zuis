@@ -1,0 +1,243 @@
+import { ArrowLeft, Info, PanelRight } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
+import { Link, useNavigate, useParams } from 'react-router'
+import { errorText } from '@/api/errors'
+import { useAction, useSessions } from '@/api/hooks'
+import type { SessionInfo } from '@/api/pending'
+import type { BotInfo, StartBot } from '@/api/types'
+import { Avatar } from '@/components/Avatar'
+import { BotDetailsModal } from '@/components/BotDetailsModal'
+import { Composer } from '@/components/Composer'
+import { KeyBar } from '@/components/KeyBar'
+import { Modal } from '@/components/Modal'
+import { SessionList } from '@/components/Sessions'
+import { StatusBadge } from '@/components/StatusBadge'
+import { TerminalView } from '@/components/TerminalView'
+import { TranscriptView } from '@/components/TranscriptView'
+import { Confirm } from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Toast } from '@/components/ui/toast'
+import { isRunning, knownStatus, sendBlocker } from '@/lib/botState'
+import { fullWidth } from '@/lib/composerPrefs'
+import { forgetBot } from '@/lib/forget'
+import { RESIZE_HANDLE } from '@/lib/panels'
+import { readSessionsOpen, writeLastBot, writeSessionsOpen } from '@/lib/prefs'
+import { useIsDesktop } from '@/lib/useMediaQuery'
+import { initialView, getStoredView, onBlocked, onChoose, setStoredView, shownView, type View } from '@/lib/viewMode'
+import { cn } from '@/lib/utils'
+import { useBotsContext } from './botsContext'
+
+export function BotsDetail() {
+  const { name = '' } = useParams()
+  const { bots, loaded } = useBotsContext()
+  const bot = bots.find((b) => b.name === name)
+  if (!bot) {
+    return <p className="p-6 text-sm text-muted-fg">{loaded ? `There is no bot named ${name}.` : 'Loading…'}</p>
+  }
+  // A new key drops the temporary view of the bot that was open before.
+  return <Bot key={bot.name} bot={bot} />
+}
+
+function Bot({ bot }: { bot: BotInfo }) {
+  const { name } = bot
+  const desktop = useIsDesktop()
+  const navigate = useNavigate()
+  const status = knownStatus(bot.status)
+  const running = isRunning(bot)
+
+  const [viewState, setViewState] = useState(() => initialView(getStoredView(name)))
+  const next = onBlocked(viewState, status === 'blocked')
+  if (next !== viewState) setViewState(next)
+  const view = shownView(next)
+
+  const [error, setError] = useState<string | null>(null)
+  const [dialog, setDialog] = useState<'details' | 'stop' | 'remove' | 'sessions' | null>(null)
+  const [session, setSession] = useState<SessionInfo | null>(null)
+  const [sessionsOpen, setSessionsOpen] = useState(readSessionsOpen)
+  const sessions = useSessions(name, desktop ? sessionsOpen : dialog === 'sessions')
+  const wide = fullWidth.useValue()
+  const dismiss = useCallback(() => setError(null), [])
+  const failed = { onError: (e: unknown) => setError(errorText(e)) }
+
+  useEffect(() => writeLastBot(name), [name])
+
+  const start = useAction((api, body: StartBot) => api.start(name, body))
+  const stop = useAction((api) => api.stop(name))
+  // Done before the list is read again, which takes this page away with the bot.
+  const remove = useAction(async (api) => {
+    await api.remove(name)
+    forgetBot(name)
+    writeLastBot(null)
+    navigate('/bots')
+  })
+  const send = useAction((api, text: string) => api.send(name, text))
+  const keys = useAction((api, key: string) => api.keys(name, [key], bot.epoch))
+
+  const choose = (chosen: View) => {
+    setStoredView(name, chosen)
+    setViewState(onChoose(next, chosen))
+  }
+
+  async function switchTo(to: SessionInfo) {
+    try {
+      if (running) await stop.mutateAsync()
+      await start.mutateAsync({ session: to.id })
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }
+
+  const toggleSessions = () => {
+    if (!desktop) return setDialog('sessions')
+    setSessionsOpen(!sessionsOpen)
+    writeSessionsOpen(!sessionsOpen)
+  }
+
+  const list = <SessionList sessions={sessions.data ?? []} onPick={(s) => setSession(s)} />
+
+  const main = (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2">
+        {!desktop && (
+          <Link to="/bots" aria-label="Back to the bot list" className="p-1 text-muted-fg">
+            <ArrowLeft className="h-5 w-5" />
+          </Link>
+        )}
+        <Avatar name={name} />
+        <h1 className="min-w-0 truncate text-sm font-semibold">{name}</h1>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="Bot menu">
+              <Info className="h-4 w-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem onSelect={() => setDialog('details')}>Details</DropdownMenuItem>
+            <DropdownMenuItem disabled={!running} onSelect={() => setDialog('stop')}>
+              Stop
+            </DropdownMenuItem>
+            <DropdownMenuItem className="text-status-blocked" onSelect={() => setDialog('remove')}>
+              Remove…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <StatusBadge bot={bot} />
+        <span className="ml-auto" />
+        <div role="group" aria-label="View" className="flex overflow-hidden rounded border border-border max-md:order-last max-md:w-full">
+          {(['transcript', 'terminal'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={view === v}
+              onClick={() => choose(v)}
+              className={cn('px-3 py-1 text-xs capitalize max-md:flex-1', view === v ? 'bg-muted font-semibold' : 'text-muted-fg')}
+            >
+              {v}
+            </button>
+          ))}
+        </div>
+        <Button variant="ghost" size="icon" aria-label="Sessions" title="Sessions" onClick={toggleSessions}>
+          <PanelRight className="h-4 w-4" />
+        </Button>
+      </header>
+
+      {view === 'transcript' ? (
+        <TranscriptView name={name} working={status === 'working'} blocked={status === 'blocked'} constrained={!wide} />
+      ) : running ? (
+        <TerminalView key={bot.epoch} name={name} />
+      ) : (
+        <div className="flex flex-1 items-center justify-center bg-terminal-bg text-sm text-terminal-fg">
+          {status === 'created' ? 'Not started yet.' : 'The bot is stopped.'}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2 border-t border-border px-3 py-2">
+        {bot.detail && <p className="text-xs text-muted-fg">{bot.detail}</p>}
+        {running ? (
+          <>
+            {view === 'terminal' && <KeyBar disabled={keys.isPending} onKey={(key) => keys.mutate(key, failed)} />}
+            <Composer
+              name={name}
+              blocker={sendBlocker(bot)}
+              sending={send.isPending}
+              onSend={(text) => send.mutateAsync(text, failed)}
+              onInterrupt={status === 'working' ? () => keys.mutate('Escape', failed) : undefined}
+            />
+          </>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex-1 text-sm text-muted-fg">Start the bot to send messages.</span>
+            <Button
+              variant="outline"
+              disabled={!bot.agent_session || start.isPending}
+              title={bot.agent_session ? undefined : 'No previous session to continue'}
+              onClick={() => start.mutate({ continue: true }, failed)}
+            >
+              Continue
+            </Button>
+            <Button disabled={start.isPending} onClick={() => start.mutate({}, failed)}>
+              Start
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+
+  return (
+    <>
+      {desktop && sessionsOpen ? (
+        <PanelGroup direction="horizontal" autoSaveId="zuis-bots-detail-h" className="min-h-0 flex-1">
+          <Panel id="detail-main" order={1} minSize={50} className="flex min-h-0 flex-col">
+            {main}
+          </Panel>
+          <PanelResizeHandle aria-label="Resize the session list" className={RESIZE_HANDLE} />
+          <Panel id="detail-sessions" order={2} defaultSize={26} minSize={16} className="overflow-y-auto p-2">
+            <h2 className="px-2 pb-1 text-xs text-muted-fg">Sessions</h2>
+            {list}
+          </Panel>
+        </PanelGroup>
+      ) : (
+        main
+      )}
+
+      {dialog === 'details' && <BotDetailsModal bot={bot} onClose={() => setDialog(null)} />}
+      {dialog === 'sessions' && (
+        <Modal title="Sessions" onClose={() => setDialog(null)}>
+          {list}
+        </Modal>
+      )}
+      <Confirm
+        open={dialog === 'stop'}
+        title={`Stop ${name}?`}
+        description={`This will stop ${name}. You can start it again at any time.`}
+        action="Stop"
+        onConfirm={() => stop.mutate(undefined, failed)}
+        onClose={() => setDialog(null)}
+      />
+      <Confirm
+        open={dialog === 'remove'}
+        title={`Remove ${name}?`}
+        description={`zuis stops ${name} and removes it from the list. Its home folder is not deleted.`}
+        action="Remove"
+        danger
+        onConfirm={() => remove.mutate(undefined, failed)}
+        onClose={() => setDialog(null)}
+      />
+      <Confirm
+        open={session !== null}
+        title="Switch session?"
+        description={running ? `${name} is stopped and started again with "${session?.name}".` : `${name} starts with "${session?.name}".`}
+        action="Switch"
+        onConfirm={() => {
+          setDialog(null)
+          if (session) void switchTo(session)
+        }}
+        onClose={() => setSession(null)}
+      />
+      <Toast message={error} onDismiss={dismiss} />
+    </>
+  )
+}

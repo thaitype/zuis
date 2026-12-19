@@ -1,0 +1,118 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { createApi } from '@/api/client'
+import { ApiContext } from '@/api/context'
+import { createMock } from '@/mock/server'
+import { makeBot } from '@/mock/fixtures'
+import { App } from './App'
+
+beforeEach(() => {
+  // A wide screen, so the list and the bot are both there.
+  window.matchMedia = (query: string) =>
+    ({ matches: query.includes('768'), media: query, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+})
+
+function open(path: string, mock = createMock({ delay: 0 })) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <ApiContext.Provider value={createApi(mock.fetch, 'http://zuis.test')}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </ApiContext.Provider>,
+  )
+  return { mock, client }
+}
+
+const pressed = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-pressed')
+
+describe('the app on the mock', () => {
+  it('renders values it does not know', async () => {
+    open('/bots/odd', createMock({ delay: 0, bots: [makeBot('odd', 'paused', 'on_hold')] }))
+    expect((await screen.findAllByText('paused')).length).toBeGreaterThan(0)
+    expect(screen.getByText('zuis cannot tell whether the bot is ready.')).toBeTruthy()
+  })
+
+  it('switches a blocked bot to the Terminal and back once it is answered', async () => {
+    open('/bots/planner')
+    await screen.findByRole('group', { name: 'Keys' })
+    expect(pressed('terminal')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Send Enter key' }))
+    await waitFor(() => expect(pressed('transcript')).toBe('true'))
+  })
+
+  it('sends a message only to an idle bot', async () => {
+    const { mock } = open('/bots/docs-bot')
+    const box = await screen.findByLabelText('Message')
+    fireEvent.change(box, { target: { value: 'run the tests' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(mock.calls).toContain('POST /v1/bots/docs-bot/messages'))
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(''))
+  })
+
+  it('offers Continue and Start for a bot that is not running', async () => {
+    open('/bots/helper')
+    const go = await screen.findByRole('button', { name: 'Continue' })
+    expect(go.hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('makes a bot and starts it', async () => {
+    const { mock } = open('/bots')
+    fireEvent.click(await screen.findByRole('button', { name: 'Add bot' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add bot' })
+    await within(dialog).findByRole('option', { name: 'claude (claude-code)' })
+    fireEvent.change(within(dialog).getByPlaceholderText('e.g. reviewer'), { target: { value: 'fresh' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(mock.calls).toContain('POST /v1/bots/fresh/start'))
+    expect(mock.bot('fresh').status).toBe('blocked')
+  })
+
+  it('leaves the page of a removed bot and forgets what was typed to it', async () => {
+    localStorage.setItem('zuis-prompt-history:docs-bot', '["old"]')
+    // The teams answer later than the list, so the list is shown anew in between.
+    const mock = createMock({ delay: 0 })
+    const slow = async (request: Request) => {
+      if (request.url.endsWith('/v1/teams')) await new Promise((done) => setTimeout(done, 100))
+      return mock.fetch(request)
+    }
+    open('/bots/docs-bot', { ...mock, fetch: slow })
+    fireEvent.pointerDown(await screen.findByRole('button', { name: 'Bot menu' }), { button: 0 })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove…' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(screen.getByText('Pick a bot from the list.')).toBeTruthy())
+    expect(mock.calls).toContain('DELETE /v1/bots/docs-bot?force=true')
+    expect(localStorage.getItem('zuis-prompt-history:docs-bot')).toBeNull()
+  })
+
+  it('adds a profile and deletes it, never getting the command back', async () => {
+    const { mock } = open('/profiles')
+    fireEvent.click(await screen.findByRole('button', { name: 'Add profile' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add profile' })
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'mine' } })
+    fireEvent.change(within(dialog).getByLabelText(/^Command/), { target: { value: 'claude --flag' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save profile' }))
+    const row = (await screen.findByText('mine')).closest('li')!
+    const listed = await mock.fetch(new Request('http://zuis.test/v1/profiles'))
+    expect(await listed.text()).not.toContain('claude --flag')
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByText('mine')).toBeNull())
+    expect(mock.calls).toContain('DELETE /v1/profiles/mine')
+  })
+
+  it('reads every page of the list', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => makeBot(`bot-${i}`, 'idle', 'ready'))
+    open('/bots', createMock({ delay: 0, bots: many }))
+    await waitFor(() => expect(screen.getAllByTestId('bot-row')).toHaveLength(120))
+  })
+})

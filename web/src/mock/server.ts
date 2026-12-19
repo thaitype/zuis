@@ -1,0 +1,201 @@
+// zuisd in memory, behind the `fetch` the client is given. It follows the API
+// contract closely enough to drive every screen.
+import type { TeamsDoc, Turn } from '../api/pending'
+import type { BotInfo, BotStatus, NewProfile, StatusReason, ProfileInfo } from '../api/types'
+import * as fixtures from './fixtures'
+
+const PAGE = 50
+const NAME = /^[a-z][a-z0-9-]{0,31}$/
+
+/** Answered with 201. */
+class Made {
+  readonly value: unknown
+  constructor(value: unknown) {
+    this.value = value
+  }
+}
+
+class Refused {
+  readonly status: number
+  readonly code: string
+  readonly message: string
+  constructor(status: number, code: string, message = code) {
+    this.status = status
+    this.code = code
+    this.message = message
+  }
+}
+
+export interface MockOptions {
+  /** Milliseconds a start or a reply takes. */
+  delay?: number
+  bots?: BotInfo[]
+}
+
+export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOptions = {}) {
+  const byName = new Map(bots.map((bot) => [bot.name, bot]))
+  const turns = new Map<string, Turn[]>()
+  const profiles = fixtures.profiles()
+  let teams = fixtures.teams()
+  /** Every request, for tests. */
+  const calls: string[] = []
+
+  const find = (name: string) => {
+    const bot = byName.get(name)
+    if (!bot) throw new Refused(404, 'bot_not_found', `There is no bot named ${name}.`)
+    return bot
+  }
+  const set = (bot: BotInfo, status: BotStatus, reason: StatusReason) => {
+    bot.status = status
+    bot.reason = reason
+    bot.last_active_at = new Date().toISOString()
+  }
+  const later = (run: () => void) => (delay === 0 ? run() : void setTimeout(run, delay))
+  const history = (name: string) => {
+    let list = turns.get(name)
+    if (!list) {
+      list = byName.get(name)?.agent_session ? fixtures.transcript() : []
+      turns.set(name, list)
+    }
+    return list
+  }
+
+  function botRoute(method: string, name: string, action: string, query: URLSearchParams, body: unknown): unknown {
+    const bot = find(name)
+    const running = bot.status !== 'created' && bot.status !== 'stopped'
+    switch (`${method} ${action}`) {
+      case 'GET ':
+        return bot
+      case 'DELETE ':
+        byName.delete(name)
+        turns.delete(name)
+        teams = { ...teams, teams: teams.teams.map((t) => ({ ...t, members: t.members.filter((m) => m !== name) })) }
+        return undefined
+      case 'POST start': {
+        if (running) throw new Refused(409, 'bot_running', 'The bot is already running.')
+        const start = body as { continue?: boolean; session?: string }
+        if (start.continue && !bot.agent_session) throw new Refused(409, 'no_session', 'There is no session to continue.')
+        const fresh = bot.epoch === 0
+        bot.epoch += 1
+        bot.agent_session = start.session ?? (start.continue ? bot.agent_session : `session-${name}-${bot.epoch}`)
+        if (!start.continue && !start.session) turns.set(name, [])
+        set(bot, 'unknown', 'unknown')
+        // A new home asks to be trusted.
+        later(() => (fresh ? set(bot, 'blocked', 'blocked') : set(bot, 'idle', 'ready')))
+        return bot
+      }
+      case 'POST stop':
+        set(bot, 'stopped', 'stopped')
+        return bot
+      case 'POST messages': {
+        const text = (body as { text: string }).text
+        if (bot.status === 'blocked') throw new Refused(409, 'bot_blocked')
+        if (bot.status === 'working') throw new Refused(409, 'bot_working')
+        if (!running) throw new Refused(409, 'bot_not_running')
+        if (bot.status !== 'idle') throw new Refused(409, 'bot_not_ready')
+        const list = history(name)
+        list.push({ role: 'human', timestamp: new Date().toISOString(), text, tools: [] })
+        set(bot, 'working', 'working')
+        later(() => {
+          list.push({ role: 'agent', timestamp: new Date().toISOString(), text: 'Done (a made-up reply).', tools: [] })
+          set(bot, 'idle', 'ready')
+        })
+        return { bot: name, at: new Date().toISOString(), outcome: 'delivered', bytes: text.length, removed_chars: 0 }
+      }
+      case 'POST keys': {
+        const { keys, epoch } = body as { keys: string[]; epoch?: number }
+        if (!running) throw new Refused(409, 'bot_not_running')
+        if (epoch !== undefined && epoch !== bot.epoch) throw new Refused(409, 'stale_epoch')
+        if (bot.status === 'blocked' && keys.includes('Enter')) set(bot, 'idle', 'ready')
+        if (bot.status === 'working' && keys.includes('Escape')) set(bot, 'idle', 'ready')
+        return undefined
+      }
+      case 'GET screen': {
+        if (!running) throw new Refused(409, 'bot_not_running')
+        const lines = Number(query.get('lines') ?? 80)
+        const all = bot.status === 'blocked' ? fixtures.DIALOG : fixtures.SCREEN
+        return { bot: name, at: new Date().toISOString(), epoch: bot.epoch, text: all.slice(-lines).join('\n') }
+      }
+      case 'GET transcript': {
+        const list = history(name)
+        const limit = Number(query.get('limit') ?? 60)
+        const end = Math.max(0, list.length - Number(query.get('offset') ?? 0))
+        return { session_id: bot.agent_session ?? null, total: list.length, turns: list.slice(Math.max(0, end - limit), end) }
+      }
+      case 'GET sessions':
+        return { items: fixtures.sessions(name, bot.agent_session) }
+    }
+    throw new Refused(404, 'invalid_request', 'No such route.')
+  }
+
+  function route(method: string, url: URL, body: unknown): unknown {
+    const parts = url.pathname.split('/').slice(2).map(decodeURIComponent)
+    const [root, name, action = ''] = parts
+    if (root === 'health') {
+      return { version: '0.2.0', machine: 'this-machine', engines: [{ kind: 'herdr', available: true, engine_version: '0.9.5' }] }
+    }
+    if (root === 'bots' && name !== undefined) return botRoute(method, name, action, url.searchParams, body)
+    if (root === 'bots' && method === 'GET') {
+      const after = url.searchParams.get('after')
+      const all = [...byName.values()]
+        .filter((bot) => !after || bot.name > after)
+        .sort((a, b) => (a.name < b.name ? -1 : 1))
+      return { items: all.slice(0, PAGE), next: all.length > PAGE ? all[PAGE - 1].name : null }
+    }
+    if (root === 'bots' && method === 'POST') {
+      const { name: wanted, profile } = body as { name: string; profile: string }
+      if (!NAME.test(wanted)) throw new Refused(400, 'invalid_request', 'A name is a letter, then letters, digits or hyphens.')
+      if (byName.has(wanted)) throw new Refused(409, 'bot_exists', `There is already a bot named ${wanted}.`)
+      if (!profiles.some((p) => p.name === profile)) throw new Refused(400, 'profile_unknown')
+      const bot = fixtures.makeBot(wanted, 'created', 'created', { profile, created_at: new Date().toISOString() })
+      byName.set(wanted, bot)
+      return bot
+    }
+    if (root === 'profiles') {
+      if (method === 'GET') return { items: profiles }
+      if (method === 'POST') {
+        const added = body as NewProfile
+        if (profiles.some((p) => p.name === added.name)) throw new Refused(409, 'profile_exists')
+        if (!['claude-code', 'codex'].includes(added.kind)) throw new Refused(422, 'profile_unknown_kind')
+        // The command is kept by zuisd and never sent back.
+        const { name: made, kind, description, model } = added
+        const info: ProfileInfo = { name: made, kind, description, model, source: 'stored' }
+        profiles.push(info)
+        return new Made(info)
+      }
+      const index = profiles.findIndex((p) => p.name === name)
+      if (index < 0) throw new Refused(404, 'profile_not_found')
+      if (profiles[index].source !== 'stored') throw new Refused(409, 'profile_read_only')
+      if ([...byName.values()].some((bot) => bot.profile === name)) throw new Refused(409, 'profile_in_use')
+      profiles.splice(index, 1)
+      return undefined
+    }
+    if (root === 'teams') {
+      if (method === 'GET') return teams
+      const next = body as TeamsDoc
+      if (next.rev !== teams.rev) throw new Refused(409, 'stale_rev', 'The teams changed. Open them again.')
+      teams = { ...next, rev: next.rev + 1 }
+      return teams
+    }
+    throw new Refused(404, 'invalid_request', 'No such route.')
+  }
+
+  async function fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    calls.push(`${request.method} ${url.pathname}${url.search}`)
+    const text = await request.text()
+    const json = (status: number, value: unknown) =>
+      new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
+    try {
+      const value = route(request.method, url, text ? JSON.parse(text) : {})
+      // A copy, so that what a caller holds does not change under it.
+      if (value instanceof Made) return json(201, value.value)
+      return value === undefined ? new Response(null, { status: 204 }) : json(200, value)
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error
+      return json(error.status, { error: { code: error.code, message: error.message, retry_safe: false } })
+    }
+  }
+
+  return { fetch, calls, bot: find }
+}
