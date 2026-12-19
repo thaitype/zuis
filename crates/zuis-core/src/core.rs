@@ -67,7 +67,9 @@ impl Core {
     ) -> Result<CommandOutput, CoreError> {
         match command {
             Command::CreateBot { bot, profile, home } => self.create(bot, profile, home).await,
-            Command::StartBot { bot, mode } => self.start(bot, mode).await,
+            Command::StartBot { bot, mode, message } => {
+                self.start(bot, mode, message.as_deref()).await
+            }
             Command::StopBot { bot } => self.stop(bot).await,
             Command::RemoveBot { bot, force } => self.remove(bot, force).await,
             Command::SendMessage { bot, text } => self.send(bot, &text).await,
@@ -174,7 +176,12 @@ impl Core {
     }
 
     // Start, stop and remove: CORE-6.
-    async fn start(&self, bot: BotName, mode: StartMode) -> Result<CommandOutput, CoreError> {
+    async fn start(
+        &self,
+        bot: BotName,
+        mode: StartMode,
+        message: Option<&str>,
+    ) -> Result<CommandOutput, CoreError> {
         let _guard = self.lock(&bot).await?;
         let mut binding = self.record(&bot)?;
         let provider = self.provider(&binding)?;
@@ -193,6 +200,10 @@ impl Core {
                 format!("no profile {}", binding.profile),
             )
         })?;
+        if let Some(text) = message {
+            self.check_size(text)?;
+            provider.check_message(text)?;
+        }
         let started = provider.start(&binding, profile, mode).await?;
         binding.agent = started.agent;
         binding.lifecycle = Lifecycle::Started;
@@ -200,14 +211,33 @@ impl Core {
             StartEnd::Running(reason) => {
                 binding.epoch += 1;
                 self.registry.save(&binding)?;
-                Ok(CommandOutput::Bot(BotView { binding, reason }))
+                let Some(text) = message else {
+                    return Ok(CommandOutput::Bot(BotView { binding, reason }));
+                };
+                // Still under the bot's lock, and through the gate of `send`.
+                let message = match reason {
+                    StatusReason::Ready => self.deliver(&binding, text).await,
+                    StatusReason::Blocked => Err(CoreError::new(
+                        ErrorCode::BotBlocked,
+                        format!("{bot}: waiting at a question"),
+                    )),
+                    _ => Err(CoreError::new(
+                        ErrorCode::BotNotReady,
+                        format!("{bot}: not ready for a message"),
+                    )),
+                };
+                let bot = BotView { binding, reason };
+                Ok(CommandOutput::StartedWithMessage { bot, message })
             }
             StartEnd::TimedOut(screen) => {
                 // Stored all the same: there is a pane, and a session to resume.
                 self.registry.save(&binding)?;
                 Err(CoreError::new(
                     ErrorCode::StartTimeout,
-                    format!("{bot} was not ready in time; look at its screen"),
+                    format!(
+                        "{bot} was not ready in time; look at its screen{}",
+                        message.map_or("", |_| ". The message was not sent")
+                    ),
                 )
                 .with_detail(screen))
             }
@@ -267,6 +297,14 @@ impl Core {
     // The order of the checks: CORE-4.
     async fn send(&self, bot: BotName, text: &str) -> Result<CommandOutput, CoreError> {
         self.started(&bot)?;
+        self.check_size(text)?;
+        let _guard = self.lock(&bot).await?;
+        // Read again: the bot may have been stopped while waiting.
+        let binding = self.started(&bot)?;
+        self.deliver(&binding, text).await.map(CommandOutput::Sent)
+    }
+
+    fn check_size(&self, text: &str) -> Result<(), CoreError> {
         if text.is_empty() {
             return Err(CoreError::new(ErrorCode::InvalidRequest, "empty message"));
         }
@@ -276,18 +314,20 @@ impl Core {
                 format!("message is over {} bytes", self.max_message),
             ));
         }
-        let _guard = self.lock(&bot).await?;
-        // Read again: the bot may have been stopped while waiting.
-        let binding = self.started(&bot)?;
-        let delivery = self.provider(&binding)?.send(&binding, text).await?;
-        Ok(CommandOutput::Sent(SendResult {
-            bot,
+        Ok(())
+    }
+
+    /// The caller holds the bot's lock.
+    async fn deliver(&self, binding: &Binding, text: &str) -> Result<SendResult, CoreError> {
+        let delivery = self.provider(binding)?.send(binding, text).await?;
+        Ok(SendResult {
+            bot: binding.bot.clone(),
             outcome: delivery.outcome,
             bytes: delivery.bytes,
             removed_chars: delivery.removed_chars,
             at: crate::Timestamp::now_utc(),
             detail: delivery.detail,
-        }))
+        })
     }
 
     // CORE-5.

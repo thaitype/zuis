@@ -22,6 +22,7 @@ pub enum ErrorCode {
     EngineFailed,
     EngineUnavailable,
     NoSession,
+    SessionNotFound,
     BotNotReady,
     BotWorking,
     StartFailed,
@@ -53,6 +54,7 @@ impl ErrorCode {
             Self::EngineFailed => "engine_failed",
             Self::EngineUnavailable => "engine_unavailable",
             Self::NoSession => "no_session",
+            Self::SessionNotFound => "session_not_found",
             Self::BotNotReady => "bot_not_ready",
             Self::BotWorking => "bot_working",
             Self::StartFailed => "start_failed",
@@ -80,7 +82,7 @@ impl ErrorCode {
     }
 }
 
-#[derive(Debug, Clone, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 #[error("{}: {message}", code.as_str())]
 pub struct CoreError {
     pub code: ErrorCode,

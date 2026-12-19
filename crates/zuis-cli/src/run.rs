@@ -4,6 +4,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 use zuis_api::{
     BotInfo, BotList, Call, Client, ClientError, CreateBot, SendKeys, SendOutcome, SendResult,
+    StartBot,
 };
 
 use crate::output::{self, clean, print, warn, word};
@@ -176,10 +177,15 @@ fn message(text: String) -> Result<String, Failure> {
 async fn send(client: &Client, name: &str, text: &str, json: bool) -> Result<u8, ClientError> {
     let body = client.send(name, text).body().await?;
     let sent = Call::<SendResult>::parse(&body)?;
-    let delivered = sent.outcome == SendOutcome::Delivered;
     if json {
         print(&body);
-    } else {
+    }
+    Ok(say_sent(name, &sent, json))
+}
+
+/// What became of a message, and the exit code that says so.
+fn say_sent(name: &str, sent: &SendResult, json: bool) -> u8 {
+    if !json {
         print(&format!(
             "{} ({} bytes)",
             word(sent.outcome.as_str()),
@@ -195,14 +201,45 @@ async fn send(client: &Client, name: &str, text: &str, json: bool) -> Result<u8,
             warn(&clean(detail));
         }
     }
-    if delivered {
-        return Ok(OK);
+    if sent.outcome == SendOutcome::Delivered {
+        return OK;
     }
     warn(&format!(
         "the message may or may not have arrived: run zuis peek {} before sending it again",
         word(name)
     ));
-    Ok(UNSURE)
+    UNSURE
+}
+
+async fn start(client: &Client, name: &str, how: &StartBot, json: bool) -> Result<u8, ClientError> {
+    let body = client.start(name, how).body().await?;
+    let mut bot = Call::<BotInfo>::parse(&body)?;
+    let (sent, not_sent) = (bot.sent.take(), bot.not_sent.take());
+    if json {
+        print(&body);
+    } else {
+        say_bot(bot);
+    }
+    if let Some(sent) = sent {
+        return Ok(say_sent(name, &sent, json));
+    }
+    let Some(error) = not_sent else {
+        // A zuisd too old to know of messages at start says nothing of it.
+        if how.message.is_some() {
+            warn("error: zuisd did not say whether the message was sent");
+            return Ok(UNSURE);
+        }
+        return Ok(OK);
+    };
+    warn(&format!(
+        "started, but the message was not sent: {}: {}",
+        word(&error.code),
+        clean(&error.message)
+    ));
+    if let Some(hint) = hint(&error.code, &word(name)) {
+        warn(&format!("hint: {hint}"));
+    }
+    Ok(REFUSED)
 }
 
 /// The home is made by zuisd, which may run from another directory.
@@ -236,8 +273,18 @@ async fn perform(client: &Client, command: Action, json: bool) -> Result<u8, Fai
             })
             .await?;
         }
-        Action::Start { name, resume } => {
-            show(client.start(&name, resume), json, say_bot).await?;
+        Action::Start {
+            name,
+            message: text,
+            resume,
+            session,
+        } => {
+            let how = StartBot {
+                resume,
+                session,
+                message: text.map(message).transpose()?,
+            };
+            return Ok(start(client, &name, &how, json).await?);
         }
         Action::Stop { name } => show(client.stop(&name), json, say_bot).await?,
         Action::Rm { name, force } => {
@@ -280,7 +327,13 @@ async fn perform(client: &Client, command: Action, json: bool) -> Result<u8, Fai
 
 fn target(command: &Action) -> (String, bool) {
     match command {
-        Action::Send { name, .. } | Action::Keys { name, .. } => (name.clone(), true),
+        Action::Send { name, .. }
+        | Action::Keys { name, .. }
+        | Action::Start {
+            name,
+            message: Some(_),
+            ..
+        } => (name.clone(), true),
         Action::Create { name, .. }
         | Action::Start { name, .. }
         | Action::Stop { name }

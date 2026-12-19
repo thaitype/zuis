@@ -32,6 +32,7 @@ const CAT: KindSpec = KindSpec {
     model_flag: None,
     permission_flag: None,
     default_permission_mode: None,
+    config_dir: None,
     exit_text: None,
 };
 
@@ -132,6 +133,7 @@ impl Sandbox {
         let command = Command::StartBot {
             bot: name(bot),
             mode,
+            message: None,
         };
         match self.run(command).await {
             Ok(CommandOutput::Bot(view)) => (view.reason, view.binding.epoch),

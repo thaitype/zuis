@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use zuis_api::{Client, CreateBot, SendKeys, SendOutcome, StatusReason};
+use zuis_api::{Client, CreateBot, SendKeys, SendOutcome, StartBot, StatusReason};
 
 mod common;
 
@@ -69,7 +69,16 @@ async fn t16_a_bot_over_http() {
         home: None,
     };
     client.create(&bot).await.expect("create");
-    let started = client.start("a", false).await.expect("start");
+    let started = client
+        .start(
+            "a",
+            &StartBot {
+                resume: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("start");
     assert_eq!((started.reason, started.epoch), (StatusReason::Ready, 1));
     assert!(client.health().await.expect("health").engines[0].available);
 
@@ -88,7 +97,16 @@ async fn t16_a_bot_over_http() {
         client.stop("a").await.expect("stop").reason,
         StatusReason::Stopped
     );
-    let again = client.start("a", true).await.expect("continue");
+    let again = client
+        .start(
+            "a",
+            &StartBot {
+                resume: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("continue");
     assert_eq!((again.reason, again.epoch), (StatusReason::Ready, 2));
     client.remove("a", true).await.expect("remove");
 

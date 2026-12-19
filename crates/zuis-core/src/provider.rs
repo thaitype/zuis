@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use crate::binding::{AgentBinding, Binding};
 use crate::error::{CoreError, ErrorCode};
 use crate::key::Key;
-use crate::name::BotName;
+use crate::name::{BotName, SessionId};
 use crate::profile::Profile;
 use crate::status::{Delivery, StatusReason};
 
@@ -17,11 +17,13 @@ pub struct NewAgent {
     pub instruction_file: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartMode {
     Fresh,
     /// Resume the conversation zuis started for this bot.
     Continue,
+    /// Resume a conversation of this bot's home that the user names (PRN-4).
+    Resume(SessionId),
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +55,11 @@ pub trait AgentProvider: Send + Sync {
     ) -> Result<Started, CoreError>;
     /// Returns a note if the bot is stopped but something was left behind.
     async fn stop(&self, binding: &Binding) -> Result<Option<String>, CoreError>;
+    /// Refuses a text that `send` would refuse whatever the agent is doing, so
+    /// that a start with a message can fail before anything is started.
+    fn check_message(&self, _text: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
     async fn send(&self, binding: &Binding, text: &str) -> Result<Delivery, CoreError>;
     async fn reason(&self, binding: &Binding) -> StatusReason;
     async fn peek(&self, binding: &Binding, lines: u16) -> Result<String, CoreError>;

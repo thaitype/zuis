@@ -13,6 +13,7 @@ async fn start(w: &World, bot: &str, mode: StartMode) -> Result<CommandOutput, C
     w.run(Command::StartBot {
         bot: name(bot),
         mode,
+        message: None,
     })
     .await
 }

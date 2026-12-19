@@ -539,12 +539,34 @@
           "name": {
             "type": "string"
           },
+          "not_sent": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiError",
+                "description": "Only in the answer to a start with a message that did not: the bot is\nstarted all the same."
+              }
+            ]
+          },
           "profile": {
             "type": "string"
           },
           "reason": {
             "$ref": "#/components/schemas/StatusReason",
             "description": "The detail behind `status`."
+          },
+          "sent": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SendResult",
+                "description": "Only in the answer to a start with a message that went out."
+              }
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/BotStatus"
@@ -816,6 +838,20 @@
           "continue": {
             "type": "boolean",
             "description": "Resume the conversation zuis started for this bot."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Sent once the agent is ready."
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Resume this conversation of the bot's home. Not with `continue`."
           }
         },
         "additionalProperties": false

@@ -9,13 +9,14 @@ use std::time::Duration;
 
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use zuis_core::terminal::{KindTable, TerminalAgent, TerminalEngine};
+use zuis_core::terminal::{Host, KindTable, TerminalAgent, TerminalEngine};
 use zuis_core::{Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 
 use crate::config::{ConfigError, load_profiles};
 use crate::home::HomeDirs;
 use crate::http::{App, HostRule, router};
+use crate::session::ClaudeSessions;
 use crate::state::{StateError, StateStore};
 
 /// Longer than the longest command, a start.
@@ -54,6 +55,8 @@ pub struct Dirs {
     pub state: PathBuf,
     /// The homes of bots.
     pub bots: PathBuf,
+    /// `CLAUDE_CONFIG_DIR` of zuisd itself, which its bots get too.
+    pub claude_config_dir: Option<String>,
 }
 
 impl Dirs {
@@ -67,6 +70,7 @@ impl Dirs {
             config_home: base("XDG_CONFIG_HOME", ".config"),
             state: base("XDG_STATE_HOME", ".local/state").join("zuis"),
             bots: base("XDG_DATA_HOME", ".local/share").join("zuis/bots"),
+            claude_config_dir: var("CLAUDE_CONFIG_DIR").and_then(|v| v.into_string().ok()),
             user_home,
         })
     }
@@ -159,7 +163,13 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
             base: dirs.bots.clone(),
         }),
         profiles,
-        vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
+        vec![Arc::new(
+            TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
+                user_home: dirs.user_home.clone(),
+                config_dir: dirs.claude_config_dir.clone(),
+                sessions: Arc::new(ClaudeSessions),
+            }),
+        )],
     )
     .with_max_message(options.max_message);
     let remote = !address.ip().is_loopback();

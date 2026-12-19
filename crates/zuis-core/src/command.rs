@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::binding::Binding;
+use crate::error::CoreError;
 use crate::key::Key;
 use crate::name::{BotName, ProfileName};
 use crate::profile::ProfileInfo;
@@ -20,6 +21,8 @@ pub enum Command {
     StartBot {
         bot: BotName,
         mode: StartMode,
+        /// Sent once the agent is ready.
+        message: Option<String>,
     },
     StopBot {
         bot: BotName,
@@ -63,6 +66,12 @@ pub struct BotView {
 #[non_exhaustive]
 pub enum CommandOutput {
     Bot(BotView),
+    /// A start that was asked to send a message. The bot is started whether or
+    /// not the message went out.
+    StartedWithMessage {
+        bot: BotView,
+        message: Result<SendResult, CoreError>,
+    },
     Bots {
         items: Vec<BotView>,
         next: Option<BotName>,

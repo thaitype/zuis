@@ -43,3 +43,30 @@ macro_rules! name_type {
 
 name_type!(BotName, "bot");
 name_type!(ProfileName, "profile");
+
+/// The id of one conversation of an agent. Only the UUID form is taken, so an
+/// id can name a file and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionId(String);
+
+impl SessionId {
+    pub fn new(id: impl AsRef<str>) -> Result<Self, CoreError> {
+        let id = id.as_ref();
+        let shaped = id.len() == 36
+            && id.bytes().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => b == b'-',
+                _ => b.is_ascii_hexdigit(),
+            });
+        if !shaped {
+            return Err(CoreError::new(
+                ErrorCode::InvalidRequest,
+                "a session id is a UUID",
+            ));
+        }
+        Ok(Self(id.to_ascii_lowercase()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}

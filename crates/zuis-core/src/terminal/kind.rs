@@ -18,8 +18,18 @@ pub struct KindSpec {
     pub permission_flag: Option<&'static str>,
     /// Used when a profile sets no permission mode.
     pub default_permission_mode: Option<&'static str>,
+    /// Where the agent keeps its settings and conversations.
+    pub config_dir: Option<ConfigDirVar>,
     /// Typed to ask the agent to exit.
     pub exit_text: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConfigDirVar {
+    /// The environment variable that moves it.
+    pub var: &'static str,
+    /// Where it is under the user's home without the variable.
+    pub default: &'static str,
 }
 
 const CLAUDE_CODE: KindSpec = KindSpec {
@@ -35,6 +45,10 @@ const CLAUDE_CODE: KindSpec = KindSpec {
     permission_flag: Some("--permission-mode"),
     // Listed by `claude --help` 2.1.353. Its behaviour is not measured.
     default_permission_mode: Some("manual"),
+    config_dir: Some(ConfigDirVar {
+        var: "CLAUDE_CONFIG_DIR",
+        default: ".claude",
+    }),
     exit_text: Some("/exit"),
 };
 
@@ -49,6 +63,7 @@ const CODEX: KindSpec = KindSpec {
     model_flag: None,
     permission_flag: None,
     default_permission_mode: None,
+    config_dir: None,
     exit_text: None,
 };
 

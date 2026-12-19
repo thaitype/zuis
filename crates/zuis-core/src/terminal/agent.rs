@@ -2,6 +2,7 @@
 //! [`TerminalEngine`]. Every write checks the pane first: text typed after an
 //! agent has gone is run by the shell (PRN-2).
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,8 +10,9 @@ use async_trait::async_trait;
 use tokio::time::{Instant, sleep};
 
 use super::{
-    BotLabel, EngineError, Found, KindSpec, KindTable, SessionRef, SessionSpec, StateHint,
-    TerminalBinding, TerminalEngine, clean_text, command_line, only_a_shell,
+    BotLabel, ConfigDir, ConfigDirVar, EngineError, Found, KindSpec, KindTable, SessionRef,
+    SessionSpec, StateHint, TerminalBinding, TerminalEngine, clean_text, command_line,
+    only_a_shell,
 };
 use crate::binding::{AgentBinding, Binding};
 use crate::error::{CoreError, ErrorCode};
@@ -44,11 +46,34 @@ impl Default for Timing {
     }
 }
 
+/// Looks for the conversations an agent has saved. It never reads them.
+pub trait SessionFiles: Send + Sync {
+    fn exists(&self, config_dir: &Path, home: &Path, id: &str) -> bool;
+}
+
+/// What the machine of zuisd says about where agents keep things.
+#[derive(Clone)]
+pub struct Host {
+    pub user_home: PathBuf,
+    /// The config directory variable in zuisd's own environment.
+    pub config_dir: Option<String>,
+    pub sessions: Arc<dyn SessionFiles>,
+}
+
+struct NoSessions;
+
+impl SessionFiles for NoSessions {
+    fn exists(&self, _: &Path, _: &Path, _: &str) -> bool {
+        false
+    }
+}
+
 pub struct TerminalAgent {
     /// The first engine gets new bots.
     engines: Vec<Arc<dyn TerminalEngine>>,
     kinds: KindTable,
     timing: Timing,
+    host: Host,
 }
 
 fn runs(found: &Found, process: &str) -> bool {
@@ -75,6 +100,39 @@ impl TerminalAgent {
             engines,
             kinds,
             timing: Timing::default(),
+            host: Host {
+                user_home: PathBuf::from("/"),
+                config_dir: None,
+                sessions: Arc::new(NoSessions),
+            },
+        }
+    }
+
+    pub fn with_host(mut self, host: Host) -> Self {
+        self.host = host;
+        self
+    }
+
+    /// The profile's variable, else zuisd's, else unset. The answer is always
+    /// written into the command, because the environment of the pane is the
+    /// engine's and may be anything.
+    fn config_dir(&self, profile: &Profile, var: ConfigDirVar, home: &Path) -> ConfigDir {
+        let set = profile
+            .env
+            .iter()
+            .rev()
+            .find(|(key, _)| key == var.var)
+            .map(|(_, value)| value)
+            .or(self.host.config_dir.as_ref())
+            .filter(|value| !value.is_empty());
+        let (path, explicit) = match set {
+            // The agent runs in the home, so a relative path starts there.
+            Some(value) => (home.join(value), true),
+            None => (self.host.user_home.join(var.default), false),
+        };
+        ConfigDir {
+            path: path.to_string_lossy().into_owned(),
+            explicit,
         }
     }
 
@@ -148,13 +206,19 @@ impl TerminalAgent {
         terminal: &TerminalBinding,
         profile: &Profile,
         kind: &KindSpec,
-        mode: StartMode,
+        mode: &StartMode,
     ) -> Result<(Vec<String>, Option<String>), CoreError> {
         let session = match mode {
             // zuis picks the id, so it only ever resumes its own (PRN-4).
             StartMode::Fresh => kind
                 .session
                 .map(|flags| (flags.fresh, uuid::Uuid::new_v4().to_string())),
+            StartMode::Resume(id) => {
+                let flags = kind
+                    .session
+                    .ok_or_else(|| unsupported("resume for this kind"))?;
+                Some((flags.resume, id.as_str().to_owned()))
+            }
             StartMode::Continue => {
                 let flags = kind
                     .session
@@ -187,7 +251,7 @@ impl TerminalAgent {
         engine: &Arc<dyn TerminalEngine>,
         label: &BotLabel,
         kind: &KindSpec,
-        mode: StartMode,
+        mode: &StartMode,
         mut session: SessionRef,
     ) -> Result<StartEnd, CoreError> {
         let began = Instant::now();
@@ -241,7 +305,7 @@ impl TerminalAgent {
                 }
                 let code = match mode {
                     StartMode::Fresh => ErrorCode::StartFailed,
-                    StartMode::Continue => ErrorCode::ContinueFailed,
+                    StartMode::Continue | StartMode::Resume(_) => ErrorCode::ContinueFailed,
                 };
                 return Err(
                     CoreError::new(code, "the agent exited while starting").with_detail(screen)
@@ -321,6 +385,7 @@ impl AgentProvider for TerminalAgent {
                 label: BotLabel(format!("zuis-{bot}-{}", &random[..8])),
                 expect_process: kind.expect_process.to_owned(),
                 agent_session: None,
+                config_dir: None,
             }),
             instruction_file: kind.instruction_file.to_owned(),
         })
@@ -344,8 +409,38 @@ impl AgentProvider for TerminalAgent {
                     format!("profile {} no longer fits this bot", profile.name),
                 )
             })?;
-        let (argv, agent_session) = Self::launch(terminal, profile, kind, mode)?;
-        command_line(&profile.env, &argv)?;
+        let (argv, agent_session) = Self::launch(terminal, profile, kind, &mode)?;
+        let mut argv = argv;
+        let mut env = profile.env.clone();
+        let config = kind.config_dir.map(|var| {
+            // A conversation stays where it was written.
+            let config = match (&mode, &terminal.config_dir) {
+                (StartMode::Fresh, _) | (_, None) => self.config_dir(profile, var, &binding.home),
+                (_, Some(stored)) => stored.clone(),
+            };
+            env.retain(|(key, _)| key != var.var);
+            if config.explicit {
+                env.push((var.var.to_owned(), config.path.clone()));
+            } else {
+                let unset = ["env", "-u", var.var].map(str::to_owned);
+                argv.splice(0..0, unset);
+            }
+            config
+        });
+        if let StartMode::Resume(id) = &mode {
+            let found = config.as_ref().is_some_and(|c| {
+                self.host
+                    .sessions
+                    .exists(Path::new(&c.path), &binding.home, id.as_str())
+            });
+            if !found {
+                return Err(CoreError::new(
+                    ErrorCode::SessionNotFound,
+                    format!("{} has no session {}", binding.bot, id.as_str()),
+                ));
+            }
+        }
+        command_line(&env, &argv)?;
 
         engine.ensure_running().await.map_err(engine_error)?;
         let panes = engine.find(&terminal.label).await.map_err(engine_error)?;
@@ -377,16 +472,17 @@ impl AgentProvider for TerminalAgent {
         let spec = SessionSpec {
             label: terminal.label.clone(),
             cwd: binding.home.clone(),
-            env: profile.env.clone(),
+            env,
             argv,
         };
         let pane = engine.start_session(&spec).await.map_err(engine_error)?;
         let end = self
-            .wait_for_start(engine, &terminal.label, kind, mode, pane.session)
+            .wait_for_start(engine, &terminal.label, kind, &mode, pane.session)
             .await?;
         Ok(Started {
             agent: AgentBinding::Terminal(TerminalBinding {
                 agent_session,
+                config_dir: config,
                 ..terminal.clone()
             }),
             end,
@@ -418,15 +514,20 @@ impl AgentProvider for TerminalAgent {
         })
     }
 
-    async fn send(&self, binding: &Binding, text: &str) -> Result<Delivery, CoreError> {
-        let (terminal, engine) = self.terminal(binding)?;
-        let cleaned = clean_text(text);
-        if cleaned.text.is_empty() {
+    fn check_message(&self, text: &str) -> Result<(), CoreError> {
+        if clean_text(text).text.is_empty() {
             return Err(CoreError::new(
                 ErrorCode::InvalidRequest,
                 "nothing left after removing control characters",
             ));
         }
+        Ok(())
+    }
+
+    async fn send(&self, binding: &Binding, text: &str) -> Result<Delivery, CoreError> {
+        let (terminal, engine) = self.terminal(binding)?;
+        self.check_message(text)?;
+        let cleaned = clean_text(text);
         let found = self.pane(engine, &terminal.label).await?;
         let refuse = |code, why: &str| Err(CoreError::new(code, format!("{}: {why}", binding.bot)));
         match self.assess(terminal, &found) {

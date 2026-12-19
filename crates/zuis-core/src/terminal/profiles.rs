@@ -63,6 +63,18 @@ pub fn resolve_profile(
         return Err(fail("command has no program".into()));
     }
 
+    if let Some(var) = kind.config_dir.map(|c| c.var) {
+        // zuis writes this variable itself, so it must know the value.
+        if argv
+            .iter()
+            .any(|a| a.split_once('=').is_some_and(|(key, _)| key == var))
+        {
+            return Err(fail(format!(
+                "set {var} before the program, not inside the command"
+            )));
+        }
+    }
+
     let has_flag = |flag: &str| {
         argv.iter()
             .any(|a| a == flag || a.strip_prefix(flag).is_some_and(|r| r.starts_with('=')))

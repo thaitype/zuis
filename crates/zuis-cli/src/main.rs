@@ -43,9 +43,14 @@ pub enum Action {
     /// Start the agent of a bot.
     Start {
         name: String,
+        /// Sent once the agent is ready, or `-` to read it from standard input.
+        message: Option<String>,
         /// Resume the conversation of the last start.
-        #[arg(long = "continue")]
+        #[arg(long = "continue", conflicts_with = "session")]
         resume: bool,
+        /// Resume this conversation of the bot's home.
+        #[arg(long, value_name = "ID")]
+        session: Option<String>,
     },
     /// Stop the agent of a bot.
     Stop { name: String },

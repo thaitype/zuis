@@ -178,9 +178,9 @@ impl Client {
         Call::new(request.map(|r| r.json(bot)))
     }
 
-    pub fn start(&self, name: &str, resume: bool) -> Call<BotInfo> {
+    pub fn start(&self, name: &str, how: &StartBot) -> Call<BotInfo> {
         let request = self.request(Method::POST, &["v1", "bots", name, "start"]);
-        Call::new(request.map(|r| r.json(&StartBot { resume })))
+        Call::new(request.map(|r| r.json(how)))
     }
 
     pub fn stop(&self, name: &str) -> Call<BotInfo> {

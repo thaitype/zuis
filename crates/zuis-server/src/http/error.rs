@@ -19,6 +19,7 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
         | C::BotNotRunning
         | C::BotBlocked
         | C::NoSession
+        | C::SessionNotFound
         | C::BotNotReady
         | C::BotWorking => StatusCode::CONFLICT,
         C::MessageTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
@@ -52,6 +53,12 @@ impl Failure {
 
     pub(crate) fn invalid(message: impl Into<String>) -> Self {
         CoreError::new(ErrorCode::InvalidRequest, message).into()
+    }
+}
+
+impl Failure {
+    pub(crate) fn into_error(self) -> ApiError {
+        self.1
     }
 }
 

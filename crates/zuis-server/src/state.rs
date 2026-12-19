@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc3339;
-use zuis_core::terminal::{BotLabel, EngineKind, TerminalBinding};
+use zuis_core::terminal::{BotLabel, ConfigDir, EngineKind, TerminalBinding};
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, CoreError, ErrorCode, Lifecycle, ProfileName,
     Timestamp,
@@ -56,7 +56,15 @@ enum Agent {
         expect_process: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent_session: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config_dir: Option<RowConfigDir>,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+struct RowConfigDir {
+    path: String,
+    explicit: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
@@ -74,6 +82,10 @@ fn to_row(binding: &Binding) -> Result<Row, String> {
             label: t.label.0.clone(),
             expect_process: t.expect_process.clone(),
             agent_session: t.agent_session.clone(),
+            config_dir: t.config_dir.as_ref().map(|c| RowConfigDir {
+                path: c.path.clone(),
+                explicit: c.explicit,
+            }),
         },
         other => return Err(format!("cannot store agent kind {}", other.kind())),
     };
@@ -101,6 +113,7 @@ fn from_row(row: Row, engines: &[EngineKind]) -> Result<Binding, String> {
         label,
         expect_process,
         agent_session,
+        config_dir,
     } = row.agent;
     let engine = *engines
         .iter()
@@ -115,6 +128,10 @@ fn from_row(row: Row, engines: &[EngineKind]) -> Result<Binding, String> {
             label: BotLabel(label),
             expect_process,
             agent_session,
+            config_dir: config_dir.map(|c| ConfigDir {
+                path: c.path,
+                explicit: c.explicit,
+            }),
         }),
         lifecycle: match row.lifecycle {
             RowLifecycle::Created => Lifecycle::Created,

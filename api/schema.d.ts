@@ -183,9 +183,11 @@ export interface components {
             epoch: number;
             home: string;
             name: string;
+            not_sent?: null | components["schemas"]["ApiError"];
             profile: string;
             /** @description The detail behind `status`. */
             reason: components["schemas"]["StatusReason"];
+            sent?: null | components["schemas"]["SendResult"];
             status: components["schemas"]["BotStatus"];
         };
         BotList: {
@@ -267,6 +269,10 @@ export interface components {
         StartBot: {
             /** @description Resume the conversation zuis started for this bot. */
             continue?: boolean;
+            /** @description Sent once the agent is ready. */
+            message?: string | null;
+            /** @description Resume this conversation of the bot's home. Not with `continue`. */
+            session?: string | null;
         };
         /**
          * @description `unknown` means the agent runs but its readiness cannot be told. Treat

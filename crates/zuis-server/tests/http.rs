@@ -10,7 +10,7 @@ use std::time::Duration;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use support::{FakeEngine, agent, stale_idle};
-use zuis_api::{Client, ClientError, CreateBot, SendKeys, SendOutcome, StatusReason};
+use zuis_api::{Client, ClientError, CreateBot, SendKeys, SendOutcome, StartBot, StatusReason};
 use zuis_core::terminal::{EngineKind, KindTable, StateHint, TerminalAgent, builtin_profiles};
 use zuis_core::{Core, ErrorCode};
 use zuis_server::home::HomeDirs;
@@ -71,7 +71,16 @@ impl Server {
 
     async fn start(&self, name: &str) {
         self.engine.play([vec![], vec![agent(StateHint::Idle)]]);
-        self.client.start(name, false).await.expect("start");
+        self.client
+            .start(
+                name,
+                &StartBot {
+                    resume: false,
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("start");
     }
 
     /// A raw request, for what the client would never send.

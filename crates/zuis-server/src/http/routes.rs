@@ -12,7 +12,7 @@ use utoipa::{IntoParams, OpenApi};
 use zuis_api::*;
 use zuis_core::{
     AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Key, ProfileName,
-    StartMode, Timestamp,
+    SessionId, StartMode, Timestamp,
 };
 
 use super::App;
@@ -133,6 +133,8 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         epoch: binding.epoch,
         created_at: time(binding.created_at)?,
         detail,
+        sent: None,
+        not_sent: None,
     })
 }
 
@@ -235,12 +237,39 @@ async fn create(
     request_body = StartBot, responses(
     (status = 200, body = BotInfo), (status = "default", body = ErrorEnvelope)))]
 async fn start(State(app): Shared, Name(bot): Name, Body(body): Body<StartBot>) -> Answer<BotInfo> {
-    let mode = if body.resume {
-        StartMode::Continue
-    } else {
-        StartMode::Fresh
+    let mode = match (body.resume, body.session) {
+        (true, Some(_)) => return Err(Failure::invalid("continue and session exclude each other")),
+        (true, None) => StartMode::Continue,
+        (false, Some(id)) => StartMode::Resume(SessionId::new(id)?),
+        (false, None) => StartMode::Fresh,
     };
-    one_bot(&app, Command::StartBot { bot, mode }).await
+    let message = body.message;
+    match app
+        .execute(Command::StartBot { bot, mode, message })
+        .await?
+    {
+        CommandOutput::Bot(view) => bot_info(view, None).map(Json),
+        CommandOutput::StartedWithMessage { bot, message } => {
+            let mut info = bot_info(bot, None)?;
+            match message {
+                Ok(sent) => info.sent = Some(send_result(sent)?),
+                Err(error) => info.not_sent = Some(Failure::from(error).into_error()),
+            }
+            Ok(Json(info))
+        }
+        other => Err(unexpected(other)),
+    }
+}
+
+fn send_result(sent: zuis_core::SendResult) -> Result<SendResult, Failure> {
+    Ok(SendResult {
+        bot: sent.bot.to_string(),
+        outcome: SendOutcome::from_wire(sent.outcome.as_str()),
+        bytes: sent.bytes,
+        removed_chars: sent.removed_chars,
+        at: time(sent.at)?,
+        detail: sent.detail,
+    })
 }
 
 #[utoipa::path(post, path = "/v1/bots/{name}/stop", params(("name" = String, Path)), responses(
@@ -283,14 +312,7 @@ async fn send(
         text: body.text,
     };
     match app.execute(command).await? {
-        CommandOutput::Sent(sent) => Ok(Json(SendResult {
-            bot: sent.bot.to_string(),
-            outcome: SendOutcome::from_wire(sent.outcome.as_str()),
-            bytes: sent.bytes,
-            removed_chars: sent.removed_chars,
-            at: time(sent.at)?,
-            detail: sent.detail,
-        })),
+        CommandOutput::Sent(sent) => send_result(sent).map(Json),
         other => Err(unexpected(other)),
     }
 }

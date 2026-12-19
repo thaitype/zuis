@@ -11,11 +11,12 @@ export type BotStatus = Open<Schemas["BotStatus"]>;
 export type StatusReason = Open<Schemas["StatusReason"]>;
 export type SendOutcome = Open<Schemas["SendOutcome"]>;
 
-export type BotInfo = Omit<Schemas["BotInfo"], "status" | "reason"> & {
-  status: BotStatus;
-  reason: StatusReason;
-};
-export type BotList = Omit<Schemas["BotList"], "items"> & { items: BotInfo[] };
 export type SendResult = Omit<Schemas["SendResult"], "outcome"> & {
   outcome: SendOutcome;
 };
+export type BotInfo = Omit<Schemas["BotInfo"], "status" | "reason" | "sent"> & {
+  status: BotStatus;
+  reason: StatusReason;
+  sent?: SendResult | null;
+};
+export type BotList = Omit<Schemas["BotList"], "items"> & { items: BotInfo[] };

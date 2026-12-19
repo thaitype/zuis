@@ -174,6 +174,13 @@ pub struct BotInfo {
     /// Set when stopping left something behind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Only in the answer to a start with a message that went out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<SendResult>,
+    /// Only in the answer to a start with a message that did not: the bot is
+    /// started all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_sent: Option<ApiError>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -199,6 +206,12 @@ pub struct StartBot {
     /// Resume the conversation zuis started for this bot.
     #[serde(default, rename = "continue")]
     pub resume: bool,
+    /// Resume this conversation of the bot's home. Not with `continue`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// Sent once the agent is ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

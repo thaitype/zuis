@@ -7,6 +7,7 @@ export const listed: BotList["items"][number]["status"] = "sleeping";
 export const reason: BotInfo["reason"] = "sleeping";
 export const listedReason: BotList["items"][number]["reason"] = "sleeping";
 export const outcome: SendResult["outcome"] = "queued";
+export const sentAtStart: NonNullable<BotInfo["sent"]>["outcome"] = "queued";
 
 // @ts-expect-error a status is still a string
 export const wrong: BotStatus = 1;

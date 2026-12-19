@@ -7,13 +7,13 @@ mod kind;
 mod profiles;
 mod text;
 
-pub use agent::{TerminalAgent, Timing};
+pub use agent::{Host, SessionFiles, TerminalAgent, Timing};
 pub use cmdline::command_line;
 pub use engine::{
     EngineError, EngineInfo, Found, SessionRef, SessionSpec, StateHint, TerminalEngine,
     only_a_shell,
 };
-pub use kind::{KindSpec, KindTable, SessionFlags};
+pub use kind::{ConfigDirVar, KindSpec, KindTable, SessionFlags};
 pub use profiles::{ProfileError, builtin_profiles, resolve_profile};
 pub use text::{Cleaned, clean_text};
 
@@ -34,4 +34,15 @@ pub struct TerminalBinding {
     pub expect_process: String,
     /// The session id zuis made, if any. Only this one is ever resumed (PRN-4).
     pub agent_session: Option<String>,
+    /// The config directory the last start gave the agent, which is where the
+    /// conversation is.
+    pub config_dir: Option<ConfigDir>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigDir {
+    pub path: String,
+    /// Whether the variable is set to `path`. If not, it is unset, which an
+    /// agent does not treat the same as being set to its default.
+    pub explicit: bool,
 }

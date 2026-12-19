@@ -27,6 +27,7 @@ fn binding(bot: &str) -> Binding {
             engine: ENGINES[0],
             label: BotLabel(format!("zuis-{bot}-0a1b2c3d")),
             expect_process: "claude".into(),
+            config_dir: None,
             agent_session: Some("s-1".into()),
         }),
         lifecycle: Lifecycle::Started,
