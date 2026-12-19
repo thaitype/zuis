@@ -3,13 +3,10 @@
 //! it needs `herdr` (on PATH, or in HERDR_BIN) and `python3`. Run it with
 //! `cargo test -p zuis-server --test e2e_herdr -- --ignored`.
 
-use std::ffi::OsString;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command as Process, Output};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use zuis_core::terminal::{
     BotLabel, Found, KindSpec, KindTable, TerminalAgent, TerminalEngine, builtin_profiles,
@@ -22,6 +19,8 @@ use zuis_core::{
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 use zuis_server::home::HomeDirs;
 use zuis_server::state::StateStore;
+
+mod common;
 
 /// Runs `cat`, which no engine takes for an agent.
 const CAT: KindSpec = KindSpec {
@@ -36,99 +35,21 @@ const CAT: KindSpec = KindSpec {
     exit_text: None,
 };
 
-/// A program that calls itself `claude`, notes what it is given and leaves on
-/// `/exit`.
-const STAND_IN: &str = r#"#!/usr/bin/env python3
-import ctypes, os, sys, tty
-ctypes.CDLL(None).prctl(15, b"claude", 0, 0, 0)
-here = os.path.dirname(os.path.abspath(__file__))
-with open(here + "/argv", "a") as f:
-    f.write(" ".join(sys.argv[1:]) + "\n")
-tty.setraw(0)
-os.write(1, b"stand-in ready\r\n> ")
-seen = b""
-with open(here + "/input", "ab", buffering=0) as log:
-    while b"/exit\r" not in seen:
-        data = os.read(0, 65536)
-        if not data:
-            break
-        log.write(data)
-        seen = (seen + data)[-64:]
-        os.write(1, data.replace(b"\r", b"\r\n> "))
-"#;
-
 struct Sandbox {
-    dir: tempfile::TempDir,
-    herdr: PathBuf,
-    session: String,
-    env: Vec<(OsString, OsString)>,
+    herdr: common::Herdr,
     engine: Arc<HerdrEngine>,
     core: Core,
 }
 
-fn find_herdr() -> PathBuf {
-    if let Some(path) = std::env::var_os("HERDR_BIN") {
-        let path = PathBuf::from(path);
-        assert!(path.is_file(), "HERDR_BIN is not a file");
-        return path;
-    }
-    std::env::var_os("PATH")
-        .iter()
-        .flat_map(std::env::split_paths)
-        .map(|dir| dir.join("herdr"))
-        .find(|p| p.is_file())
-        .expect("herdr is needed for this test: put it on PATH or set HERDR_BIN")
-}
-
 impl Sandbox {
     fn new() -> Self {
-        let herdr = find_herdr();
-        // Under /tmp: a socket path may only be about 100 bytes long.
-        let dir = tempfile::Builder::new()
-            .prefix("zt.")
-            .tempdir_in("/tmp")
-            .expect("dir");
-        let base = dir.path().to_owned();
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .subsec_nanos();
-        let session = format!("zuis-try-{nanos:08x}");
+        let herdr = common::Herdr::new();
+        let base = herdr.base().to_owned();
+        let stand_in = herdr.stand_in();
 
-        let mut env: Vec<(OsString, OsString)> = [
-            ("PATH", "/usr/local/bin:/usr/bin:/bin"),
-            ("TERM", "xterm-256color"),
-            ("LANG", "C.UTF-8"),
-            ("SHELL", "/bin/bash"),
-        ]
-        .map(|(k, v)| (k.into(), v.into()))
-        .to_vec();
-        for (key, name) in [
-            ("HOME", "h"),
-            ("XDG_CONFIG_HOME", "c"),
-            ("XDG_RUNTIME_DIR", "r"),
-            ("XDG_STATE_HOME", "s"),
-            ("XDG_DATA_HOME", "d"),
-        ] {
-            let path = base.join(name);
-            fs::create_dir(&path).expect("dir");
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("mode");
-            env.push((key.into(), path.into()));
-        }
-        fs::create_dir(base.join("c/herdr")).expect("dir");
-        fs::write(
-            base.join("c/herdr/config.toml"),
-            "[update]\nversion_check = false\nmanifest_check = false\n\
-             [terminal]\ndefault_shell = \"/bin/bash\"\n",
-        )
-        .expect("config");
-        let stand_in = base.join("claude");
-        fs::write(&stand_in, STAND_IN).expect("stand-in");
-        fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).expect("mode");
-
-        let config = HerdrConfig::session(&session, &base.join("c"), base.join("herdr.log"))
-            .with_program(herdr.clone())
-            .with_env(env.clone());
+        let config = HerdrConfig::session(&herdr.session, &base.join("c"), base.join("herdr.log"))
+            .with_program(herdr.program.clone())
+            .with_env(herdr.env.clone());
         let engine = Arc::new(HerdrEngine::new(config));
 
         let kinds = KindTable::default().with(CAT);
@@ -158,32 +79,14 @@ impl Sandbox {
             vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
         );
         Self {
-            dir,
             herdr,
-            session,
-            env,
             engine,
             core,
         }
     }
 
-    /// A `herdr` command against this sandbox's session.
-    fn command(&self, args: &[&str]) -> Process {
-        let mut command = Process::new(&self.herdr);
-        command
-            .args(["--session", &self.session])
-            .args(args)
-            .env_clear()
-            .envs(self.env.clone());
-        command
-    }
-
-    fn herdr(&self, args: &[&str]) -> Output {
-        self.command(args).output().expect("herdr")
-    }
-
     fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
+        self.herdr.base().join(name)
     }
 
     async fn run(&self, command: Command) -> Result<CommandOutput, CoreError> {
@@ -284,14 +187,6 @@ impl Sandbox {
     }
 }
 
-impl Drop for Sandbox {
-    fn drop(&mut self) {
-        // Ends the server this test started, and with it its panes.
-        // No panic here: a test that already failed would abort.
-        let _ = self.command(&["server", "stop"]).output();
-    }
-}
-
 fn name(bot: &str) -> BotName {
     BotName::new(bot).expect("name")
 }
@@ -326,7 +221,7 @@ async fn t16_nothing_is_typed_into_a_shell() {
     );
 
     // A second server for the session leaves the first one running.
-    let second = s.herdr(&["server"]);
+    let second = s.herdr.run(&["server"]);
     assert!(!second.status.success());
     assert!(has(&second.stderr, "already running"));
     s.engine.check().await.expect("still running");
@@ -364,7 +259,7 @@ async fn t16_nothing_is_typed_into_a_shell() {
     assert_eq!(s.panes(&label).await[0].session, pane);
 
     // A server that went away: the panes come back as plain shells.
-    assert!(s.herdr(&["server", "stop"]).status.success());
+    assert!(s.herdr.run(&["server", "stop"]).status.success());
     assert_eq!(s.status("a").await, BotStatus::Unavailable);
     s.engine.ensure_running().await.expect("restart");
     s.wait_for("a", BotStatus::NotRunning).await;
@@ -375,7 +270,7 @@ async fn t16_nothing_is_typed_into_a_shell() {
     );
 
     // And a start alone brings the server back.
-    assert!(s.herdr(&["server", "stop"]).status.success());
+    assert!(s.herdr.run(&["server", "stop"]).status.success());
     assert_eq!(
         s.start("a", StartMode::Fresh).await,
         (BotStatus::Unknown, 4)

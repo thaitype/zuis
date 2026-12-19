@@ -1,0 +1,187 @@
+//! Putting `zuisd` together from its options and directories.
+
+use std::ffi::OsString;
+use std::io;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::net::TcpListener;
+use zuis_core::terminal::{KindTable, TerminalAgent, TerminalEngine};
+use zuis_core::{Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
+use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
+
+use crate::config::{ConfigError, load_profiles};
+use crate::home::HomeDirs;
+use crate::http::{App, HostRule, router};
+use crate::state::{StateError, StateStore};
+
+/// Longer than the longest command, a start.
+const DRAIN: Duration = Duration::from_secs(35);
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub listen: SocketAddr,
+    pub allow_remote: bool,
+    pub herdr_session: String,
+    /// Talk to this socket and never start a server.
+    pub herdr_socket: Option<PathBuf>,
+    pub start_herdr: bool,
+    pub max_message: usize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            listen: SocketAddr::from(([127, 0, 0, 1], 7420)),
+            allow_remote: false,
+            herdr_session: "default".into(),
+            herdr_socket: None,
+            start_herdr: true,
+            max_message: DEFAULT_MAX_MESSAGE,
+        }
+    }
+}
+
+/// Where zuisd keeps things, after the XDG base directory rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dirs {
+    pub user_home: PathBuf,
+    pub config_home: PathBuf,
+    /// `bots.json`, the lock and the Herdr log.
+    pub state: PathBuf,
+    /// The homes of bots.
+    pub bots: PathBuf,
+}
+
+impl Dirs {
+    pub fn from_env(var: impl Fn(&str) -> Option<OsString>) -> Result<Self, StartError> {
+        // The XDG rules say to ignore a relative path.
+        let absolute = |name| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
+        let user_home = absolute("HOME").ok_or(StartError::NoHome)?;
+        let base =
+            |name, fallback: &str| absolute(name).unwrap_or_else(|| user_home.join(fallback));
+        Ok(Self {
+            config_home: base("XDG_CONFIG_HOME", ".config"),
+            state: base("XDG_STATE_HOME", ".local/state").join("zuis"),
+            bots: base("XDG_DATA_HOME", ".local/share").join("zuis/bots"),
+            user_home,
+        })
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error("HOME is not set to an absolute path")]
+    NoHome,
+    #[error(
+        "{0} is not a loopback address and there is no auth; \
+         pass --allow-remote-without-auth to listen there all the same"
+    )]
+    Remote(SocketAddr),
+    #[error("invalid Herdr session name {0:?}")]
+    Session(String),
+    #[error("--max-message must be 1 to {MAX_MESSAGE_CAP}")]
+    MaxMessage,
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error(transparent)]
+    State(#[from] StateError),
+    #[error("cannot listen on {address}: {source}")]
+    Listen {
+        address: SocketAddr,
+        source: io::Error,
+    },
+}
+
+fn herdr_config(options: &Options, dirs: &Dirs) -> Result<HerdrConfig, StartError> {
+    if let Some(socket) = &options.herdr_socket {
+        return Ok(HerdrConfig::socket(socket.clone()));
+    }
+    let name = &options.herdr_session;
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    // It becomes a directory name and an argument.
+    if !name.chars().all(plain) || !name.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        return Err(StartError::Session(name.clone()));
+    }
+    let config = HerdrConfig::session(name, &dirs.config_home, dirs.state.join("herdr.log"));
+    Ok(if options.start_herdr {
+        config
+    } else {
+        config.without_spawn()
+    })
+}
+
+/// A daemon that is ready to serve.
+pub struct Daemon {
+    pub address: SocketAddr,
+    listener: TcpListener,
+    app: Arc<App>,
+}
+
+/// Does everything that can refuse to start. An engine that is not there does
+/// not: it may come later.
+pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartError> {
+    if !options.listen.ip().is_loopback() && !options.allow_remote {
+        return Err(StartError::Remote(options.listen));
+    }
+    if !(1..=MAX_MESSAGE_CAP).contains(&options.max_message) {
+        return Err(StartError::MaxMessage);
+    }
+    let herdr = herdr_config(options, dirs)?;
+    let kinds = KindTable::default();
+    let profiles = load_profiles(
+        &dirs.config_home.join("zuis/config.toml"),
+        &kinds,
+        &dirs.user_home,
+    )?;
+    let store = StateStore::open(&dirs.state, &[ENGINE])?;
+
+    let engine = Arc::new(HerdrEngine::new(herdr));
+    match engine.check().await {
+        Ok(info) => eprintln!("zuisd: herdr {}", info.version),
+        Err(e) => eprintln!("zuisd: herdr not reachable yet: {e}"),
+    }
+
+    let listen = |source| StartError::Listen {
+        address: options.listen,
+        source,
+    };
+    let listener = TcpListener::bind(options.listen).await.map_err(listen)?;
+    let address = listener.local_addr().map_err(listen)?;
+
+    let core = Core::new(
+        Arc::new(store),
+        Arc::new(HomeDirs {
+            base: dirs.bots.clone(),
+        }),
+        profiles,
+        vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
+    )
+    .with_max_message(options.max_message);
+    let remote = !address.ip().is_loopback();
+    let hosts = HostRule::new(address.ip(), address.port(), remote);
+    Ok(Daemon {
+        address,
+        listener,
+        app: Arc::new(App::new(core, vec![engine], hosts)),
+    })
+}
+
+impl Daemon {
+    /// Serves until `shutdown` resolves, then lets running commands finish so
+    /// that what they did is stored.
+    pub async fn serve(
+        self,
+        shutdown: impl Future<Output = ()> + Send + 'static,
+    ) -> io::Result<()> {
+        axum::serve(self.listener, router(Arc::clone(&self.app)))
+            .with_graceful_shutdown(shutdown)
+            .await?;
+        if !self.app.drain(DRAIN).await {
+            eprintln!("zuisd: gave up waiting for a running command");
+        }
+        Ok(())
+    }
+}

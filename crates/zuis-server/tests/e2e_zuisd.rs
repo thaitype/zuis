@@ -1,0 +1,101 @@
+//! The real `zuisd` and its client against a real Herdr of the test's own.
+//! Ignored by default: see `common`. Run it with
+//! `cargo test -p zuis-server --test e2e_zuisd -- --ignored`.
+
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use zuis_api::{BotStatus, Client, CreateBot, SendKeys, SendOutcome};
+
+mod common;
+
+/// Stops `zuisd` when the test ends, also by failing.
+struct Daemon(Child);
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a real Herdr"]
+async fn t16_a_bot_over_http() {
+    let herdr = common::Herdr::new();
+    let stand_in = herdr.stand_in();
+    let config = herdr.base().join("c/zuis");
+    fs::create_dir(&config).expect("dir");
+    fs::write(
+        config.join("config.toml"),
+        format!(
+            "[profiles.stand-in]\nkind = \"claude-code\"\ncommand = \"{}\"\n",
+            stand_in.display()
+        ),
+    )
+    .expect("config");
+
+    // zuisd finds herdr on PATH and starts the server with its own environment.
+    let path = format!(
+        "{}:/usr/local/bin:/usr/bin:/bin",
+        herdr.program.parent().expect("dir").display()
+    );
+    let mut daemon = Daemon(
+        Command::new(env!("CARGO_BIN_EXE_zuisd"))
+            .args(["--listen", "127.0.0.1:0", "--herdr-session", &herdr.session])
+            .env_clear()
+            .envs(herdr.env.clone())
+            .env("PATH", path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("zuisd"),
+    );
+    let mut line = String::new();
+    BufReader::new(daemon.0.stdout.take().expect("stdout"))
+        .read_line(&mut line)
+        .expect("line");
+    let url = line
+        .trim()
+        .strip_prefix("zuisd listening on ")
+        .expect("url");
+    let client = Client::new(url).expect("client");
+    assert!(!client.health().await.expect("health").engines[0].available);
+
+    let bot = CreateBot {
+        name: "a".into(),
+        profile: "stand-in".into(),
+        home: None,
+    };
+    client.create(&bot).await.expect("create");
+    let started = client.start("a", false).await.expect("start");
+    assert_eq!((started.status, started.epoch), (BotStatus::Ready, 1));
+    assert!(client.health().await.expect("health").engines[0].available);
+
+    let sent = client.send("a", "hello from http").await.expect("send");
+    assert_eq!(sent.outcome, SendOutcome::Delivered);
+    let keys = SendKeys {
+        keys: vec!["Down".into()],
+        epoch: Some(1),
+    };
+    client.keys("a", &keys).await.expect("keys");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let screen = client.screen("a", 50).await.expect("screen");
+    assert!(screen.text.contains("hello from http"), "{}", screen.text);
+
+    assert_eq!(
+        client.stop("a").await.expect("stop").status,
+        BotStatus::Stopped
+    );
+    let again = client.start("a", true).await.expect("continue");
+    assert_eq!((again.status, again.epoch), (BotStatus::Ready, 2));
+    client.remove("a", true).await.expect("remove");
+
+    // zuisd leaves Herdr running when it goes.
+    let pid = daemon.0.id().to_string();
+    let kill = Command::new("kill").args(["-TERM", &pid]).status();
+    assert!(kill.expect("kill").success());
+    assert!(daemon.0.wait().expect("wait").success());
+    assert!(herdr.run(&["workspace", "list"]).status.success());
+}

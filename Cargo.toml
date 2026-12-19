@@ -24,7 +24,7 @@ shlex = "1"
 tempfile = "3"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting", "parsing"] }
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.9"
 utoipa = "5"
 uuid = { version = "1", features = ["v4"] }

@@ -12,6 +12,7 @@ zuis-api.workspace = true
 zuis-core.workspace = true
 zuis-herdr.workspace = true
 axum.workspace = true
+clap.workspace = true
 tokio.workspace = true
 utoipa.workspace = true
 serde.workspace = true
