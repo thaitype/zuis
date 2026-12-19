@@ -196,6 +196,12 @@ pub struct BotInfo {
     pub epoch: u32,
     /// RFC 3339.
     pub created_at: String,
+    /// RFC 3339: the newest of the last start, message or keys through zuisd and
+    /// the agent's last write to its conversation. `null` if there was none.
+    #[schema(required)]
+    pub last_active_at: Option<String>,
+    /// The host name of the machine zuisd runs on.
+    pub machine: String,
     /// The conversation that continue would resume. Absent until a start of an
     /// agent that has sessions.
     #[serde(default, skip_serializing_if = "Option::is_none")]

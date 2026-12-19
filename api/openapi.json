@@ -814,7 +814,9 @@
           "status",
           "reason",
           "epoch",
-          "created_at"
+          "created_at",
+          "last_active_at",
+          "machine"
         ],
         "properties": {
           "agent": {
@@ -845,6 +847,17 @@
           },
           "home": {
             "type": "string"
+          },
+          "last_active_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339: the newest of the last start, message or keys through zuisd and\nthe agent's last write to its conversation. `null` if there was none."
+          },
+          "machine": {
+            "type": "string",
+            "description": "The host name of the machine zuisd runs on."
           },
           "name": {
             "type": "string"

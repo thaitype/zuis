@@ -34,5 +34,6 @@ CREATE TABLE bots (
   lifecycle TEXT NOT NULL CHECK (lifecycle IN ('created', 'started', 'stopped')),
   epoch INTEGER NOT NULL,
   created_at TEXT NOT NULL,
+  last_active_at TEXT,
   CHECK ((config_dir IS NULL) = (config_dir_explicit IS NULL))
 ) STRICT;

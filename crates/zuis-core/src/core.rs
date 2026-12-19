@@ -197,7 +197,24 @@ impl Core {
             Lifecycle::Stopped => StatusReason::Stopped,
             Lifecycle::Started => self.provider(&binding)?.reason(&binding).await,
         };
-        Ok(BotView { binding, reason })
+        let written = self
+            .provider(&binding)
+            .ok()
+            .and_then(|p| p.last_write(&binding));
+        // `None` sorts below every time.
+        let last_active_at = binding.last_active_at.max(written);
+        Ok(BotView {
+            binding,
+            reason,
+            last_active_at,
+        })
+    }
+
+    /// Notes that something just went to the bot. The caller holds its lock.
+    /// What went out is out, so a failure to store this fails nothing.
+    fn touch(&self, mut binding: Binding, at: crate::Timestamp) {
+        binding.last_active_at = Some(at);
+        let _ = self.registry.save(&binding);
     }
 
     async fn create(
@@ -236,6 +253,7 @@ impl Core {
             lifecycle: Lifecycle::Created,
             epoch: 0,
             created_at: crate::Timestamp::now_utc(),
+            last_active_at: None,
         };
         self.registry.save(&binding)?;
         Ok(CommandOutput::Bot(self.view(binding).await?))
@@ -294,18 +312,33 @@ impl Core {
         match started.end {
             StartEnd::Running(reason) => {
                 binding.epoch += 1;
+                binding.last_active_at = Some(crate::Timestamp::now_utc());
                 self.registry.save(&binding)?;
                 let Some(text) = message else {
-                    return Ok(CommandOutput::Bot(BotView { binding, reason }));
+                    let last_active_at = binding.last_active_at;
+                    return Ok(CommandOutput::Bot(BotView {
+                        binding,
+                        reason,
+                        last_active_at,
+                    }));
                 };
                 // Still under the bot's lock, and through the gate of `send`,
                 // which is what keeps it from answering a question.
                 let message = self.deliver(&binding, text).await;
-                let bot = BotView { binding, reason };
+                if let Ok(sent) = &message {
+                    binding.last_active_at = Some(sent.at);
+                }
+                let last_active_at = binding.last_active_at;
+                let bot = BotView {
+                    binding,
+                    reason,
+                    last_active_at,
+                };
                 Ok(CommandOutput::StartedWithMessage { bot, message })
             }
             StartEnd::TimedOut(screen) => {
                 // Stored all the same: there is a pane, and a session to resume.
+                binding.last_active_at = Some(crate::Timestamp::now_utc());
                 self.registry.save(&binding)?;
                 Err(CoreError::new(
                     ErrorCode::StartTimeout,
@@ -396,12 +429,14 @@ impl Core {
     /// The caller holds the bot's lock.
     async fn deliver(&self, binding: &Binding, text: &str) -> Result<SendResult, CoreError> {
         let delivery = self.provider(binding)?.send(binding, text).await?;
+        let at = crate::Timestamp::now_utc();
+        self.touch(binding.clone(), at);
         Ok(SendResult {
             bot: binding.bot.clone(),
             outcome: delivery.outcome,
             bytes: delivery.bytes,
             removed_chars: delivery.removed_chars,
-            at: crate::Timestamp::now_utc(),
+            at,
             detail: delivery.detail,
         })
     }
@@ -442,6 +477,7 @@ impl Core {
             .control()
             .ok_or_else(|| unsupported("keys"))?;
         control.send_keys(&binding, keys, binding.epoch).await?;
+        self.touch(binding, crate::Timestamp::now_utc());
         Ok(CommandOutput::KeysSent)
     }
 

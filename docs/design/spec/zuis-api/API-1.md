@@ -14,6 +14,9 @@ Answers may carry new fields. Request bodies refuse unknown fields.
 A profile is created from the fields of a `config.toml` profile and a `name`. No answer holds its
 command, errors included. `source` is `builtin`, `config` or `stored`, open like the values above.
 
+A bot also carries `last_active_at` (RFC 3339, or `null`; `CORE-2`) and `machine`, the host name
+zuisd runs on, which is the same for every bot.
+
 After the first start a bot also carries `agent_session`, the conversation its agent is in
 (`CORE-10`). An agent saves a conversation only once something is said in it (`CORE-6`).
 

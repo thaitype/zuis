@@ -88,6 +88,10 @@ pub trait AgentProvider: Send + Sync {
     async fn transcript_stamp(&self, _binding: &Binding) -> Result<TranscriptStamp, CoreError> {
         Ok(TranscriptStamp::default())
     }
+    /// When the agent last saved something of the conversation it is in.
+    fn last_write(&self, _binding: &Binding) -> Option<crate::Timestamp> {
+        None
+    }
     async fn sessions(&self, _binding: &Binding) -> Result<Vec<SessionSummary>, CoreError> {
         Err(unsupported("the sessions of this kind of agent"))
     }

@@ -43,7 +43,7 @@ fn answer_once(status: &str, body: &str) -> (Client, thread::JoinHandle<String>)
 #[tokio::test]
 async fn t17_values_from_a_newer_server_do_not_fail() {
     let bot = r#"{"items":[{"name":"a","profile":"p","home":"/srv/a","epoch":1,
-        "agent":{"kind":"sdk","url":"x"},"status":"sleeping","reason":"dreaming","created_at":"2026-01-01T00:00:00Z",
+        "agent":{"kind":"sdk","url":"x"},"status":"sleeping","reason":"dreaming","created_at":"2026-01-01T00:00:00Z","last_active_at":null,"machine":"m",
         "new_field":true}],"next":null}"#;
     let (client, _server) = answer_once("200 OK", bot);
     let list = client.bots(None, None, None).await.expect("list");

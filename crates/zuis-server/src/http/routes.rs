@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State};
@@ -173,11 +173,22 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         reason: zuis_api::StatusReason::from_wire(view.reason.as_str()),
         epoch: binding.epoch,
         created_at: time(binding.created_at)?,
+        last_active_at: view.last_active_at.map(time).transpose()?,
+        machine: machine(),
         agent_session,
         detail,
         sent: None,
         not_sent: None,
     })
+}
+
+/// The host name, read once: it is the same for every bot.
+fn machine() -> String {
+    static NAME: LazyLock<String> = LazyLock::new(|| {
+        let system = rustix::system::uname();
+        system.nodename().to_string_lossy().into_owned()
+    });
+    NAME.clone()
 }
 
 fn unexpected(output: CommandOutput) -> Failure {

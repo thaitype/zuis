@@ -42,14 +42,15 @@ pub enum RegistryError {
 /// with it what refers to the bot.
 const SAVE: &str = "\
 INSERT INTO bots (name, profile, home, agent_kind, engine, label, expect_process,
-  agent_session, config_dir, config_dir_explicit, lifecycle, epoch, created_at)
-VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  agent_session, config_dir, config_dir_explicit, lifecycle, epoch, created_at, last_active_at)
+VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (name) DO UPDATE SET
   profile = excluded.profile, home = excluded.home, agent_kind = excluded.agent_kind,
   engine = excluded.engine, label = excluded.label,
   expect_process = excluded.expect_process, agent_session = excluded.agent_session,
   config_dir = excluded.config_dir, config_dir_explicit = excluded.config_dir_explicit,
-  lifecycle = excluded.lifecycle, epoch = excluded.epoch, created_at = excluded.created_at";
+  lifecycle = excluded.lifecycle, epoch = excluded.epoch, created_at = excluded.created_at,
+  last_active_at = excluded.last_active_at";
 
 fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
     let AgentBinding::Terminal(t) = &binding.agent else {
@@ -65,6 +66,11 @@ fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
         .created_at
         .format(&Rfc3339)
         .map_err(|e| e.to_string())?;
+    let last_active_at = binding
+        .last_active_at
+        .map(|at| at.format(&Rfc3339))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     Ok(Stmt::new(SAVE)
         .bind(binding.bot.to_string())
         .bind(binding.profile.to_string())
@@ -77,7 +83,8 @@ fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
         .bind(t.config_dir.as_ref().map(|c| i64::from(c.explicit)))
         .bind(lifecycle)
         .bind(i64::from(binding.epoch))
-        .bind(created_at))
+        .bind(created_at)
+        .bind(last_active_at))
 }
 
 fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
@@ -118,6 +125,10 @@ fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
         },
         epoch: u32::try_from(epoch).map_err(|e| e.to_string())?,
         created_at: Timestamp::parse(text("created_at")?, &Rfc3339).map_err(|e| e.to_string())?,
+        last_active_at: optional("last_active_at")?
+            .map(|at| Timestamp::parse(&at, &Rfc3339))
+            .transpose()
+            .map_err(|e| e.to_string())?,
     })
 }
 

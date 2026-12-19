@@ -119,6 +119,8 @@ pub struct ScreenText {
 pub struct BotView {
     pub binding: Binding,
     pub reason: StatusReason,
+    /// The newest of what zuis did with the bot and what its agent last saved.
+    pub last_active_at: Option<crate::Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

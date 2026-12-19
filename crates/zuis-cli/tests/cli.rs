@@ -282,7 +282,7 @@ fn named(name: &str, status: &str, reason: &str, home: &str) -> String {
     json!({
         "name": name, "profile": "p", "home": home, "epoch": 3,
         "status": status, "reason": reason,
-        "agent": { "kind": "sdk" }, "created_at": "2026-01-01T00:00:00Z", "later": 1
+        "agent": { "kind": "sdk" }, "created_at": "2026-01-01T00:00:00Z", "last_active_at": null, "machine": "m", "later": 1
     })
     .to_string()
 }

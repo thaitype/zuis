@@ -42,6 +42,7 @@ fn binding(bot: &str) -> Binding {
         lifecycle: Lifecycle::Started,
         epoch: 3,
         created_at: Timestamp::from_unix_timestamp(1_800_000_000).expect("time"),
+        last_active_at: Timestamp::from_unix_timestamp(1_800_000_100).ok(),
     }
 }
 
@@ -132,7 +133,7 @@ async fn t9_state_holds_no_pane_id() {
     assert_eq!(
         found[0].text("n").expect("names"),
         "name,profile,home,agent_kind,engine,label,expect_process,agent_session,\
-         config_dir,config_dir_explicit,lifecycle,epoch,created_at"
+         config_dir,config_dir_explicit,lifecycle,epoch,created_at,last_active_at"
     );
 }
 

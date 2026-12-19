@@ -683,6 +683,15 @@ impl AgentProvider for TerminalAgent {
         })
     }
 
+    fn last_write(&self, binding: &Binding) -> Option<Timestamp> {
+        let (terminal, _) = self.terminal(binding).ok()?;
+        self.kind_with_transcripts(terminal)?;
+        let config = Path::new(&terminal.config_dir.as_ref()?.path);
+        let id = terminal.agent_session.as_ref()?;
+        let (_, at) = self.host.sessions.stamp(config, &binding.home, id)?;
+        Some(at.into())
+    }
+
     fn forget(&self, binding: &Binding) {
         let AgentBinding::Terminal(terminal) = &binding.agent;
         self.host.sessions.remove_log(&terminal.label.0);

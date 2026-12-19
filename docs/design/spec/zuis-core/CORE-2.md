@@ -6,8 +6,13 @@ follows: [PRN-10]
 
 A bot name and a profile name match `[a-z][a-z0-9-]{0,31}`.
 
-A record holds the name, the profile name, the home, the agent binding, the lifecycle, the epoch
-and the creation time.
+A record holds the name, the profile name, the home, the agent binding, the lifecycle, the epoch,
+the creation time and when the bot was last active through zuis.
+
+That time is set by a start that reaches its agent or times out, by a message that goes to the
+agent, and by keys. A refused message does not set it. A bot is shown with `last_active_at`: the
+newer of it and the last write to the file of the conversation the bot is in, or none if there was
+neither.
 
 The lifecycle is what the user asked for last: `created`, `started` or `stopped`. It is not the
 live state, which is the status and its reason (`CORE-3`).

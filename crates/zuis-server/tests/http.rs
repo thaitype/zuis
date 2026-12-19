@@ -319,12 +319,21 @@ async fn t10_a_bot_from_create_to_remove() {
     assert_eq!(created["reason"], "created");
     assert_eq!(created["agent"]["expect_process"], "claude");
     assert!(created["agent"].get("agent_session").is_none());
+    // Said, as null, before anything happened.
+    assert!(created["last_active_at"].is_null() && created.get("last_active_at").is_some());
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").expect("host name");
+    assert_eq!(created["machine"], host.trim());
 
     s.start("a").await;
     let bot = s.client.bot("a").await.expect("get");
     assert_eq!((bot.reason, bot.epoch), (StatusReason::Ready, 1));
     assert_eq!(bot.status, zuis_api::BotStatus::Idle);
     assert!(bot.created_at.ends_with('Z'));
+    assert!(
+        bot.last_active_at
+            .as_deref()
+            .is_some_and(|at| at.ends_with('Z'))
+    );
     let sent = s.client.send("a", "hi\x1b").await.expect("send");
     assert_eq!(
         (sent.outcome, sent.bytes, sent.removed_chars),

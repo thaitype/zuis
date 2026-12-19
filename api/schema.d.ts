@@ -267,6 +267,13 @@ export interface components {
             /** Format: int32 */
             epoch: number;
             home: string;
+            /**
+             * @description RFC 3339: the newest of the last start, message or keys through zuisd and
+             *     the agent's last write to its conversation. `null` if there was none.
+             */
+            last_active_at: string | null;
+            /** @description The host name of the machine zuisd runs on. */
+            machine: string;
             name: string;
             not_sent?: null | components["schemas"]["ApiError"];
             profile: string;

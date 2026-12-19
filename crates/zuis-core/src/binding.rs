@@ -37,4 +37,7 @@ pub struct Binding {
     /// Goes up by one on every successful start.
     pub epoch: u32,
     pub created_at: crate::Timestamp,
+    /// The last start, message or keys through zuis. What the agent wrote since
+    /// is added when the bot is looked at.
+    pub last_active_at: Option<crate::Timestamp>,
 }
