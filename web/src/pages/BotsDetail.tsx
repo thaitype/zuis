@@ -19,7 +19,7 @@ import { TerminalView } from '@/components/TerminalView'
 import { TranscriptView } from '@/components/TranscriptView'
 import { Confirm } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Toast } from '@/components/ui/toast'
 import { isRunning, knownStatus, sendBlocker } from '@/lib/botState'
 import { fullWidth } from '@/lib/composerPrefs'
@@ -31,20 +31,20 @@ import { readSessionsOpen, writeLastBot, writeSessionsOpen } from '@/lib/prefs'
 import { useIsDesktop } from '@/lib/useMediaQuery'
 import { initialView, getStoredView, onBlocked, onChoose, setStoredView, shownView, type View } from '@/lib/viewMode'
 import { cn } from '@/lib/utils'
-import { useBotsContext } from './botsContext'
+import { useBotsContext, type BotsContext } from './botsContext'
 
 export function BotsDetail() {
   const { name = '' } = useParams()
-  const { bots, loaded } = useBotsContext()
+  const { bots, loaded, listPanel } = useBotsContext()
   const bot = bots.find((b) => b.name === name)
   if (!bot) {
     return <p className="p-6 text-sm text-muted-fg">{loaded ? `There is no bot named ${name}.` : 'Loading…'}</p>
   }
   // A new key drops the temporary view of the bot that was open before.
-  return <Bot key={bot.name} bot={bot} />
+  return <Bot key={bot.name} bot={bot} listPanel={listPanel} />
 }
 
-function Bot({ bot }: { bot: BotInfo }) {
+function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPanel'] }) {
   const { name } = bot
   const desktop = useIsDesktop()
   const navigate = useNavigate()
@@ -146,6 +146,14 @@ function Bot({ bot }: { bot: BotInfo }) {
             <DropdownMenuItem className="text-status-blocked" onSelect={() => setDialog('remove')}>
               Remove…
             </DropdownMenuItem>
+            {listPanel && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={listPanel.toggle}>
+                  {listPanel.collapsed ? 'Show bot panel' : 'Hide bot panel'}
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
         <StatusBadge bot={bot} />
@@ -181,7 +189,7 @@ function Bot({ bot }: { bot: BotInfo }) {
         </div>
       )}
 
-      <div className="flex flex-col gap-2 border-t border-border px-3 py-2">
+      <div data-testid="composer-dock" className="flex flex-col gap-2 px-3 py-2">
         {bot.detail && <p className="text-xs text-muted-fg">{bot.detail}</p>}
         {startError && !starting && (
           <p role="alert" className="text-xs text-status-blocked">

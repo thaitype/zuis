@@ -6,6 +6,8 @@ import { cn } from '@/lib/utils'
 export const DropdownMenu = Menu.Root
 export const DropdownMenuTrigger = Menu.Trigger
 
+export const DropdownMenuSeparator = () => <Menu.Separator className="-mx-1 my-1 h-px bg-border" />
+
 export function DropdownMenuContent({ className, ...props }: React.ComponentProps<typeof Menu.Content>) {
   return (
     <Menu.Portal>

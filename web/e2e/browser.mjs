@@ -125,6 +125,15 @@ export async function openBrowser(profile) {
     },
     /** Types into what has the focus. */
     type: (text) => send('Input.insertText', { text }),
+    /** The left button held from one point to another. */
+    async drag([x, y], [toX, toY]) {
+      const mouse = (type, x, y, buttons) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 })
+      await mouse('mouseMoved', x, y, 0)
+      await mouse('mousePressed', x, y, 1)
+      for (let i = 1; i <= 10; i++) await mouse('mouseMoved', x + ((toX - x) * i) / 10, y + ((toY - y) * i) / 10, 1)
+      await mouse('mouseReleased', toX, toY, 0)
+      await sleep(100)
+    },
     choose: (selector, value) =>
       js(`(() => {
         const el = document.querySelector(${JSON.stringify(selector)})
