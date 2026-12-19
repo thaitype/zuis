@@ -24,7 +24,6 @@ pub enum ClientError {
     /// The request may have been carried out.
     #[error("no usable answer from zuisd: {0}")]
     Lost(String),
-    /// zuisd refused.
     #[error("{}: {}", error.code, error.message)]
     Api {
         status: u16,
@@ -68,7 +67,6 @@ impl<T: DeserializeOwned> Call<T> {
             .map_err(transport)
     }
 
-    /// Reads a body taken with [`Call::body`].
     pub fn parse(body: &str) -> Result<T, ClientError> {
         serde_json::from_str(body).map_err(|e| ClientError::Lost(e.to_string()))
     }
@@ -83,7 +81,7 @@ impl<T: DeserializeOwned + 'static> IntoFuture for Call<T> {
     }
 }
 
-/// A client for one zuisd.
+/// A client for one zuisd (API-2).
 #[derive(Debug, Clone)]
 pub struct Client {
     base: Url,

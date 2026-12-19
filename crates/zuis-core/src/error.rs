@@ -62,7 +62,7 @@ impl ErrorCode {
         }
     }
 
-    /// Whether the same request can be sent again without doing harm.
+    /// Whether the same request can be sent again without doing harm (CORE-7).
     pub fn retry_safe(self) -> bool {
         matches!(
             self,

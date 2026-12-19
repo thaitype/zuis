@@ -1,4 +1,4 @@
-//! What a terminal program such as Herdr has to offer.
+//! What a terminal program such as Herdr has to offer (CORE-9).
 
 use std::path::PathBuf;
 

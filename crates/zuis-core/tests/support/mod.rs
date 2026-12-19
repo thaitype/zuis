@@ -17,7 +17,6 @@ use zuis_core::{
     Core, CoreError, ErrorCode, HomeMaker, Key, Lifecycle, ProfileName,
 };
 
-/// A pane with the agent in it.
 pub fn agent(hint: StateHint) -> Found {
     Found {
         session: SessionRef("p1".into()),
@@ -39,7 +38,6 @@ pub fn stale_idle() -> Found {
 
 #[derive(Default)]
 pub struct Script {
-    /// Every call, in order.
     pub calls: Vec<String>,
     /// Answers of `find`; the last one stays.
     pub finds: VecDeque<Vec<Found>>,
@@ -50,7 +48,6 @@ pub struct Script {
     pub keys_error: Option<EngineError>,
     pub close_error: Option<EngineError>,
     pub submit_delay: Duration,
-    /// Only the bot with this label is slow.
     pub slow_label: Option<String>,
     /// What `find` answers once text was submitted.
     pub after_submit: Option<Vec<Found>>,
@@ -86,7 +83,6 @@ impl FakeEngine {
         script.submitted.clear();
     }
 
-    /// Calls that change the pane.
     pub fn writes(&self) -> Vec<String> {
         let mut calls = self.calls();
         calls.retain(|c| c != "find" && c != "peek");
@@ -206,7 +202,6 @@ impl BotRegistry for MemoryRegistry {
     }
 }
 
-/// Records what it was asked to make.
 #[derive(Default)]
 pub struct MemoryHomes(pub Mutex<Vec<(PathBuf, String)>>);
 

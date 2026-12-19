@@ -7,7 +7,6 @@ use crate::binding::Binding;
 use crate::error::CoreError;
 use crate::name::BotName;
 
-/// The stored records of all bots. Implementations are safe to share.
 pub trait BotRegistry: Send + Sync {
     fn get(&self, bot: &BotName) -> Option<Binding>;
     /// All records, sorted by name.

@@ -32,6 +32,6 @@ pub struct TerminalBinding {
     pub label: BotLabel,
     /// The foreground process that proves the agent is there.
     pub expect_process: String,
-    /// The session id zuis made, if any. Only this one is ever resumed.
+    /// The session id zuis made, if any. Only this one is ever resumed (PRN-4).
     pub agent_session: Option<String>,
 }

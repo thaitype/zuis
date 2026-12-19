@@ -18,7 +18,6 @@ const UNSURE: u8 = 4;
 /// More than zuisd takes; it says what is too large.
 const MAX_STDIN: u64 = 5 * 1024 * 1024;
 
-/// Why a command did not end well.
 enum Failure {
     Client(ClientError),
     /// A read made before typing: nothing was typed.
@@ -43,8 +42,8 @@ fn hint(code: &str, name: &str) -> Option<String> {
     })
 }
 
-/// Prints a failure and picks the exit code. `writes` is set when the request
-/// that failed would have typed into a bot.
+/// Prints a failure and picks the exit code (CLI-1). `writes` is set when the
+/// request that failed would have typed into a bot.
 fn report(failure: Failure, url: &str, json: bool, name: &str, writes: bool) -> u8 {
     let mut writes = writes;
     let error = match failure {
@@ -103,7 +102,6 @@ fn report(failure: Failure, url: &str, json: bool, name: &str, writes: bool) -> 
     }
 }
 
-/// Prints the answer as sent for `--json`, else as `human` words it.
 async fn show<T>(call: Call<T>, json: bool, human: impl FnOnce(T)) -> Result<(), ClientError>
 where
     T: serde::de::DeserializeOwned,

@@ -4,9 +4,8 @@ pub struct Cleaned {
     pub removed: usize,
 }
 
-/// Makes text safe to type into a terminal. `\r\n` becomes `\n`; every other
-/// control character except `\n` and `\t` is removed, because one of them can
-/// end a paste early or interrupt the agent.
+/// Makes text safe to type into a terminal (CORE-4): a control character can end
+/// a paste early or interrupt the agent.
 pub fn clean_text(text: &str) -> Cleaned {
     let mut removed = 0;
     let text = text

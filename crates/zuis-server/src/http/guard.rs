@@ -1,5 +1,5 @@
-//! What a request must pass before any handler sees it. With no auth, these are
-//! what keeps a web page open on the same machine from driving the bots.
+//! What a request must pass before any handler sees it (SERVER-1). With no auth,
+//! these keep a web page open on the same machine from driving the bots.
 
 use std::net::IpAddr;
 use std::sync::Arc;

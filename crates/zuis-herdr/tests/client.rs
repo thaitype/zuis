@@ -20,7 +20,6 @@ enum Reply {
     Line(String),
     /// Reads the request, then closes.
     Close,
-    /// Never answers.
     Silent,
 }
 
@@ -224,7 +223,6 @@ async fn t13_each_action_is_one_request() {
     );
 }
 
-/// A server with the labelled pane (or none) whose foreground is `process`.
 fn pane_running(labelled: bool, process: &str, cwd: &str) -> Server {
     let server = Server::start();
     let mut list = fixture("pane_list");
@@ -253,7 +251,6 @@ fn spec() -> SessionSpec {
     }
 }
 
-/// The calls that change something.
 fn changes(server: &Server) -> Vec<(String, Value)> {
     let mut calls = server.params();
     calls.retain(|(m, _)| !matches!(m.as_str(), "pane.list" | "pane.get" | "pane.process_info"));

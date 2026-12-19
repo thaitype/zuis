@@ -1,5 +1,5 @@
-//! The state file: one JSON file with a record per bot. It never holds a pane
-//! id, because engines give old ids to new panes.
+//! The state file: one JSON file with a record per bot (SERVER-2). It never
+//! holds a pane id, because engines give old ids to new panes.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -206,7 +206,7 @@ impl StateStore {
         self.bots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Writes a temporary file, syncs it and renames it over the old one.
+    /// Atomic: a crash leaves the old file or the new one.
     fn write(&self, bots: &BTreeMap<BotName, Binding>) -> io::Result<()> {
         let rows = bots
             .values()

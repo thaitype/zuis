@@ -12,12 +12,11 @@ pub struct ProfileError {
     pub reason: String,
 }
 
-/// Checks a profile and splits its command.
+/// Checks a profile and splits its command (CORE-8).
 ///
-/// The command is split into words the way a POSIX shell quotes them, but no
-/// shell runs it, so nothing is expanded. The one exception: a `KEY=VALUE`
-/// prefix whose value starts with `~/` has it replaced by `user_home`, because
-/// the value is quoted when typed and the shell would keep the `~`.
+/// No shell runs the command, so nothing is expanded, except a leading `~/` in a
+/// `KEY=VALUE` prefix: the value is quoted when typed and the shell would keep
+/// the `~`.
 pub fn resolve_profile(
     name: &ProfileName,
     spec: ProfileSpec,

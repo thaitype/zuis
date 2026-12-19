@@ -1,4 +1,4 @@
-// Checked by `tsc` only: values from a newer server must fit the types.
+// Checked by `tsc` only: values that new agent kinds or engines add must fit.
 
 import type { BotInfo, BotList, BotStatus, SendResult, StatusReason } from "./types";
 

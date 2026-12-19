@@ -1,6 +1,6 @@
 //! The agent provider for agents in a terminal, and the only caller of
 //! [`TerminalEngine`]. Every write checks the pane first: text typed after an
-//! agent has gone is run by the shell.
+//! agent has gone is run by the shell (PRN-2).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,10 +22,8 @@ use crate::provider::{
 };
 use crate::status::{Delivery, SendOutcome, StatusReason};
 
-/// How long to wait for things to happen in a pane.
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
-    /// Between two looks at the pane.
     pub poll: Duration,
     /// For a started agent to become ready or ask a question.
     pub start: Duration,
@@ -103,7 +101,6 @@ impl TerminalAgent {
         Ok((terminal, engine))
     }
 
-    /// The one pane with the bot's label.
     async fn pane(
         &self,
         engine: &Arc<dyn TerminalEngine>,
@@ -123,7 +120,6 @@ impl TerminalAgent {
         }
     }
 
-    /// The agent name the engine must report for this bot, from its kind.
     fn engine_agent(&self, terminal: &TerminalBinding) -> Option<&'static str> {
         self.kinds
             .by_process(&terminal.expect_process)
@@ -148,7 +144,6 @@ impl TerminalAgent {
         }
     }
 
-    /// The command of a start, with the session it belongs to.
     fn launch(
         terminal: &TerminalBinding,
         profile: &Profile,
@@ -156,7 +151,7 @@ impl TerminalAgent {
         mode: StartMode,
     ) -> Result<(Vec<String>, Option<String>), CoreError> {
         let session = match mode {
-            // zuis picks the id, so it only ever resumes its own.
+            // zuis picks the id, so it only ever resumes its own (PRN-4).
             StartMode::Fresh => kind
                 .session
                 .map(|flags| (flags.fresh, uuid::Uuid::new_v4().to_string())),
@@ -186,8 +181,7 @@ impl TerminalAgent {
         Ok((argv, session.map(|(_, id)| id)))
     }
 
-    /// Looks at the pane until the agent is ready, asks a question, goes away
-    /// or the time is up. It never answers the question.
+    /// Never answers a question the agent asks (PRN-3).
     async fn wait_for_start(
         &self,
         engine: &Arc<dyn TerminalEngine>,
@@ -256,7 +250,6 @@ impl TerminalAgent {
         }
     }
 
-    /// Asks the agent to exit and waits for it, within the time limit.
     async fn ask_to_exit(
         &self,
         engine: &Arc<dyn TerminalEngine>,
@@ -292,7 +285,6 @@ impl TerminalAgent {
         }
     }
 
-    /// The pane, if the agent is still in it.
     async fn running_pane(
         &self,
         engine: &Arc<dyn TerminalEngine>,
@@ -448,7 +440,7 @@ impl AgentProvider for TerminalAgent {
         }
         let (outcome, detail) = match engine.submit(&found.session, &cleaned.text).await {
             Ok(()) => (SendOutcome::Delivered, None),
-            // Never sent again from here: the text may already be there.
+            // Never sent again from here: the text may already be there (PRN-5).
             Err(e @ (EngineError::Timeout | EngineError::Lost)) => {
                 (SendOutcome::Uncertain, Some(e.to_string()))
             }
@@ -490,7 +482,7 @@ impl AgentProvider for TerminalAgent {
 
 #[async_trait]
 impl TerminalControl for TerminalAgent {
-    /// No check of the hint: keys are how a person answers a dialog.
+    /// No check of the hint: keys are how a person answers a dialog (CORE-5).
     async fn send_keys(
         &self,
         binding: &Binding,

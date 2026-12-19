@@ -1,5 +1,5 @@
-//! Starting a Herdr server. zuis never stops one: stopping it ends every agent
-//! inside.
+//! Starting a Herdr server (HERDR-3). zuis never stops one: stopping it ends
+//! every agent inside.
 
 use std::ffi::OsString;
 use std::fs::{DirBuilder, OpenOptions};

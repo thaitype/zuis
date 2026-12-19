@@ -12,11 +12,10 @@ pub(crate) fn is_env_key(key: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Builds the one line that is typed into a shell to start an agent. Every
-/// value and argument is quoted, so none of it is read as shell syntax.
-///
-/// Control characters are refused: a newline would run a second command and a
-/// tab would start completion.
+/// Builds the one line that is typed into a shell to start an agent (CORE-8).
+/// Everything is quoted, so none of it is read as shell syntax. Control
+/// characters are refused: a newline would run a second command and a tab would
+/// start completion.
 pub fn command_line(env: &[(String, String)], argv: &[String]) -> Result<String, CoreError> {
     let refuse = |what: &str| Err(CoreError::new(ErrorCode::InvalidRequest, what.to_owned()));
     let mut words = Vec::new();

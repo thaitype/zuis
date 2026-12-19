@@ -117,7 +117,6 @@ impl Herdr {
         path
     }
 
-    /// A `herdr` command against this session.
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(&self.program);
         command

@@ -1,4 +1,4 @@
-//! Every channel turns its input into a [`Command`]; only the core runs it.
+//! Every channel turns its input into a [`Command`]; only the core runs it (PRN-6).
 
 use std::path::PathBuf;
 
@@ -83,7 +83,6 @@ pub enum CommandOutput {
     },
 }
 
-/// Who asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caller {
     Local,

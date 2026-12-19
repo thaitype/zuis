@@ -24,7 +24,6 @@ pub enum StartMode {
     Continue,
 }
 
-/// How a start ended once the agent was launched.
 #[derive(Debug, Clone)]
 pub enum StartEnd {
     Running(StatusReason),
@@ -58,7 +57,6 @@ pub trait AgentProvider: Send + Sync {
     async fn reason(&self, binding: &Binding) -> StatusReason;
     async fn peek(&self, binding: &Binding, lines: u16) -> Result<String, CoreError>;
 
-    /// Key control, for providers that have it.
     fn control(&self) -> Option<&dyn TerminalControl> {
         None
     }

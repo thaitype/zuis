@@ -11,7 +11,6 @@ pub struct Ran {
     pub err: String,
 }
 
-/// `zuis --url <url> <args>` with `input` on standard input.
 pub async fn zuis(url: &str, args: &[&str], input: &str) -> Ran {
     let url = url.to_owned();
     let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();

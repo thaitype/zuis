@@ -59,7 +59,6 @@ impl Server {
         zuis(&self.url, args, "").await
     }
 
-    /// Runs a command that must succeed.
     async fn ok(&self, args: &[&str]) -> String {
         let ran = self.run(args).await;
         assert_eq!(ran.code, 0, "{args:?}: {}", ran.err);

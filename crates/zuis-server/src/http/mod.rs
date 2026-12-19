@@ -16,7 +16,6 @@ pub use error::status_of;
 pub use guard::HostRule;
 pub use routes::{openapi, router};
 
-/// What the handlers share.
 pub struct App {
     core: Arc<Core>,
     engines: Vec<Arc<dyn TerminalEngine>>,

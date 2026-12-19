@@ -33,7 +33,7 @@ const CLAUDE_CODE: KindSpec = KindSpec {
     }),
     model_flag: Some("--model"),
     permission_flag: Some("--permission-mode"),
-    // Listed by `claude --help` 2.1.353. Its behaviour is not measured yet.
+    // Listed by `claude --help` 2.1.353. Its behaviour is not measured.
     default_permission_mode: Some("manual"),
     exit_text: Some("/exit"),
 };

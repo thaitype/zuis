@@ -1,5 +1,5 @@
-//! Values that travel to clients. A newer server may send values that an older
-//! client does not know, so decoding never fails on them.
+//! Values that travel to clients. New agent kinds and engines add values, so
+//! decoding never fails on an unknown one (PRN-9).
 
 use serde::{Deserialize, Serialize};
 
@@ -42,7 +42,7 @@ macro_rules! open_enum {
 
 open_enum! {
     /// The status at a glance, the same six words for every kind of agent. The
-    /// variants are in the order of what needs a person first.
+    /// variants are in the order of what needs a person first (CORE-3).
     BotStatus {
         Blocked => "blocked",
         Working => "working",
@@ -95,7 +95,6 @@ impl StatusReason {
     }
 }
 
-/// What an agent provider reports for one send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivery {
     pub outcome: SendOutcome,

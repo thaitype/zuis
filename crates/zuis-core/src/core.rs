@@ -1,5 +1,5 @@
 //! The layer every kind of bot shares. It knows bots, profiles, locks and
-//! limits, and nothing about where an agent runs.
+//! limits, and nothing about where an agent runs (CORE-1).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -92,7 +92,6 @@ impl Core {
             .ok_or_else(|| CoreError::new(ErrorCode::BotNotFound, format!("no bot named {bot}")))
     }
 
-    /// The record of a bot the user has started.
     fn started(&self, bot: &BotName) -> Result<Binding, CoreError> {
         let binding = self.record(bot)?;
         if binding.lifecycle != Lifecycle::Started {
@@ -174,6 +173,7 @@ impl Core {
         Ok(CommandOutput::Bot(self.view(binding).await?))
     }
 
+    // Start, stop and remove: CORE-6.
     async fn start(&self, bot: BotName, mode: StartMode) -> Result<CommandOutput, CoreError> {
         let _guard = self.lock(&bot).await?;
         let mut binding = self.record(&bot)?;
@@ -228,8 +228,7 @@ impl Core {
         Ok(CommandOutput::Stopped { bot, detail })
     }
 
-    /// Stops whatever the bot has. A bot that was never started can be handled
-    /// while its engine is unreachable.
+    /// A bot that was never started can be handled while its engine is unreachable.
     async fn close(&self, binding: &Binding) -> Result<Option<String>, CoreError> {
         match self.provider(binding)?.stop(binding).await {
             Err(e)
@@ -265,6 +264,7 @@ impl Core {
         Ok(CommandOutput::Removed)
     }
 
+    // The order of the checks: CORE-4.
     async fn send(&self, bot: BotName, text: &str) -> Result<CommandOutput, CoreError> {
         self.started(&bot)?;
         if text.is_empty() {
@@ -290,6 +290,7 @@ impl Core {
         }))
     }
 
+    // CORE-5.
     async fn send_keys(
         &self,
         bot: BotName,
@@ -345,7 +346,6 @@ impl Core {
         })
     }
 
-    /// A page of bots by name. `limit` 0 or over 50 means 50.
     async fn list(
         &self,
         query: Option<String>,

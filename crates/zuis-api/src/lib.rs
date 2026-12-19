@@ -1,7 +1,7 @@
 //! HTTP API types and client.
 //!
-//! A newer server may send values this client does not know, so decoding never
-//! fails on a new status or outcome, or on extra fields.
+//! New agent kinds and engines add values, so decoding never fails on an unknown
+//! status, reason or outcome, or on extra fields (API-1).
 
 mod client;
 mod types;

@@ -32,7 +32,6 @@ async fn remove(w: &World, bot: &str, force: bool) -> Result<CommandOutput, Core
     .await
 }
 
-/// No pane yet, then the agent comes up ready.
 fn comes_up(w: &World) {
     w.engine.play([vec![], vec![agent(StateHint::Idle)]]);
 }

@@ -1,8 +1,7 @@
 //! The zuis command line. It does nothing zuisd does not: each command is a
 //! request or two to its HTTP API.
 //!
-//! Exit codes: 0 done, 1 zuisd refused, 2 bad arguments, 3 zuisd not reached,
-//! 4 a message or keys may or may not have arrived.
+//! Exit codes: CLI-1.
 
 mod output;
 mod run;

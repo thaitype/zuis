@@ -89,7 +89,6 @@ fn bot_name(name: String) -> Result<BotName, Failure> {
     Ok(BotName::new(name)?)
 }
 
-/// The `{name}` of a route.
 struct Name(BotName);
 
 impl<S: Send + Sync> FromRequestParts<S> for Name {
@@ -137,7 +136,6 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
     })
 }
 
-/// The core answered a command with another command's output.
 fn unexpected(output: CommandOutput) -> Failure {
     CoreError::new(
         ErrorCode::Internal,

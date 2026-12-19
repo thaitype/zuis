@@ -1,4 +1,4 @@
-//! Putting `zuisd` together from its options and directories.
+//! Putting `zuisd` together from its options and directories (SERVER-3).
 
 use std::ffi::OsString;
 use std::io;
@@ -114,7 +114,6 @@ fn herdr_config(options: &Options, dirs: &Dirs) -> Result<HerdrConfig, StartErro
     })
 }
 
-/// A daemon that is ready to serve.
 pub struct Daemon {
     pub address: SocketAddr,
     /// How long a shutdown waits for what is running.

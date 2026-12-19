@@ -33,7 +33,6 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
     }
 }
 
-/// An error on its way to the client.
 #[derive(Debug)]
 pub(crate) struct Failure(StatusCode, ApiError);
 

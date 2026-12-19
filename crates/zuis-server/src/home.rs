@@ -1,5 +1,5 @@
-//! The home of a bot: a git repository the bot works in. zuis never commits in
-//! it and never deletes it.
+//! The home of a bot: a git repository the bot works in (SERVER-4). zuis never
+//! commits in it and never deletes it.
 
 use std::fs;
 use std::io;

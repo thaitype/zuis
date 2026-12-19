@@ -1,5 +1,5 @@
-//! Printing. Text from zuisd can hold what an agent put on its screen, so for
-//! people it is printed without control characters.
+//! Printing (CLI-2). Text from zuisd can hold what an agent put on its screen, so
+//! for people it is printed without control characters.
 
 use std::io::{self, Write};
 
@@ -55,7 +55,7 @@ fn table(header: &[&str], rows: &[Vec<String>]) -> String {
         .collect()
 }
 
-/// Sorted by what needs a person first, then by name.
+/// Order and columns: CLI-2.
 pub fn bots(bots: &[BotInfo]) -> String {
     let mut bots: Vec<&BotInfo> = bots.iter().collect();
     bots.sort_by_key(|b| (b.status.rank(), &b.name));

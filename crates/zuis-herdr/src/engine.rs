@@ -69,7 +69,6 @@ impl HerdrEngine {
         Ok(info.process_info.foreground_processes)
     }
 
-    /// One pane as it is now.
     async fn look(&self, pane: &str) -> Result<Found, EngineError> {
         let result = self.call("pane.get", json!({ "pane_id": pane })).await?;
         let info: wire::PaneInfo = client::read(result)?;
@@ -82,7 +81,6 @@ impl HerdrEngine {
         })
     }
 
-    /// A new workspace with one pane that carries the label.
     async fn new_pane(&self, spec: &SessionSpec) -> Result<String, EngineError> {
         let params = json!({ "cwd": spec.cwd, "focus": false });
         let reply: wire::WorkspaceCreated =
@@ -104,7 +102,6 @@ impl HerdrEngine {
             .await;
     }
 
-    /// Waits until only a shell is in the foreground of a new pane.
     async fn shell_in(&self, pane: &str) -> Result<Vec<wire::Process>, EngineError> {
         let began = Instant::now();
         loop {
@@ -119,8 +116,8 @@ impl HerdrEngine {
         }
     }
 
-    /// The shell of a pane left from an earlier start, if a command can be
-    /// typed there as it is.
+    /// The shell of a pane left from an earlier start, if a command can be typed
+    /// there as it is (HERDR-2).
     async fn old_shell(&self, pane: &str, home: &Path) -> Result<Vec<wire::Process>, EngineError> {
         let processes = self.processes(pane).await?;
         if !is_shell(&processes) {

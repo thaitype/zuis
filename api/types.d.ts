@@ -1,6 +1,6 @@
-// What a client should use. `schema.d.ts` is generated and lists the values of
-// today as closed unions; a later server may send more, so status, reason and
-// outcome are open here. Treat a value you do not know like "unknown".
+// What a client should use. `schema.d.ts` is generated and lists the known values
+// as closed unions. New agent kinds and engines add values, so status, reason and
+// outcome are open here. Treat a value you do not know like "unknown" (API-1).
 
 import type { components } from "./schema";
 

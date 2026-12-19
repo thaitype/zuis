@@ -1,4 +1,4 @@
-//! The client against a server from the future.
+//! The client against answers with values and fields it does not know.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

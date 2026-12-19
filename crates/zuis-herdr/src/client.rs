@@ -1,5 +1,5 @@
 //! One JSON line per request and per answer, on a new connection each time.
-//! Herdr promises no compatibility, so unknown fields are ignored.
+//! Herdr promises no compatibility, so unknown fields are ignored (HERDR-1).
 
 use std::path::Path;
 use std::time::Duration;
@@ -33,7 +33,6 @@ async fn exchange(stream: UnixStream, request: &[u8]) -> Result<String, EngineEr
     Ok(reply)
 }
 
-/// Sends one request and returns its `result`.
 pub(crate) async fn call(
     socket: &Path,
     limit: Duration,
@@ -73,7 +72,6 @@ pub(crate) async fn call(
         .ok_or(EngineError::Lost)
 }
 
-/// Reads the parts of a `result` that zuis uses.
 pub(crate) fn read<T: DeserializeOwned>(result: Value) -> Result<T, EngineError> {
     serde_json::from_value(result).map_err(|e| EngineError::Rejected {
         code: "unexpected_reply".into(),
