@@ -95,7 +95,8 @@ export function TranscriptView({
   const [earlier, setEarlier] = useState(false)
   const tail = useTranscriptTail(name, WINDOW)
 
-  const [seen, setSeen] = useState(tail.data)
+  // Nothing is seen yet, also when the answer is already there from an earlier look.
+  const [seen, setSeen] = useState<typeof tail.data>(undefined)
   if (tail.data && tail.data !== seen) {
     setSeen(tail.data)
     setList(mergeWindow(list, tail.data, 0))
