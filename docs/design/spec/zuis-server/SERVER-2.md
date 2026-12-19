@@ -1,20 +1,26 @@
 ---
-title: The state file
+title: The database
 status: active
 follows: [PRN-2, PRN-10]
 ---
 
-The records are in `bots.json` in the state directory, with `"version": 2`. Each bot has `name`,
-`profile`, `home`, `agent`, `lifecycle`, `epoch` and `created_at`. `agent` has `kind`, `engine`,
-`label`, `expect_process` and, after a start, `agent_session` and `config_dir` (`path`, and
-`explicit`: whether the variable is set to it). There is no pane id.
+Everything zuisd writes about bots is in `zuis.db`, a SQLite database in the state directory. The
+table `bots` has one row per bot with every field of its record (`CORE-2`), the session id and the
+config directory included. There is no pane id.
 
-A missing file means no bots. A file that is broken, has another version, names an unknown kind
-or engine, or lists a bot twice stops zuisd with the path. It is never read as an empty list.
+`zuis-store` holds the database: `Db` is the seam (`query` reads; `batch` runs statements in one
+transaction, all or none), and `SqliteDb` is SQLite behind it, with one writer, read-only readers,
+write-ahead logging and `synchronous=FULL`. The files have mode 0600 and a new directory 0700.
 
-A save writes a temporary file, syncs it, renames it over the old one and syncs the directory.
-The file has mode 0600 and a new directory 0700. If a save fails, the records in memory stay as
-they were.
+All records are also held in memory, which answers every read. Memory changes only after the
+transaction has committed, so a write that fails leaves both as they were.
+
+## The schema
+
+`zuis-store/schema/0001_init.sql` is the whole schema, and each database records its hash. Until
+zuis is launched the file is edited in place and no data is moved: a database made from another
+version of it, holding other tables, or not a database at all stops zuisd with the path, and the
+user deletes it. A row that cannot be read does the same. It is never read as an empty list.
 
 `zuisd.lock` in the same directory is locked while zuisd runs, so two daemons cannot share the
 records.

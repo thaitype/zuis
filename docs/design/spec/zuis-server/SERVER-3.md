@@ -33,7 +33,7 @@ or digit replaced by `-`, so an emoji gives two. Measured on Claude Code 2.1.353
 cuts a slug over 200 characters and adds a hash that zuis does not copy, so for such a home a
 named session is refused.
 
-At start-up zuisd checks the flags, loads the profiles, locks and loads the state, asks each
+At start-up zuisd checks the flags, loads the profiles, locks the state directory and loads the database (`SERVER-2`), asks each
 engine for its version and listens. An engine that does not answer does not stop it.
 
 On SIGINT or SIGTERM it stops taking requests and gives running commands time to finish, so that

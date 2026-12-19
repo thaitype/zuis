@@ -10,6 +10,7 @@ Status: 0.1. There is a command line and an HTTP API. A web UI is planned.
 
 - Linux (the only system it has been tried on)
 - Rust 1.98 or newer
+- A C compiler (SQLite is built from source)
 - `git`
 - Herdr (tried with 0.9.5)
 - Claude Code (tried with 2.1.353), signed in: run `claude` once by hand first. Codex has a
@@ -113,10 +114,9 @@ a: stopped (epoch 2)
 ```
 
 A plain `zuis start a` begins a new conversation. To go back to an older one, give its id with
-`--session`. It has to be a conversation saved for this bot's home. No command lists the ids yet.
-The id of the last start is `agent_session` in `~/.local/state/zuis/bots.json`, and Claude Code
-names each saved conversation `<id>.jsonl` under `~/.claude/projects/`. With your own id in place
-of this one:
+`--session`. It has to be a conversation saved for this bot's home. `zuis --json ls` shows the id
+of the last start as `agent_session`. No command lists older ids yet; Claude Code names each saved
+conversation `<id>.jsonl` under `~/.claude/projects/`. With your own id in place of this one:
 
 ```console
 $ zuis start a --session ca8df854-2da3-4c1c-8b6e-f4fe266fb448
@@ -151,7 +151,7 @@ once, so restart it after a change.
 | What | Where |
 | --- | --- |
 | Bot homes | `~/.local/share/zuis/bots/` |
-| Bot records | `~/.local/state/zuis/bots.json` |
+| Bot records | `~/.local/state/zuis/zuis.db` (SQLite) |
 
 The `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` variables move these. `rm` never
 deletes a home.

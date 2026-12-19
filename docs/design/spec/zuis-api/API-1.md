@@ -11,6 +11,9 @@ the wire. A value this build does not know is kept as it came,
 in `Other`, and is to be treated like `unknown`. The OpenAPI document lists only the known values.
 Answers may carry new fields. Request bodies refuse unknown fields.
 
+After the first start a bot also carries `agent_session`, the conversation that continue would
+resume. An agent saves a conversation only once something is said in it (`CORE-6`).
+
 A start takes `continue`, `session` and `message`, each optional; `continue` and `session`
 exclude each other. With a message, the answer is the bot with either `sent`, the send result, or
 `not_sent`, the error that kept it back. The status is 200 in both cases.

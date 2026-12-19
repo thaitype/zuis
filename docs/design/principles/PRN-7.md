@@ -20,5 +20,5 @@ fit without rewriting the rules.
 
 ## Where it stops
 
-The core still has one agent binding, the terminal one, and the state file and the API describe
+The core still has one agent binding, the terminal one, and the database and the API describe
 that one.
