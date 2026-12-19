@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/zuis-icon.png" alt="zuis logo" width="128">
+</p>
+
 # ZUIS
 
 ZUIS (pronounced "Zeus") is a starter for building your own agent control system. A Rust daemon,
