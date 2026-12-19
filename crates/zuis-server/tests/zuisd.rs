@@ -10,8 +10,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use tokio::io::AsyncWriteExt;
+
 use zuis_api::{Client, CreateBot};
-use zuis_server::daemon::Dirs;
+use zuis_server::daemon::{Dirs, Options, prepare};
 
 fn zuisd(dir: &tempfile::TempDir, args: &[&str]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_zuisd"))
@@ -161,4 +163,35 @@ fn t21_the_directories_follow_xdg() {
     assert_eq!(set.state, PathBuf::from("/s/zuis"));
     assert_eq!(set.bots, PathBuf::from("/d/zuis/bots"));
     assert!(env(&[]).is_err());
+}
+
+#[tokio::test]
+async fn t12_an_unfinished_request_does_not_hold_it_open() {
+    let dir = tempfile::tempdir().expect("dir");
+    let dirs = Dirs::from_env(|name| (name == "HOME").then(|| dir.path().into())).expect("dirs");
+    let options = Options {
+        listen: "127.0.0.1:0".parse().expect("address"),
+        herdr_socket: Some("/nonexistent/herdr.sock".into()),
+        ..Options::default()
+    };
+    let mut daemon = prepare(&options, &dirs).await.expect("prepare");
+    daemon.drain = Duration::from_millis(200);
+    let address = daemon.address;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let serving = tokio::spawn(daemon.serve(async {
+        let _ = stopped.await;
+    }));
+
+    let mut half = tokio::net::TcpStream::connect(address)
+        .await
+        .expect("connect");
+    let head = format!(
+        "POST /v1/bots HTTP/1.1\r\nhost: {address}\r\n\
+         content-type: application/json\r\ncontent-length: 100\r\n\r\n{{"
+    );
+    half.write_all(head.as_bytes()).await.expect("half");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    stop.send(()).expect("stop");
+    let served = tokio::time::timeout(Duration::from_secs(5), serving).await;
+    served.expect("still open").expect("task").expect("serve");
 }

@@ -89,6 +89,20 @@ fn bot_name(name: String) -> Result<BotName, Failure> {
     Ok(BotName::new(name)?)
 }
 
+/// The `{name}` of a route.
+struct Name(BotName);
+
+impl<S: Send + Sync> FromRequestParts<S> for Name {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Failure> {
+        let Path(name) = Path::<String>::from_request_parts(parts, state)
+            .await
+            .map_err(|e| Failure::invalid(e.body_text()))?;
+        bot_name(name).map(Name)
+    }
+}
+
 fn time(at: Timestamp) -> Result<String, Failure> {
     at.format(&Rfc3339)
         .map_err(|e| CoreError::new(ErrorCode::Internal, e.to_string()).into())
@@ -199,8 +213,7 @@ async fn list(State(app): Shared, Params(query): Params<ListQuery>) -> Answer<Bo
 
 #[utoipa::path(get, path = "/v1/bots/{name}", params(("name" = String, Path)), responses(
     (status = 200, body = BotInfo), (status = "default", body = ErrorEnvelope)))]
-async fn get_bot(State(app): Shared, Path(name): Path<String>) -> Answer<BotInfo> {
-    let bot = bot_name(name)?;
+async fn get_bot(State(app): Shared, Name(bot): Name) -> Answer<BotInfo> {
     one_bot(&app, Command::GetBot { bot }).await
 }
 
@@ -222,24 +235,18 @@ async fn create(
 #[utoipa::path(post, path = "/v1/bots/{name}/start", params(("name" = String, Path)),
     request_body = StartBot, responses(
     (status = 200, body = BotInfo), (status = "default", body = ErrorEnvelope)))]
-async fn start(
-    State(app): Shared,
-    Path(name): Path<String>,
-    Body(body): Body<StartBot>,
-) -> Answer<BotInfo> {
+async fn start(State(app): Shared, Name(bot): Name, Body(body): Body<StartBot>) -> Answer<BotInfo> {
     let mode = if body.resume {
         StartMode::Continue
     } else {
         StartMode::Fresh
     };
-    let bot = bot_name(name)?;
     one_bot(&app, Command::StartBot { bot, mode }).await
 }
 
 #[utoipa::path(post, path = "/v1/bots/{name}/stop", params(("name" = String, Path)), responses(
     (status = 200, body = BotInfo), (status = "default", body = ErrorEnvelope)))]
-async fn stop(State(app): Shared, Path(name): Path<String>) -> Answer<BotInfo> {
-    let bot = bot_name(name)?;
+async fn stop(State(app): Shared, Name(bot): Name) -> Answer<BotInfo> {
     match app.execute(Command::StopBot { bot }).await? {
         CommandOutput::Stopped { bot, detail } => bot_info(bot, detail).map(Json),
         other => Err(unexpected(other)),
@@ -251,11 +258,11 @@ async fn stop(State(app): Shared, Path(name): Path<String>) -> Answer<BotInfo> {
     (status = 204), (status = "default", body = ErrorEnvelope)))]
 async fn remove(
     State(app): Shared,
-    Path(name): Path<String>,
+    Name(bot): Name,
     Params(query): Params<RemoveQuery>,
 ) -> Result<StatusCode, Failure> {
     let command = Command::RemoveBot {
-        bot: bot_name(name)?,
+        bot,
         force: query.force,
     };
     match app.execute(command).await? {
@@ -269,11 +276,11 @@ async fn remove(
     (status = 200, body = SendResult), (status = "default", body = ErrorEnvelope)))]
 async fn send(
     State(app): Shared,
-    Path(name): Path<String>,
+    Name(bot): Name,
     Body(body): Body<SendMessage>,
 ) -> Answer<SendResult> {
     let command = Command::SendMessage {
-        bot: bot_name(name)?,
+        bot,
         text: body.text,
     };
     match app.execute(command).await? {
@@ -294,7 +301,7 @@ async fn send(
     (status = 204), (status = "default", body = ErrorEnvelope)))]
 async fn keys(
     State(app): Shared,
-    Path(name): Path<String>,
+    Name(bot): Name,
     Body(body): Body<SendKeys>,
 ) -> Result<StatusCode, Failure> {
     let keys = body
@@ -303,7 +310,7 @@ async fn keys(
         .map(|k| k.parse())
         .collect::<Result<Vec<Key>, _>>()?;
     let command = Command::SendKeys {
-        bot: bot_name(name)?,
+        bot,
         keys,
         epoch: body.epoch,
     };
@@ -317,11 +324,11 @@ async fn keys(
     responses((status = 200, body = Screen), (status = "default", body = ErrorEnvelope)))]
 async fn screen(
     State(app): Shared,
-    Path(name): Path<String>,
+    Name(bot): Name,
     Params(query): Params<ScreenQuery>,
 ) -> Answer<Screen> {
     let command = Command::PeekBot {
-        bot: bot_name(name)?,
+        bot,
         lines: query.lines.unwrap_or(DEFAULT_LINES),
     };
     match app.execute(command).await? {

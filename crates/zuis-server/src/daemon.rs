@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 use zuis_core::terminal::{KindTable, TerminalAgent, TerminalEngine};
 use zuis_core::{Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
@@ -116,6 +117,8 @@ fn herdr_config(options: &Options, dirs: &Dirs) -> Result<HerdrConfig, StartErro
 /// A daemon that is ready to serve.
 pub struct Daemon {
     pub address: SocketAddr,
+    /// How long a shutdown waits for what is running.
+    pub drain: Duration,
     listener: TcpListener,
     app: Arc<App>,
 }
@@ -164,6 +167,7 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     let hosts = HostRule::new(address.ip(), address.port(), remote);
     Ok(Daemon {
         address,
+        drain: DRAIN,
         listener,
         app: Arc::new(App::new(core, vec![engine], hosts)),
     })
@@ -176,10 +180,24 @@ impl Daemon {
         self,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> io::Result<()> {
-        axum::serve(self.listener, router(Arc::clone(&self.app)))
-            .with_graceful_shutdown(shutdown)
-            .await?;
-        if !self.app.drain(DRAIN).await {
+        let (stopping, stopped) = oneshot::channel();
+        let server = axum::serve(self.listener, router(Arc::clone(&self.app)))
+            .with_graceful_shutdown(async move {
+                shutdown.await;
+                let _ = stopping.send(());
+            });
+        // A client that never finishes its request must not hold zuisd open.
+        let give_up = async {
+            match stopped.await {
+                Ok(()) => tokio::time::sleep(self.drain).await,
+                Err(_) => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            served = server.into_future() => served?,
+            () = give_up => {}
+        }
+        if !self.app.drain(self.drain).await {
             eprintln!("zuisd: gave up waiting for a running command");
         }
         Ok(())

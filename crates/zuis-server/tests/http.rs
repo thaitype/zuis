@@ -239,6 +239,9 @@ async fn t10_bad_requests_get_the_error_envelope() {
     let (status, body, _) = s.raw(Method::PUT, "/v1/bots", &[], "").await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(body["error"]["code"], "method_not_allowed");
+    let (status, body, _) = s.raw(Method::GET, "/v1/bots/%FF", &[], "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "invalid_request");
     let (status, body, _) = s.raw(Method::GET, "/v1/bots?limit=x", &[], "").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "invalid_request");
