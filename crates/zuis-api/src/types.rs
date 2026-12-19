@@ -324,6 +324,44 @@ pub struct Usage {
     pub cache_read_input_tokens: Option<u64>,
 }
 
+/// Named groups of bots. Read and written as one document.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TeamsDoc {
+    /// The shape of the document: 1.
+    pub version: u32,
+    /// Goes up with every change.
+    pub rev: u64,
+    pub teams: Vec<Team>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Team {
+    /// Made by the client, up to 64 characters.
+    pub id: String,
+    pub name: String,
+    /// Bot names. A bot is in one team or none.
+    pub members: Vec<String>,
+}
+
+/// The body of a write: the whole document.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReplaceTeams {
+    /// 1.
+    pub version: u32,
+    /// The one of the document this was made from.
+    pub rev: u64,
+    pub teams: Vec<ReplaceTeam>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReplaceTeam {
+    pub id: String,
+    pub name: String,
+    pub members: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionList {
     /// The newest first.

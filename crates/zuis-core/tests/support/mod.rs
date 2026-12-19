@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use zuis_core::Teams;
 use zuis_core::terminal::{
     BotLabel, EngineError, EngineInfo, EngineKind, Found, Host, KindTable, SessionFiles,
     SessionRef, SessionSpec, StateHint, TerminalAgent, TerminalEngine, builtin_profiles,
@@ -202,7 +203,7 @@ impl TerminalEngine for FakeEngine {
 }
 
 #[derive(Default)]
-pub struct MemoryRegistry(pub Mutex<BTreeMap<BotName, Binding>>);
+pub struct MemoryRegistry(pub Mutex<BTreeMap<BotName, Binding>>, Mutex<Teams>);
 
 impl BotRegistry for MemoryRegistry {
     fn get(&self, bot: &BotName) -> Option<Binding> {
@@ -221,7 +222,21 @@ impl BotRegistry for MemoryRegistry {
 
     fn remove(&self, bot: &BotName) -> Result<(), CoreError> {
         self.0.lock().expect("registry").remove(bot);
+        self.1.lock().expect("teams").drop_member(bot);
         Ok(())
+    }
+
+    fn teams(&self) -> Teams {
+        self.1.lock().expect("teams").clone()
+    }
+
+    fn replace_teams(&self, mut teams: Teams) -> Result<Teams, CoreError> {
+        let bots = self.0.lock().expect("registry");
+        let mut held = self.1.lock().expect("teams");
+        teams.follows(held.rev, |bot| bots.contains_key(bot))?;
+        teams.rev += 1;
+        *held = teams.clone();
+        Ok(teams)
     }
 }
 

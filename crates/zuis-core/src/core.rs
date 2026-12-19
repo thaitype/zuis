@@ -107,6 +107,11 @@ impl Core {
                 let sessions = self.provider(&binding)?.sessions(&binding).await?;
                 Ok(CommandOutput::Sessions(sessions))
             }
+            Command::GetTeams => Ok(CommandOutput::Teams(self.registry.teams())),
+            Command::ReplaceTeams { teams } => {
+                let stored = self.registry.replace_teams(teams.checked()?)?;
+                Ok(CommandOutput::Teams(stored))
+            }
             Command::ListProfiles => Ok(CommandOutput::Profiles(self.profiles.list())),
             Command::CreateProfile { profile, spec } => self.create_profile(&profile, spec),
             Command::RemoveProfile { profile } => self.remove_profile(&profile).await,

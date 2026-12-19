@@ -10,7 +10,7 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, ErrorCode, HomeMaker, Lifecycle, ProfileName,
-    ProfileSource, ProfileSpec, ProfileStore, Timestamp,
+    ProfileSource, ProfileSpec, ProfileStore, Team, Teams, Timestamp,
 };
 use zuis_server::config::load_profiles;
 use zuis_server::home::HomeDirs;
@@ -510,4 +510,73 @@ async fn a_profile_write_that_fails_changes_neither_memory_nor_the_database() {
     let count = Stmt::new("SELECT count(*) AS n FROM profiles");
     let rows = database(tmp.path()).query(count).await.expect("rows");
     assert_eq!(rows[0].int("n").expect("n"), 1);
+}
+
+fn team(id: &str, members: &[&str]) -> Team {
+    Team {
+        id: id.into(),
+        name: id.to_uppercase(),
+        members: members.iter().map(|m| name(m)).collect(),
+    }
+}
+
+#[tokio::test]
+async fn teams_keep_their_order_and_a_removed_bot_leaves_its_own() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let after = Teams {
+        rev: 2,
+        teams: vec![
+            team("z", &["c", "b"]),
+            team("empty", &[]),
+            team("a", &["d"]),
+        ],
+    };
+    {
+        let store = open(tmp.path()).await;
+        for bot in ["a", "b", "c", "d", "e"] {
+            store.save(&binding(bot)).expect("save");
+        }
+        let teams = vec![
+            team("z", &["c", "a", "b"]),
+            team("empty", &[]),
+            team("a", &["d"]),
+        ];
+        let written = store.replace_teams(Teams { rev: 0, teams }).expect("write");
+        assert_eq!(written.rev, 1);
+        // A bot in a team that is saved again stays in it.
+        store.save(&binding("c")).expect("save");
+        BotRegistry::remove(&store, &name("a")).expect("remove");
+        assert_eq!(store.teams(), after);
+        // A bot in no team changes nothing about them.
+        BotRegistry::remove(&store, &name("e")).expect("remove");
+        assert_eq!(store.teams(), after);
+    }
+    let store = open(tmp.path()).await;
+    assert_eq!(store.teams(), after);
+}
+
+#[tokio::test]
+async fn a_removal_that_cannot_be_written_keeps_the_bot_in_its_team() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let store = open(tmp.path()).await;
+    store.save(&binding("a")).expect("save");
+    let teams = vec![team("t", &["a"])];
+    let held = store.replace_teams(Teams { rev: 0, teams }).expect("write");
+    run(
+        tmp.path(),
+        "CREATE TRIGGER no_rev BEFORE UPDATE ON teams_revision \
+         BEGIN SELECT RAISE(ABORT, 'no'); END",
+    )
+    .await;
+    BotRegistry::remove(&store, &name("a")).expect_err("not written");
+    let teams = vec![team("u", &[])];
+    store
+        .replace_teams(Teams { rev: 1, teams })
+        .expect_err("not written");
+    assert_eq!(store.teams(), held);
+    assert!(BotRegistry::get(&store, &name("a")).is_some());
+    drop(store);
+    let store = open(tmp.path()).await;
+    assert_eq!(store.teams(), held);
+    assert!(BotRegistry::get(&store, &name("a")).is_some());
 }

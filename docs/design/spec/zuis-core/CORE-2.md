@@ -21,3 +21,16 @@ ever stored.
 
 A list is sorted by name and returns at most 50 bots. `next` is the name to pass as `after`.
 The query matches part of a name.
+
+## Teams
+
+A team is a named group of bots, only for listing them. All teams are one document with a `rev`
+that goes up with every change, and it is replaced as a whole. A write made from another `rev` is
+refused (`stale_rev`).
+
+A team has an id of 1 to 64 characters, made by the client, and a name of 1 to 60 characters that
+is trimmed and unique, ignoring case. A member is a bot that exists, and a bot is in one team at
+most. There can be 200 teams, also empty ones. Their order and that of the members are kept.
+
+Removing a bot takes it out of its team. If it was in one, `rev` goes up, so a write made before
+cannot bring it back.

@@ -9,6 +9,7 @@ use crate::name::{BotName, ProfileName};
 use crate::profile::{ProfileInfo, ProfileSpec};
 use crate::provider::StartMode;
 use crate::status::{SendResult, StatusReason};
+use crate::teams::Teams;
 use crate::transcript::{SessionSummary, Transcript, TranscriptStamp, Window};
 
 #[derive(Debug, Clone)]
@@ -63,6 +64,10 @@ pub enum Command {
     },
     StampTranscript {
         bot: BotName,
+    },
+    GetTeams,
+    ReplaceTeams {
+        teams: Teams,
     },
     ListProfiles,
     CreateProfile {
@@ -143,6 +148,7 @@ pub enum CommandOutput {
     Transcript(Transcript),
     TranscriptStamp(TranscriptStamp),
     Sessions(Vec<SessionSummary>),
+    Teams(Teams),
     Screen {
         bot: BotName,
         text: String,

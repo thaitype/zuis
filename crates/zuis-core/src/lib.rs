@@ -12,6 +12,7 @@ pub mod profile;
 pub mod provider;
 pub mod registry;
 pub mod status;
+pub mod teams;
 pub mod terminal;
 pub mod transcript;
 
@@ -27,6 +28,7 @@ pub use profile::{AgentKind, Profile, ProfileInfo, ProfileSet, ProfileSource, Pr
 pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl};
 pub use registry::{BotRegistry, HomeMaker, ProfileStore};
 pub use status::{BotStatus, Delivery, SendOutcome, SendResult, StatusReason};
+pub use teams::{Team, Teams};
 pub use time::OffsetDateTime as Timestamp;
 pub use transcript::{
     SessionSummary, ToolCall, Transcript, TranscriptStamp, Turn, TurnRole, Usage, Window,

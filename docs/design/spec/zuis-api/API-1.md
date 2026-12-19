@@ -24,6 +24,10 @@ A start takes `continue`, `session` and `message`, each optional; `continue` and
 exclude each other. With a message, the answer is the bot with either `sent`, the send result, or
 `not_sent`, the error that kept it back. The status is 200 in both cases.
 
+Teams are one document, `{"version": 1, "rev", "teams": [{"id", "name", "members"}]}`, read with
+`GET /v1/teams` and written whole with `PUT`. A write sends the `rev` it was made from; an old one
+is `stale_rev` and stores nothing. The answer has the stored document, its `rev` one higher.
+
 An error is `{"error": {"code", "message", "retry_safe", "detail"}}`, where `detail` is left out
 when there is none.
 

@@ -15,7 +15,8 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, CoreError, ErrorCode, Lifecycle, Profile,
-    ProfileInfo, ProfileName, ProfileSet, ProfileSource, ProfileSpec, ProfileStore, Timestamp,
+    ProfileInfo, ProfileName, ProfileSet, ProfileSource, ProfileSpec, ProfileStore, Team, Teams,
+    Timestamp,
 };
 use zuis_store::{Db, DbError, Row, SqliteDb, Stmt};
 
@@ -30,7 +31,10 @@ pub enum RegistryError {
     Locked(PathBuf),
     #[error("{path}: {reason}")]
     Invalid { path: PathBuf, reason: String },
-    #[error("{path}: {reason}; zuis is not launched and moves no data, so delete this file")]
+    #[error(
+        "{path}: {reason}; zuis is not launched and moves no data, so delete this file \
+         (the bots and stored profiles in it are forgotten; bot homes stay)"
+    )]
     Schema { path: PathBuf, reason: String },
 }
 
@@ -154,6 +158,8 @@ impl ProfileBase {
 pub struct SqliteRegistry {
     db: SqliteDb,
     bots: Mutex<BTreeMap<BotName, Binding>>,
+    /// Taken after `bots` when both are needed.
+    teams: Mutex<Teams>,
     base: ProfileBase,
     stored: Mutex<BTreeMap<ProfileName, Profile>>,
     /// Held for as long as the registry lives: two daemons would not see each
@@ -214,6 +220,19 @@ impl SqliteRegistry {
             let binding = from_row(row, engines).map_err(&invalid)?;
             bots.insert(binding.bot.clone(), binding);
         }
+        let revision = db
+            .query(Stmt::new("SELECT rev FROM teams_revision"))
+            .await
+            .map_err(failed)?;
+        let groups = db
+            .query(Stmt::new("SELECT * FROM teams ORDER BY position"))
+            .await
+            .map_err(failed)?;
+        let members = db
+            .query(Stmt::new("SELECT * FROM team_members ORDER BY position"))
+            .await
+            .map_err(failed)?;
+        let teams = teams_from(&revision, &groups, &members).map_err(&invalid)?;
         // A stored profile is checked again: this build may know other kinds.
         let rows = db
             .query(Stmt::new("SELECT * FROM profiles"))
@@ -228,6 +247,7 @@ impl SqliteRegistry {
         Ok(Self {
             db,
             bots: Mutex::new(bots),
+            teams: Mutex::new(teams),
             base,
             stored: Mutex::new(stored),
             _lock: lock,
@@ -237,6 +257,11 @@ impl SqliteRegistry {
     fn bots(&self) -> MutexGuard<'_, BTreeMap<BotName, Binding>> {
         // Each change is one insert or remove, so a poisoned lock holds good data.
         self.bots.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn held_teams(&self) -> MutexGuard<'_, Teams> {
+        // Replaced as a whole.
+        self.teams.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Commits one statement and returns its rows.
@@ -270,6 +295,62 @@ fn profile_row(row: &Row) -> Result<(ProfileName, ProfileSpec), String> {
     };
     let name = ProfileName::new(text("name")?).map_err(|e| e.message)?;
     Ok((name, spec))
+}
+
+fn teams_from(revision: &[Row], groups: &[Row], members: &[Row]) -> Result<Teams, String> {
+    let why = |e: DbError| e.to_string();
+    let rev = match revision.first() {
+        Some(row) => u64::try_from(row.int("rev").map_err(why)?).map_err(|e| e.to_string())?,
+        None => 0,
+    };
+    let mut teams = Vec::new();
+    for row in groups {
+        let id = row.text("id").map_err(why)?.to_owned();
+        let mut listed = Vec::new();
+        for member in members {
+            if member.text("team").map_err(why)? == id {
+                let bot = member.text("bot").map_err(why)?;
+                listed.push(BotName::new(bot).map_err(|e| e.message)?);
+            }
+        }
+        teams.push(Team {
+            name: row.text("name").map_err(why)?.to_owned(),
+            id,
+            members: listed,
+        });
+    }
+    Ok(Teams { rev, teams })
+}
+
+const SAVE_REVISION: &str = "\
+INSERT INTO teams_revision (only, rev) VALUES (1, ?)
+ON CONFLICT (only) DO UPDATE SET rev = excluded.rev";
+
+/// The whole document anew. Members go with their teams.
+fn teams_stmts(teams: &Teams) -> Result<Vec<Stmt>, String> {
+    let number = |n: usize| i64::try_from(n).map_err(|e| e.to_string());
+    let rev = i64::try_from(teams.rev).map_err(|e| e.to_string())?;
+    let mut stmts = vec![
+        Stmt::new("DELETE FROM teams"),
+        Stmt::new(SAVE_REVISION).bind(rev),
+    ];
+    for (position, team) in teams.teams.iter().enumerate() {
+        stmts.push(
+            Stmt::new("INSERT INTO teams (id, name, position) VALUES (?, ?, ?)")
+                .bind(team.id.as_str())
+                .bind(team.name.as_str())
+                .bind(number(position)?),
+        );
+        for (position, bot) in team.members.iter().enumerate() {
+            stmts.push(
+                Stmt::new("INSERT INTO team_members (bot, team, position) VALUES (?, ?, ?)")
+                    .bind(bot.to_string())
+                    .bind(team.id.as_str())
+                    .bind(number(position)?),
+            );
+        }
+    }
+    Ok(stmts)
 }
 
 fn info(profile: &Profile) -> ProfileInfo {
@@ -308,9 +389,38 @@ impl BotRegistry for SqliteRegistry {
 
     fn remove(&self, bot: &BotName) -> Result<(), CoreError> {
         let mut bots = self.bots();
-        self.write(Stmt::new("DELETE FROM bots WHERE name = ?").bind(bot.to_string()))?;
+        let mut teams = self.held_teams();
+        let mut left = teams.clone();
+        left.drop_member(bot);
+        let rev = i64::try_from(left.rev).map_err(|e| unwritten(e.to_string()))?;
+        // The membership goes with the row of the bot, in the same transaction.
+        let stmts = vec![
+            Stmt::new("DELETE FROM bots WHERE name = ?").bind(bot.to_string()),
+            Stmt::new(SAVE_REVISION).bind(rev),
+        ];
+        let done = self.db.batch_blocking(stmts);
+        done.map_err(|e| unwritten(e.to_string()))?;
         bots.remove(bot);
+        *teams = left;
         Ok(())
+    }
+
+    fn teams(&self) -> Teams {
+        self.held_teams().clone()
+    }
+
+    fn replace_teams(&self, mut next: Teams) -> Result<Teams, CoreError> {
+        // The bots are held too: none may go between the look and the write.
+        let bots = self.bots();
+        let mut teams = self.held_teams();
+        next.follows(teams.rev, |bot| bots.contains_key(bot))?;
+        next.rev += 1;
+        let done = self
+            .db
+            .batch_blocking(teams_stmts(&next).map_err(unwritten)?);
+        done.map_err(|e| unwritten(e.to_string()))?;
+        *teams = next.clone();
+        Ok(next)
     }
 }
 

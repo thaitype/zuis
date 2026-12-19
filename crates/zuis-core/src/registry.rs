@@ -7,6 +7,7 @@ use crate::binding::Binding;
 use crate::error::CoreError;
 use crate::name::{BotName, ProfileName};
 use crate::profile::{Profile, ProfileInfo, ProfileSpec};
+use crate::teams::Teams;
 
 pub trait BotRegistry: Send + Sync {
     fn get(&self, bot: &BotName) -> Option<Binding>;
@@ -14,7 +15,12 @@ pub trait BotRegistry: Send + Sync {
     fn list(&self) -> Vec<Binding>;
     /// Adds or replaces a record. On error nothing changed.
     fn save(&self, binding: &Binding) -> Result<(), CoreError>;
+    /// Also takes the bot out of its team, in the same step.
     fn remove(&self, bot: &BotName) -> Result<(), CoreError>;
+    fn teams(&self) -> Teams;
+    /// Stores the document if it `follows` what is held, with the revision
+    /// raised, and returns what was stored.
+    fn replace_teams(&self, teams: Teams) -> Result<Teams, CoreError>;
 }
 
 pub trait ProfileStore: Send + Sync {

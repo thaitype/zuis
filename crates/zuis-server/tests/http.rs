@@ -177,6 +177,7 @@ fn t10_every_code_has_its_status() {
         (C::BotRunning, 409),
         (C::BotNotStarted, 409),
         (C::StaleEpoch, 409),
+        (C::StaleRev, 409),
         (C::BotMissing, 409),
         (C::BotAmbiguous, 409),
         (C::BotNotRunning, 409),
@@ -751,4 +752,83 @@ async fn t23_events_tell_of_a_written_transcript() {
         );
         assert_eq!(heard(&mut socket).await, None, "told once");
     }
+}
+
+#[tokio::test]
+async fn teams_are_read_and_replaced_as_one_document() {
+    let s = serve().await;
+    s.create("a").await;
+    s.create("b").await;
+    let empty = s.client.teams().await.expect("get");
+    assert_eq!((empty.version, empty.rev, empty.teams.len()), (1, 0, 0));
+
+    let json = [("content-type", "application/json")];
+    let put = async |body: &str| {
+        let (status, body, _) = s.raw(Method::PUT, "/v1/teams", &json, body).await;
+        let code = body["error"]["code"].as_str().unwrap_or("").to_owned();
+        (status.as_u16(), code, body)
+    };
+    let team = |id: &str, name: &str, members: &str| {
+        format!(r#"{{"id":"{id}","name":"{name}","members":[{members}]}}"#)
+    };
+    let doc = |version: u32, rev: u64, teams: &[String]| {
+        let teams = teams.join(",");
+        format!(r#"{{"version":{version},"rev":{rev},"teams":[{teams}]}}"#)
+    };
+
+    let first = doc(1, 0, &[team("1", "  Docs  ", r#""a","b""#)]);
+    let (status, _, stored) = put(&first).await;
+    assert_eq!((status, &stored["rev"]), (200, &Value::from(1)));
+    assert_eq!(stored["teams"][0]["name"], "Docs");
+    let (status, code, _) = put(&first).await;
+    assert_eq!((status, code.as_str()), (409, "stale_rev"));
+
+    let long = "x".repeat(61);
+    let many: Vec<_> = (0..201)
+        .map(|n| team(&n.to_string(), &n.to_string(), ""))
+        .collect();
+    let refused = [
+        doc(2, 1, &[]),
+        doc(1, 1, &[team("", "A", "")]),
+        doc(1, 1, &[team(&"i".repeat(65), "A", "")]),
+        doc(1, 1, &[team("1", "A", ""), team("1", "B", "")]),
+        doc(1, 1, &[team("1", "   ", "")]),
+        doc(1, 1, &[team("1", &long, "")]),
+        doc(1, 1, &[team("1", "Docs", ""), team("2", "docs", "")]),
+        doc(1, 1, &[team("1", "A", r#""a","a""#)]),
+        doc(1, 1, &[team("1", "A", r#""a""#), team("2", "B", r#""a""#)]),
+        doc(1, 1, &[team("1", "A", r#""nobody""#)]),
+        doc(1, 1, &[team("1", "A", r#""Not A Name""#)]),
+        doc(1, 1, &many),
+        r#"{"version":1,"rev":1,"teams":[],"extra":1}"#.into(),
+        doc(
+            1,
+            1,
+            &[r#"{"id":"1","name":"A","members":[],"extra":1}"#.into()],
+        ),
+    ];
+    for body in refused {
+        let (status, code, _) = put(&body).await;
+        assert_eq!((status, code.as_str()), (400, "invalid_request"), "{body}");
+    }
+    let held = s.client.teams().await.expect("get");
+    assert_eq!((held.rev, held.teams[0].members.len()), (1, 2));
+
+    // Removing a bot takes it out and tells a writer to read again.
+    s.client.remove("a", false).await.expect("remove");
+    let left = s.client.teams().await.expect("get");
+    assert_eq!(
+        (left.rev, &left.teams[0].members[..]),
+        (2, &["b".into()][..])
+    );
+    let mut next = left.clone();
+    next.teams[0].name = "Writers".into();
+    let written = s.client.put_teams(&next).await.expect("put");
+    // An answer may grow; a client of today still reads it.
+    let newer = r#"{"version":1,"rev":0,"teams":[{"id":"1","name":"A","members":[],"x":1}],"x":1}"#;
+    serde_json::from_str::<zuis_api::TeamsDoc>(newer).expect("decodes");
+    assert_eq!(
+        (written.rev, written.teams[0].name.as_str()),
+        (3, "Writers")
+    );
 }

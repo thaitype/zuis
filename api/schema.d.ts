@@ -212,6 +212,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_teams"];
+        put: operations["put_teams"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -324,6 +340,25 @@ export interface components {
          * @enum {string}
          */
         ProfileSource: "builtin" | "config" | "stored";
+        ReplaceTeam: {
+            id: string;
+            members: string[];
+            name: string;
+        };
+        /** @description The body of a write: the whole document. */
+        ReplaceTeams: {
+            /**
+             * Format: int64
+             * @description The one of the document this was made from.
+             */
+            rev: number;
+            teams: components["schemas"]["ReplaceTeam"][];
+            /**
+             * Format: int32
+             * @description 1.
+             */
+            version: number;
+        };
         Screen: {
             at: string;
             bot: string;
@@ -395,6 +430,27 @@ export interface components {
          * @enum {string}
          */
         StatusReason: "created" | "stopped" | "ready" | "working" | "blocked" | "unknown" | "not_running" | "missing" | "ambiguous" | "unavailable";
+        Team: {
+            /** @description Made by the client, up to 64 characters. */
+            id: string;
+            /** @description Bot names. A bot is in one team or none. */
+            members: string[];
+            name: string;
+        };
+        /** @description Named groups of bots. Read and written as one document. */
+        TeamsDoc: {
+            /**
+             * Format: int64
+             * @description Goes up with every change.
+             */
+            rev: number;
+            teams: components["schemas"]["Team"][];
+            /**
+             * Format: int32
+             * @description The shape of the document: 1.
+             */
+            version: number;
+        };
         ToolCall: {
             id: string;
             /** @description As the agent gave it to the tool. */
@@ -924,6 +980,64 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_teams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamsDoc"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    put_teams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceTeams"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamsDoc"];
+                };
             };
             default: {
                 headers: {

@@ -546,6 +546,61 @@ async fn sessions(State(app): Shared, Name(bot): Name) -> Answer<SessionList> {
     }
 }
 
+fn teams_doc(teams: zuis_core::Teams) -> TeamsDoc {
+    TeamsDoc {
+        version: TEAMS_VERSION,
+        rev: teams.rev,
+        teams: teams
+            .teams
+            .into_iter()
+            .map(|t| Team {
+                id: t.id,
+                name: t.name,
+                members: t.members.iter().map(ToString::to_string).collect(),
+            })
+            .collect(),
+    }
+}
+
+const TEAMS_VERSION: u32 = 1;
+
+#[utoipa::path(get, path = "/v1/teams", responses(
+    (status = 200, body = TeamsDoc), (status = "default", body = ErrorEnvelope)))]
+async fn get_teams(State(app): Shared) -> Answer<TeamsDoc> {
+    match app.execute(Command::GetTeams).await? {
+        CommandOutput::Teams(teams) => Ok(Json(teams_doc(teams))),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(put, path = "/v1/teams", request_body = ReplaceTeams, responses(
+    (status = 200, body = TeamsDoc), (status = "default", body = ErrorEnvelope)))]
+async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer<TeamsDoc> {
+    if body.version != TEAMS_VERSION {
+        return Err(Failure::invalid(format!("version must be {TEAMS_VERSION}")));
+    }
+    let teams = body
+        .teams
+        .into_iter()
+        .map(|t| {
+            let members = t.members.into_iter().map(bot_name);
+            Ok(zuis_core::Team {
+                id: t.id,
+                name: t.name,
+                members: members.collect::<Result<_, Failure>>()?,
+            })
+        })
+        .collect::<Result<_, Failure>>()?;
+    let teams = zuis_core::Teams {
+        rev: body.rev,
+        teams,
+    };
+    match app.execute(Command::ReplaceTeams { teams }).await? {
+        CommandOutput::Teams(stored) => Ok(Json(teams_doc(stored))),
+        other => Err(unexpected(other)),
+    }
+}
+
 #[derive(OpenApi)]
 #[openapi(
     info(title = "zuisd", description = "Run and talk to agent bots."),
@@ -565,6 +620,8 @@ async fn sessions(State(app): Shared, Name(bot): Name) -> Answer<SessionList> {
         screen,
         transcript,
         sessions,
+        get_teams,
+        put_teams,
         crate::http::events::events
     )
 )]
@@ -609,6 +666,7 @@ async fn elsewhere(State(app): State<Arc<App>>, method: Method, uri: Uri) -> Res
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/v1/health", routing::get(health))
+        .route("/v1/teams", routing::get(get_teams).put(put_teams))
         .route("/v1/bots/{name}/transcript", routing::get(transcript))
         .route("/v1/bots/{name}/sessions", routing::get(sessions))
         .route("/v1/profiles", routing::get(profiles).post(create_profile))

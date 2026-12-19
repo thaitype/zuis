@@ -159,6 +159,16 @@ impl Client {
         Call::new(self.request(Method::GET, &["v1", "bots", name, "sessions"]))
     }
 
+    pub fn teams(&self) -> Call<TeamsDoc> {
+        Call::new(self.request(Method::GET, &["v1", "teams"]))
+    }
+
+    /// `teams` is a document as read, with the changes: its `rev` says which.
+    pub fn put_teams(&self, teams: &TeamsDoc) -> Call<TeamsDoc> {
+        let request = self.request(Method::PUT, &["v1", "teams"]);
+        Call::new(request.map(|r| r.json(teams)))
+    }
+
     pub fn health(&self) -> Call<Health> {
         Call::new(self.request(Method::GET, &["v1", "health"]))
     }

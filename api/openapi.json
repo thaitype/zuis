@@ -679,6 +679,70 @@
           }
         }
       }
+    },
+    "/v1/teams": {
+      "get": {
+        "tags": [],
+        "operationId": "get_teams",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsDoc"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "operationId": "put_teams",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceTeams"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamsDoc"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1039,6 +1103,59 @@
           "stored"
         ]
       },
+      "ReplaceTeam": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "members"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReplaceTeams": {
+        "type": "object",
+        "description": "The body of a write: the whole document.",
+        "required": [
+          "version",
+          "rev",
+          "teams"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The one of the document this was made from.",
+            "minimum": 0
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReplaceTeam"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "Screen": {
         "type": "object",
         "required": [
@@ -1243,6 +1360,59 @@
           "ambiguous",
           "unavailable"
         ]
+      },
+      "Team": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "members"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Made by the client, up to 64 characters."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Bot names. A bot is in one team or none."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "TeamsDoc": {
+        "type": "object",
+        "description": "Named groups of bots. Read and written as one document.",
+        "required": [
+          "version",
+          "rev",
+          "teams"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Goes up with every change.",
+            "minimum": 0
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Team"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The shape of the document: 1.",
+            "minimum": 0
+          }
+        }
       },
       "ToolCall": {
         "type": "object",
