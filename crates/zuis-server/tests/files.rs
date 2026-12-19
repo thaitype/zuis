@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command;
 
 use zuis_core::terminal::SessionFiles;
-use zuis_core::terminal::{BotLabel, EngineKind, KindTable, TerminalBinding};
+use zuis_core::terminal::{BotLabel, ConfigDir, EngineKind, KindTable, TerminalBinding};
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, ErrorCode, HomeMaker, Lifecycle, ProfileName,
     Timestamp,
@@ -29,7 +29,10 @@ fn binding(bot: &str) -> Binding {
             engine: ENGINES[0],
             label: BotLabel(format!("zuis-{bot}-0a1b2c3d")),
             expect_process: "claude".into(),
-            config_dir: None,
+            config_dir: Some(ConfigDir {
+                path: "/srv/claude".into(),
+                explicit: true,
+            }),
             agent_session: Some("s-1".into()),
         }),
         lifecycle: Lifecycle::Started,
@@ -99,7 +102,14 @@ fn t9_state_holds_no_pane_id() {
     );
     assert_eq!(
         keys(&value["bots"][0]["agent"]),
-        ["agent_session", "engine", "expect_process", "kind", "label"]
+        [
+            "agent_session",
+            "config_dir",
+            "engine",
+            "expect_process",
+            "kind",
+            "label"
+        ]
     );
 }
 

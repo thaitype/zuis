@@ -214,18 +214,9 @@ impl Core {
                 let Some(text) = message else {
                     return Ok(CommandOutput::Bot(BotView { binding, reason }));
                 };
-                // Still under the bot's lock, and through the gate of `send`.
-                let message = match reason {
-                    StatusReason::Ready => self.deliver(&binding, text).await,
-                    StatusReason::Blocked => Err(CoreError::new(
-                        ErrorCode::BotBlocked,
-                        format!("{bot}: waiting at a question"),
-                    )),
-                    _ => Err(CoreError::new(
-                        ErrorCode::BotNotReady,
-                        format!("{bot}: not ready for a message"),
-                    )),
-                };
+                // Still under the bot's lock, and through the gate of `send`,
+                // which is what keeps it from answering a question.
+                let message = self.deliver(&binding, text).await;
                 let bot = BotView { binding, reason };
                 Ok(CommandOutput::StartedWithMessage { bot, message })
             }
