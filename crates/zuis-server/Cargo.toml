@@ -1,0 +1,17 @@
+[package]
+name = "zuis-server"
+description = "The zuisd daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+zuis-api.workspace = true
+zuis-core.workspace = true
+zuis-herdr.workspace = true
+
+[[bin]]
+name = "zuisd"
+path = "src/main.rs"

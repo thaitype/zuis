@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+zuis-api = { path = "crates/zuis-api", version = "0.1.0" }
+zuis-core = { path = "crates/zuis-core", version = "0.1.0" }
+zuis-herdr = { path = "crates/zuis-herdr", version = "0.1.0" }
