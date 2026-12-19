@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""A program that calls itself `claude` and draws screens Herdr reads as Claude's.
+
+It asks to trust a new home, takes pasted messages, and saves a conversation like
+Claude Code does. A message `ask permission` opens a permission form, `work`
+keeps it busy for a few seconds and `/exit` ends it. What it is given is noted
+in `argv` and `input` next to itself.
+"""
+
+import ctypes
+import os
+import re
+import select
+import sys
+import tty
+
+ctypes.CDLL(None).prctl(15, b"claude", 0, 0, 0)
+here = os.path.dirname(os.path.abspath(__file__))
+args = sys.argv[1:]
+with open(here + "/argv", "a") as f:
+    f.write(" ".join(args) + "\n")
+
+RULE = "─" * 60
+PASTE = re.compile(rb"\x1b\[20[01]~")
+
+
+def draw(*lines):
+    os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(lines)).encode())
+
+
+def idle(*said):
+    draw(*said, RULE, "❯ ", RULE, "  ? for shortcuts")
+
+
+def trust(yes):
+    draw(
+        " Trust this folder?",
+        " " + os.getcwd(),
+        " Files here can run code without asking.",
+        ("   " if yes else " ❯ ") + "No, exit",
+        (" ❯ " if yes else "   ") + "Yes, I trust this folder",
+        " enter to confirm · esc to cancel",
+    )
+
+
+def permission():
+    draw(RULE, " Bash command", "   touch made", "", " Do you want to proceed?",
+         " ❯ 1. Yes", "   2. No", "", " Esc to cancel")
+
+
+def save():
+    for flag in ("--session-id", "--resume"):
+        if flag in args:
+            config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+            there = config + "/projects/" + re.sub("[^A-Za-z0-9]", "-", os.getcwd())
+            os.makedirs(there, exist_ok=True)
+            open(there + "/" + args[args.index(flag) + 1] + ".jsonl", "a").close()
+
+
+tty.setraw(0)
+os.write(1, b"\x1b[?2004h")
+trusted = os.getcwd() + "/.trusted"
+state = "idle" if os.path.exists(trusted) else "trust"
+yes = False
+if state == "trust":
+    trust(yes)
+else:
+    idle("stand-in ready")
+
+pending = b""
+with open(here + "/input", "ab", buffering=0) as log:
+    while True:
+        data = os.read(0, 65536)
+        if not data:
+            break
+        log.write(data)
+        if state == "trust":
+            if b"\x1b[B" in data or b"\x1b[A" in data:
+                yes = b"\x1b[B" in data
+                trust(yes)
+            elif b"\r" in data:
+                if not yes:
+                    break
+                open(trusted, "w").close()
+                state = "idle"
+                idle("stand-in ready")
+            continue
+        if state == "permission":
+            if b"\r" in data:
+                state = "idle"
+                idle("● made")
+            continue
+        pending += data
+        # Enter submits, unless it is part of a paste.
+        if not pending.endswith(b"\r") or pending.count(b"\x1b[200~") > pending.count(b"\x1b[201~"):
+            continue
+        message = PASTE.sub(b"", pending[:-1]).decode(errors="replace")
+        pending = b""
+        if message == "/exit":
+            break
+        save()
+        if message == "ask permission":
+            state = "permission"
+            permission()
+        elif message == "work":
+            draw("❯ work", "", "✳ Working… (3s · esc to interrupt)", RULE, "❯ ", RULE, "  esc to interrupt")
+            # Escape ends the work early.
+            select.select([0], [], [], 8)
+            idle("● done")
+        else:
+            idle("● got: " + message.split("\r")[0].split("\n")[0][:60])

@@ -1,0 +1,124 @@
+// Headless Chromium over the DevTools protocol, with real clicks and typing.
+import { spawn } from 'node:child_process'
+import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
+
+export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms))
+
+export async function until(probe, what, timeout = 20_000) {
+  const end = Date.now() + timeout
+  let last
+  for (;;) {
+    last = await probe()
+    if (last) return last
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what} (last: ${JSON.stringify(last)})`)
+    await sleep(150)
+  }
+}
+
+function findChromium() {
+  if (process.env.CHROMIUM) return process.env.CHROMIUM
+  const cache = path.join(homedir(), '.cache/ms-playwright')
+  const names = ['chrome-headless-shell', 'headless_shell', 'chrome']
+  const walk = (dir, depth) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const at = path.join(dir, entry.name)
+      if (entry.isDirectory() && depth < 3) {
+        const found = walk(at, depth + 1)
+        if (found) return found
+      } else if (entry.isFile() && names.includes(entry.name) && statSync(at).mode & 0o111) return at
+    }
+  }
+  const found = existsSync(cache) ? walk(cache, 0) : undefined
+  if (!found) throw new Error('Chromium is needed: set CHROMIUM to its path')
+  return found
+}
+
+export async function openBrowser(profile) {
+  const proc = spawn(findChromium(), ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'])
+  let seen = ''
+  const endpoint = await new Promise((ok, fail) => {
+    proc.stderr.on('data', (d) => {
+      seen += d
+      const m = /ws:\/\/\S+/.exec(seen)
+      if (m) ok(m[0])
+    })
+    proc.on('exit', () => fail(new Error(`Chromium left: ${seen.slice(-500)}`)))
+  })
+  const targets = await (await fetch(`http://127.0.0.1:${new URL(endpoint).port}/json`)).json()
+  const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl)
+  await new Promise((ok) => (ws.onopen = ok))
+
+  let id = 0
+  const waiting = new Map()
+  const errors = []
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data)
+    if (m.id) waiting.get(m.id)?.(m)
+    if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description?.slice(0, 300))
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(String(m.params.args[0]?.value).slice(0, 300))
+  }
+  const send = async (method, params = {}) => {
+    const answer = await new Promise((ok) => {
+      waiting.set(++id, ok)
+      ws.send(JSON.stringify({ id, method, params }))
+    })
+    if (answer.error) throw new Error(`${method}: ${answer.error.message}`)
+    return answer.result
+  }
+  await send('Runtime.enable')
+  await send('Page.enable')
+
+  const js = async (expression) => {
+    const answer = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+    if (answer.exceptionDetails) throw new Error(answer.exceptionDetails.exception?.description ?? 'script failed')
+    return answer.result.value
+  }
+
+  const page = {
+    errors,
+    js,
+    size: (width, height, mobile = false) =>
+      send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile }),
+    goto: async (url) => {
+      await send('Page.navigate', { url })
+      await until(() => js(`document.readyState === 'complete' && !!document.querySelector('#root > *')`).catch(() => false), url)
+    },
+    /** `=text` picks the button, link or menu item with that text; else a selector. */
+    async click(what) {
+      const find = `(() => {
+        const w = ${JSON.stringify(what)}
+        const el = w.startsWith('=')
+          ? [...document.querySelectorAll('button,a,[role^=menuitem]')].find((e) => e.textContent.trim() === w.slice(1))
+          : document.querySelector(w)
+        if (!el || el.disabled) return null
+        el.scrollIntoView({ block: 'nearest' })
+        const r = el.getBoundingClientRect()
+        const at = [r.x + r.width / 2, r.y + r.height / 2]
+        // Not while something lies over it.
+        return el.contains(document.elementFromPoint(...at)) ? at : null
+      })()`
+      const [x, y] = await until(() => js(find), `something to click: ${what}`)
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+      }
+      await sleep(100)
+    },
+    /** Types into what has the focus. */
+    type: (text) => send('Input.insertText', { text }),
+    choose: (selector, value) =>
+      js(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)})
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(value)})
+        el.dispatchEvent(new Event('change', { bubbles: true }))
+      })()`),
+    shot: async (file) => writeFileSync(file, Buffer.from((await send('Page.captureScreenshot')).data, 'base64')),
+    async close() {
+      const left = new Promise((ok) => proc.on('exit', ok))
+      proc.kill()
+      await left
+    },
+  }
+  return page
+}

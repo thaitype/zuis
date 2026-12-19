@@ -1,0 +1,213 @@
+// The acceptance flow of 0.1, through the web UI that zuisd serves, against a
+// real Herdr and a stand-in agent. `pnpm --filter web e2e`. SHOTS=<dir> keeps
+// pictures of the steps.
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync } from 'node:fs'
+import path from 'node:path'
+import { openBrowser, sleep, until } from './browser.mjs'
+import { build, createStack } from './stack.mjs'
+
+build()
+const stack = createStack()
+let page
+let step = 'start'
+const shots = process.env.SHOTS
+if (shots) mkdirSync(shots, { recursive: true })
+
+async function begin(name) {
+  step = name
+  console.log(`- ${name}`)
+}
+
+const status = () => page.js(`document.querySelector('header [data-status]')?.textContent ?? ''`)
+const isStatus = (want, timeout) =>
+  until(async () => (await status()) === want, `status ${want}`, timeout).catch(async (e) => {
+    throw new Error(`${e.message}; it is ${await status()}`)
+  })
+const isReason = async (want) =>
+  assert.equal(await page.js(`document.querySelector('header [data-status]').title`), want)
+const bodyHas = (text) => page.js(`document.body.innerText.includes(${JSON.stringify(text)})`)
+const see = (text, timeout) => until(() => bodyHas(text), `the text ${JSON.stringify(text)}`, timeout)
+const screenHas = (text) =>
+  until(() => page.js(`document.querySelector('[data-testid=terminal]')?.textContent.includes(${JSON.stringify(text)})`), `${text} on the screen`)
+const sendDisabled = () => page.js(`document.querySelector('[aria-label=Send]')?.disabled`)
+
+/** Sends from the composer and checks the agent got exactly `want`. */
+async function send(text, want = text) {
+  const before = stack.read('input').length
+  await page.click('textarea')
+  await page.type(text)
+  await page.click('[aria-label=Send]')
+  const got = () => stack.read('input').slice(before).replace(/\x1b\[20[01]~/g, '').replaceAll('\r', '\n')
+  await until(() => got() === `${want}\n`, `the agent to get the message (${got().length} of ${want.length + 1} characters)`)
+  await until(() => page.js(`document.querySelector('textarea')?.value !== ${JSON.stringify(text)}`), 'the box to clear')
+}
+
+async function menu(item) {
+  await page.click('[aria-label="Bot menu"]')
+  await page.click(`=${item}`)
+}
+const confirm = () => page.click('[role=alertdialog] button:last-of-type')
+
+async function addBot(name, profile) {
+  await page.click('[aria-label="Add bot"]')
+  await page.click('[role=dialog] input')
+  await page.type(name)
+  await until(() => page.js(`!!document.querySelector('[role=dialog] option[value=${profile}]')`), 'the profile in the list')
+  await page.choose('[role=dialog] select', profile)
+  await page.click('=Create')
+  await until(() => page.js(`location.pathname === '/bots/${name}'`), `the page of ${name}`)
+}
+
+/** Down to Yes and Enter, with the key bar. */
+async function trust() {
+  await isStatus('blocked')
+  await screenHas('❯ No, exit')
+  await page.click('[aria-label="Send Down key"]')
+  await screenHas('❯ Yes')
+  await page.click('[aria-label="Send Enter key"]')
+  await isStatus('idle')
+}
+
+try {
+  await stack.startDaemon()
+  page = await openBrowser(path.join(stack.base, 'browser'))
+  await page.size(1280, 800)
+
+  await begin('add a profile for the stand-in')
+  await page.goto(`${stack.url}/profiles`)
+  await page.click('=Add profile')
+  await page.click('[role=dialog] input')
+  await page.type('stand-in')
+  await page.click('[role=dialog] input.font-mono')
+  await page.type(stack.standIn)
+  await page.click('=Save profile')
+  await see('stand-in')
+
+  await begin('1-4: add a bot, answer the trust question')
+  await page.goto(`${stack.url}/bots`)
+  await addBot('claude-1', 'stand-in')
+  await isStatus('blocked')
+  assert.ok(existsSync(path.join(stack.bots, 'claude-1/CLAUDE.md')), 'the home has CLAUDE.md')
+  assert.equal(await page.js(`document.querySelector('[aria-label=View] [aria-pressed=true]').textContent`), 'terminal')
+  await page.click('textarea')
+  await page.type('hi')
+  assert.equal(await sendDisabled(), true, 'no send to a blocked bot')
+  if (shots) await page.shot(`${shots}/trust.png`)
+  await trust()
+  await page.js(`document.querySelector('textarea').select(); document.execCommand('delete')`)
+
+  await begin('5-6: messages arrive as typed')
+  await send('Reply with the word PONG only.')
+  await screenHas('● got: Reply with the word PONG only.')
+  await send('first line\nsecond line\nthird line')
+  await send('ตอบว่า PONG เท่านั้น')
+  await send('x'.repeat(20_000))
+  // The control characters go; what is left of the sequence is plain text.
+  await send('before\x1b[201~after\x03', 'before[201~after')
+
+  await begin('7: a permission form, from the Transcript tab')
+  await page.click('=transcript')
+  await see('does not serve transcripts yet')
+  await send('ask permission')
+  await isStatus('blocked')
+  await screenHas('Do you want to proceed?')
+  await page.click('textarea')
+  await page.type('no')
+  assert.equal(await sendDisabled(), true, 'no send at a permission form')
+  await page.js(`document.querySelector('textarea').select(); document.execCommand('delete')`)
+  await page.click('[aria-label="Send Enter key"]')
+  await isStatus('idle')
+  await see('does not serve transcripts yet')
+
+  await begin('7b: no send while working')
+  await page.click('=terminal')
+  await send('work')
+  await isStatus('working')
+  await page.click('textarea')
+  await page.type('too soon')
+  assert.equal(await sendDisabled(), true, 'no send while working')
+  await page.js(`document.querySelector('textarea').select(); document.execCommand('delete')`)
+  await page.click('[aria-label=Interrupt]')
+  await isStatus('idle')
+
+  await begin('8-10: stop, continue the same conversation')
+  await menu('Stop')
+  await confirm()
+  await isStatus('stopped')
+  await see('Start the bot to send messages.')
+  await page.click('=Continue')
+  await isStatus('idle')
+  const starts = stack.read('argv').trim().split('\n')
+  const id = /--session-id (\S+)/.exec(starts[0])[1]
+  assert.ok(starts.at(-1).includes(`--resume ${id}`), `resumed: ${starts.at(-1)}`)
+
+  await begin('11: zuisd restarts')
+  await stack.stopDaemon()
+  await see('zuisd cannot be reached', 30_000).catch(() => console.log('  (the page does not say that zuisd is down)'))
+  await stack.startDaemon()
+  await isStatus('idle')
+  await send('after the restart')
+
+  await begin('12: the agent exits')
+  await send('/exit')
+  await isStatus('stopped')
+  await isReason('not_running')
+  await see('Start the bot to send messages.')
+  assert.equal(await page.js(`!!document.querySelector('[aria-label="Keys"]') || !!document.querySelector('textarea')`), false)
+  await page.click('=Continue')
+  await isStatus('idle')
+
+  await begin('13: Herdr restarts')
+  const typed = stack.read('input').length
+  stack.stopHerdr()
+  await isStatus('unknown', 40_000)
+  await see('engine unavailable')
+  stack.startHerdr()
+  await isStatus('stopped', 40_000)
+  await isReason('not_running')
+  assert.equal(stack.read('input').length, typed, 'nothing was typed')
+  await page.click('=Continue')
+  await isStatus('idle', 40_000)
+
+  await begin('14: a second bot, and one never started')
+  await addBot('claude-2', 'stand-in')
+  await trust()
+  await send('hello')
+  await menu('Stop')
+  await confirm()
+  await isStatus('stopped')
+  await page.click('=Continue')
+  await isStatus('idle')
+  // The UI starts every bot it adds, so this one is made with the API.
+  await page.js(`fetch('/v1/bots', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'claude-3', profile: 'stand-in' }) }).then((r) => r.status)`)
+  await page.click('a[href="/bots/claude-3"]')
+  await isStatus('created')
+  assert.equal(await page.js(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Continue').disabled`), true)
+
+  await begin('16: remove, the home stays')
+  await page.click('a[href="/bots/claude-1"]')
+  await isStatus('idle')
+  await menu('Remove…')
+  await confirm()
+  await until(() => page.js(`location.pathname === '/bots' && !document.querySelector('a[href="/bots/claude-1"]')`), 'the bot to go')
+  assert.ok(existsSync(path.join(stack.bots, 'claude-1/CLAUDE.md')), 'the home was kept')
+
+  // While zuisd is down the browser itself reports each request that fails.
+  const errors = page.errors.filter((e) => !String(e).includes('Failed to load resource'))
+  assert.deepEqual(errors, [], 'no errors in the page')
+  await sleep(100)
+  console.log('OK')
+} catch (error) {
+  console.error(`FAILED at: ${step}\n${error.stack}`)
+  if (page) {
+    console.error(await page.js(`location.pathname + '\\n' + document.body.innerText.slice(0, 1500)`).catch(() => ''))
+    console.error('page errors:', page.errors)
+    if (shots) await page.shot(`${shots}/failed.png`).catch(() => {})
+  }
+  console.error(stack.log.join('').slice(-1500))
+  process.exitCode = 1
+} finally {
+  await page?.close()
+  await stack.close()
+}

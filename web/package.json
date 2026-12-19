@@ -10,7 +10,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "notices": "node scripts/notices.mjs",
-    "notices:check": "node scripts/notices.mjs --check"
+    "notices:check": "node scripts/notices.mjs --check",
+    "e2e": "node e2e/run.mjs"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "^1.1.15",
