@@ -167,6 +167,10 @@ export interface components {
             /** @description Longer context, such as the screen of a failed start. */
             detail?: string | null;
             message: string;
+            /**
+             * @description Whether the same request may be sent again. `engine_failed` with
+             *     `false` means that what was being typed may have arrived.
+             */
             retry_safe: boolean;
         };
         BotInfo: {

@@ -60,9 +60,13 @@ fn report(failure: Failure, url: &str, json: bool, name: &str, writes: bool) -> 
     };
     match error {
         ClientError::Api { error, body, .. } => {
+            // engine_failed is safe to retry, except when zuisd cannot tell
+            // whether what it was typing arrived.
+            let unsure = writes && error.code == "engine_failed" && !error.retry_safe;
+            let code = if unsure { UNSURE } else { REFUSED };
             if json {
                 warn(&body);
-                return REFUSED;
+                return code;
             }
             warn(&format!(
                 "error: {}: {}",
@@ -72,10 +76,15 @@ fn report(failure: Failure, url: &str, json: bool, name: &str, writes: bool) -> 
             if let Some(detail) = &error.detail {
                 warn(&clean(detail));
             }
-            if let Some(hint) = hint(&error.code, &word(name)) {
+            if unsure {
+                warn(&format!(
+                    "hint: zuis peek {}, before trying again",
+                    word(name)
+                ));
+            } else if let Some(hint) = hint(&error.code, &word(name)) {
                 warn(&format!("hint: {hint}"));
             }
-            REFUSED
+            code
         }
         ClientError::Unreachable(_) => {
             warn(&format!("error: {}", clean(&error.to_string())));

@@ -212,6 +212,8 @@ pub struct Screen {
 pub struct ApiError {
     pub code: String,
     pub message: String,
+    /// Whether the same request may be sent again. `engine_failed` with
+    /// `false` means that what was being typed may have arrived.
     pub retry_safe: bool,
     /// Longer context, such as the screen of a failed start.
     #[serde(default, skip_serializing_if = "Option::is_none")]

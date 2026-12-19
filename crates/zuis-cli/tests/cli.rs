@@ -334,3 +334,30 @@ async fn t14_a_screen_cannot_drive_the_terminal() {
     assert_eq!(ran.out.lines().count(), 2, "{:?}", ran.out);
     assert!(!ran.out.contains(['\u{1b}', '\u{7}']), "{:?}", ran.out);
 }
+
+#[tokio::test]
+async fn t14_keys_that_may_have_arrived_are_exit_4() {
+    let s = serve().await;
+    s.ready("a").await;
+    s.engine.set(vec![agent(StateHint::Blocked)]);
+    let fail = |error| s.engine.0.lock().expect("lock").keys_error = Some(error);
+    for error in [EngineError::Timeout, EngineError::Lost] {
+        fail(error);
+        let ran = s.run(&["keys", "a", "y"]).await;
+        assert_eq!(ran.code, 4, "{}", ran.err);
+        assert!(ran.err.contains("may have arrived"), "{}", ran.err);
+        assert!(ran.err.contains("hint: zuis peek a"), "{}", ran.err);
+    }
+    fail(EngineError::Lost);
+    let ran = s.run(&["keys", "a", "y", "--json"]).await;
+    assert_eq!(ran.code, 4);
+    assert_eq!(Server::json(&ran.err)["error"]["code"], "engine_failed");
+
+    // Refused by the engine: nothing was typed.
+    fail(EngineError::Rejected {
+        code: "no".into(),
+        message: "no".into(),
+    });
+    let ran = s.run(&["keys", "a", "y"]).await;
+    assert_eq!(ran.code, 1, "{}", ran.err);
+}

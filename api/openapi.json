@@ -496,7 +496,8 @@
             "type": "string"
           },
           "retry_safe": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether the same request may be sent again. `engine_failed` with\n`false` means that what was being typed may have arrived."
           }
         }
       },
