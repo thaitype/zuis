@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// A program that calls itself `claude`, notes what it is given and leaves on
 /// `/exit`.
 const STAND_IN: &str = r#"#!/usr/bin/env python3
-import ctypes, os, sys, tty
+import ctypes, os, re, sys, tty
 ctypes.CDLL(None).prctl(15, b"claude", 0, 0, 0)
 here = os.path.dirname(os.path.abspath(__file__))
 with open(here + "/argv", "a") as f:
@@ -22,12 +22,22 @@ with open(here + "/argv", "a") as f:
 tty.setraw(0)
 os.write(1, b"stand-in ready\r\n> ")
 seen = b""
+# Like Claude Code, save the conversation once something was said in it.
+def save():
+    args = sys.argv[1:]
+    for flag in ("--session-id", "--resume"):
+        if flag in args:
+            config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+            there = config + "/projects/" + re.sub("[^A-Za-z0-9]", "-", os.getcwd())
+            os.makedirs(there, exist_ok=True)
+            open(there + "/" + args[args.index(flag) + 1] + ".jsonl", "a").close()
 with open(here + "/input", "ab", buffering=0) as log:
     while b"/exit\r" not in seen:
         data = os.read(0, 65536)
         if not data:
             break
         log.write(data)
+        save()
         seen = (seen + data)[-64:]
         os.write(1, data.replace(b"\r", b"\r\n> "))
 "#;
@@ -125,6 +135,17 @@ impl Herdr {
             .env_clear()
             .envs(self.env.clone());
         command
+    }
+
+    /// A server somebody else started, with variables of its own.
+    pub fn serve_with(&self, env: &[(&str, &str)]) -> std::process::Child {
+        let mut command = self.command(&["server"]);
+        command
+            .envs(env.iter().copied())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command.spawn().expect("herdr server")
     }
 
     pub fn run(&self, args: &[&str]) -> Output {

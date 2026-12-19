@@ -429,3 +429,41 @@ async fn t18_a_start_goes_on_when_the_client_leaves() {
     assert_eq!(state["bots"][0]["epoch"], 1);
     assert!(state["bots"][0]["agent"]["agent_session"].is_string());
 }
+
+#[tokio::test]
+async fn a_start_takes_a_message_and_a_session() {
+    let s = serve().await;
+    s.create("a").await;
+    for (body, expected) in [
+        (
+            r#"{"continue":true,"session":"0aa35928-0c6e-4b3b-b033-d066bf6c28ce"}"#,
+            (StatusCode::BAD_REQUEST, "invalid_request"),
+        ),
+        (
+            r#"{"session":"latest"}"#,
+            (StatusCode::BAD_REQUEST, "invalid_request"),
+        ),
+        (
+            r#"{"session":"0aa35928-0c6e-4b3b-b033-d066bf6c28ce"}"#,
+            (StatusCode::CONFLICT, "session_not_found"),
+        ),
+    ] {
+        let (status, code) = s.post("/v1/bots/a/start", body).await;
+        assert_eq!((status, code.as_str()), expected, "{body}");
+    }
+    s.engine.play([vec![], vec![agent(StateHint::Blocked)]]);
+    let how = StartBot {
+        message: Some("task".into()),
+        ..StartBot::default()
+    };
+    let bot = s.client.start("a", &how).await.expect("started");
+    assert_eq!(bot.epoch, 1);
+    assert_eq!(bot.not_sent.expect("not sent").code, "bot_blocked");
+    assert!(bot.sent.is_none());
+
+    s.create("b").await;
+    s.engine.play([vec![], vec![agent(StateHint::Idle)]]);
+    let bot = s.client.start("b", &how).await.expect("started");
+    assert_eq!(bot.sent.expect("sent").outcome, SendOutcome::Delivered);
+    assert!(bot.not_sent.is_none());
+}

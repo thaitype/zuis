@@ -422,3 +422,64 @@ async fn t14_keys_that_may_have_arrived_are_exit_4() {
     let ran = s.run(&["keys", "a", "y"]).await;
     assert_eq!(ran.code, 1, "{}", ran.err);
 }
+
+#[tokio::test]
+async fn start_says_what_became_of_its_message() {
+    let s = serve().await;
+    for name in ["a", "b", "c"] {
+        s.ok(&["create", name, "--profile", "claude"]).await;
+    }
+    let comes_up = |hint| s.engine.play([vec![], vec![agent(hint)]]);
+
+    comes_up(StateHint::Idle);
+    let ran = zuis(&s.url, &["start", "a", "-"], "from stdin").await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(ran.out.ends_with("delivered (10 bytes)\n"), "{}", ran.out);
+
+    comes_up(StateHint::Blocked);
+    let ran = s.run(&["start", "b", "task"]).await;
+    assert_eq!(ran.code, 1);
+    assert!(ran.out.starts_with("b: "), "{}", ran.out);
+    assert!(
+        ran.err.contains("message was not sent: bot_blocked"),
+        "{}",
+        ran.err
+    );
+    assert!(ran.err.contains("hint: zuis peek b"), "{}", ran.err);
+
+    comes_up(StateHint::Idle);
+    s.engine.0.lock().expect("lock").submit_error = Some(EngineError::Timeout);
+    let ran = s.run(&["--json", "start", "c", "task"]).await;
+    assert_eq!(ran.code, 4, "{}", ran.err);
+    assert_eq!(Server::json(&ran.out)["sent"]["outcome"], "uncertain");
+}
+
+#[tokio::test]
+async fn start_takes_one_session_or_continue() {
+    let s = serve().await;
+    s.ok(&["create", "a", "--profile", "claude"]).await;
+    let id = "0aa35928-0c6e-4b3b-b033-d066bf6c28ce";
+    let ran = s.run(&["start", "a", "--continue", "--session", id]).await;
+    assert_eq!(ran.code, 2, "{}", ran.err);
+    let ran = s.run(&["start", "a", "--session", id]).await;
+    assert_eq!(ran.code, 1);
+    assert!(
+        ran.err.starts_with("error: session_not_found: "),
+        "{}",
+        ran.err
+    );
+}
+
+#[tokio::test]
+async fn a_lost_answer_to_a_start_with_a_message_is_exit_4() {
+    let (url, _) = stub(|_| None).await;
+    for (args, code) in [(&["start", "a", "task"][..], 4), (&["start", "a"], 3)] {
+        let ran = zuis(&url, args, "").await;
+        assert_eq!(ran.code, code, "{args:?}: {}", ran.err);
+    }
+    // A zuisd that knows nothing of messages at start.
+    let found = bot("idle", "/srv/a");
+    let (url, _) = stub(move |_| Some(found.clone())).await;
+    let ran = zuis(&url, &["start", "a", "task"], "").await;
+    assert_eq!(ran.code, 4, "{}", ran.err);
+}

@@ -3,6 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
+use zuis_core::terminal::SessionFiles;
 use zuis_core::terminal::{BotLabel, EngineKind, KindTable, TerminalBinding};
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, ErrorCode, HomeMaker, Lifecycle, ProfileName,
@@ -10,6 +11,7 @@ use zuis_core::{
 };
 use zuis_server::config::load_profiles;
 use zuis_server::home::HomeDirs;
+use zuis_server::session::{ClaudeSessions, slug};
 use zuis_server::state::{StateError, StateStore};
 
 const ENGINES: &[EngineKind] = &[EngineKind("herdr")];
@@ -179,4 +181,44 @@ fn t21_config_file_profiles() {
         let error = load().expect_err(bad).to_string();
         assert!(error.contains("config.toml"), "{error}");
     }
+}
+
+/// The values were read off Claude Code 2.1.353.
+#[test]
+fn a_session_directory_is_named_as_claude_code_names_it() {
+    for (path, expected) in [
+        (
+            "/tmp/zt-s7.ByJocj/odd/a.b_c d+e@f",
+            "-tmp-zt-s7-ByJocj-odd-a-b-c-d-e-f",
+        ),
+        (
+            "/tmp/zt-s7.ByJocj/uni/ü-ก-😀x",
+            "-tmp-zt-s7-ByJocj-uni-------x",
+        ),
+    ] {
+        assert_eq!(slug(path).as_deref(), Some(expected));
+    }
+    assert_eq!(slug(&"a".repeat(200)).map(|s| s.len()), Some(200));
+    assert_eq!(slug(&"a".repeat(201)), None);
+}
+
+#[test]
+fn a_session_is_found_only_in_the_resolved_homes_directory() {
+    let dir = tempfile::tempdir().expect("dir");
+    let base = dir.path().canonicalize().expect("base");
+    let home = base.join("real");
+    std::fs::create_dir(&home).expect("home");
+    std::os::unix::fs::symlink(&home, base.join("link")).expect("link");
+    let config = base.join("config");
+    let there = config
+        .join("projects")
+        .join(slug(home.to_str().expect("utf8")).expect("slug"));
+    std::fs::create_dir_all(&there).expect("dir");
+    let id = "0aa35928-0c6e-4b3b-b033-d066bf6c28ce";
+    assert!(!ClaudeSessions.exists(&config, &home, id));
+    std::fs::write(there.join(format!("{id}.jsonl")), "").expect("file");
+    assert!(ClaudeSessions.exists(&config, &home, id));
+    assert!(ClaudeSessions.exists(&config, &base.join("link"), id));
+    assert!(!ClaudeSessions.exists(&config, &base.join("config"), id));
+    assert!(!ClaudeSessions.exists(&base, &home, id));
 }
