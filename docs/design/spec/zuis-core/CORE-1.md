@@ -6,7 +6,7 @@ follows: [PRN-6, PRN-7]
 
 `Core::execute` takes a `Command` and returns a `CommandOutput` or a `CoreError`. The commands
 create, start, stop, remove, get and list bots, send a message, send keys, peek at a screen and
-list profiles.
+list, create and remove profiles.
 
 The core has two layers.
 

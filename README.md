@@ -40,7 +40,8 @@ it.
 
 > **There is no authentication.** `zuisd` listens on loopback only, so other machines cannot reach
 > it. But every program and every user on this machine can: they can create bots, type into them
-> and read their screens, which amounts to running commands as you. Do not run it on a shared
+> and read their screens, which amounts to running commands as you. They can also store a profile
+> with any command and start a bot with it, which runs that command directly. Do not run it on a shared
 > machine, and do not forward or proxy the port. Listening on any other address needs
 > `--allow-remote-without-auth`, which opens all of this to the network.
 
@@ -50,9 +51,9 @@ Run these in a second terminal. A bot is made from a profile:
 
 ```console
 $ zuis profiles
-NAME    KIND         MODEL  DESCRIPTION
-claude  claude-code  -      Claude Code
-codex   codex        -      Codex
+NAME    KIND         SOURCE   MODEL  DESCRIPTION
+claude  claude-code  builtin  -      Claude Code
+codex   codex        builtin  -      Codex
 
 $ zuis create a --profile claude
 created a (profile claude)
@@ -148,10 +149,30 @@ A profile takes `kind` and `command`, and optionally `description`, `model` and
 `permission_mode`. One named `claude` or `codex` replaces the built-in one. `zuisd` reads the file
 once, so restart it after a change.
 
+A profile can also be stored in `zuisd` over HTTP, with the same fields and a `name`. It works at
+once. The command is never sent back:
+
+```console
+$ curl -s -H 'content-type: application/json' -d '{"name":"haiku","kind":"claude-code","command":"claude","model":"haiku"}' http://127.0.0.1:7420/v1/profiles
+{"name":"haiku","kind":"claude-code","description":null,"model":"haiku","source":"stored"}
+
+$ zuis profiles
+NAME    KIND         SOURCE   MODEL  DESCRIPTION
+claude  claude-code  builtin  -      Claude Code
+codex   codex        builtin  -      Codex
+haiku   claude-code  stored   haiku
+work    claude-code  config   haiku  Claude Code, work account
+
+$ curl -s -X DELETE http://127.0.0.1:7420/v1/profiles/haiku
+```
+
+Only a stored profile can be removed, and only when no bot uses it. There is no edit: remove it
+and add it again. If `config.toml` has the same name as a stored profile, `config.toml` wins.
+
 | What | Where |
 | --- | --- |
 | Bot homes | `~/.local/share/zuis/bots/` |
-| Bot records | `~/.local/state/zuis/zuis.db` (SQLite) |
+| Bot records and stored profiles | `~/.local/state/zuis/zuis.db` (SQLite) |
 
 The `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` variables move these. `rm` never
 deletes a home.

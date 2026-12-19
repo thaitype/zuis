@@ -8,6 +8,8 @@ follows: [PRN-6, PRN-8]
 | --- | --- | --- |
 | `GET /v1/health` | asks each engine | 200 |
 | `GET /v1/profiles` | list profiles | 200 |
+| `POST /v1/profiles` | store a profile | 201 |
+| `DELETE /v1/profiles/{name}` | remove a stored profile | 204 |
 | `GET /v1/bots` | list, with `q`, `after`, `limit` | 200 |
 | `POST /v1/bots` | create | 201 |
 | `GET /v1/bots/{name}` | get | 200 |
@@ -23,9 +25,9 @@ follows: [PRN-6, PRN-8]
 | --- | --- |
 | 400 | `invalid_request`, `invalid_key` |
 | 403 | `forbidden_host` |
-| 404 | `bot_not_found`, `not_found` |
+| 404 | `bot_not_found`, `profile_not_found`, `not_found` |
 | 405 | `method_not_allowed` |
-| 409 | `bot_exists`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found` |
+| 409 | `bot_exists`, `profile_exists`, `profile_read_only`, `profile_in_use`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found` |
 | 413 | `message_too_large` |
 | 415 | `unsupported_media_type` |
 | 422 | `profile_unknown`, `profile_unknown_kind`, `unsupported` |

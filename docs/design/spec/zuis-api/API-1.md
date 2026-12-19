@@ -11,6 +11,9 @@ the wire. A value this build does not know is kept as it came,
 in `Other`, and is to be treated like `unknown`. The OpenAPI document lists only the known values.
 Answers may carry new fields. Request bodies refuse unknown fields.
 
+A profile is created from the fields of a `config.toml` profile and a `name`. No answer holds its
+command, errors included. `source` is `builtin`, `config` or `stored`, open like the values above.
+
 After the first start a bot also carries `agent_session`, the conversation that continue would
 resume. An agent saves a conversation only once something is said in it (`CORE-6`).
 

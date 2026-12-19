@@ -11,7 +11,7 @@ hold what an agent put on its screen. A screen keeps newlines and tabs. A single
 keeps neither.
 
 `ls` prints `NAME`, `STATUS`, `REASON`, `PROFILE` and `HOME`. `profiles` prints `NAME`, `KIND`,
-`MODEL` and `DESCRIPTION`. A status, reason or outcome this build does not know is printed as it came.
+`SOURCE`, `MODEL` and `DESCRIPTION`. A status, reason or outcome this build does not know is printed as it came.
 
 `ls` sorts by status, in the order of `CORE-3`, then by name. A status this build does not know
 sorts with `unknown`. `REASON` is `-` when it is the same word as the status. `start` and `stop`

@@ -31,3 +31,22 @@ sets it anywhere else in the command is refused, because zuis writes this variab
 (`CORE-6`).
 
 A profile's command is never shown, because it can hold account paths.
+
+## Where profiles come from
+
+| Source | From | Removable |
+| --- | --- | --- |
+| `builtin` | the kinds | no |
+| `config` | `config.toml`, read once | no |
+| `stored` | made through `zuisd`, kept in its database (`SERVER-2`) | yes |
+
+A stored profile has the fields of a `config.toml` one and passes the same checks, when it is made
+and again at each start of `zuisd`. It is kept as written; `~/` is expanded when it is used.
+
+A name a built-in or config profile has cannot be created (`profile_exists`). If `config.toml`
+gains a stored name, the config profile is the one listed and used; the stored one stays unseen,
+cannot be removed, and returns when the file drops the name.
+
+A stored profile that a bot names cannot be removed (`profile_in_use`). The look and the delete
+are one SQL statement, and the core lets no bot be made while a profile is being removed. There is
+no edit.
