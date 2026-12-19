@@ -218,6 +218,19 @@ try {
   await page.size(1280, 800)
   await until(async () => (await fills())?.cols > narrow.cols, 'the wide pane again')
 
+  // A phone has the columns it needs, and nothing to scroll sideways.
+  await page.size(390, 844, true)
+  const phone = await until(async () => {
+    const f = await fills()
+    return f && f.cols < narrow.cols && f
+  }, 'a pane as narrow as a phone')
+  const sideways = () => page.js(`(() => { const b = document.querySelector('[data-testid=terminal] .overflow-auto'); return b.scrollWidth - b.clientWidth })()`)
+  assert.ok((await sideways()) <= 0, `no sideways scroll at ${phone.cols} columns`)
+  console.log('  phone:', phone.cols, 'x', phone.rows)
+  if (shots) await page.shot(`${shots}/resize-phone.png`)
+  await page.size(1280, 800)
+  await until(async () => (await fills())?.cols > narrow.cols, 'the wide pane after the phone')
+
   await begin('keyboard capture: keys typed at the terminal reach the agent, the composer keeps its own')
   await page.click('[aria-label="Toggle keyboard capture"]')
   await page.click('[data-testid=terminal] .xterm-screen')

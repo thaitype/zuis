@@ -15,14 +15,19 @@ Code and Herdr described here was measured on Claude Code 2.1.353 and Herdr 0.9.
 
 ## Terminal
 
-- **Only the API resizes a pane** (`POST /v1/bots/{name}/resize`). The web UI does not yet, so on
-  a narrow window or a phone the Terminal view may scroll sideways.
+- **The web UI resizes a bot's pane to fit its Terminal view,** when the view opens and when its
+  size changes. There is no way to turn this off. The CLI cannot resize; the API can
+  (`POST /v1/bots/{name}/resize`).
+- **A pane has 40 to 300 columns and 10 to 100 rows.** A view too small for that shows the screen
+  scaled down, to 60% at most, and then scrolls. A phone 390 px wide gets about 50 columns and
+  does not scroll sideways (tried in a desktop browser at that size).
 - **A resize repeats lines in the terminal history,** because Claude Code draws again. The visible
   screen and the transcript are fine.
 - **An attached `herdr` window decides the size.** A resize does not last while one is attached.
-- **The last resize wins,** also between two browsers.
+- **The last resize wins,** also between two browsers. A browser does not take the size back
+  until its own view changes or is opened again.
 - **A restart of `zuisd` forgets the size it set.** The screen then reports the pane's layout
-  size. Resize again.
+  size until the next resize. An open web UI sends its size again when it reconnects.
 - **At most 1000 rows of history are read back.** Read the transcript for the conversation.
 - **Resizing uses a Herdr command outside its API** (`herdr terminal session control`). A new
   Herdr version may change it.
