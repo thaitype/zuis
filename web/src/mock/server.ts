@@ -137,7 +137,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOption
     const parts = url.pathname.split('/').slice(2).map(decodeURIComponent)
     const [root, name, action = ''] = parts
     if (root === 'health') {
-      return { version: '0.2.0', machine: 'this-machine', engines: [{ kind: 'herdr', available: true, engine_version: '0.9.5' }] }
+      return { version: '0.2.0', engines: [{ kind: 'herdr', available: true, engine_version: '0.9.5' }] }
     }
     if (root === 'bots' && name !== undefined) return botRoute(method, name, action, url.searchParams, body)
     if (root === 'bots' && method === 'GET') {

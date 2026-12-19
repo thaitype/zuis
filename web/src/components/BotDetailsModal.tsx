@@ -15,7 +15,7 @@ export function BotDetailsModal({ bot, onClose }: { bot: BotInfo; onClose: () =>
     ['Home', bot.home],
     ['Created', dateTime(bot.created_at)],
     ['Last active', bot.last_active_at ? dateTime(bot.last_active_at) : '-'],
-    ['Machine', health?.machine ?? '-'],
+    ['Machine', bot.machine],
     ['Engine', [bot.agent.engine, engine?.engine_version].filter(Boolean).join(' ') || '-'],
     ['Session', bot.agent_session ?? '-'],
   ]

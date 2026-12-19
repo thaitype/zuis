@@ -16,6 +16,7 @@ export function makeBot(name: string, status: BotStatus, reason: StatusReason, e
     epoch: status === 'created' ? 0 : 1,
     created_at: ago(86_400),
     last_active_at: status === 'created' ? null : ago(600),
+    machine: 'this-machine',
     agent_session: status === 'created' ? null : `session-${name}-2`,
     ...extra,
   }
