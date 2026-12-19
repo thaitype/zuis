@@ -16,3 +16,6 @@ export type Turn = Schemas['Turn']
 // zuisd always sends it, as null when there is none.
 export type Transcript = Schemas['Transcript'] & { session_id: string | null }
 export type SessionInfo = Schemas['SessionInfo']
+export type Team = Schemas['Team']
+/** Read and written as one document; a write with an old `rev` is refused. */
+export type TeamsDoc = Schemas['TeamsDoc']

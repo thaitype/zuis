@@ -1,6 +1,6 @@
 // Made-up data. No text here comes from a real session.
 import type { SessionInfo, Turn } from '../api/types'
-import type { TeamsDoc } from '../api/pending'
+import type { TeamsDoc } from '../api/types'
 import type { BotInfo, BotStatus, ProfileInfo, StatusReason } from '../api/types'
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString()

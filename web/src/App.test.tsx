@@ -120,20 +120,12 @@ describe('the app on the mock', () => {
 describe('the app on what zuisd serves', () => {
   beforeEach(() => localStorage.clear())
 
-  it('opens a bot on its transcript and never asks for teams', async () => {
+  it('opens a bot on its transcript', async () => {
     const { mock } = open('/bots/docs-bot', createMock({ delay: 0 }), ZUISD)
     await screen.findByText('Read the timeout from the config, please.')
     expect(pressed('transcript')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Sessions' }))
     await waitFor(() => expect(mock.calls).toContain('GET /v1/bots/docs-bot/sessions'))
-    expect(mock.calls.filter((c) => c.includes('teams'))).toEqual([])
-  })
-
-  it('keeps teams in the browser', async () => {
-    const api = createApi(createMock({ delay: 0 }).fetch, 'http://zuis.test', ZUISD)
-    expect((await api.teams()).teams).toEqual([])
-    await api.putTeams({ version: 1, rev: 0, teams: [{ id: 't1', name: 'Docs', members: ['docs-bot'] }] })
-    expect((await api.teams()).teams.map((t) => t.name)).toEqual(['Docs'])
   })
 })
 

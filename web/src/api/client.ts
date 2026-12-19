@@ -1,8 +1,6 @@
 import createClient from 'openapi-fetch'
-import { readJson, write } from '../lib/storage'
 import type { paths } from '../../../api/schema'
-import type { Transcript } from './types'
-import type { TeamsDoc } from './pending'
+import type { TeamsDoc, Transcript } from './types'
 import type { BotInfo, Health, NewProfile, Screen, SendResult, StartBot } from './types'
 
 export class ApiError extends Error {
@@ -24,18 +22,13 @@ function toError(status: number, body: unknown): ApiError {
 
 /** Which of the newer routes the UI may ask for. */
 export interface Served {
-  /** When not, teams are kept in this browser. */
-  teams: boolean
   /** The events socket, at the page's own address. When not, the page polls. */
   events: boolean
 }
 
 /** The mock answers everything. */
-export const EVERYTHING: Served = { teams: true, events: false }
-export const ZUISD: Served = { teams: false, events: true }
-
-const TEAMS_KEY = 'zuis-teams'
-const NO_TEAMS: TeamsDoc = { version: 1, rev: 0, teams: [] }
+export const EVERYTHING: Served = { events: false }
+export const ZUISD: Served = { events: true }
 
 export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYTHING) {
   // zuisd refuses a POST that is not labelled as JSON, with or without a body.
@@ -49,21 +42,6 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
     const { data, error, response } = await call
     if (!response.ok) throw toError(response.status, error)
     return data as T
-  }
-
-  /** For the routes of `pending.ts`. */
-  async function pending<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const response = await send(
-      new Request(new URL(path, baseUrl), {
-        method,
-        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      }),
-    )
-    const text = await response.text()
-    const parsed: unknown = text ? JSON.parse(text) : undefined
-    if (!response.ok) throw toError(response.status, parsed)
-    return parsed as T
   }
 
   const at = (name: string) => ({ path: { name } })
@@ -112,14 +90,9 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
     },
     sessions: async (name: string) =>
       (await unwrap(client.GET('/v1/bots/{name}/sessions', { params: at(name) }))).items,
-    teams: async () =>
-      served.teams ? pending<TeamsDoc>('GET', '/v1/teams') : (readJson<TeamsDoc>(TEAMS_KEY) ?? NO_TEAMS),
-    async putTeams(doc: TeamsDoc) {
-      if (served.teams) return pending<TeamsDoc>('PUT', '/v1/teams', doc)
-      const saved = { ...doc, rev: doc.rev + 1 }
-      write(TEAMS_KEY, JSON.stringify(saved))
-      return saved
-    },
+    teams: () => unwrap<TeamsDoc>(client.GET('/v1/teams')),
+    putTeams: ({ version, rev, teams }: TeamsDoc) =>
+      unwrap<TeamsDoc>(client.PUT('/v1/teams', { body: { version, rev, teams } })),
   }
 }
 

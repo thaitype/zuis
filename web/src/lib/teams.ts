@@ -1,4 +1,4 @@
-import type { Team, TeamsDoc } from '@/api/pending'
+import type { Team, TeamsDoc } from '@/api/types'
 import type { BotInfo } from '@/api/types'
 import { activeMs, byActivity, sortBots } from './botList'
 

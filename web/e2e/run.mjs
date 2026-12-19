@@ -41,11 +41,11 @@ const countReads = () =>
     const real = window.fetch
     window.reads = 0
     window.turns = 0
-    window.fetch = (request) => {
+    window.fetch = (request, init) => {
       const url = String(request.url ?? request)
       if (url.includes('/screen')) window.reads++
       if (url.includes('/transcript')) window.turns++
-      return real(request)
+      return real(request, init)
     }
   })()`)
 const reads = () => page.js('window.reads')
@@ -332,6 +332,42 @@ try {
   await isStatus('created')
   assert.equal(await page.js(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Continue').disabled`), true)
 
+  await begin('4c: a team with two bots, and a write made from an old one')
+  const teams = () => page.js(`fetch('/v1/teams').then((r) => r.json())`)
+  const members = async () => (await teams()).teams.map((t) => [t.name, t.members])
+  const dialog = () => page.js(`document.querySelector('[role=alertdialog]')?.innerText ?? ''`)
+  const manage = async () => {
+    await page.click('[aria-label="Manage teams"]')
+    await until(async () => (await dialog()).includes('Manage teams'), 'the dialog')
+  }
+  const tick = (label) => page.click(`[aria-label="${label}"]`)
+  await manage()
+  await page.click('=+ New team')
+  await page.click('[aria-label="Team name"]')
+  await page.type('Builders')
+  await tick('claude-1 in Builders')
+  await tick('claude-2 in Builders')
+  await page.click('=Save')
+  await until(async () => !(await dialog()), 'the dialog to close')
+  assert.deepEqual(await members(), [['Builders', ['claude-1', 'claude-2']]])
+  const header = () => page.js(`[...document.querySelectorAll('button[aria-expanded]')].find((b) => b.textContent.includes('Builders'))?.textContent`)
+  await until(async () => (await header()) === 'Builders2', 'the group in the list')
+
+  // Changed elsewhere while the dialog is open.
+  await manage()
+  const now = await teams()
+  const elsewhere = { ...now, teams: [...now.teams, { id: 'other', name: 'Elsewhere', members: [] }] }
+  assert.equal(await page.js(`fetch('/v1/teams', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(elsewhere))} }).then((r) => r.status)`), 200)
+  assert.equal((await teams()).rev, now.rev + 1, 'the other write landed')
+  await tick('claude-2 in Builders')
+  await page.click('=Save')
+  await until(async () => (await dialog()).includes('Someone changed the teams'), 'the message')
+  await until(async () => (await dialog()).includes('Elsewhere'), 'the newer teams')
+  if (shots) await page.shot(`${shots}/teams-stale.png`)
+  assert.deepEqual(await members(), [['Builders', ['claude-1', 'claude-2']], ['Elsewhere', []]], 'nothing was written over')
+  await page.click('[aria-label=Close]')
+  await until(async () => !(await dialog()), 'the dialog to close')
+
   await begin('16: remove, the home stays')
   await page.click('a[href="/bots/claude-1"]')
   await isStatus('idle')
@@ -339,6 +375,9 @@ try {
   await confirm()
   await until(() => page.js(`location.pathname === '/bots' && !document.querySelector('a[href="/bots/claude-1"]')`), 'the bot to go')
   assert.ok(existsSync(path.join(stack.bots, 'claude-1/CLAUDE.md')), 'the home was kept')
+  assert.deepEqual(await members(), [['Builders', ['claude-2']], ['Elsewhere', []]], 'it left its team')
+  await until(async () => (await header()) === 'Builders1', 'the group without it')
+  if (shots) await page.shot(`${shots}/teams.png`)
 
   // While zuisd is down the browser itself reports each request that fails.
   const errors = page.errors.filter((e) => !String(e).includes('Failed to load resource'))

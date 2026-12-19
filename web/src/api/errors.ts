@@ -1,5 +1,7 @@
 import { ApiError } from './client'
 
+export const STALE_TEAMS = 'Someone changed the teams. They are loaded again; please make your changes again.'
+
 const TEXT: Record<string, string> = {
   bot_blocked: 'The bot is blocked. Answer it in the Terminal.',
   bot_working: 'The bot is working. Send when it is idle.',
@@ -11,6 +13,7 @@ const TEXT: Record<string, string> = {
   profile_in_use: 'A bot still uses this profile.',
   profile_not_found: 'There is no profile with this name.',
   profile_unknown_kind: 'zuisd does not know this kind of agent.',
+  stale_rev: STALE_TEAMS,
   stale_epoch: 'The bot was started again. Look at it before pressing keys.',
 }
 

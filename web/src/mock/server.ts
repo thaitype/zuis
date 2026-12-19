@@ -1,7 +1,7 @@
 // zuisd in memory, behind the `fetch` the client is given. It follows the API
 // contract closely enough to drive every screen.
 import type { Turn } from '../api/types'
-import type { TeamsDoc } from '../api/pending'
+import type { TeamsDoc } from '../api/types'
 import type { BotInfo, BotStatus, NewProfile, StatusReason, ProfileInfo } from '../api/types'
 import * as fixtures from './fixtures'
 
@@ -70,7 +70,10 @@ export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOption
       case 'DELETE ':
         byName.delete(name)
         turns.delete(name)
-        teams = { ...teams, teams: teams.teams.map((t) => ({ ...t, members: t.members.filter((m) => m !== name) })) }
+        // As zuisd: a change of the document raises its revision.
+        if (teams.teams.some((t) => t.members.includes(name))) {
+          teams = { ...teams, rev: teams.rev + 1, teams: teams.teams.map((t) => ({ ...t, members: t.members.filter((m) => m !== name) })) }
+        }
         return undefined
       case 'POST start': {
         if (running) throw new Refused(409, 'bot_running', 'The bot is already running.')

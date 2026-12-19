@@ -1,5 +1,5 @@
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { Api } from './client'
+import { ApiError, type Api } from './client'
 import type { StartBot } from './types'
 import { useApi } from './context'
 
@@ -26,7 +26,8 @@ export function useProfiles() {
 
 export function useTeams() {
   const api = useApi()
-  return useQuery({ queryKey: ['teams'], queryFn: api.teams, refetchInterval: LIST_POLL_MS })
+  // Not polled: read again after anything done here, and when the window is looked at.
+  return useQuery({ queryKey: ['teams'], queryFn: api.teams })
 }
 
 export function useSessions(name: string, enabled: boolean) {
@@ -68,6 +69,19 @@ export function useTranscriptTail(name: string, limit: number, live: boolean) {
     queryKey: ['transcript', name],
     queryFn: () => api.transcript(name, limit, 0),
     refetchInterval: poll(live, TRANSCRIPT_POLL_MS),
+  })
+}
+
+/** Saves the whole document. Refused as old, the newer one is read. */
+export function useUpdateTeams() {
+  const api = useApi()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: api.putTeams,
+    onSuccess: (saved) => client.setQueryData(['teams'], saved),
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === 'stale_rev') void client.invalidateQueries({ queryKey: ['teams'] })
+    },
   })
 }
 
