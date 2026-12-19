@@ -6,8 +6,9 @@ import { toggleTheme, useTheme } from '@/lib/theme'
 export function TopBar() {
   const theme = useTheme()
   return (
-    <header className="flex h-12 flex-none items-center justify-between border-b border-border bg-surface px-4">
-      <Link to="/bots" className="font-semibold tracking-tight hover:text-accent">
+    <header className="brand-line relative flex h-13 flex-none items-center justify-between bg-surface px-3.5">
+      <Link to="/bots" className="flex items-center gap-2 text-xl leading-none font-extrabold tracking-[-0.03em]">
+        <img src="/favicon.svg" alt="" className="h-[26px] w-[26px]" />
         zuis
       </Link>
       <div className="flex items-center gap-1">

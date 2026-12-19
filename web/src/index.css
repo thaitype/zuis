@@ -3,67 +3,94 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Components use these tokens, never raw palette colors. */
+/* The colours of the app. Components use these tokens, never a colour of their own. */
 :root {
-  --background: oklch(0.985 0 0);
-  --foreground: oklch(0.09 0 0);
-  --surface:    oklch(0.96 0 0);
-  --border:     oklch(0.88 0 0);
-  --accent:     oklch(0.73 0.18 162);
-  --accent-fg:  oklch(0.09 0 0);
-  --muted:      oklch(0.93 0 0);
-  --muted-fg:   oklch(0.46 0 0);
-  --status-running: oklch(0.73 0.18 162);
-  --status-blocked: oklch(0.65 0.22 28);
-  --status-created: oklch(0.83 0.17 85);
-  --status-standby: oklch(0.72 0.14 230);
-  --radius: 0.5rem;
-  --font-mono: ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace;
-  --terminal-bg: oklch(0.09 0.005 253);
-  --terminal-fg: oklch(0.92 0 0);
-  --scrollbar-thumb: #c7cbd1;
-  --scrollbar-thumb-hover: #9aa1ab;
+  --background: #fafbfd;
+  --surface: #ffffff;
+  --raised: #f1f2f5;
+  --border: #dfe1e6;
+  --foreground: #15171d;
+  --muted-fg: #4a4e59;
+  --hint-fg: #5f6370;
+  --accent: #4651e0;
+  --accent-fg: #ffffff;
+  --accent-ink: #4651e0;
+  --focus-ring: #4651e0;
+  --terminal-bg: #111217;
+  --terminal-fg: #e4e6ec;
+  --status-blocked: #c41f3e;
+  --status-working: #9c5000;
+  --status-idle: #0b7450;
+  --status-unknown: #a1358a;
+  --status-created: #0a68a8;
+  --status-stopped: #62636f;
+  --scrim: rgb(10 10 30 / 0.45);
+  --shadow: rgb(20 26 58 / 0.12);
+  /* The line under the top bar, in the colours of the logo. */
+  --brand-gradient: linear-gradient(135deg, #6ec3ff 0%, #5b6cff 55%, #7a4dff 100%);
 }
 
 .dark {
-  --background: oklch(0.09 0.005 253);
-  --foreground: oklch(0.97 0 0);
-  --surface:    oklch(0.13 0.005 253);
-  --border:     oklch(0.22 0.005 253);
-  --accent:     oklch(0.73 0.18 162);
-  --accent-fg:  oklch(0.09 0 0);
-  --muted:      oklch(0.22 0.005 253);
-  --muted-fg:   oklch(0.64 0.005 253);
-  --status-running: oklch(0.73 0.18 162);
-  --status-blocked: oklch(0.65 0.22 28);
-  --status-created: oklch(0.83 0.17 85);
-  --status-standby: oklch(0.72 0.14 230);
-  --scrollbar-thumb: #30343a;
-  --scrollbar-thumb-hover: #4a5058;
+  --background: #0b0c10;
+  --surface: #121318;
+  --raised: #1a1c22;
+  --border: #2a2c34;
+  --foreground: #eceef2;
+  --muted-fg: #b4b8c2;
+  --hint-fg: #8e929d;
+  --accent: #8f99ff;
+  --accent-fg: #0b0c10;
+  --accent-ink: #8f99ff;
+  --focus-ring: #aab2ff;
+  --terminal-bg: #07080a;
+  --terminal-fg: #e4e6ec;
+  --status-blocked: #ff6f88;
+  --status-working: #ffb24f;
+  --status-idle: #4fd49b;
+  --status-unknown: #f08ad6;
+  --status-created: #5cc5f3;
+  --status-stopped: #a6a6b2;
+  --scrim: rgb(0 0 0 / 0.6);
 }
 
 @theme inline {
+  /* No stock palette: a class like `text-white` styles nothing. */
+  --color-*: initial;
   --color-background: var(--background);
-  --color-foreground: var(--foreground);
   --color-surface: var(--surface);
+  --color-raised: var(--raised);
   --color-border: var(--border);
+  --color-foreground: var(--foreground);
+  --color-muted-fg: var(--muted-fg);
+  --color-hint-fg: var(--hint-fg);
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
-  --color-muted: var(--muted);
-  --color-muted-fg: var(--muted-fg);
-  --color-status-running: var(--status-running);
-  --color-status-blocked: var(--status-blocked);
-  --color-status-created: var(--status-created);
-  --color-status-standby: var(--status-standby);
+  --color-accent-ink: var(--accent-ink);
+  --color-ring: var(--focus-ring);
+  --color-selected: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  --color-scrim: var(--scrim);
   --color-terminal-bg: var(--terminal-bg);
   --color-terminal-fg: var(--terminal-fg);
-  --font-mono: var(--font-mono);
+  --color-status-blocked: var(--status-blocked);
+  --color-status-working: var(--status-working);
+  --color-status-idle: var(--status-idle);
+  --color-status-unknown: var(--status-unknown);
+  --color-status-created: var(--status-created);
+  --color-status-stopped: var(--status-stopped);
+
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 10px;
+  --radius-xl: 16px;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace;
 }
 
 body {
   background-color: var(--background);
   color: var(--foreground);
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 14px;
   margin: 0;
 }
 
@@ -72,7 +99,98 @@ button:not(:disabled) {
   cursor: pointer;
 }
 
+:focus-visible {
+  outline-color: var(--focus-ring);
+}
+
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
+  scrollbar-color: var(--border) transparent;
+}
+
+.brand-line::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--brand-gradient);
+}
+
+/* xterm paints black of its own; the box around it has the colour of the theme. */
+.xterm .xterm-viewport,
+.xterm .xterm-scrollable-element {
+  background-color: transparent !important;
+}
+
+/* It keeps no history, so the scrollbar its style sheet asks for has nothing to move. */
+.xterm .xterm-viewport {
+  overflow: hidden;
+}
+
+/* Markdown, which brings greys and backticks of its own. */
+.prose code::before,
+.prose code::after {
+  content: none;
+}
+.prose {
+  --tw-prose-body: var(--foreground);
+  --tw-prose-headings: var(--foreground);
+  --tw-prose-lead: var(--muted-fg);
+  --tw-prose-links: var(--accent-ink);
+  --tw-prose-bold: var(--foreground);
+  --tw-prose-counters: var(--muted-fg);
+  --tw-prose-bullets: var(--hint-fg);
+  --tw-prose-hr: var(--border);
+  --tw-prose-quotes: var(--foreground);
+  --tw-prose-quote-borders: var(--border);
+  --tw-prose-captions: var(--muted-fg);
+  --tw-prose-kbd: var(--foreground);
+  --tw-prose-kbd-shadows: var(--shadow);
+  --tw-prose-code: var(--foreground);
+  --tw-prose-pre-code: var(--foreground);
+  --tw-prose-pre-bg: var(--raised);
+  --tw-prose-th-borders: var(--border);
+  --tw-prose-td-borders: var(--border);
+}
+
+/* A status: its colour in --c, and a shape that does not need the colour. */
+[data-status='blocked'] { --c: var(--status-blocked); }
+[data-status='working'] { --c: var(--status-working); }
+[data-status='idle'] { --c: var(--status-idle); }
+[data-status='unknown'] { --c: var(--status-unknown); }
+[data-status='created'] { --c: var(--status-created); }
+[data-status='stopped'] { --c: var(--status-stopped); }
+
+.status-badge {
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 14%, var(--surface));
+}
+.status-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--c);
+}
+[data-status='blocked'] .status-dot { border-radius: 1px; transform: rotate(45deg); }
+[data-status='working'] .status-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent); }
+[data-status='created'] .status-dot { background: transparent; box-shadow: inset 0 0 0 1.6px var(--c); }
+[data-status='unknown'] .status-dot { width: 8px; height: 8px; background: transparent; border: 1.6px dashed var(--c); }
+[data-status='stopped'] .status-dot { border-radius: 1px; }
+
+/* In a list row the dot is a little larger, and it pulses while the bot works. */
+.row-status .status-dot { width: 8px; height: 8px; }
+[data-status='unknown'] .row-status .status-dot { width: 10px; height: 10px; border-width: 2px; }
+.status-tag {
+  color: var(--status-blocked);
+  background: color-mix(in srgb, var(--status-blocked) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--status-blocked) 40%, var(--surface));
+  border-radius: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-status='working'] .row-status .status-dot { animation: status-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes status-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 45%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 0%, transparent); }
 }

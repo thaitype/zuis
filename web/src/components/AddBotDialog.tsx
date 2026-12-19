@@ -48,7 +48,7 @@ export function AddBotDialog({ onClose }: { onClose: () => void }) {
             value={name}
             placeholder="e.g. reviewer"
             onChange={(e) => setName(e.target.value)}
-            className="h-9 rounded border border-border bg-background px-2"
+            className="h-9 rounded-md border border-border bg-background px-2"
           />
           <span className="text-xs text-muted-fg">A letter first, then lowercase letters, digits and hyphens.</span>
         </label>
@@ -57,7 +57,7 @@ export function AddBotDialog({ onClose }: { onClose: () => void }) {
           <select
             value={profile?.name ?? ''}
             onChange={(e) => setPicked(e.target.value)}
-            className="h-9 rounded border border-border bg-background px-1"
+            className="h-9 rounded-md border border-border bg-background px-1"
           >
             {profiles.map((p) => (
               <option key={p.name} value={p.name}>
@@ -67,7 +67,7 @@ export function AddBotDialog({ onClose }: { onClose: () => void }) {
           </select>
           <span className="text-xs text-muted-fg">{profile?.description}</span>
         </label>
-        <Link to="/profiles" className="text-sm text-accent underline" onClick={onClose}>
+        <Link to="/profiles" className="text-sm text-accent-ink underline" onClick={onClose}>
           Add profile…
         </Link>
         {create.error && <p className="text-sm text-status-blocked">{errorText(create.error)}</p>}

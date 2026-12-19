@@ -130,6 +130,11 @@ try {
   await begin('1-4: add a bot, answer the trust question')
   await page.goto(`${stack.url}/bots`)
   await see('No bots yet')
+  assert.equal(
+    await page.js(`fetch(document.querySelector('link[rel=icon]').href).then((r) => r.status + ' ' + r.headers.get('content-type'))`),
+    '200 image/svg+xml',
+    'zuisd serves the icon',
+  )
   await addBot('claude-1', 'stand-in')
   await isStatus('blocked')
   assert.ok(existsSync(path.join(stack.bots, 'claude-1/CLAUDE.md')), 'the home has CLAUDE.md')
@@ -189,6 +194,12 @@ try {
   await page.click('[aria-label="Send BackTab key"]')
   await until(() => stack.read('input').endsWith('\x1b[Z'), 'Shift+Tab to reach the agent')
   await send('after Shift+Tab')
+
+  // xterm paints black of its own, which would hide the colour of the theme.
+  const painted = await page.js(`[...document.querySelectorAll('[data-testid=terminal] .xterm, [data-testid=terminal] .xterm *')]
+    .filter((e) => !e.closest('.xterm-rows, .xterm-helpers, .xterm-selection, .scrollbar') && getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)')
+    .map((e) => e.className + ' ' + getComputedStyle(e).backgroundColor)`)
+  assert.deepEqual(painted, [], 'the terminal shows the colour of the theme')
 
   await begin('resize: the pane takes the size of the box, and again when the window changes')
   // What the program in the pane is told its terminal is, against what the box holds.
@@ -294,6 +305,12 @@ try {
   await page.click('=terminal')
   await send('work')
   await isStatus('working')
+  const pulse = () =>
+    page.js(`getComputedStyle(document.querySelector('[data-testid=bot-row][data-status=working] .status-dot') ?? document.body).animationName`)
+  await until(async () => (await pulse()) === 'status-pulse', 'the dot of the working row to pulse')
+  await page.lessMotion(true)
+  assert.equal(await pulse(), 'none', 'no pulse for those who ask for less motion')
+  await page.lessMotion(false)
   await page.click('textarea[aria-label=Message]')
   await page.type('too soon')
   assert.equal(await sendDisabled(), true, 'no send while working')

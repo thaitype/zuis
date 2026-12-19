@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- zuis favicon: Cloud Zeus simplified for 16 and 32 px, drawn on a 32 grid.
+       Kept: sky tile, cloud hair, face, two eyes, cloud beard. Dropped: nose, brows, moustache, cheeks, glints, beard shading. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6ec3ff"/>
+      <stop offset="0.55" stop-color="#5b6cff"/>
+      <stop offset="1" stop-color="#7a4dff"/>
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="7.2" fill="url(#sky)"/>
+  <circle cx="16" cy="8" r="4" fill="#ffffff"/>
+  <circle cx="10.5" cy="10.5" r="3.2" fill="#ffffff"/>
+  <circle cx="21.5" cy="10.5" r="3.2" fill="#ffffff"/>
+  <circle cx="16" cy="14" r="5.4" fill="#ffd8b5"/>
+  <circle cx="16" cy="9" r="3.4" fill="#ffffff"/>
+  <circle cx="12" cy="20" r="3.6" fill="#ffffff"/>
+  <circle cx="20" cy="20" r="3.6" fill="#ffffff"/>
+  <circle cx="16" cy="21" r="4.6" fill="#ffffff"/>
+  <circle cx="16" cy="25.6" r="3" fill="#ffffff"/>
+  <circle cx="13.8" cy="14.2" r="1.2" fill="#2a2350"/>
+  <circle cx="18.2" cy="14.2" r="1.2" fill="#2a2350"/>
+</svg>

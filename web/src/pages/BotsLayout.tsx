@@ -34,7 +34,7 @@ export function BotsLayout() {
       {/* One tree at every width: another one would open the bot's page anew. */}
       <PanelGroup direction="horizontal" autoSaveId="zuis-bots-h" className="min-h-0 flex-1">
         {(desktop || !open) && (
-          <Panel id="bots-list" order={1} defaultSize={desktop ? 26 : 100} minSize={18} className="flex min-h-0 flex-col">
+          <Panel id="bots-list" order={1} defaultSize={desktop ? 26 : 100} minSize={18} className="flex min-h-0 flex-col bg-surface">
             {list}
           </Panel>
         )}

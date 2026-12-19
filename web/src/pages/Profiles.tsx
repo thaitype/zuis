@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { agentLabel, sourceLabel } from '@/lib/labels'
 
 const EMPTY: NewProfile = { name: '', kind: 'claude-code', command: '', description: '', model: '' }
-const FIELD = 'rounded border border-border bg-background px-2 py-1.5'
+const FIELD = 'rounded-md border border-border bg-background px-2 py-1.5'
 
 export function Profiles() {
   const profiles = useProfiles()
@@ -42,7 +42,7 @@ export function Profiles() {
                   Delete
                 </Button>
               ) : (
-                <span className="rounded border border-border px-1 text-xs text-muted-fg max-md:ml-auto">{sourceLabel(p.source)}</span>
+                <span className="rounded-sm border border-border px-1 text-xs text-muted-fg max-md:ml-auto">{sourceLabel(p.source)}</span>
               )}
             </li>
           ))}

@@ -49,7 +49,7 @@ export function CaptureArea({ capture, children }: { capture: Capture | null; ch
 
   return (
     <div
-      className={cn('relative flex min-h-0 flex-1 flex-col', capture && 'focus-within:ring-1 focus-within:ring-accent focus-within:ring-inset')}
+      className={cn('relative flex min-h-0 flex-1 flex-col', capture && 'focus-within:ring-1 focus-within:ring-ring focus-within:ring-inset')}
       tabIndex={capture ? 0 : undefined}
       role={capture ? 'group' : undefined}
       aria-label={capture ? 'Terminal output: click to send keystrokes to the bot' : undefined}
@@ -64,7 +64,7 @@ export function CaptureArea({ capture, children }: { capture: Capture | null; ch
       {capture && !focused && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-2 right-7 flex items-center gap-1 rounded-full bg-muted/70 px-2 py-0.5 text-xs text-muted-fg"
+          className="pointer-events-none absolute top-2 right-7 flex items-center gap-1 rounded-full bg-raised/70 px-2 py-0.5 text-xs text-muted-fg"
         >
           <Keyboard className="h-3 w-3" />
           click to capture

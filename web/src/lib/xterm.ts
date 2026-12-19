@@ -20,7 +20,8 @@ export function createTerm(host: HTMLElement, cols: number, rows: number): Term 
     allowProposedApi: true,
     fontSize: 12,
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-    theme: { background: '#020304', foreground: '#e5e5e5' },
+    // The background is painted by what holds it: see index.css.
+    theme: { foreground: getComputedStyle(host).getPropertyValue('--terminal-fg').trim() || undefined },
   })
   term.loadAddon(new Unicode11Addon())
   term.unicode.activeVersion = '11'

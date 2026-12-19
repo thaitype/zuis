@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils'
 
 const SMALL_BUTTON =
   'min-h-10 flex-none rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground ' +
-  'hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
+  'hover:bg-raised disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 /**
  * Teams on the left, the bots of the selected one as a tick list on the right;
@@ -97,7 +97,7 @@ export function ManageTeamsDialog({ doc, bots, onClose }: { doc: TeamsDoc; bots:
   return (
     <AlertDialog.Root open onOpenChange={(o) => !o && !busy && onClose()}>
       <AlertDialog.Portal>
-      <AlertDialog.Overlay className="fixed inset-0 z-50 bg-black/60" />
+      <AlertDialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
       <AlertDialog.Content
         ref={contentRef}
         tabIndex={-1}
@@ -109,13 +109,13 @@ export function ManageTeamsDialog({ doc, bots, onClose }: { doc: TeamsDoc; bots:
         className={cn(
           'fixed z-50 flex w-full flex-col overflow-hidden bg-surface text-foreground outline-none',
           desktop
-            ? 'left-1/2 top-1/2 h-[min(34rem,90vh)] max-w-3xl -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border shadow-lg'
+            ? 'left-1/2 top-1/2 h-[min(34rem,90vh)] max-w-3xl -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border shadow-lg'
             : 'inset-0 h-full',
         )}
       >
         <div className="flex flex-none items-center gap-2 border-b border-border px-4 py-2">
           {!desktop && view === 'team' && (
-            <button type="button" aria-label="Back" onClick={() => setView('list')} className="flex h-11 w-11 flex-none items-center justify-center rounded-lg hover:bg-muted">
+            <button type="button" aria-label="Back" onClick={() => setView('list')} className="flex h-11 w-11 flex-none items-center justify-center rounded-lg hover:bg-raised">
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             </button>
           )}
@@ -125,7 +125,7 @@ export function ManageTeamsDialog({ doc, bots, onClose }: { doc: TeamsDoc; bots:
           <AlertDialog.Description className="sr-only">
             Choose a team, then tick the bots that belong to it. Nothing is saved until you press Save.
           </AlertDialog.Description>
-          <button type="button" aria-label="Close" disabled={busy} onClick={onClose} className="flex h-11 w-11 flex-none items-center justify-center rounded-lg hover:bg-muted md:h-10 md:w-10">
+          <button type="button" aria-label="Close" disabled={busy} onClick={onClose} className="flex h-11 w-11 flex-none items-center justify-center rounded-lg hover:bg-raised md:h-10 md:w-10">
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
@@ -142,7 +142,7 @@ export function ManageTeamsDialog({ doc, bots, onClose }: { doc: TeamsDoc; bots:
                   onClick={() => select(t.id)}
                   className={cn(
                     'flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm md:min-h-10',
-                    desktop && t.id === selected ? 'bg-accent/10 text-foreground' : 'text-foreground hover:bg-muted',
+                    desktop && t.id === selected ? 'bg-accent/10 text-foreground' : 'text-foreground hover:bg-raised',
                     errors.has(t.id) && 'text-status-blocked',
                   )}
                 >
@@ -151,7 +151,7 @@ export function ManageTeamsDialog({ doc, bots, onClose }: { doc: TeamsDoc; bots:
                 </button>
               ))}
               <div className="my-1 border-t border-border" />
-              <button type="button" onClick={addTeamNow} disabled={busy} className="min-h-11 rounded-lg px-2.5 text-left text-sm text-accent hover:bg-muted md:min-h-10">
+              <button type="button" onClick={addTeamNow} disabled={busy} className="min-h-11 rounded-lg px-2.5 text-left text-sm text-accent-ink hover:bg-raised md:min-h-10">
                 + New team
               </button>
             </div>
@@ -173,7 +173,7 @@ export function ManageTeamsDialog({ doc, bots, onClose }: { doc: TeamsDoc; bots:
                           'h-11 w-full rounded-lg border bg-surface px-3 text-sm text-foreground focus:outline-none focus:ring-2 md:h-10',
                           teamError
                             ? 'border-status-blocked focus:border-status-blocked focus:ring-status-blocked/40'
-                            : 'border-border focus:ring-accent/60',
+                            : 'border-border focus:ring-ring/60',
                         )}
                       />
                       {teamError && (
@@ -197,7 +197,7 @@ export function ManageTeamsDialog({ doc, bots, onClose }: { doc: TeamsDoc; bots:
                     placeholder="Search bots…"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    className="h-11 w-full flex-none rounded-lg border border-border bg-surface px-3 text-sm text-foreground placeholder:text-muted-fg focus:outline-none focus:ring-2 focus:ring-accent/60 md:h-10"
+                    className="h-11 w-full flex-none rounded-lg border border-border bg-surface px-3 text-sm text-foreground placeholder:text-muted-fg focus:outline-none focus:ring-2 focus:ring-ring/60 md:h-10"
                   />
                   <ul className="min-h-0 flex-1 overflow-y-auto">
                     {shown.map((bot) => {
@@ -215,7 +215,7 @@ export function ManageTeamsDialog({ doc, bots, onClose }: { doc: TeamsDoc; bots:
                         <li key={bot.name}>
                           <label
                             data-testid="team-bot-row"
-                            className={cn('flex cursor-pointer items-center gap-2.5 rounded-lg px-1.5 py-1 hover:bg-muted', rowH)}
+                            className={cn('flex cursor-pointer items-center gap-2.5 rounded-lg px-1.5 py-1 hover:bg-raised', rowH)}
                           >
                             <input
                               type="checkbox"
@@ -227,7 +227,7 @@ export function ManageTeamsDialog({ doc, bots, onClose }: { doc: TeamsDoc; bots:
                             />
                             <Avatar name={bot.name} />
                             <span className="min-w-0 truncate text-sm text-foreground">{bot.name}</span>
-                            <span className={cn('ml-auto flex-none text-xs', label.startsWith('from') ? 'text-accent' : 'text-muted-fg')}>{label}</span>
+                            <span className={cn('ml-auto flex-none text-xs', label.startsWith('from') ? 'text-accent-ink' : 'text-muted-fg')}>{label}</span>
                           </label>
                         </li>
                       )
@@ -259,7 +259,7 @@ export function ManageTeamsDialog({ doc, bots, onClose }: { doc: TeamsDoc; bots:
             type="button"
             disabled={busy || changes === 0 || errors.size > 0}
             onClick={save}
-            className="h-11 rounded-lg bg-accent px-4 text-sm font-medium text-accent-fg hover:opacity-90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-10"
+            className="h-11 rounded-lg bg-accent px-4 text-sm font-medium text-accent-fg hover:opacity-90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-10"
           >
             Save
           </button>

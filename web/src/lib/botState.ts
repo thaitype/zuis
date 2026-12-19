@@ -8,24 +8,6 @@ export function knownStatus(status: BotStatus): KnownStatus {
   return (STATUSES as readonly string[]).includes(status) ? (status as KnownStatus) : 'unknown'
 }
 
-export const STATUS_DOT: Record<KnownStatus, string> = {
-  blocked: 'bg-status-blocked',
-  working: 'bg-status-running',
-  idle: 'bg-status-standby',
-  unknown: 'bg-status-created',
-  created: 'bg-status-created',
-  stopped: 'bg-muted-fg',
-}
-
-export const STATUS_BADGE: Record<KnownStatus, string> = {
-  blocked: 'bg-status-blocked/15 text-status-blocked',
-  working: 'bg-status-running/15 text-status-running',
-  idle: 'bg-status-standby/15 text-status-standby',
-  unknown: 'bg-status-created/15 text-status-created',
-  created: 'bg-status-created/15 text-status-created',
-  stopped: 'bg-muted text-muted-fg',
-}
-
 /** Whether there is an agent to show and press keys for. */
 export function isRunning(bot: BotInfo): boolean {
   const status = knownStatus(bot.status)

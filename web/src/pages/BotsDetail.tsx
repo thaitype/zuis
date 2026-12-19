@@ -124,7 +124,7 @@ function Bot({ bot }: { bot: BotInfo }) {
 
   const main = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2">
+      <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         {!desktop && (
           <Link to="/bots" aria-label="Back to the bot list" className="p-1 text-muted-fg">
             <ArrowLeft className="h-5 w-5" />
@@ -150,14 +150,17 @@ function Bot({ bot }: { bot: BotInfo }) {
         </DropdownMenu>
         <StatusBadge bot={bot} />
         <span className="ml-auto" />
-        <div role="group" aria-label="View" className="flex overflow-hidden rounded border border-border max-md:order-last max-md:w-full">
+        <div role="group" aria-label="View" className="flex rounded-md border border-border bg-raised p-0.5 max-md:order-last max-md:w-full">
           {(['transcript', 'terminal'] as const).map((v) => (
             <button
               key={v}
               type="button"
               aria-pressed={view === v}
               onClick={() => choose(v)}
-              className={cn('px-3 py-1 text-xs capitalize max-md:flex-1', view === v ? 'bg-muted font-semibold' : 'text-muted-fg')}
+              className={cn(
+                'rounded-[8px] px-3 py-1 text-xs capitalize max-md:flex-1',
+                view === v ? 'bg-surface font-semibold shadow-[0_1px_2px_var(--shadow)]' : 'text-muted-fg',
+              )}
             >
               {v}
             </button>
@@ -198,7 +201,7 @@ function Bot({ bot }: { bot: BotInfo }) {
                     aria-label="Toggle keyboard capture"
                     onClick={() => setKeyCapture(!captureOn)}
                     className={cn(
-                      'ml-auto flex shrink-0 items-center gap-1.5 rounded border px-2 py-1 text-xs',
+                      'ml-auto flex shrink-0 items-center gap-1.5 rounded-sm border px-2 py-1 text-xs',
                       armed ? 'border-accent bg-accent text-accent-fg' : 'border-border text-muted-fg hover:text-foreground',
                     )}
                   >

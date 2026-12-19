@@ -14,7 +14,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 text-foreground md:items-center md:p-6"
+      className="fixed inset-0 z-[70] flex items-end justify-center bg-scrim text-foreground md:items-center md:p-6"
       onClick={(e) => e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => e.key === 'Escape' && onClose()}
     >
@@ -24,11 +24,11 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-t-xl border border-border bg-surface shadow-lg focus:outline-none md:rounded-lg"
+        className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-t-xl border border-border bg-surface shadow-lg focus:outline-none md:rounded-xl"
       >
         <div className="flex shrink-0 items-center justify-between gap-4 border-b border-border px-4 py-3">
           <h2 className="text-base font-semibold">{title}</h2>
-          <button type="button" aria-label="Close" className="rounded p-1 text-muted-fg hover:bg-muted" onClick={onClose}>
+          <button type="button" aria-label="Close" className="rounded-sm p-1 text-muted-fg hover:bg-raised" onClick={onClose}>
             <X className="h-5 w-5" />
           </button>
         </div>

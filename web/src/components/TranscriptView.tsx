@@ -19,7 +19,7 @@ function Fold({ label, children }: { label: ReactNode; children: ReactNode }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-1.5 rounded px-2 py-0.5 text-left text-muted-fg hover:bg-muted/50"
+        className="flex w-full items-center gap-1.5 rounded-sm px-2 py-0.5 text-left text-muted-fg hover:bg-raised"
       >
         {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
         <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -32,8 +32,8 @@ function Fold({ label, children }: { label: ReactNode; children: ReactNode }) {
 function Tool({ tool }: { tool: ToolCall }) {
   return (
     <Fold label={<span className={cn(tool.is_error && 'text-status-blocked')}>{tool.name}</span>}>
-      <pre className="overflow-x-auto rounded bg-muted p-2 font-mono">{JSON.stringify(tool.input, null, 2)}</pre>
-      {tool.result && <pre className="max-h-60 overflow-auto rounded bg-muted p-2 font-mono">{tool.result}</pre>}
+      <pre className="overflow-x-auto rounded-sm bg-raised p-2 font-mono">{JSON.stringify(tool.input, null, 2)}</pre>
+      {tool.result && <pre className="max-h-60 overflow-auto rounded-sm bg-raised p-2 font-mono">{tool.result}</pre>}
     </Fold>
   )
 }
@@ -51,7 +51,7 @@ function Group({ group, working }: { group: ToolGroup; working: boolean }) {
 function TurnRow({ turn }: { turn: Turn }) {
   if (turn.role === 'human') {
     return (
-      <div className="max-w-[80%] self-end rounded-xl border border-accent/35 bg-accent/15 px-3 py-2 text-sm">
+      <div className="max-w-[80%] self-end rounded-xl rounded-br-[5px] border border-border bg-raised px-3 py-2 text-sm [&_pre]:bg-surface">
         <Markdown text={turn.text ?? ''} breaks />
       </div>
     )
@@ -146,9 +146,9 @@ export function TranscriptView({
           ),
         )}
         {working && (
-          <div role="status" aria-label="The bot is working" className="flex w-fit gap-1 rounded-2xl bg-muted px-3 py-2">
+          <div role="status" aria-label="The bot is working" className="flex w-fit gap-1 rounded-2xl bg-raised px-3 py-2">
             {['-0.3s', '-0.15s', '0s'].map((delay) => (
-              <span key={delay} style={{ animationDelay: delay }} className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-fg" />
+              <span key={delay} style={{ animationDelay: delay }} className="h-1.5 w-1.5 animate-bounce rounded-full bg-raised-fg" />
             ))}
           </div>
         )}

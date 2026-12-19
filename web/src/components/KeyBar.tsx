@@ -23,8 +23,8 @@ export function KeyBar({ disabled, onKey }: { disabled: boolean; onKey: (key: st
           disabled={disabled}
           onClick={() => onKey(key)}
           className={cn(
-            'min-h-8 min-w-10 rounded border border-border px-2 py-0.5 font-mono text-xs',
-            'hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40',
+            'min-h-8 min-w-10 rounded-sm border border-border px-2 py-0.5 font-mono text-xs',
+            'hover:bg-raised disabled:cursor-not-allowed disabled:opacity-40',
           )}
         >
           {label}

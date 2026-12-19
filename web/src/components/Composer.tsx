@@ -140,7 +140,7 @@ function PromptHistory({ history, onPick }: { history: string[]; onPick: (text: 
         <li key={history.length - i}>
           <button
             type="button"
-            className="block w-full whitespace-pre-wrap break-words rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-muted"
+            className="block w-full whitespace-pre-wrap break-words rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-raised"
             onClick={() => onPick(prompt)}
           >
             {prompt}

@@ -81,6 +81,8 @@ export async function openBrowser(profile) {
     js,
     size: (width, height, mobile = false) =>
       send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile }),
+    lessMotion: (on) =>
+      send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: on ? 'reduce' : 'no-preference' }] }),
     goto: async (url) => {
       await send('Page.navigate', { url })
       await until(() => js(`document.readyState === 'complete' && !!document.querySelector('#root > *')`).catch(() => false), url)

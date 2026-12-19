@@ -4,9 +4,10 @@ import { NavLink } from 'react-router'
 import type { BotInfo } from '@/api/types'
 import { useTeams } from '@/api/hooks'
 import { Avatar } from '@/components/Avatar'
-import { StatusBadge } from '@/components/StatusBadge'
+import { RowStatus } from '@/components/RowStatus'
 import { Button } from '@/components/ui/button'
 import { sortBots } from '@/lib/botList'
+import { knownStatus } from '@/lib/botState'
 import { readCollapsed, readGrouped, writeCollapsed, writeGrouped } from '@/lib/prefs'
 import { EmptyBots } from '@/components/EmptyBots'
 import { buildItems } from '@/lib/teams'
@@ -17,13 +18,20 @@ function BotRow({ bot, nested = false }: { bot: BotInfo; nested?: boolean }) {
     <NavLink
       to={`/bots/${bot.name}`}
       data-testid="bot-row"
+      data-status={knownStatus(bot.status)}
+      title={`${bot.status} · ${bot.reason}`}
       className={({ isActive }) =>
-        cn('flex min-h-12 items-center gap-2.5 rounded-lg px-2.5 py-1.5 hover:bg-muted', nested && 'ml-4', isActive && 'bg-muted')
+        cn(
+          'flex min-h-11 items-center gap-2.5 rounded-lg px-2.5',
+          nested && 'ml-3.5',
+          isActive ? 'bg-selected font-semibold shadow-[inset_3px_0_0_var(--accent)]' : 'font-medium hover:bg-raised',
+          knownStatus(bot.status) === 'stopped' && 'opacity-62',
+        )
       }
     >
       <Avatar name={bot.name} />
-      <span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
-      <StatusBadge bot={bot} />
+      <span className="min-w-0 flex-1 truncate">{bot.name}</span>
+      <RowStatus bot={bot} />
     </NavLink>
   )
 }
@@ -68,7 +76,7 @@ export function BotList({
           placeholder="Search bots"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="h-9 min-w-0 flex-1 rounded border border-border bg-background px-2 text-sm"
+          className="h-[34px] min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 text-[13px] placeholder:text-hint-fg"
         />
         <Button
           variant="ghost"
@@ -76,7 +84,7 @@ export function BotList({
           aria-label="Group by team"
           aria-pressed={grouped}
           title="Group by team"
-          className={cn(grouped && 'text-accent')}
+          className={cn(grouped && 'text-accent-ink')}
           onClick={() => {
             setGrouped(!grouped)
             writeGrouped(!grouped)
@@ -91,7 +99,7 @@ export function BotList({
           <Plus className="h-4 w-4" />
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5">
         {loading && <p className="p-3 text-sm text-muted-fg">Loading…</p>}
         {none && <EmptyBots onAdd={onAdd} />}
         {!loading && !none && items.length === 0 && (
@@ -106,7 +114,7 @@ export function BotList({
                 type="button"
                 aria-expanded={item.open}
                 onClick={() => toggle(item.team.id)}
-                className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm font-semibold hover:bg-muted"
+                className="mt-1 flex min-h-9 w-full items-center gap-1.5 rounded-lg px-2 text-left text-[13px] font-semibold hover:bg-raised"
               >
                 {item.open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                 <span className="min-w-0 flex-1 truncate">{item.team.name}</span>

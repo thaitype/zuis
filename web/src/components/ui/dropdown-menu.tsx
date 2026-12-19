@@ -11,7 +11,7 @@ export function DropdownMenuContent({ className, ...props }: React.ComponentProp
     <Menu.Portal>
       <Menu.Content
         sideOffset={4}
-        className={cn('z-50 min-w-40 rounded border border-border bg-surface p-1 text-foreground shadow-md', className)}
+        className={cn('z-50 min-w-40 rounded-md border border-border bg-surface p-1 text-foreground shadow-md', className)}
         {...props}
       />
     </Menu.Portal>
@@ -19,7 +19,7 @@ export function DropdownMenuContent({ className, ...props }: React.ComponentProp
 }
 
 const ITEM =
-  'relative flex cursor-pointer select-none items-center gap-2 rounded px-2 py-1.5 text-sm outline-none focus:bg-muted data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
+  'relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none focus:bg-raised data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
 
 export function DropdownMenuItem({ className, ...props }: React.ComponentProps<typeof Menu.Item>) {
   return <Menu.Item className={cn(ITEM, className)} {...props} />
@@ -29,7 +29,7 @@ export function DropdownMenuCheckboxItem({ children, ...props }: React.Component
   return (
     <Menu.CheckboxItem className={ITEM} {...props}>
       <span className="flex-1">{children}</span>
-      <Menu.ItemIndicator className="text-accent">
+      <Menu.ItemIndicator className="text-accent-ink">
         <Check className="h-4 w-4" aria-hidden="true" />
       </Menu.ItemIndicator>
     </Menu.CheckboxItem>
