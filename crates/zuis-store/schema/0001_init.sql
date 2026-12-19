@@ -1,3 +1,11 @@
+CREATE TABLE profiles (
+  name TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  command TEXT NOT NULL,
+  description TEXT,
+  model TEXT,
+  permission_mode TEXT
+) STRICT;
 CREATE TABLE bots (
   name TEXT PRIMARY KEY,
   profile TEXT NOT NULL,

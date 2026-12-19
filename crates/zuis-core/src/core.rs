@@ -13,9 +13,9 @@ use crate::command::{BotView, Command, CommandOutput, Context};
 use crate::error::{CoreError, ErrorCode};
 use crate::key::Key;
 use crate::name::{BotName, ProfileName};
-use crate::profile::ProfileSet;
+use crate::profile::ProfileSpec;
 use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
-use crate::registry::{BotRegistry, HomeMaker};
+use crate::registry::{BotRegistry, HomeMaker, ProfileStore};
 use crate::status::{SendResult, StatusReason};
 
 pub const DEFAULT_MAX_MESSAGE: usize = 32 * 1024;
@@ -31,7 +31,10 @@ type Locks = Mutex<HashMap<BotName, Arc<tokio::sync::Mutex<()>>>>;
 pub struct Core {
     registry: Arc<dyn BotRegistry>,
     homes: Arc<dyn HomeMaker>,
-    profiles: ProfileSet,
+    profiles: Arc<dyn ProfileStore>,
+    /// Read while a bot is made from a profile, written while one is removed:
+    /// a bot not yet recorded would otherwise not count as using it.
+    profile_use: tokio::sync::RwLock<()>,
     providers: Vec<Arc<dyn AgentProvider>>,
     max_message: usize,
     locks: Locks,
@@ -41,13 +44,14 @@ impl Core {
     pub fn new(
         registry: Arc<dyn BotRegistry>,
         homes: Arc<dyn HomeMaker>,
-        profiles: ProfileSet,
+        profiles: Arc<dyn ProfileStore>,
         providers: Vec<Arc<dyn AgentProvider>>,
     ) -> Self {
         Self {
             registry,
             homes,
             profiles,
+            profile_use: tokio::sync::RwLock::new(()),
             providers,
             max_message: DEFAULT_MAX_MESSAGE,
             locks: Locks::default(),
@@ -85,6 +89,8 @@ impl Core {
                 limit,
             } => self.list(query, after, limit).await,
             Command::ListProfiles => Ok(CommandOutput::Profiles(self.profiles.list())),
+            Command::CreateProfile { profile, spec } => self.create_profile(&profile, spec),
+            Command::RemoveProfile { profile } => self.remove_profile(&profile).await,
         }
     }
 
@@ -148,13 +154,14 @@ impl Core {
                 format!("{bot} already exists"),
             ));
         }
+        let _using = self.profile_use.read().await;
         let profile = self.profiles.get(&profile).ok_or_else(|| {
             CoreError::new(ErrorCode::ProfileUnknown, format!("no profile {profile}"))
         })?;
         let new = self
             .providers
             .iter()
-            .find_map(|p| p.bind(&bot, profile))
+            .find_map(|p| p.bind(&bot, &profile))
             .ok_or_else(|| {
                 CoreError::new(
                     ErrorCode::ProfileUnknownKind,
@@ -173,6 +180,21 @@ impl Core {
         };
         self.registry.save(&binding)?;
         Ok(CommandOutput::Bot(self.view(binding).await?))
+    }
+
+    fn create_profile(
+        &self,
+        name: &ProfileName,
+        spec: ProfileSpec,
+    ) -> Result<CommandOutput, CoreError> {
+        let info = self.profiles.create(name, spec)?;
+        Ok(CommandOutput::ProfileCreated(info))
+    }
+
+    async fn remove_profile(&self, name: &ProfileName) -> Result<CommandOutput, CoreError> {
+        let _removing = self.profile_use.write().await;
+        self.profiles.remove(name)?;
+        Ok(CommandOutput::ProfileRemoved)
     }
 
     // Start, stop and remove: CORE-6.
@@ -204,7 +226,7 @@ impl Core {
             self.check_size(text)?;
             provider.check_message(text)?;
         }
-        let started = provider.start(&binding, profile, mode).await?;
+        let started = provider.start(&binding, &profile, mode).await?;
         binding.agent = started.agent;
         binding.lifecycle = Lifecycle::Started;
         match started.end {

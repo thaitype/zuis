@@ -5,14 +5,16 @@ use std::process::Command;
 use std::time::Duration;
 
 use zuis_core::terminal::SessionFiles;
-use zuis_core::terminal::{BotLabel, ConfigDir, EngineKind, KindTable, TerminalBinding};
+use zuis_core::terminal::{
+    BotLabel, ConfigDir, EngineKind, KindTable, TerminalBinding, builtin_profiles, resolve_profile,
+};
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, ErrorCode, HomeMaker, Lifecycle, ProfileName,
-    Timestamp,
+    ProfileSource, ProfileSpec, ProfileStore, Timestamp,
 };
 use zuis_server::config::load_profiles;
 use zuis_server::home::HomeDirs;
-use zuis_server::registry::{RegistryError, SqliteRegistry};
+use zuis_server::registry::{ProfileBase, RegistryError, SqliteRegistry};
 use zuis_server::session::{ClaudeSessions, slug};
 use zuis_store::{Db, Row, SqliteDb, Stmt};
 
@@ -78,16 +80,25 @@ fn t9_home_is_a_fresh_repository() {
     );
 }
 
+fn base() -> ProfileBase {
+    let kinds = KindTable::default();
+    ProfileBase {
+        fixed: builtin_profiles(&kinds).expect("profiles"),
+        kinds,
+        user_home: "/srv/user".into(),
+    }
+}
+
 /// Opens a directory whose last registry was dropped. Another test that runs a
 /// program holds a copy of the lock until that program has started.
 async fn reopen(dir: &Path) -> Result<SqliteRegistry, RegistryError> {
     for _ in 0..100 {
-        match SqliteRegistry::open(dir, ENGINES).await {
+        match SqliteRegistry::open(dir, ENGINES, base()).await {
             Err(RegistryError::Locked(_)) => std::thread::sleep(Duration::from_millis(10)),
             other => return other,
         }
     }
-    SqliteRegistry::open(dir, ENGINES).await
+    SqliteRegistry::open(dir, ENGINES, base()).await
 }
 
 async fn open(dir: &Path) -> SqliteRegistry {
@@ -138,7 +149,7 @@ async fn t12_every_field_comes_back_after_a_reopen() {
     let mut full = binding("a");
     {
         let store = open(tmp.path()).await;
-        assert!(store.list().is_empty());
+        assert!(BotRegistry::list(&store).is_empty());
         store.save(&bare).expect("save");
         store.save(&full).expect("save");
         // A second save replaces the record.
@@ -154,12 +165,12 @@ async fn t12_every_field_comes_back_after_a_reopen() {
         });
         store.save(&full).expect("save");
         store.save(&binding("c")).expect("save");
-        assert_eq!(store.get(&name("a")), Some(full.clone()));
-        let second = SqliteRegistry::open(tmp.path(), ENGINES).await;
+        assert_eq!(BotRegistry::get(&store, &name("a")), Some(full.clone()));
+        let second = SqliteRegistry::open(tmp.path(), ENGINES, base()).await;
         assert!(matches!(second, Err(RegistryError::Locked(_))));
     }
     let store = open(tmp.path()).await;
-    assert_eq!(store.list(), [full, bare, binding("c")]);
+    assert_eq!(BotRegistry::list(&store), [full, bare, binding("c")]);
     let mode = fs::metadata(tmp.path().join("zuis.db")).expect("meta");
     assert_eq!(mode.permissions().mode() & 0o777, 0o600);
 }
@@ -171,11 +182,11 @@ async fn a_removed_bot_stays_removed() {
         let store = open(tmp.path()).await;
         store.save(&binding("a")).expect("save");
         store.save(&binding("c")).expect("save");
-        store.remove(&name("c")).expect("remove");
-        assert_eq!(store.list(), [binding("a")]);
+        BotRegistry::remove(&store, &name("c")).expect("remove");
+        assert_eq!(BotRegistry::list(&store), [binding("a")]);
     }
     let store = open(tmp.path()).await;
-    assert_eq!(store.list(), [binding("a")]);
+    assert_eq!(BotRegistry::list(&store), [binding("a")]);
 }
 
 #[tokio::test]
@@ -196,11 +207,11 @@ async fn a_write_that_fails_changes_neither_memory_nor_the_database() {
     for failed in [
         store.save(&binding("b")),
         store.save(&changed),
-        store.remove(&name("a")),
+        BotRegistry::remove(&store, &name("a")),
     ] {
         assert_eq!(failed.expect_err("refused").code, ErrorCode::Internal);
     }
-    assert_eq!(store.list(), [binding("a")]);
+    assert_eq!(BotRegistry::list(&store), [binding("a")]);
     assert_eq!(rows(tmp.path()).await, before);
 }
 
@@ -242,7 +253,7 @@ fn t21_config_file_profiles() {
     let set = load().expect("load");
     let claude = ProfileName::new("claude").expect("name");
     let replaced = set.get(&claude).expect("claude");
-    assert!(!replaced.builtin);
+    assert_eq!(replaced.source, ProfileSource::Config);
     assert_eq!(replaced.env, [("X".to_owned(), "/srv/user/w".to_owned())]);
     assert_eq!(set.list().len(), 3);
 
@@ -296,4 +307,204 @@ fn a_session_is_found_only_in_the_resolved_homes_directory() {
     assert!(ClaudeSessions.exists(&config, &base.join("link"), id));
     assert!(!ClaudeSessions.exists(&config, &base.join("config"), id));
     assert!(!ClaudeSessions.exists(&base, &home, id));
+}
+
+fn spec(command: &str) -> ProfileSpec {
+    ProfileSpec {
+        kind: "claude-code".into(),
+        command: command.into(),
+        ..ProfileSpec::default()
+    }
+}
+
+fn profile_name(s: &str) -> ProfileName {
+    ProfileName::new(s).expect("name")
+}
+
+fn names(store: &SqliteRegistry) -> Vec<(String, ProfileSource)> {
+    let list = ProfileStore::list(store).into_iter();
+    list.map(|p| (p.name.to_string(), p.source)).collect()
+}
+
+/// A `config.toml` that has a profile `work`.
+async fn with_config(dir: &Path) -> SqliteRegistry {
+    let mut base = base();
+    let mut work = resolve_profile(
+        &profile_name("work"),
+        spec("from-config"),
+        &base.kinds,
+        &base.user_home,
+    )
+    .expect("profile");
+    work.source = ProfileSource::Config;
+    base.fixed.insert(work);
+    for _ in 0..100 {
+        drop(reopen(dir).await);
+        if let Ok(store) = SqliteRegistry::open(dir, ENGINES, base_clone(&base)).await {
+            return store;
+        }
+    }
+    panic!("locked");
+}
+
+fn base_clone(base: &ProfileBase) -> ProfileBase {
+    ProfileBase {
+        fixed: base.fixed.clone(),
+        kinds: base.kinds.clone(),
+        user_home: base.user_home.clone(),
+    }
+}
+
+#[tokio::test]
+async fn a_stored_profile_comes_back_as_it_was_written() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let full = ProfileSpec {
+        description: Some("Work".into()),
+        model: Some("sonnet".into()),
+        permission_mode: Some("plan".into()),
+        ..spec("CLAUDE_CONFIG_DIR=~/w claude")
+    };
+    let made = {
+        let store = open(tmp.path()).await;
+        store.create(&profile_name("mine"), full).expect("create");
+        ProfileStore::get(&store, &profile_name("mine")).expect("kept")
+    };
+    assert_eq!(made.source, ProfileSource::Stored);
+    assert_eq!(
+        made.env,
+        [("CLAUDE_CONFIG_DIR".into(), "/srv/user/w".into())]
+    );
+    let store = open(tmp.path()).await;
+    assert_eq!(ProfileStore::get(&store, &profile_name("mine")), Some(made));
+    let text = Stmt::new("SELECT command FROM profiles");
+    let rows = database(tmp.path()).query(text).await.expect("rows");
+    let stored = rows[0].text("command").expect("command");
+    assert_eq!(stored, "CLAUDE_CONFIG_DIR=~/w claude", "as written");
+
+    ProfileStore::remove(&store, &profile_name("mine")).expect("remove");
+    drop(store);
+    assert_eq!(names(&open(tmp.path()).await).len(), 2, "the built-ins");
+}
+
+#[tokio::test]
+async fn built_in_and_config_profiles_cannot_be_removed_or_taken() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    open(tmp.path())
+        .await
+        .create(&profile_name("work"), spec("stored"))
+        .expect("create");
+    // The config file has gained the name since.
+    let store = with_config(tmp.path()).await;
+    let work = profile_name("work");
+    assert_eq!(
+        names(&store),
+        [
+            ("claude".into(), ProfileSource::Builtin),
+            ("codex".into(), ProfileSource::Builtin),
+            ("work".into(), ProfileSource::Config),
+        ]
+    );
+    let got = ProfileStore::get(&store, &work).expect("work");
+    assert_eq!(got.argv[0], "from-config");
+    for name in ["claude", "work"] {
+        let name = profile_name(name);
+        let removed = ProfileStore::remove(&store, &name).expect_err("fixed");
+        assert_eq!(removed.code, ErrorCode::ProfileReadOnly);
+        let made = store.create(&name, spec("x")).expect_err("taken");
+        assert_eq!(made.code, ErrorCode::ProfileExists);
+    }
+    drop(store);
+    // Without it, the stored one is there again, and only now removable.
+    let store = open(tmp.path()).await;
+    let got = ProfileStore::get(&store, &work).expect("work");
+    assert_eq!(
+        (got.source, got.argv[0].as_str()),
+        (ProfileSource::Stored, "stored")
+    );
+    let taken = store.create(&work, spec("x")).expect_err("taken");
+    assert_eq!(taken.code, ErrorCode::ProfileExists);
+    ProfileStore::remove(&store, &work).expect("remove");
+    let gone = ProfileStore::remove(&store, &work).expect_err("gone");
+    assert_eq!(gone.code, ErrorCode::ProfileNotFound);
+}
+
+#[tokio::test]
+async fn a_profile_a_bot_names_stays() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let store = open(tmp.path()).await;
+    let mine = profile_name("mine");
+    store.create(&mine, spec("claude")).expect("create");
+    let mut bot = binding("a");
+    bot.profile = mine.clone();
+    store.save(&bot).expect("save");
+    let failed = ProfileStore::remove(&store, &mine).expect_err("in use");
+    assert_eq!(failed.code, ErrorCode::ProfileInUse);
+    assert!(ProfileStore::get(&store, &mine).is_some());
+    drop(store);
+    let store = open(tmp.path()).await;
+    assert!(ProfileStore::get(&store, &mine).is_some(), "still stored");
+    BotRegistry::remove(&store, &name("a")).expect("remove bot");
+    ProfileStore::remove(&store, &mine).expect("free now");
+}
+
+#[tokio::test]
+async fn a_profile_that_config_toml_would_refuse_is_not_stored() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let store = open(tmp.path()).await;
+    let mine = profile_name("mine");
+    let secret = "zz-secret";
+    let model_twice = ProfileSpec {
+        model: Some("m".into()),
+        ..spec(&format!("{secret} --model other"))
+    };
+    let unknown = ProfileSpec {
+        kind: "nope".into(),
+        ..spec(secret)
+    };
+    let invalid = ErrorCode::InvalidRequest;
+    for (bad, code) in [
+        (spec(&format!("{secret}\nrm -rf x")), invalid),
+        (spec(&format!("{secret} '")), invalid),
+        (spec("KEY=only"), invalid),
+        (
+            spec(&format!("env CLAUDE_CONFIG_DIR=/{secret} claude")),
+            invalid,
+        ),
+        (model_twice, invalid),
+        (unknown, ErrorCode::ProfileUnknownKind),
+    ] {
+        let failed = store.create(&mine, bad).expect_err("refused");
+        assert_eq!(failed.code, code, "{}", failed.message);
+        assert!(!failed.message.contains(secret), "{}", failed.message);
+    }
+    assert_eq!(names(&store).len(), 2);
+    let count = Stmt::new("SELECT count(*) AS n FROM profiles");
+    let rows = database(tmp.path()).query(count).await.expect("rows");
+    assert_eq!(rows[0].int("n").expect("n"), 0);
+}
+
+#[tokio::test]
+async fn a_profile_write_that_fails_changes_neither_memory_nor_the_database() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let store = open(tmp.path()).await;
+    let kept = profile_name("kept");
+    store.create(&kept, spec("claude")).expect("create");
+    for event in ["INSERT", "DELETE"] {
+        let trigger = format!(
+            "CREATE TRIGGER no_{event} BEFORE {event} ON profiles \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+        run(tmp.path(), &trigger).await;
+    }
+    let before = names(&store);
+    for failed in [
+        store.create(&profile_name("new"), spec("claude")).map(drop),
+        ProfileStore::remove(&store, &kept),
+    ] {
+        assert_eq!(failed.expect_err("refused").code, ErrorCode::Internal);
+    }
+    assert_eq!(names(&store), before);
+    let count = Stmt::new("SELECT count(*) AS n FROM profiles");
+    let rows = database(tmp.path()).query(count).await.expect("rows");
+    assert_eq!(rows[0].int("n").expect("n"), 1);
 }

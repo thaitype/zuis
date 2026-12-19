@@ -8,8 +8,11 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
     use ErrorCode as C;
     match code {
         C::InvalidRequest | C::InvalidKey => StatusCode::BAD_REQUEST,
-        C::BotNotFound => StatusCode::NOT_FOUND,
+        C::BotNotFound | C::ProfileNotFound => StatusCode::NOT_FOUND,
         C::BotExists
+        | C::ProfileExists
+        | C::ProfileReadOnly
+        | C::ProfileInUse
         | C::HomeNotEmpty
         | C::BotRunning
         | C::BotNotStarted

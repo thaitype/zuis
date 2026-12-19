@@ -17,6 +17,10 @@ pub enum ErrorCode {
     MessageTooLarge,
     ProfileUnknown,
     ProfileUnknownKind,
+    ProfileExists,
+    ProfileNotFound,
+    ProfileReadOnly,
+    ProfileInUse,
     Unsupported,
     BotBusy,
     EngineFailed,
@@ -49,6 +53,10 @@ impl ErrorCode {
             Self::MessageTooLarge => "message_too_large",
             Self::ProfileUnknown => "profile_unknown",
             Self::ProfileUnknownKind => "profile_unknown_kind",
+            Self::ProfileExists => "profile_exists",
+            Self::ProfileNotFound => "profile_not_found",
+            Self::ProfileReadOnly => "profile_read_only",
+            Self::ProfileInUse => "profile_in_use",
             Self::Unsupported => "unsupported",
             Self::BotBusy => "bot_busy",
             Self::EngineFailed => "engine_failed",
@@ -69,6 +77,7 @@ impl ErrorCode {
         matches!(
             self,
             Self::BotNotFound
+                | Self::ProfileNotFound
                 | Self::BotNotStarted
                 | Self::BotMissing
                 | Self::BotNotRunning

@@ -138,7 +138,32 @@ pub struct ProfileInfo {
     pub kind: String,
     pub description: Option<String>,
     pub model: Option<String>,
-    pub builtin: bool,
+    pub source: ProfileSource,
+}
+
+open_enum! {
+    /// Where a profile comes from. Only a `stored` one can be removed.
+    ProfileSource: "Where a profile comes from. Only a stored one can be removed." {
+        Builtin => "builtin",
+        Config => "config",
+        Stored => "stored",
+    }
+}
+
+/// A profile as `config.toml` has it. The command goes in and is never sent
+/// back.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateProfile {
+    pub name: String,
+    pub kind: String,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

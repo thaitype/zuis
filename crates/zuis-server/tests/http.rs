@@ -9,12 +9,14 @@ use std::time::Duration;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use support::{FakeEngine, agent, stale_idle};
-use zuis_api::{Client, ClientError, CreateBot, SendKeys, SendOutcome, StartBot, StatusReason};
+use zuis_api::{
+    Client, ClientError, CreateBot, ProfileSource, SendKeys, SendOutcome, StartBot, StatusReason,
+};
 use zuis_core::terminal::{EngineKind, KindTable, StateHint, TerminalAgent, builtin_profiles};
 use zuis_core::{Core, ErrorCode};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, router, status_of};
-use zuis_server::registry::SqliteRegistry;
+use zuis_server::registry::{ProfileBase, SqliteRegistry};
 use zuis_store::{Db, SqliteDb, Stmt};
 
 struct Server {
@@ -30,16 +32,26 @@ async fn serve() -> Server {
     let engine = Arc::new(FakeEngine::default());
     let kinds = KindTable::default();
     let profiles = builtin_profiles(&kinds).expect("profiles");
+    let base_profiles = ProfileBase {
+        fixed: profiles,
+        kinds: kinds.clone(),
+        user_home: dir.path().to_owned(),
+    };
+    let registry = Arc::new(
+        SqliteRegistry::open(
+            &dir.path().join("state"),
+            &[EngineKind("fake")],
+            base_profiles,
+        )
+        .await
+        .expect("state"),
+    );
     let core = Core::new(
-        Arc::new(
-            SqliteRegistry::open(&dir.path().join("state"), &[EngineKind("fake")])
-                .await
-                .expect("state"),
-        ),
+        registry.clone(),
         Arc::new(HomeDirs {
             base: dir.path().join("bots"),
         }),
-        profiles,
+        registry,
         vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -390,9 +402,9 @@ async fn t21_profiles_never_show_a_command() {
         body,
         json!({ "items": [
             { "name": "claude", "kind": "claude-code", "description": "Claude Code",
-              "model": null, "builtin": true },
+              "model": null, "source": "builtin" },
             { "name": "codex", "kind": "codex", "description": "Codex",
-              "model": null, "builtin": true },
+              "model": null, "source": "builtin" },
         ]})
     );
 }
@@ -486,4 +498,73 @@ async fn a_bot_says_which_session_it_would_continue() {
     assert_eq!(rows[0].text("agent_session").expect("stored"), id);
     let list = s.client.bots(None, None, None).await.expect("list");
     assert_eq!(list.items[0].agent_session.as_deref(), Some(id.as_str()));
+}
+
+#[tokio::test]
+async fn profiles_are_made_and_removed_over_http() {
+    let s = serve().await;
+    let made = s
+        .post(
+            "/v1/profiles",
+            r#"{"name":"mine","kind":"claude-code","command":"X=zz-secret claude"}"#,
+        )
+        .await;
+    assert_eq!(made.0, StatusCode::CREATED, "{}", made.1);
+    for (body, expected) in [
+        (
+            r#"{"name":"mine","kind":"claude-code","command":"claude"}"#,
+            (StatusCode::CONFLICT, "profile_exists"),
+        ),
+        (
+            r#"{"name":"Nope","kind":"claude-code","command":"claude"}"#,
+            (StatusCode::BAD_REQUEST, "invalid_request"),
+        ),
+        (
+            r#"{"name":"b","kind":"nope","command":"claude"}"#,
+            (StatusCode::UNPROCESSABLE_ENTITY, "profile_unknown_kind"),
+        ),
+        (
+            r#"{"name":"b","kind":"claude-code","command":"claude","extra":1}"#,
+            (StatusCode::BAD_REQUEST, "invalid_request"),
+        ),
+    ] {
+        let (status, code) = s.post("/v1/profiles", body).await;
+        assert_eq!((status, code.as_str()), expected, "{body}");
+    }
+    let list = reqwest::get(format!("{}/v1/profiles", s.url))
+        .await
+        .expect("list")
+        .text()
+        .await
+        .expect("body");
+    assert!(!list.contains("zz-secret"), "{list}");
+    let list = s.client.profiles().await.expect("list");
+    let mine = list.items.iter().find(|p| p.name == "mine").expect("mine");
+    assert_eq!(mine.source, ProfileSource::Stored);
+
+    let bot = CreateBot {
+        name: "a".into(),
+        profile: "mine".into(),
+        home: None,
+    };
+    s.client.create(&bot).await.expect("a bot of it");
+    let code = |failed: Result<(), ClientError>| match failed {
+        Err(ClientError::Api { status, error, .. }) => (status, error.code),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        code(s.client.remove_profile("mine").await),
+        (409, "profile_in_use".into())
+    );
+    assert_eq!(
+        code(s.client.remove_profile("claude").await),
+        (409, "profile_read_only".into())
+    );
+    assert_eq!(
+        code(s.client.remove_profile("none").await),
+        (404, "profile_not_found".into())
+    );
+    s.client.remove("a", false).await.expect("rm");
+    s.client.remove_profile("mine").await.expect("removed");
+    assert_eq!(s.client.profiles().await.expect("list").items.len(), 2);
 }

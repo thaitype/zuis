@@ -1,5 +1,6 @@
-//! The registry: a record per bot in `zuis.db` (SERVER-2). It never holds a
-//! pane id, because engines give old ids to new panes.
+//! The registry: a record per bot, and the profiles users stored, in `zuis.db`
+//! (SERVER-2). It never holds a pane id, because engines give old ids to new
+//! panes.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -9,10 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use time::format_description::well_known::Rfc3339;
-use zuis_core::terminal::{BotLabel, ConfigDir, EngineKind, TerminalBinding};
+use zuis_core::terminal::{
+    BotLabel, ConfigDir, EngineKind, KindTable, TerminalBinding, resolve_profile,
+};
 use zuis_core::{
-    AgentBinding, Binding, BotName, BotRegistry, CoreError, ErrorCode, Lifecycle, ProfileName,
-    Timestamp,
+    AgentBinding, Binding, BotName, BotRegistry, CoreError, ErrorCode, Lifecycle, Profile,
+    ProfileInfo, ProfileName, ProfileSet, ProfileSource, ProfileSpec, ProfileStore, Timestamp,
 };
 use zuis_store::{Db, DbError, Row, SqliteDb, Stmt};
 
@@ -114,6 +117,36 @@ fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
     })
 }
 
+/// Deletes only a profile that no bot names, in the one statement.
+const REMOVE_PROFILE: &str = "\
+DELETE FROM profiles WHERE name = ?
+  AND NOT EXISTS (SELECT 1 FROM bots WHERE profile = ?)
+RETURNING name";
+
+/// What the profiles of this run are made of, beside the stored ones.
+pub struct ProfileBase {
+    /// Built in and from `config.toml`. They win over a stored one of the same
+    /// name, and cannot be removed.
+    pub fixed: ProfileSet,
+    /// For checking stored and new profiles.
+    pub kinds: KindTable,
+    pub user_home: PathBuf,
+}
+
+impl ProfileBase {
+    fn check(&self, name: &ProfileName, spec: ProfileSpec) -> Result<Profile, CoreError> {
+        let refused = |code, why: String| CoreError::new(code, format!("profile {name}: {why}"));
+        if self.kinds.get(&spec.kind).is_none() {
+            let why = format!("unknown kind {:?}", spec.kind);
+            return Err(refused(ErrorCode::ProfileUnknownKind, why));
+        }
+        let mut profile = resolve_profile(name, spec, &self.kinds, &self.user_home)
+            .map_err(|e| refused(ErrorCode::InvalidRequest, e.reason))?;
+        profile.source = ProfileSource::Stored;
+        Ok(profile)
+    }
+}
+
 /// The registry kept in `<dir>/zuis.db`.
 ///
 /// Every record is also held in memory, which answers all reads. It changes
@@ -121,6 +154,8 @@ fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
 pub struct SqliteRegistry {
     db: SqliteDb,
     bots: Mutex<BTreeMap<BotName, Binding>>,
+    base: ProfileBase,
+    stored: Mutex<BTreeMap<ProfileName, Profile>>,
     /// Held for as long as the registry lives: two daemons would not see each
     /// other's writes.
     _lock: File,
@@ -129,7 +164,11 @@ pub struct SqliteRegistry {
 impl SqliteRegistry {
     /// Takes the lock and loads the records. A database that cannot be read is
     /// an error, never an empty list.
-    pub async fn open(dir: &Path, engines: &[EngineKind]) -> Result<Self, RegistryError> {
+    pub async fn open(
+        dir: &Path,
+        engines: &[EngineKind],
+        base: ProfileBase,
+    ) -> Result<Self, RegistryError> {
         let io_error = |path: &Path| {
             let path = path.to_owned();
             move |source| RegistryError::Io { path, source }
@@ -175,9 +214,22 @@ impl SqliteRegistry {
             let binding = from_row(row, engines).map_err(&invalid)?;
             bots.insert(binding.bot.clone(), binding);
         }
+        // A stored profile is checked again: this build may know other kinds.
+        let rows = db
+            .query(Stmt::new("SELECT * FROM profiles"))
+            .await
+            .map_err(failed)?;
+        let mut stored = BTreeMap::new();
+        for row in &rows {
+            let (name, spec) = profile_row(row).map_err(&invalid)?;
+            let profile = base.check(&name, spec).map_err(|e| invalid(e.message))?;
+            stored.insert(name, profile);
+        }
         Ok(Self {
             db,
             bots: Mutex::new(bots),
+            base,
+            stored: Mutex::new(stored),
             _lock: lock,
         })
     }
@@ -187,11 +239,46 @@ impl SqliteRegistry {
         self.bots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn write(&self, stmt: Stmt) -> Result<(), CoreError> {
-        self.db
-            .batch_blocking(vec![stmt])
-            .map(drop)
-            .map_err(|e| unwritten(e.to_string()))
+    /// Commits one statement and returns its rows.
+    fn write(&self, stmt: Stmt) -> Result<Vec<Row>, CoreError> {
+        let rows = self.db.batch_blocking(vec![stmt]);
+        let rows = rows.map_err(|e| unwritten(e.to_string()))?;
+        Ok(rows.into_iter().flatten().collect())
+    }
+
+    fn stored(&self) -> MutexGuard<'_, BTreeMap<ProfileName, Profile>> {
+        // As for the bots.
+        self.stored.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn profile_row(row: &Row) -> Result<(ProfileName, ProfileSpec), String> {
+    let text = |column| {
+        let value = row.text(column).map_err(|e| e.to_string());
+        value.map(str::to_owned)
+    };
+    let optional = |column| {
+        let value = row.opt_text(column).map_err(|e| e.to_string());
+        value.map(|v| v.map(str::to_owned))
+    };
+    let spec = ProfileSpec {
+        kind: text("kind")?,
+        command: text("command")?,
+        description: optional("description")?,
+        model: optional("model")?,
+        permission_mode: optional("permission_mode")?,
+    };
+    let name = ProfileName::new(text("name")?).map_err(|e| e.message)?;
+    Ok((name, spec))
+}
+
+fn info(profile: &Profile) -> ProfileInfo {
+    ProfileInfo {
+        name: profile.name.clone(),
+        kind: profile.kind.clone(),
+        description: profile.description.clone(),
+        model: profile.model.clone(),
+        source: profile.source,
     }
 }
 
@@ -223,6 +310,71 @@ impl BotRegistry for SqliteRegistry {
         let mut bots = self.bots();
         self.write(Stmt::new("DELETE FROM bots WHERE name = ?").bind(bot.to_string()))?;
         bots.remove(bot);
+        Ok(())
+    }
+}
+
+impl ProfileStore for SqliteRegistry {
+    fn get(&self, name: &ProfileName) -> Option<Profile> {
+        let fixed = self.base.fixed.get(name).cloned();
+        fixed.or_else(|| self.stored().get(name).cloned())
+    }
+
+    fn list(&self) -> Vec<ProfileInfo> {
+        let stored = self.stored();
+        let mut all: BTreeMap<_, _> = stored.values().map(|p| (p.name.clone(), info(p))).collect();
+        all.extend(
+            self.base
+                .fixed
+                .list()
+                .into_iter()
+                .map(|p| (p.name.clone(), p)),
+        );
+        all.into_values().collect()
+    }
+
+    fn create(&self, name: &ProfileName, spec: ProfileSpec) -> Result<ProfileInfo, CoreError> {
+        // Held over the write, as for the bots.
+        let mut stored = self.stored();
+        if self.base.fixed.get(name).is_some() || stored.contains_key(name) {
+            return Err(CoreError::new(
+                ErrorCode::ProfileExists,
+                format!("there is already a profile {name}"),
+            ));
+        }
+        let profile = self.base.check(name, spec.clone())?;
+        let insert = Stmt::new(
+            "INSERT INTO profiles (name, kind, command, description, model, permission_mode) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(name.to_string())
+        .bind(spec.kind)
+        .bind(spec.command)
+        .bind(spec.description)
+        .bind(spec.model)
+        .bind(spec.permission_mode);
+        self.write(insert)?;
+        let made = info(&profile);
+        stored.insert(name.clone(), profile);
+        Ok(made)
+    }
+
+    fn remove(&self, name: &ProfileName) -> Result<(), CoreError> {
+        let mut stored = self.stored();
+        let refused = |code, why: &str| Err(CoreError::new(code, format!("profile {name} {why}")));
+        if self.base.fixed.get(name).is_some() {
+            return refused(ErrorCode::ProfileReadOnly, "is built in or in config.toml");
+        }
+        if !stored.contains_key(name) {
+            return refused(ErrorCode::ProfileNotFound, "is not a stored profile");
+        }
+        let delete = Stmt::new(REMOVE_PROFILE)
+            .bind(name.to_string())
+            .bind(name.to_string());
+        if self.write(delete)?.is_empty() {
+            return refused(ErrorCode::ProfileInUse, "is used by a bot");
+        }
+        stored.remove(name);
         Ok(())
     }
 }

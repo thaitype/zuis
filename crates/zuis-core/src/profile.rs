@@ -6,6 +6,16 @@ use crate::name::ProfileName;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentKind(pub String);
 
+/// Where a profile comes from. Only a stored one can be removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileSource {
+    Builtin,
+    /// `config.toml`.
+    Config,
+    /// Made through zuisd and kept by it.
+    Stored,
+}
+
 /// A profile as a user writes it, before it is checked.
 #[derive(Debug, Clone, Default)]
 pub struct ProfileSpec {
@@ -28,7 +38,7 @@ pub struct Profile {
     pub description: Option<String>,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
-    pub builtin: bool,
+    pub source: ProfileSource,
 }
 
 /// What may be shown about a profile. It has no command on purpose: commands
@@ -39,7 +49,7 @@ pub struct ProfileInfo {
     pub kind: AgentKind,
     pub description: Option<String>,
     pub model: Option<String>,
-    pub builtin: bool,
+    pub source: ProfileSource,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -63,7 +73,7 @@ impl ProfileSet {
                 kind: p.kind.clone(),
                 description: p.description.clone(),
                 model: p.model.clone(),
-                builtin: p.builtin,
+                source: p.source,
             })
             .collect()
     }

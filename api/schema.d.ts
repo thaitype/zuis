@@ -141,8 +141,24 @@ export interface paths {
         };
         get: operations["profiles"];
         put?: never;
-        post?: never;
+        post: operations["create_profile"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/profiles/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_profile"];
         options?: never;
         head?: never;
         patch?: never;
@@ -211,6 +227,18 @@ export interface components {
             name: string;
             profile: string;
         };
+        /**
+         * @description A profile as `config.toml` has it. The command goes in and is never sent
+         *     back.
+         */
+        CreateProfile: {
+            command: string;
+            description?: string | null;
+            kind: string;
+            model?: string | null;
+            name: string;
+            permission_mode?: string | null;
+        };
         EngineHealth: {
             available: boolean;
             engine_version?: string | null;
@@ -225,15 +253,20 @@ export interface components {
         };
         /** @description A profile without its command, which can hold account paths. */
         ProfileInfo: {
-            builtin: boolean;
             description?: string | null;
             kind: string;
             model?: string | null;
             name: string;
+            source: components["schemas"]["ProfileSource"];
         };
         ProfileList: {
             items: components["schemas"]["ProfileInfo"][];
         };
+        /**
+         * @description Where a profile comes from. Only a stored one can be removed.
+         * @enum {string}
+         */
+        ProfileSource: "builtin" | "config" | "stored";
         Screen: {
             at: string;
             bot: string;
@@ -610,6 +643,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProfileList"];
+                };
+            };
+        };
+    };
+    create_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProfile"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileInfo"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };

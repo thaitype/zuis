@@ -195,3 +195,65 @@ async fn t16_a_first_message_and_a_chosen_session() {
     assert_eq!(refused.code, 1);
     assert!(refused.err.contains("session_not_found"), "{}", refused.err);
 }
+
+#[tokio::test]
+#[ignore = "needs a real Herdr"]
+async fn a_stored_profile_starts_its_command() {
+    let zuisd = build_zuisd();
+    let herdr = Herdr::new();
+    let stand_in = herdr.stand_in();
+    let _server = Daemon(herdr.serve_with(&[]));
+    for _ in 0..50 {
+        if herdr.run(&["workspace", "list"]).status.success() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let daemon = |()| {
+        let mut daemon = Daemon(
+            Command::new(&zuisd)
+                .args(["--listen", "127.0.0.1:0", "--herdr-session", &herdr.session])
+                .args(["--no-start-herdr"])
+                .env_clear()
+                .envs(herdr.env.clone())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("zuisd"),
+        );
+        let mut line = String::new();
+        BufReader::new(daemon.0.stdout.take().expect("stdout"))
+            .read_line(&mut line)
+            .expect("line");
+        let url = line
+            .trim()
+            .strip_prefix("zuisd listening on ")
+            .expect("url");
+        (daemon, url.to_owned())
+    };
+
+    let (first, url) = daemon(());
+    let profile = zuis_api::CreateProfile {
+        name: "mine".into(),
+        kind: "claude-code".into(),
+        command: format!("MARK=1 {}", stand_in.display()),
+        ..zuis_api::CreateProfile::default()
+    };
+    let client = zuis_api::Client::new(&url).expect("client");
+    client.create_profile(&profile).await.expect("create");
+    drop(first);
+
+    // Kept across a restart, and started by name.
+    let (_second, url) = daemon(());
+    let listed = ok(&url, &["profiles"]).await;
+    assert!(
+        listed
+            .lines()
+            .any(|l| l.starts_with("mine") && l.contains("stored")),
+        "{listed}"
+    );
+    ok(&url, &["create", "a", "--profile", "mine"]).await;
+    let started = ok(&url, &["start", "a", "hello there"]).await;
+    assert!(started.contains("delivered"), "{started}");
+    peek_for(&url, "hello there").await;
+    ok(&url, &["stop", "a"]).await;
+}

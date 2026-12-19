@@ -18,7 +18,7 @@ use zuis_core::{
 };
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 use zuis_server::home::HomeDirs;
-use zuis_server::registry::SqliteRegistry;
+use zuis_server::registry::{ProfileBase, SqliteRegistry};
 
 mod common;
 
@@ -71,16 +71,22 @@ impl Sandbox {
             let name = ProfileName::new(name).expect("name");
             profiles.insert(resolve_profile(&name, spec, &kinds, &base).expect("profile"));
         }
+        let base_profiles = ProfileBase {
+            fixed: profiles,
+            kinds: kinds.clone(),
+            user_home: base.clone(),
+        };
+        let registry = Arc::new(
+            SqliteRegistry::open(&base.join("state"), &[ENGINE], base_profiles)
+                .await
+                .expect("state"),
+        );
         let core = Core::new(
-            Arc::new(
-                SqliteRegistry::open(&base.join("state"), &[ENGINE])
-                    .await
-                    .expect("state"),
-            ),
+            registry.clone(),
             Arc::new(HomeDirs {
                 base: base.join("homes"),
             }),
-            profiles,
+            registry,
             vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
         );
         Self {

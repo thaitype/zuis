@@ -61,7 +61,7 @@ async fn t1_the_shared_layer_only_needs_a_provider() {
     let core = Core::new(
         w.registry.clone(),
         w.homes.clone(),
-        profiles,
+        Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(PlainProvider)],
     );
     let other = World { core, ..w };

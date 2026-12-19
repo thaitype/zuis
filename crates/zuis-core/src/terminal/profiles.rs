@@ -3,7 +3,7 @@ use std::path::Path;
 use super::cmdline::is_env_key;
 use super::kind::KindTable;
 use crate::name::ProfileName;
-use crate::profile::{AgentKind, Profile, ProfileSet, ProfileSpec};
+use crate::profile::{AgentKind, Profile, ProfileSet, ProfileSource, ProfileSpec};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("profile {profile}: {reason}")]
@@ -111,7 +111,8 @@ pub fn resolve_profile(
         argv,
         description: spec.description,
         model: spec.model,
-        builtin: false,
+        // Whoever keeps the profile says where it is from.
+        source: ProfileSource::Config,
     })
 }
 
@@ -133,7 +134,7 @@ pub fn builtin_profiles(kinds: &KindTable) -> Result<ProfileSet, ProfileError> {
             reason: e.message,
         })?;
         let mut profile = resolve_profile(&name, spec, kinds, Path::new("/"))?;
-        profile.builtin = true;
+        profile.source = ProfileSource::Builtin;
         set.insert(profile);
     }
     Ok(set)

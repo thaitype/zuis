@@ -148,6 +148,16 @@ impl Client {
         Call::new(self.request(Method::GET, &["v1", "profiles"]))
     }
 
+    pub fn create_profile(&self, profile: &CreateProfile) -> Call<ProfileInfo> {
+        let request = self.request(Method::POST, &["v1", "profiles"]);
+        Call::new(request.map(|r| r.json(profile)))
+    }
+
+    pub async fn remove_profile(&self, name: &str) -> Result<(), ClientError> {
+        let request = self.request(Method::DELETE, &["v1", "profiles", name])?;
+        Self::answer(request).await.map(drop)
+    }
+
     pub fn bots(
         &self,
         query: Option<&str>,

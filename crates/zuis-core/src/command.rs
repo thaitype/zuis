@@ -6,7 +6,7 @@ use crate::binding::Binding;
 use crate::error::CoreError;
 use crate::key::Key;
 use crate::name::{BotName, ProfileName};
-use crate::profile::ProfileInfo;
+use crate::profile::{ProfileInfo, ProfileSpec};
 use crate::provider::StartMode;
 use crate::status::{SendResult, StatusReason};
 
@@ -54,6 +54,13 @@ pub enum Command {
         limit: u8,
     },
     ListProfiles,
+    CreateProfile {
+        profile: ProfileName,
+        spec: ProfileSpec,
+    },
+    RemoveProfile {
+        profile: ProfileName,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +84,8 @@ pub enum CommandOutput {
         next: Option<BotName>,
     },
     Profiles(Vec<ProfileInfo>),
+    ProfileCreated(ProfileInfo),
+    ProfileRemoved,
     Stopped {
         bot: BotView,
         detail: Option<String>,

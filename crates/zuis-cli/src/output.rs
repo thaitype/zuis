@@ -86,10 +86,11 @@ pub fn profiles(profiles: &[ProfileInfo]) -> String {
             vec![
                 word(&p.name),
                 word(&p.kind),
+                word(p.source.as_str()),
                 word(p.model.as_deref().unwrap_or("-")),
                 word(p.description.as_deref().unwrap_or("")),
             ]
         })
         .collect();
-    table(&["NAME", "KIND", "MODEL", "DESCRIPTION"], &rows)
+    table(&["NAME", "KIND", "SOURCE", "MODEL", "DESCRIPTION"], &rows)
 }

@@ -30,6 +30,7 @@ fn t11_every_route_is_in_the_document() {
         routes,
         [
             "delete /v1/bots/{name}",
+            "delete /v1/profiles/{name}",
             "get /v1/bots",
             "get /v1/bots/{name}",
             "get /v1/bots/{name}/screen",
@@ -40,6 +41,7 @@ fn t11_every_route_is_in_the_document() {
             "post /v1/bots/{name}/messages",
             "post /v1/bots/{name}/start",
             "post /v1/bots/{name}/stop",
+            "post /v1/profiles",
         ]
     );
 }

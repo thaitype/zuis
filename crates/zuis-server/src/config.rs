@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use zuis_core::terminal::{KindTable, builtin_profiles, resolve_profile};
-use zuis_core::{ProfileName, ProfileSet, ProfileSpec};
+use zuis_core::{ProfileName, ProfileSet, ProfileSource, ProfileSpec};
 
 #[derive(Debug, thiserror::Error)]
 #[error("{path}: {reason}")]
@@ -59,9 +59,10 @@ pub fn load_profiles(
             model: entry.model,
             permission_mode: entry.permission_mode,
         };
-        set.insert(
-            resolve_profile(&name, spec, kinds, user_home).map_err(|e| fail(e.to_string()))?,
-        );
+        let mut profile =
+            resolve_profile(&name, spec, kinds, user_home).map_err(|e| fail(e.to_string()))?;
+        profile.source = ProfileSource::Config;
+        set.insert(profile);
     }
     Ok(set)
 }

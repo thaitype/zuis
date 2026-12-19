@@ -12,7 +12,7 @@ use utoipa::{IntoParams, OpenApi};
 use zuis_api::*;
 use zuis_core::{
     AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Key, ProfileName,
-    SessionId, StartMode, Timestamp,
+    ProfileSpec, SessionId, StartMode, Timestamp,
 };
 
 use super::App;
@@ -102,6 +102,19 @@ impl<S: Send + Sync> FromRequestParts<S> for Name {
     }
 }
 
+struct ProfilePath(ProfileName);
+
+impl<S: Send + Sync> FromRequestParts<S> for ProfilePath {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Failure> {
+        let Path(name) = Path::<String>::from_request_parts(parts, state)
+            .await
+            .map_err(|e| Failure::invalid(e.body_text()))?;
+        Ok(ProfilePath(ProfileName::new(name)?))
+    }
+}
+
 fn time(at: Timestamp) -> Result<String, Failure> {
     at.format(&Rfc3339)
         .map_err(|e| CoreError::new(ErrorCode::Internal, e.to_string()).into())
@@ -179,17 +192,57 @@ async fn health(State(app): Shared) -> Json<Health> {
 async fn profiles(State(app): Shared) -> Answer<ProfileList> {
     match app.execute(Command::ListProfiles).await? {
         CommandOutput::Profiles(list) => Ok(Json(ProfileList {
-            items: list
-                .into_iter()
-                .map(|p| ProfileInfo {
-                    name: p.name.to_string(),
-                    kind: p.kind.0,
-                    description: p.description,
-                    model: p.model,
-                    builtin: p.builtin,
-                })
-                .collect(),
+            items: list.into_iter().map(profile_info).collect(),
         })),
+        other => Err(unexpected(other)),
+    }
+}
+
+fn profile_info(p: zuis_core::ProfileInfo) -> ProfileInfo {
+    let source = match p.source {
+        zuis_core::ProfileSource::Builtin => ProfileSource::Builtin,
+        zuis_core::ProfileSource::Config => ProfileSource::Config,
+        zuis_core::ProfileSource::Stored => ProfileSource::Stored,
+    };
+    ProfileInfo {
+        name: p.name.to_string(),
+        kind: p.kind.0,
+        description: p.description,
+        model: p.model,
+        source,
+    }
+}
+
+#[utoipa::path(post, path = "/v1/profiles", request_body = CreateProfile, responses(
+    (status = 201, body = ProfileInfo), (status = "default", body = ErrorEnvelope)))]
+async fn create_profile(
+    State(app): Shared,
+    Body(body): Body<CreateProfile>,
+) -> Result<(StatusCode, Json<ProfileInfo>), Failure> {
+    let command = Command::CreateProfile {
+        profile: ProfileName::new(body.name)?,
+        spec: ProfileSpec {
+            kind: body.kind,
+            command: body.command,
+            description: body.description,
+            model: body.model,
+            permission_mode: body.permission_mode,
+        },
+    };
+    match app.execute(command).await? {
+        CommandOutput::ProfileCreated(made) => Ok((StatusCode::CREATED, Json(profile_info(made)))),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(delete, path = "/v1/profiles/{name}", params(("name" = String, Path)), responses(
+    (status = 204), (status = "default", body = ErrorEnvelope)))]
+async fn remove_profile(
+    State(app): Shared,
+    ProfilePath(profile): ProfilePath,
+) -> Result<StatusCode, Failure> {
+    match app.execute(Command::RemoveProfile { profile }).await? {
+        CommandOutput::ProfileRemoved => Ok(StatusCode::NO_CONTENT),
         other => Err(unexpected(other)),
     }
 }
@@ -377,7 +430,19 @@ async fn screen(
 #[openapi(
     info(title = "zuisd", description = "Run and talk to agent bots."),
     paths(
-        health, profiles, list, get_bot, create, start, stop, remove, send, keys, screen
+        health,
+        profiles,
+        create_profile,
+        remove_profile,
+        list,
+        get_bot,
+        create,
+        start,
+        stop,
+        remove,
+        send,
+        keys,
+        screen
     )
 )]
 struct Document;
@@ -411,7 +476,8 @@ async fn no_method() -> Failure {
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/v1/health", routing::get(health))
-        .route("/v1/profiles", routing::get(profiles))
+        .route("/v1/profiles", routing::get(profiles).post(create_profile))
+        .route("/v1/profiles/{name}", routing::delete(remove_profile))
         .route("/v1/bots", routing::get(list).post(create))
         .route("/v1/bots/{name}", routing::get(get_bot).delete(remove))
         .route("/v1/bots/{name}/start", routing::post(start))

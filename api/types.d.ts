@@ -8,6 +8,7 @@ type Schemas = components["schemas"];
 type Open<Known extends string> = Known | (string & {});
 
 export type BotStatus = Open<Schemas["BotStatus"]>;
+export type ProfileSource = Open<Schemas["ProfileSource"]>;
 export type StatusReason = Open<Schemas["StatusReason"]>;
 export type SendOutcome = Open<Schemas["SendOutcome"]>;
 
@@ -20,3 +21,9 @@ export type BotInfo = Omit<Schemas["BotInfo"], "status" | "reason" | "sent"> & {
   sent?: SendResult | null;
 };
 export type BotList = Omit<Schemas["BotList"], "items"> & { items: BotInfo[] };
+export type ProfileInfo = Omit<Schemas["ProfileInfo"], "source"> & {
+  source: ProfileSource;
+};
+export type ProfileList = Omit<Schemas["ProfileList"], "items"> & {
+  items: ProfileInfo[];
+};

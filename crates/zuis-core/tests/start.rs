@@ -54,7 +54,7 @@ fn host(inherited: Option<&str>) -> (World, Arc<Files>) {
     w.core = Core::new(
         w.registry.clone(),
         w.homes.clone(),
-        profiles,
+        Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(agent)],
     );
     (w, files)
@@ -250,7 +250,7 @@ async fn a_conversation_is_looked_for_where_it_was_written() {
     w.core = Core::new(
         w.registry.clone(),
         w.homes.clone(),
-        profiles,
+        Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(provider)],
     );
     for mode in [StartMode::Continue, resume(ID)] {

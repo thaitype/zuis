@@ -2,7 +2,9 @@
 
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
+use std::collections::VecDeque;
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -10,11 +12,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use zuis_core::terminal::{
     BotLabel, EngineError, EngineInfo, EngineKind, Found, KindTable, SessionRef, SessionSpec,
-    StateHint, TerminalAgent, TerminalEngine, builtin_profiles,
+    StateHint, TerminalAgent, TerminalEngine, builtin_profiles, resolve_profile,
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, BotView, Caller, Command, CommandOutput, Context,
-    Core, CoreError, ErrorCode, HomeMaker, Key, Lifecycle, ProfileName,
+    Core, CoreError, ErrorCode, HomeMaker, Key, Lifecycle, Profile, ProfileInfo, ProfileName,
+    ProfileSet, ProfileSpec, ProfileStore,
 };
 
 pub fn agent(hint: StateHint) -> Found {
@@ -219,6 +222,45 @@ impl HomeMaker for MemoryHomes {
     }
 }
 
+/// A fixed set for the built-ins; what is created is kept beside it.
+pub struct MemoryProfiles {
+    pub fixed: ProfileSet,
+    pub stored: Mutex<BTreeMap<ProfileName, Profile>>,
+}
+
+impl MemoryProfiles {
+    pub fn new(fixed: ProfileSet) -> Self {
+        Self {
+            fixed,
+            stored: Mutex::default(),
+        }
+    }
+}
+
+impl ProfileStore for MemoryProfiles {
+    fn get(&self, name: &ProfileName) -> Option<Profile> {
+        let stored = self.stored.lock().expect("profiles").get(name).cloned();
+        stored.or_else(|| self.fixed.get(name).cloned())
+    }
+
+    fn list(&self) -> Vec<ProfileInfo> {
+        self.fixed.list()
+    }
+
+    fn create(&self, name: &ProfileName, spec: ProfileSpec) -> Result<ProfileInfo, CoreError> {
+        let kinds = KindTable::default();
+        let profile = resolve_profile(name, spec, &kinds, Path::new("/")).expect("profile");
+        let mut stored = self.stored.lock().expect("profiles");
+        stored.insert(name.clone(), profile);
+        Ok(self.fixed.list().remove(0))
+    }
+
+    fn remove(&self, name: &ProfileName) -> Result<(), CoreError> {
+        self.stored.lock().expect("profiles").remove(name);
+        Ok(())
+    }
+}
+
 pub struct World {
     pub engine: Arc<FakeEngine>,
     pub registry: Arc<MemoryRegistry>,
@@ -240,7 +282,7 @@ pub fn world() -> World {
     let core = Core::new(
         registry.clone(),
         homes.clone(),
-        profiles,
+        Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(agent)],
     );
     World {

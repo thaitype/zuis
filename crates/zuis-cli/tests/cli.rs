@@ -19,7 +19,7 @@ use zuis_core::terminal::{
 };
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, router};
-use zuis_server::registry::SqliteRegistry;
+use zuis_server::registry::{ProfileBase, SqliteRegistry};
 
 struct Server {
     dir: tempfile::TempDir,
@@ -32,16 +32,26 @@ async fn serve() -> Server {
     let engine = Arc::new(FakeEngine::default());
     let kinds = KindTable::default();
     let profiles = builtin_profiles(&kinds).expect("profiles");
+    let base_profiles = ProfileBase {
+        fixed: profiles,
+        kinds: kinds.clone(),
+        user_home: dir.path().to_owned(),
+    };
+    let registry = Arc::new(
+        SqliteRegistry::open(
+            &dir.path().join("state"),
+            &[EngineKind("fake")],
+            base_profiles,
+        )
+        .await
+        .expect("state"),
+    );
     let core = Core::new(
-        Arc::new(
-            SqliteRegistry::open(&dir.path().join("state"), &[EngineKind("fake")])
-                .await
-                .expect("state"),
-        ),
+        registry.clone(),
         Arc::new(HomeDirs {
             base: dir.path().join("bots"),
         }),
-        profiles,
+        registry,
         vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

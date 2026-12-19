@@ -16,7 +16,7 @@ use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 use crate::config::{ConfigError, load_profiles};
 use crate::home::HomeDirs;
 use crate::http::{App, HostRule, router};
-use crate::registry::{RegistryError, SqliteRegistry};
+use crate::registry::{ProfileBase, RegistryError, SqliteRegistry};
 use crate::session::ClaudeSessions;
 
 /// Longer than the longest command, a start.
@@ -142,7 +142,12 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         &kinds,
         &dirs.user_home,
     )?;
-    let registry = SqliteRegistry::open(&dirs.state, &[ENGINE]).await?;
+    let base = ProfileBase {
+        fixed: profiles,
+        kinds: kinds.clone(),
+        user_home: dirs.user_home.clone(),
+    };
+    let registry = Arc::new(SqliteRegistry::open(&dirs.state, &[ENGINE], base).await?);
 
     let engine = Arc::new(HerdrEngine::new(herdr));
     match engine.check().await {
@@ -158,11 +163,11 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     let address = listener.local_addr().map_err(listen)?;
 
     let core = Core::new(
-        Arc::new(registry),
+        registry.clone(),
         Arc::new(HomeDirs {
             base: dirs.bots.clone(),
         }),
-        profiles,
+        registry,
         vec![Arc::new(
             TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
                 user_home: dirs.user_home.clone(),

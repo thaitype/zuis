@@ -439,6 +439,73 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [],
+        "operationId": "create_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/profiles/{name}": {
+      "delete": {
+        "tags": [],
+        "operationId": "remove_profile",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -636,6 +703,45 @@
         },
         "additionalProperties": false
       },
+      "CreateProfile": {
+        "type": "object",
+        "description": "A profile as `config.toml` has it. The command goes in and is never sent\nback.",
+        "required": [
+          "name",
+          "kind",
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "permission_mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "EngineHealth": {
         "type": "object",
         "required": [
@@ -692,12 +798,9 @@
         "required": [
           "name",
           "kind",
-          "builtin"
+          "source"
         ],
         "properties": {
-          "builtin": {
-            "type": "boolean"
-          },
           "description": {
             "type": [
               "string",
@@ -715,6 +818,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ProfileSource"
           }
         }
       },
@@ -731,6 +837,15 @@
             }
           }
         }
+      },
+      "ProfileSource": {
+        "type": "string",
+        "description": "Where a profile comes from. Only a stored one can be removed.",
+        "enum": [
+          "builtin",
+          "config",
+          "stored"
+        ]
       },
       "Screen": {
         "type": "object",
