@@ -59,6 +59,17 @@ async function addBot(name, profile) {
   await until(() => page.js(`location.pathname === '/bots/${name}'`), `the page of ${name}`)
 }
 
+async function addProfile(name, command) {
+  await page.click('=Add profile')
+  await page.click('[role=dialog] input')
+  await page.type(name)
+  await page.click('[role=dialog] input.font-mono')
+  await page.type(command)
+  await page.click('=Save profile')
+  await until(() => page.js(`!document.querySelector('[role=dialog]')`), 'the dialog to close')
+  await see(name)
+}
+
 /** Down to Yes and Enter, with the key bar. */
 async function trust() {
   await isStatus('blocked')
@@ -74,15 +85,10 @@ try {
   page = await openBrowser(path.join(stack.base, 'browser'))
   await page.size(1280, 800)
 
-  await begin('add a profile for the stand-in')
+  await begin('add a profile for the stand-in, and one that cannot start')
   await page.goto(`${stack.url}/profiles`)
-  await page.click('=Add profile')
-  await page.click('[role=dialog] input')
-  await page.type('stand-in')
-  await page.click('[role=dialog] input.font-mono')
-  await page.type(stack.standIn)
-  await page.click('=Save profile')
-  await see('stand-in')
+  await addProfile('stand-in', stack.standIn)
+  await addProfile('broken', '/nonexistent/claude')
 
   await begin('1-4: add a bot, answer the trust question')
   await page.goto(`${stack.url}/bots`)
@@ -179,9 +185,9 @@ try {
   await isStatus('stopped')
   await page.click('=Continue')
   await isStatus('idle')
-  // The UI starts every bot it adds, so this one is made with the API.
-  await page.js(`fetch('/v1/bots', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'claude-3', profile: 'stand-in' }) }).then((r) => r.status)`)
-  await page.click('a[href="/bots/claude-3"]')
+  await addBot('claude-3', 'broken')
+  await see('Starting…')
+  await see('the agent exited while starting', 60_000)
   await isStatus('created')
   assert.equal(await page.js(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Continue').disabled`), true)
 

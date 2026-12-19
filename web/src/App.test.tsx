@@ -138,3 +138,31 @@ describe('the app on what zuisd serves', () => {
     expect((await api.teams()).teams.map((t) => t.name)).toEqual(['Docs'])
   })
 })
+
+describe('a start that fails', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('is told on the page of the bot that was just added', async () => {
+    const mock = createMock({ delay: 0 })
+    let answer = () => {}
+    const held = new Promise<void>((ok) => (answer = ok))
+    open('/bots', {
+      ...mock,
+      fetch: async (request: Request) => {
+        if (!request.url.endsWith('/start')) return mock.fetch(request)
+        await held
+        const error = { code: 'start_failed', message: 'the agent exited while starting' }
+        return new Response(JSON.stringify({ error }), { status: 502, headers: { 'Content-Type': 'application/json' } })
+      },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Add bot' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add bot' })
+    fireEvent.change(within(dialog).getByLabelText(/^Name/), { target: { value: 'fresh' } })
+    await within(dialog).findByRole('option', { name: /claude-yolo/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+    const starting = await screen.findByRole('button', { name: 'Starting…' })
+    expect((starting as HTMLButtonElement).disabled).toBe(true)
+    answer()
+    expect(await screen.findByText('the agent exited while starting')).toBeTruthy()
+  })
+})

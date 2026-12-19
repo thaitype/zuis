@@ -1,5 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Api } from './client'
+import type { StartBot } from './types'
 import { useApi } from './context'
 
 // TanStack Query stops these while the tab is hidden.
@@ -49,4 +50,22 @@ export function useAction<V, R>(run: (api: Api, value: V) => Promise<R>) {
   const api = useApi()
   const client = useQueryClient()
   return useMutation({ mutationFn: (value: V) => run(api, value), onSettled: () => client.invalidateQueries() })
+}
+
+/**
+ * Starting a bot, seen by every part of the page: zuisd keeps no trace of a
+ * start that runs or failed, and it may have been asked for in the Add bot
+ * dialog, which is gone by then.
+ */
+export function useStart(name: string) {
+  const api = useApi()
+  const client = useQueryClient()
+  const mutationKey = ['start', name]
+  const { mutate } = useMutation({
+    mutationKey,
+    mutationFn: (body: StartBot) => api.start(name, body),
+    onSettled: () => client.invalidateQueries(),
+  })
+  const last = useMutationState({ filters: { mutationKey }, select: (m) => m.state }).at(-1)
+  return { start: mutate, starting: last?.status === 'pending', error: last?.error ?? null }
 }

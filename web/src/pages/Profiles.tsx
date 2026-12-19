@@ -35,13 +35,13 @@ export function Profiles() {
             <li key={p.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
               <span className="font-semibold">{p.name}</span>
               <span className="text-muted-fg">{p.kind}</span>
-              <span className="min-w-0 flex-1 basis-40 text-muted-fg">{p.description}</span>
+              <span className="min-w-0 text-muted-fg max-md:order-last max-md:basis-full md:flex-1">{p.description}</span>
               {p.source === 'stored' ? (
-                <Button variant="outline" size="sm" onClick={() => setRemoving(p.name)}>
+                <Button variant="outline" size="sm" className="max-md:ml-auto" onClick={() => setRemoving(p.name)}>
                   Delete
                 </Button>
               ) : (
-                <span className="rounded border border-border px-1 text-xs text-muted-fg">{p.source}</span>
+                <span className="rounded border border-border px-1 text-xs text-muted-fg max-md:ml-auto">{p.source}</span>
               )}
             </li>
           ))}

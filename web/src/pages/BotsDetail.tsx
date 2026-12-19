@@ -4,9 +4,9 @@ import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import { Link, useNavigate, useParams } from 'react-router'
 import { errorText } from '@/api/errors'
 import { useApi } from '@/api/context'
-import { useAction, useSessions } from '@/api/hooks'
+import { useAction, useSessions, useStart } from '@/api/hooks'
 import type { SessionInfo } from '@/api/pending'
-import type { BotInfo, StartBot } from '@/api/types'
+import type { BotInfo } from '@/api/types'
 import { Avatar } from '@/components/Avatar'
 import { BotDetailsModal } from '@/components/BotDetailsModal'
 import { Composer } from '@/components/Composer'
@@ -66,7 +66,7 @@ function Bot({ bot }: { bot: BotInfo }) {
 
   useEffect(() => writeLastBot(name), [name])
 
-  const start = useAction((api, body: StartBot) => api.start(name, body))
+  const { start, starting, error: startError } = useStart(name)
   const stop = useAction((api) => api.stop(name))
   // Done before the list is read again, which takes this page away with the bot.
   const remove = useAction(async (api) => {
@@ -86,10 +86,10 @@ function Bot({ bot }: { bot: BotInfo }) {
   async function switchTo(to: SessionInfo) {
     try {
       if (running) await stop.mutateAsync()
-      await start.mutateAsync({ session: to.id })
     } catch (e) {
-      setError(errorText(e))
+      return setError(errorText(e))
     }
+    start({ session: to.id })
   }
 
   const toggleSessions = () => {
@@ -162,6 +162,11 @@ function Bot({ bot }: { bot: BotInfo }) {
 
       <div className="flex flex-col gap-2 border-t border-border px-3 py-2">
         {bot.detail && <p className="text-xs text-muted-fg">{bot.detail}</p>}
+        {startError && !starting && (
+          <p role="alert" className="text-xs text-status-blocked">
+            {errorText(startError)}
+          </p>
+        )}
         {running ? (
           <>
             {view === 'terminal' && <KeyBar disabled={keys.isPending} onKey={(key) => keys.mutate(key, failed)} />}
@@ -178,14 +183,14 @@ function Bot({ bot }: { bot: BotInfo }) {
             <span className="flex-1 text-sm text-muted-fg">Start the bot to send messages.</span>
             <Button
               variant="outline"
-              disabled={!bot.agent_session || start.isPending}
+              disabled={!bot.agent_session || starting}
               title={bot.agent_session ? undefined : 'No previous session to continue'}
-              onClick={() => start.mutate({ continue: true }, failed)}
+              onClick={() => start({ continue: true })}
             >
               Continue
             </Button>
-            <Button disabled={start.isPending} onClick={() => start.mutate({}, failed)}>
-              Start
+            <Button disabled={starting} onClick={() => start({})}>
+              {starting ? 'Starting…' : 'Start'}
             </Button>
           </div>
         )}

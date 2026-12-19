@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { errorText } from '@/api/errors'
-import { useAction, useProfiles } from '@/api/hooks'
+import { useAction, useProfiles, useStart } from '@/api/hooks'
 import { Modal } from '@/components/Modal'
 import { Button } from '@/components/ui/button'
 
@@ -16,7 +16,7 @@ export function AddBotDialog({ onClose }: { onClose: () => void }) {
   const profile = profiles.find((p) => p.name === picked) ?? profiles[0]
 
   const create = useAction((api, v: { name: string; profile: string }) => api.createBot(v.name, v.profile))
-  const start = useAction((api, bot: string) => api.start(bot, {}))
+  const { start } = useStart(name)
 
   async function submit() {
     if (!profile || !NAME.test(name)) return
@@ -26,7 +26,7 @@ export function AddBotDialog({ onClose }: { onClose: () => void }) {
       return // shown below
     }
     // The bot exists now: a start that fails is told on its own page.
-    start.mutate(name)
+    start({})
     navigate(`/bots/${name}`)
     onClose()
   }
