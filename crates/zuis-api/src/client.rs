@@ -1,3 +1,6 @@
+use std::future::{Future, IntoFuture};
+use std::marker::PhantomData;
+use std::pin::Pin;
 use std::time::Duration;
 
 use reqwest::{Method, RequestBuilder, Response, Url};
@@ -23,7 +26,12 @@ pub enum ClientError {
     Lost(String),
     /// zuisd refused.
     #[error("{}: {}", error.code, error.message)]
-    Api { status: u16, error: ApiError },
+    Api {
+        status: u16,
+        error: ApiError,
+        /// The answer as it came.
+        body: String,
+    },
 }
 
 fn transport(error: reqwest::Error) -> ClientError {
@@ -31,6 +39,47 @@ fn transport(error: reqwest::Error) -> ClientError {
         ClientError::Unreachable(error.to_string())
     } else {
         ClientError::Lost(error.to_string())
+    }
+}
+
+/// A request that has an answer. Await it for the value, or take [`Call::body`]
+/// for the answer as zuisd wrote it, with whatever this version does not know.
+#[must_use]
+pub struct Call<T> {
+    request: Result<RequestBuilder, ClientError>,
+    answer: PhantomData<fn() -> T>,
+}
+
+impl<T> Call<T> {
+    fn new(request: Result<RequestBuilder, ClientError>) -> Self {
+        Self {
+            request,
+            answer: PhantomData,
+        }
+    }
+}
+
+impl<T: DeserializeOwned> Call<T> {
+    pub async fn body(self) -> Result<String, ClientError> {
+        Client::answer(self.request?)
+            .await?
+            .text()
+            .await
+            .map_err(transport)
+    }
+
+    /// Reads a body taken with [`Call::body`].
+    pub fn parse(body: &str) -> Result<T, ClientError> {
+        serde_json::from_str(body).map_err(|e| ClientError::Lost(e.to_string()))
+    }
+}
+
+impl<T: DeserializeOwned + 'static> IntoFuture for Call<T> {
+    type Output = Result<T, ClientError>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move { Self::parse(&self.body().await?) })
     }
 }
 
@@ -82,73 +131,76 @@ impl Client {
         if status.is_success() {
             return Ok(response);
         }
-        let envelope: ErrorEnvelope = response
-            .json()
-            .await
-            .map_err(|e| ClientError::Lost(format!("status {status}: {e}")))?;
+        let lost = |e: String| ClientError::Lost(format!("status {status}: {e}"));
+        let body = response.text().await.map_err(|e| lost(e.to_string()))?;
+        let envelope: ErrorEnvelope =
+            serde_json::from_str(&body).map_err(|e| lost(e.to_string()))?;
         Err(ClientError::Api {
             status: status.as_u16(),
             error: envelope.error,
+            body,
         })
     }
 
-    async fn json<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, ClientError> {
-        Self::answer(request).await?.json().await.map_err(transport)
+    pub fn health(&self) -> Call<Health> {
+        Call::new(self.request(Method::GET, &["v1", "health"]))
     }
 
-    pub async fn health(&self) -> Result<Health, ClientError> {
-        Self::json(self.request(Method::GET, &["v1", "health"])?).await
+    pub fn profiles(&self) -> Call<ProfileList> {
+        Call::new(self.request(Method::GET, &["v1", "profiles"]))
     }
 
-    pub async fn profiles(&self) -> Result<ProfileList, ClientError> {
-        Self::json(self.request(Method::GET, &["v1", "profiles"])?).await
-    }
-
-    pub async fn bots(
+    pub fn bots(
         &self,
         query: Option<&str>,
         after: Option<&str>,
         limit: Option<u32>,
-    ) -> Result<BotList, ClientError> {
-        let mut request = self.request(Method::GET, &["v1", "bots"])?;
+    ) -> Call<BotList> {
         let limit = limit.map(|l| l.to_string());
-        for (key, value) in [("q", query), ("after", after), ("limit", limit.as_deref())] {
-            if let Some(value) = value {
-                request = request.query(&[(key, value)]);
-            }
-        }
-        Self::json(request).await
+        let pairs = [("q", query), ("after", after), ("limit", limit.as_deref())];
+        let request = self
+            .request(Method::GET, &["v1", "bots"])
+            .map(|mut request| {
+                for (key, value) in pairs {
+                    if let Some(value) = value {
+                        request = request.query(&[(key, value)]);
+                    }
+                }
+                request
+            });
+        Call::new(request)
     }
 
-    pub async fn bot(&self, name: &str) -> Result<BotInfo, ClientError> {
-        Self::json(self.request(Method::GET, &["v1", "bots", name])?).await
+    pub fn bot(&self, name: &str) -> Call<BotInfo> {
+        Call::new(self.request(Method::GET, &["v1", "bots", name]))
     }
 
-    pub async fn create(&self, bot: &CreateBot) -> Result<BotInfo, ClientError> {
-        Self::json(self.request(Method::POST, &["v1", "bots"])?.json(bot)).await
+    pub fn create(&self, bot: &CreateBot) -> Call<BotInfo> {
+        let request = self.request(Method::POST, &["v1", "bots"]);
+        Call::new(request.map(|r| r.json(bot)))
     }
 
-    pub async fn start(&self, name: &str, resume: bool) -> Result<BotInfo, ClientError> {
-        let request = self.request(Method::POST, &["v1", "bots", name, "start"])?;
-        Self::json(request.json(&StartBot { resume })).await
+    pub fn start(&self, name: &str, resume: bool) -> Call<BotInfo> {
+        let request = self.request(Method::POST, &["v1", "bots", name, "start"]);
+        Call::new(request.map(|r| r.json(&StartBot { resume })))
     }
 
-    pub async fn stop(&self, name: &str) -> Result<BotInfo, ClientError> {
-        Self::json(self.request(Method::POST, &["v1", "bots", name, "stop"])?).await
+    pub fn stop(&self, name: &str) -> Call<BotInfo> {
+        Call::new(self.request(Method::POST, &["v1", "bots", name, "stop"]))
     }
 
     /// The home of the bot is kept.
     pub async fn remove(&self, name: &str, force: bool) -> Result<(), ClientError> {
-        let request = self
-            .request(Method::DELETE, &["v1", "bots", name])?
-            .query(&[("force", force)]);
-        Self::answer(request).await.map(drop)
+        let request = self.request(Method::DELETE, &["v1", "bots", name])?;
+        Self::answer(request.query(&[("force", force)]))
+            .await
+            .map(drop)
     }
 
-    pub async fn send(&self, name: &str, text: &str) -> Result<SendResult, ClientError> {
-        let request = self.request(Method::POST, &["v1", "bots", name, "messages"])?;
+    pub fn send(&self, name: &str, text: &str) -> Call<SendResult> {
+        let request = self.request(Method::POST, &["v1", "bots", name, "messages"]);
         let message = SendMessage { text: text.into() };
-        Self::json(request.json(&message)).await
+        Call::new(request.map(|r| r.json(&message)))
     }
 
     pub async fn keys(&self, name: &str, keys: &SendKeys) -> Result<(), ClientError> {
@@ -156,10 +208,8 @@ impl Client {
         Self::answer(request.json(keys)).await.map(drop)
     }
 
-    pub async fn screen(&self, name: &str, lines: u16) -> Result<Screen, ClientError> {
-        let request = self
-            .request(Method::GET, &["v1", "bots", name, "screen"])?
-            .query(&[("lines", lines)]);
-        Self::json(request).await
+    pub fn screen(&self, name: &str, lines: u16) -> Call<Screen> {
+        let request = self.request(Method::GET, &["v1", "bots", name, "screen"]);
+        Call::new(request.map(|r| r.query(&[("lines", lines)])))
     }
 }

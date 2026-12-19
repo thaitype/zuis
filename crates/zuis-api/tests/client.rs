@@ -47,20 +47,21 @@ async fn t17_values_from_a_newer_server_do_not_fail() {
         "new_field":true}],"next":null}"#;
     let (client, _server) = answer_once("200 OK", bot);
     let list = client.bots(None, None, None).await.expect("list");
-    assert_eq!(list.items[0].status, BotStatus::Unknown);
+    assert_eq!(list.items[0].status, BotStatus::Other("sleeping".into()));
+    assert_eq!(list.items[0].status.as_str(), "sleeping");
     assert_eq!(list.items[0].agent.kind, "sdk");
 
     let sent = r#"{"bot":"a","outcome":"queued","bytes":2,"removed_chars":0,
         "at":"2026-01-01T00:00:00Z","detail":null}"#;
     let (client, _server) = answer_once("200 OK", sent);
     let result = client.send("a", "hi").await.expect("send");
-    assert_eq!(result.outcome, SendOutcome::Unknown);
+    assert_eq!(result.outcome, SendOutcome::Other("queued".into()));
 
     let error = r#"{"error":{"code":"new_code","message":"m","retry_safe":false}}"#;
     let (client, _server) = answer_once("418 I'm a teapot", error);
     let failed = client.bot("a").await.expect_err("refused");
     assert!(
-        matches!(&failed, ClientError::Api { status: 418, error } if error.code == "new_code"),
+        matches!(&failed, ClientError::Api { status: 418, error, .. } if error.code == "new_code"),
         "{failed:?}"
     );
 }

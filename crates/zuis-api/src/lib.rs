@@ -6,5 +6,5 @@
 mod client;
 mod types;
 
-pub use client::{Client, ClientError};
+pub use client::{Call, Client, ClientError};
 pub use types::*;

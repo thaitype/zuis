@@ -106,7 +106,7 @@ impl Server {
 
 fn api_error<T: std::fmt::Debug>(result: Result<T, ClientError>) -> (u16, String) {
     match result {
-        Err(ClientError::Api { status, error }) => (status, error.code),
+        Err(ClientError::Api { status, error, .. }) => (status, error.code),
         other => panic!("not refused: {other:?}"),
     }
 }
@@ -278,7 +278,7 @@ async fn t10_a_bot_from_create_to_remove() {
 
     s.engine.set(vec![stale_idle()]);
     let failed = s.client.send("a", "x").await;
-    let Err(ClientError::Api { status, error }) = failed else {
+    let Err(ClientError::Api { status, error, .. }) = failed else {
         panic!("{failed:?}");
     };
     assert_eq!(

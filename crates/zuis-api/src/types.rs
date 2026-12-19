@@ -1,29 +1,41 @@
-use serde::{Deserialize, Deserializer, Serialize};
-use utoipa::ToSchema;
+use std::borrow::Cow;
 
-/// Text on the wire, with `unknown` for every value not listed here.
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use utoipa::openapi::RefOr;
+use utoipa::openapi::schema::{ObjectBuilder, Schema, Type};
+use utoipa::{PartialSchema, ToSchema};
+
+/// Text on the wire. A value this version does not know is kept as it came, in
+/// `Other`.
 macro_rules! open_enum {
-    ($(#[$doc:meta])* $type:ident { $($variant:ident => $wire:literal,)+ }) => {
+    ($(#[$doc:meta])* $type:ident: $schema:literal { $($variant:ident => $wire:literal,)+ }) => {
         $(#[$doc])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
-        #[serde(rename_all = "snake_case")]
+        #[derive(Debug, Clone, PartialEq, Eq)]
         #[non_exhaustive]
         pub enum $type {
             $($variant,)+
+            Other(String),
         }
 
         impl $type {
-            pub fn as_str(self) -> &'static str {
+            pub fn as_str(&self) -> &str {
                 match self {
                     $(Self::$variant => $wire,)+
+                    Self::Other(value) => value,
                 }
             }
 
             pub fn from_wire(value: &str) -> Self {
                 match value {
                     $($wire => Self::$variant,)+
-                    _ => Self::Unknown,
+                    other => Self::Other(other.to_owned()),
                 }
+            }
+        }
+
+        impl Serialize for $type {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
             }
         }
 
@@ -32,13 +44,30 @@ macro_rules! open_enum {
                 String::deserialize(deserializer).map(|value| Self::from_wire(&value))
             }
         }
+
+        // By hand, so that the document lists the known values and not `Other`.
+        impl PartialSchema for $type {
+            fn schema() -> RefOr<Schema> {
+                ObjectBuilder::new()
+                    .schema_type(Type::String)
+                    .description(Some($schema))
+                    .enum_values(Some([$($wire,)+]))
+                    .into()
+            }
+        }
+
+        impl ToSchema for $type {
+            fn name() -> Cow<'static, str> {
+                stringify!($type).into()
+            }
+        }
     };
 }
 
 open_enum! {
     /// `unknown` means the agent runs but its readiness cannot be told. Treat
     /// a value you do not know the same way.
-    BotStatus {
+    BotStatus: "`unknown` means the agent runs but its readiness cannot be told. Treat\na value you do not know the same way." {
         Created => "created",
         Stopped => "stopped",
         Ready => "ready",
@@ -55,7 +84,7 @@ open_enum! {
 open_enum! {
     /// `delivered` means written to the agent, not read by it. After
     /// `uncertain`, or a value you do not know, look before sending again.
-    SendOutcome {
+    SendOutcome: "`delivered` means written to the agent, not read by it. After\n`uncertain`, or a value you do not know, look before sending again." {
         Delivered => "delivered",
         Uncertain => "uncertain",
         Unknown => "unknown",
