@@ -194,6 +194,7 @@ async fn t13_each_action_is_one_request() {
     engine.submit(&pane(), "a\nb ไทย").await.expect("submit");
     let keys = [
         Key::Down,
+        Key::BackTab,
         Key::CtrlC,
         Key::CtrlD,
         Key::Char(' '),
@@ -212,7 +213,7 @@ async fn t13_each_action_is_one_request() {
             ),
             (
                 "pane.send_keys".to_owned(),
-                json!({ "pane_id": "w1:p1", "keys": ["Down", "ctrl+c", "ctrl+d", "Space", "y"] })
+                json!({ "pane_id": "w1:p1", "keys": ["Down", "shift+tab", "ctrl+c", "ctrl+d", "Space", "y"] })
             ),
             (
                 "pane.read".to_owned(),

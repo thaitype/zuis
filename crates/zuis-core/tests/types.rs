@@ -144,6 +144,7 @@ fn t25_permission_mode_comes_only_from_the_field() {
 #[test]
 fn t19_key_names() {
     assert_eq!("C-c".parse::<Key>().expect("key"), Key::CtrlC);
+    assert_eq!("BackTab".parse::<Key>().expect("key"), Key::BackTab);
     assert_eq!("y".parse::<Key>().expect("key"), Key::Char('y'));
     for bad in ["enter", "C-z", "", "ab", "\x03", "\n"] {
         let error = bad.parse::<Key>().expect_err("bad key");

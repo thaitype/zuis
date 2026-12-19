@@ -8,6 +8,8 @@ pub enum Key {
     Enter,
     Escape,
     Tab,
+    /// Shift+Tab.
+    BackTab,
     Up,
     Down,
     Left,
@@ -27,6 +29,7 @@ impl FromStr for Key {
             "Enter" => Self::Enter,
             "Escape" => Self::Escape,
             "Tab" => Self::Tab,
+            "BackTab" => Self::BackTab,
             "Up" => Self::Up,
             "Down" => Self::Down,
             "Left" => Self::Left,

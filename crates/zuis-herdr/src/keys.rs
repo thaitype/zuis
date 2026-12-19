@@ -7,6 +7,7 @@ pub(crate) fn herdr_name(key: Key) -> String {
         Key::Enter => "Enter".into(),
         Key::Escape => "Escape".into(),
         Key::Tab => "Tab".into(),
+        Key::BackTab => "shift+tab".into(),
         Key::Up => "Up".into(),
         Key::Down => "Down".into(),
         Key::Left => "Left".into(),

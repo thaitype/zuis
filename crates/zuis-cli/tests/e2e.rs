@@ -100,6 +100,7 @@ async fn t16_a_bot_through_the_cli() {
     assert_eq!(ok(url, &["start", "a"]).await, "a: idle (ready, epoch 1)\n");
     peek_for(url, "stand-in ready").await;
     ok(url, &["keys", "a", "o", "k", "Enter"]).await;
+    ok(url, &["keys", "a", "BackTab"]).await;
     let sent = ok(url, &["send", "a", "first message"]).await;
     assert!(sent.starts_with("delivered "), "{sent}");
     peek_for(url, "first message").await;
@@ -113,7 +114,8 @@ async fn t16_a_bot_through_the_cli() {
     assert_eq!(ok(url, &["ls"]).await.lines().count(), 1);
 
     let input = fs::read_to_string(herdr.base().join("input")).expect("input");
-    assert!(input.starts_with("ok\r"), "{input:?}");
+    // Shift+Tab arrives as the terminal sequence for it.
+    assert!(input.starts_with("ok\r\u{1b}[Z"), "{input:?}");
     let argv = fs::read_to_string(herdr.base().join("argv")).expect("argv");
     let runs: Vec<&str> = argv.lines().collect();
     assert!(runs[0].contains("--session-id"), "{argv}");

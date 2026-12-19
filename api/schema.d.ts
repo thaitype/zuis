@@ -281,8 +281,8 @@ export interface components {
              */
             epoch?: number | null;
             /**
-             * @description `Enter`, `Escape`, `Tab`, `Up`, `Down`, `Left`, `Right`, `Backspace`,
-             *     `C-c`, `C-d` or one printable character.
+             * @description `Enter`, `Escape`, `Tab`, `BackTab` (Shift+Tab), `Up`, `Down`, `Left`,
+             *     `Right`, `Backspace`, `C-c`, `C-d` or one printable character.
              */
             keys: string[];
         };

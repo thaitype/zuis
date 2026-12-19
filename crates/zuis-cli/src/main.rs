@@ -80,8 +80,8 @@ pub enum Action {
         #[arg(short = 'n', default_value_t = 80)]
         lines: u16,
     },
-    /// Press keys: Enter, Escape, Tab, Up, Down, Left, Right, Backspace, C-c,
-    /// C-d or single characters.
+    /// Press keys: Enter, Escape, Tab, BackTab (Shift+Tab), Up, Down, Left,
+    /// Right, Backspace, C-c, C-d or single characters.
     Keys {
         name: String,
         #[arg(required = true)]

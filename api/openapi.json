@@ -892,7 +892,7 @@
             "items": {
               "type": "string"
             },
-            "description": "`Enter`, `Escape`, `Tab`, `Up`, `Down`, `Left`, `Right`, `Backspace`,\n`C-c`, `C-d` or one printable character."
+            "description": "`Enter`, `Escape`, `Tab`, `BackTab` (Shift+Tab), `Up`, `Down`, `Left`,\n`Right`, `Backspace`, `C-c`, `C-d` or one printable character."
           }
         },
         "additionalProperties": false

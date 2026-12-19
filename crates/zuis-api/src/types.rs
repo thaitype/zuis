@@ -263,8 +263,8 @@ pub struct SendResult {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendKeys {
-    /// `Enter`, `Escape`, `Tab`, `Up`, `Down`, `Left`, `Right`, `Backspace`,
-    /// `C-c`, `C-d` or one printable character.
+    /// `Enter`, `Escape`, `Tab`, `BackTab` (Shift+Tab), `Up`, `Down`, `Left`,
+    /// `Right`, `Backspace`, `C-c`, `C-d` or one printable character.
     pub keys: Vec<String>,
     /// Refuse the keys if the bot has been started again since this epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]

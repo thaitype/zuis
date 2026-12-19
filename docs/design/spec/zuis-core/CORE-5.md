@@ -4,8 +4,8 @@ status: active
 follows: [PRN-2, PRN-3, PRN-5]
 ---
 
-Key names are `Enter`, `Escape`, `Tab`, `Up`, `Down`, `Left`, `Right`, `Backspace`, `C-c`,
-`C-d` and any one printable character. Anything else is `invalid_key`.
+Key names are `Enter`, `Escape`, `Tab`, `BackTab` (Shift+Tab), `Up`, `Down`, `Left`, `Right`,
+`Backspace`, `C-c`, `C-d` and any one printable character. Anything else is `invalid_key`.
 
 A request holds 1 to 64 keys.
 
