@@ -143,7 +143,11 @@ $ zuis rm a --force
 removed a; its home is kept
 ```
 
-`zuis --help` lists the commands. `--json` prints what `zuisd` answers.
+`zuis --help` lists the commands. `--json` prints what `zuisd` answers, which for a bot includes
+`last_active_at` and `machine`.
+
+Claude Code bots start with its agent view off (`CLAUDE_CODE_DISABLE_AGENT_VIEW=1`), so that the
+Left key cannot move a conversation to a background process that zuis does not see.
 
 ## Configuration
 
