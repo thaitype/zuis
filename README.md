@@ -51,6 +51,8 @@ it.
 > machine, and do not forward or proxy the port. Listening on any other address needs
 > `--allow-remote-without-auth`, which opens all of this to the network.
 
+Before you rely on it, read the [limitations](docs/limitations.md).
+
 ## The web UI
 
 `zuisd` serves it on its own address: open <http://127.0.0.1:7420>. It is built into `zuisd`
@@ -197,6 +199,7 @@ deletes a home.
 
 ## More
 
+- [Limitations](docs/limitations.md): what `zuis` does not do, and what has not been tried
 - [Design documents](docs/design/README.md): what zuis keeps true and how each part behaves
 - [HTTP API](api/openapi.json) (OpenAPI), with TypeScript types in [`api/`](api/)
 

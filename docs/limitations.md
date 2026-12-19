@@ -1,0 +1,70 @@
+# Limitations
+
+What `zuis` does not do, what to watch out for, and what nobody has tried yet. Behaviour of Claude
+Code and Herdr described here was measured on Claude Code 2.1.353 and Herdr 0.9.5, on Linux.
+
+## Security
+
+- **There is no authentication.** Whoever reaches the port drives every bot, reads its screen and
+  can store a profile with any command and run it. Do not use a shared machine, and do not forward
+  or proxy the port.
+- **Loopback is the default.** Another address needs `--allow-remote-without-auth`, which gives
+  all of the above to the network.
+- **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
+  bot can drive another. Keep Claude Code asking before it acts.
+
+## Terminal
+
+- **Only the API resizes a pane** (`POST /v1/bots/{name}/resize`). The web UI does not yet, so on
+  a narrow window or a phone the Terminal view may scroll sideways.
+- **A resize repeats lines in the terminal history,** because Claude Code draws again. The visible
+  screen and the transcript are fine.
+- **An attached `herdr` window decides the size.** A resize does not last while one is attached.
+- **The last resize wins,** also between two browsers.
+- **A restart of `zuisd` forgets the size it set.** The screen then reports the pane's layout
+  size. Resize again.
+- **At most 1000 rows of history are read back.** Read the transcript for the conversation.
+- **Resizing uses a Herdr command outside its API** (`herdr terminal session control`). A new
+  Herdr version may change it.
+
+## Claude Code
+
+- **The agent view is always off.** With it, one Left key moves the conversation to a background
+  process that `zuis` does not see. A profile command that unsets
+  `CLAUDE_CODE_DISABLE_AGENT_VIEW` itself is not stopped.
+- **Ctrl+Z is refused** (`key_not_allowed`), because it suspends Claude Code and the bot takes no
+  more input.
+- **A profile command with its own `--settings` is refused.** `zuis` passes `--settings`, and
+  Claude Code keeps only the last one. Use a settings file of the agent.
+- **A start that meets a question ends `blocked`,** for example whether to trust the folder or to
+  try another renderer. Look with `zuis peek`, answer with `zuis keys`, then send your message.
+- **The conversation is followed through a `SessionStart` hook.** With hooks turned off, only
+  `/clear` is followed, through a record Claude Code does not document.
+- **The transcript format is internal to Claude Code.** A new version may change what is shown.
+
+## Status and live view
+
+- **A badge can lag.** The web UI's list refreshes every 5 seconds. `zuisd` checks the live state
+  again before it types a message.
+- **Keys are typed whatever the status is,** so that you can answer a dialog. Look at the screen
+  before you press them.
+
+## Data
+
+- **There are no migrations before 1.0.** A `zuis.db` from another schema is refused. Delete it:
+  bot records, teams and stored profiles are forgotten, bot homes are kept.
+- **Stop your bots before you upgrade.** Deleting the database leaves their panes running in
+  Herdr, unknown to `zuis`.
+- **A new bot does not take an old home.** A directory with files in it is refused, so move the
+  old home away or use another name.
+
+## Not tried
+
+- **Codex.** The kind exists, but it has not been measured with a real agent.
+- **A message that starts with `&`.** It may create a cloud session on your account. Do not send
+  one.
+- **A project `env` setting that overrides the agent-view variable.**
+- **The `unknown` status in the web UI.**
+- **A real phone,** and **Thai input methods.**
+- **The cost of a long transcript.** The whole file is read on each request.
+- **macOS and other systems.**
