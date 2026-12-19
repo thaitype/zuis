@@ -80,7 +80,7 @@ impl Core {
             Command::SendKeys { bot, keys, epoch } => self.send_keys(bot, &keys, epoch).await,
             Command::PeekBot { bot, lines } => self.peek(bot, lines).await,
             Command::GetBot { bot } => {
-                let binding = self.record(&bot)?;
+                let binding = self.followed(self.record(&bot)?)?;
                 Ok(CommandOutput::Bot(self.view(binding).await?))
             }
             Command::ListBots {
@@ -88,6 +88,17 @@ impl Core {
                 after,
                 limit,
             } => self.list(query, after, limit).await,
+            Command::GetTranscript { bot, window } => {
+                let binding = self.followed(self.record(&bot)?)?;
+                let provider = self.provider(&binding)?;
+                let transcript = provider.transcript(&binding, window).await?;
+                Ok(CommandOutput::Transcript(transcript))
+            }
+            Command::ListSessions { bot } => {
+                let binding = self.followed(self.record(&bot)?)?;
+                let sessions = self.provider(&binding)?.sessions(&binding).await?;
+                Ok(CommandOutput::Sessions(sessions))
+            }
             Command::ListProfiles => Ok(CommandOutput::Profiles(self.profiles.list())),
             Command::CreateProfile { profile, spec } => self.create_profile(&profile, spec),
             Command::RemoveProfile { profile } => self.remove_profile(&profile).await,
@@ -118,18 +129,53 @@ impl Core {
             .ok_or_else(|| unsupported(binding.agent.kind()))
     }
 
-    /// One operation at a time per bot; different bots run side by side.
-    async fn lock(&self, bot: &BotName) -> Result<OwnedMutexGuard<()>, CoreError> {
-        let lock = self
-            .locks
+    fn bot_lock(&self, bot: &BotName) -> Arc<tokio::sync::Mutex<()>> {
+        self.locks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .entry(bot.clone())
             .or_default()
-            .clone();
-        tokio::time::timeout(LOCK_WAIT, lock.lock_owned())
+            .clone()
+    }
+
+    /// One operation at a time per bot; different bots run side by side.
+    async fn lock(&self, bot: &BotName) -> Result<OwnedMutexGuard<()>, CoreError> {
+        tokio::time::timeout(LOCK_WAIT, self.bot_lock(bot).lock_owned())
             .await
             .map_err(|_| CoreError::new(ErrorCode::BotBusy, format!("{bot} is busy")))
+    }
+
+    /// Keeps the record up with the agent. The caller holds the bot's lock.
+    fn refresh(&self, mut binding: Binding) -> Result<Binding, CoreError> {
+        if binding.lifecycle == Lifecycle::Created {
+            return Ok(binding);
+        }
+        if let Some(agent) = self.provider(&binding)?.follow(&binding) {
+            binding.agent = agent;
+            self.registry.save(&binding)?;
+        }
+        Ok(binding)
+    }
+
+    /// The same for a read, which must not wait: while something else works on
+    /// the bot, the answer is followed but not stored.
+    fn followed(&self, mut binding: Binding) -> Result<Binding, CoreError> {
+        match self.try_lock(&binding.bot) {
+            // Read again: it may have changed before the lock was taken.
+            Some(_guard) => self.refresh(self.record(&binding.bot)?),
+            None => {
+                if binding.lifecycle != Lifecycle::Created
+                    && let Some(agent) = self.provider(&binding)?.follow(&binding)
+                {
+                    binding.agent = agent;
+                }
+                Ok(binding)
+            }
+        }
+    }
+
+    fn try_lock(&self, bot: &BotName) -> Option<OwnedMutexGuard<()>> {
+        self.bot_lock(bot).try_lock_owned().ok()
     }
 
     async fn view(&self, binding: Binding) -> Result<BotView, CoreError> {
@@ -205,7 +251,8 @@ impl Core {
         message: Option<&str>,
     ) -> Result<CommandOutput, CoreError> {
         let _guard = self.lock(&bot).await?;
-        let mut binding = self.record(&bot)?;
+        // Before the start empties what the last run reported.
+        let mut binding = self.refresh(self.record(&bot)?)?;
         let provider = self.provider(&binding)?;
         if binding.lifecycle == Lifecycle::Started {
             match provider.reason(&binding).await {
@@ -259,7 +306,7 @@ impl Core {
 
     async fn stop(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
         let _guard = self.lock(&bot).await?;
-        let mut binding = self.record(&bot)?;
+        let mut binding = self.refresh(self.record(&bot)?)?;
         // Also for a bot that is stopped or was never started: a failed start
         // or close can leave its pane behind.
         let detail = self.close(&binding).await?;
@@ -304,6 +351,7 @@ impl Core {
             return Err(CoreError::new(ErrorCode::EngineFailed, detail));
         }
         self.registry.remove(&bot)?;
+        self.provider(&binding)?.forget(&binding);
         Ok(CommandOutput::Removed)
     }
 
@@ -420,7 +468,7 @@ impl Core {
         };
         let mut items = Vec::with_capacity(page.len());
         for binding in page {
-            items.push(self.view(binding).await?);
+            items.push(self.view(self.followed(binding)?).await?);
         }
         Ok(CommandOutput::Bots { items, next })
     }

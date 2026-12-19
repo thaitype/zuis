@@ -20,6 +20,9 @@ pub struct KindSpec {
     pub default_permission_mode: Option<&'static str>,
     /// Where the agent keeps its settings and conversations.
     pub config_dir: Option<ConfigDirVar>,
+    /// Takes settings as JSON, through which zuis asks to be told of every
+    /// conversation the agent turns to. Its transcripts are Claude Code's.
+    pub settings_flag: Option<&'static str>,
     /// Typed to ask the agent to exit.
     pub exit_text: Option<&'static str>,
 }
@@ -49,6 +52,7 @@ const CLAUDE_CODE: KindSpec = KindSpec {
         var: "CLAUDE_CONFIG_DIR",
         default: ".claude",
     }),
+    settings_flag: Some("--settings"),
     exit_text: Some("/exit"),
 };
 
@@ -64,6 +68,7 @@ const CODEX: KindSpec = KindSpec {
     permission_flag: None,
     default_permission_mode: None,
     config_dir: None,
+    settings_flag: None,
     exit_text: None,
 };
 

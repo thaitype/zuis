@@ -8,6 +8,7 @@ use crate::key::Key;
 use crate::name::{BotName, SessionId};
 use crate::profile::Profile;
 use crate::status::{Delivery, StatusReason};
+use crate::transcript::{SessionSummary, Transcript, Window};
 
 /// What a provider sets up for a new bot.
 #[derive(Debug, Clone)]
@@ -63,6 +64,23 @@ pub trait AgentProvider: Send + Sync {
     async fn send(&self, binding: &Binding, text: &str) -> Result<Delivery, CoreError>;
     async fn reason(&self, binding: &Binding) -> StatusReason;
     async fn peek(&self, binding: &Binding, lines: u16) -> Result<String, CoreError>;
+
+    /// The record to keep if the agent has turned to another conversation.
+    fn follow(&self, _binding: &Binding) -> Option<AgentBinding> {
+        None
+    }
+    /// The bot is gone: whatever was kept for it can go.
+    fn forget(&self, _binding: &Binding) {}
+    async fn transcript(
+        &self,
+        _binding: &Binding,
+        _window: Window,
+    ) -> Result<Transcript, CoreError> {
+        Err(unsupported("a transcript of this kind of agent"))
+    }
+    async fn sessions(&self, _binding: &Binding) -> Result<Vec<SessionSummary>, CoreError> {
+        Err(unsupported("the sessions of this kind of agent"))
+    }
 
     fn control(&self) -> Option<&dyn TerminalControl> {
         None

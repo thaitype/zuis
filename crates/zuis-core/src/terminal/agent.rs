@@ -9,11 +9,14 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::time::{Instant, sleep};
 
+use super::cmdline::quote;
+use super::transcript::{cleared_from, first_prompt, parse_transcript, reported_ids, session_uuid};
 use super::{
     BotLabel, ConfigDir, ConfigDirVar, EngineError, Found, KindSpec, KindTable, SessionRef,
     SessionSpec, StateHint, TerminalBinding, TerminalEngine, clean_text, command_line,
     only_a_shell,
 };
+use crate::Timestamp;
 use crate::binding::{AgentBinding, Binding};
 use crate::error::{CoreError, ErrorCode};
 use crate::key::Key;
@@ -23,6 +26,7 @@ use crate::provider::{
     AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl, unsupported,
 };
 use crate::status::{Delivery, SendOutcome, StatusReason};
+use crate::transcript::{SessionSummary, Transcript, Window};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
@@ -46,10 +50,47 @@ impl Default for Timing {
     }
 }
 
-/// Looks for the conversations an agent has saved. It never reads them.
+/// The conversations an agent has saved, and the log its `SessionStart` hook
+/// writes for zuis. Ids given to it are UUIDs.
 pub trait SessionFiles: Send + Sync {
     fn exists(&self, config_dir: &Path, home: &Path, id: &str) -> bool;
+    /// The whole transcript.
+    fn read(&self, _config_dir: &Path, _home: &Path, _id: &str) -> Option<String> {
+        None
+    }
+    /// The start of a transcript.
+    fn head(&self, _config_dir: &Path, _home: &Path, _id: &str) -> Option<String> {
+        None
+    }
+    /// The conversations saved for a home, and when each was last written.
+    fn list(&self, _config_dir: &Path, _home: &Path) -> Vec<(String, Timestamp)> {
+        Vec::new()
+    }
+    /// Where the hook of a bot's agent appends what it is told.
+    fn log_path(&self, _label: &str) -> Option<PathBuf> {
+        None
+    }
+    /// Empties the log before an agent is started.
+    fn clear_log(&self, _label: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn log(&self, _label: &str) -> Option<String> {
+        None
+    }
+    fn remove_log(&self, _label: &str) {}
 }
+
+/// Settings that make Claude Code append what it tells a `SessionStart` hook to
+/// `log`. Passed as JSON, so there is no settings file.
+fn hook_settings(log: &str) -> String {
+    let command = format!("{{ cat; echo; }} >> {}", quote(log));
+    let hook = serde_json::json!({ "type": "command", "command": command });
+    serde_json::json!({ "hooks": { "SessionStart": [{ "hooks": [hook] }] } }).to_string()
+}
+
+/// How many sessions a list holds, the newest first.
+const MAX_SESSIONS: usize = 100;
+const MAX_NAME: usize = 80;
 
 /// What the machine of zuisd says about where agents keep things.
 #[derive(Clone)]
@@ -82,6 +123,15 @@ fn runs(found: &Found, process: &str) -> bool {
 
 /// Screen lines kept with a failed start.
 const FAILURE_LINES: u16 = 200;
+
+/// For reading files that may be large.
+async fn blocking<T: Send + 'static>(
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, CoreError> {
+    tokio::task::spawn_blocking(read)
+        .await
+        .map_err(|e| CoreError::new(ErrorCode::Internal, e.to_string()))
+}
 
 fn engine_error(error: EngineError) -> CoreError {
     let code = match error {
@@ -243,6 +293,61 @@ impl TerminalAgent {
             argv.extend([(*flag).to_owned(), id.clone()]);
         }
         Ok((argv, session.map(|(_, id)| id)))
+    }
+
+    fn kind_with_transcripts(&self, terminal: &TerminalBinding) -> Option<&KindSpec> {
+        self.kinds
+            .by_process(&terminal.expect_process)
+            .filter(|kind| kind.settings_flag.is_some())
+    }
+
+    /// The newest conversation of this run that was saved. Claude Code writes a
+    /// file only once something was said, and cannot resume one without it.
+    fn resumable(
+        &self,
+        terminal: &TerminalBinding,
+        config: Option<&Path>,
+        home: &Path,
+    ) -> Result<String, CoreError> {
+        let told = reported_ids(
+            &self
+                .host
+                .sessions
+                .log(&terminal.label.0)
+                .unwrap_or_default(),
+        );
+        let mut ids = told.into_iter().rev().chain(terminal.agent_session.clone());
+        let saved = |id: &String| config.is_none_or(|dir| self.host.sessions.exists(dir, home, id));
+        ids.find(saved).ok_or_else(|| {
+            CoreError::new(
+                ErrorCode::NoSession,
+                "there is no saved session to continue",
+            )
+        })
+    }
+
+    /// Where `/clear` led from the stored conversation, by the files alone.
+    fn cleared_to(&self, terminal: &TerminalBinding, home: &Path) -> Option<String> {
+        let config = Path::new(&terminal.config_dir.as_ref()?.path);
+        let mut current = terminal.agent_session.clone()?;
+        let mut files = self.host.sessions.list(config, home);
+        let since = files.iter().find(|(id, _)| *id == current)?.1;
+        // Only what was written since can have come after it.
+        files.retain(|(id, at)| *at >= since && session_uuid(id).is_some());
+        files.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+        let mut parents: Vec<(String, Vec<String>)> = files
+            .into_iter()
+            .filter(|(id, _)| *id != current)
+            .map(|(id, _)| {
+                let head = self.host.sessions.head(config, home, &id);
+                (id, cleared_from(&head.unwrap_or_default()))
+            })
+            .collect();
+        // Each file is taken once, so this ends.
+        while let Some(next) = parents.iter().position(|(_, p)| p.contains(&current)) {
+            current = parents.remove(next).0;
+        }
+        Some(current)
     }
 
     /// Never answers a question the agent asks (PRN-3).
@@ -409,16 +514,29 @@ impl AgentProvider for TerminalAgent {
                     format!("profile {} no longer fits this bot", profile.name),
                 )
             })?;
-        let (argv, agent_session) = Self::launch(terminal, profile, kind, &mode)?;
-        // CORE-6.
-        let mut argv = argv;
-        let mut env = profile.env.clone();
+        // A conversation stays where it was written.
         let config = kind.config_dir.map(|var| {
-            // A conversation stays where it was written.
             let config = match (&mode, &terminal.config_dir) {
                 (StartMode::Fresh, _) | (_, None) => self.config_dir(profile, var, &binding.home),
                 (_, Some(stored)) => stored.clone(),
             };
+            (var, config)
+        });
+        let mut terminal = terminal.clone();
+        if mode == StartMode::Continue && kind.session.is_some() {
+            let dir = config.as_ref().map(|(_, c)| Path::new(&c.path));
+            terminal.agent_session = Some(self.resumable(&terminal, dir, &binding.home)?);
+        }
+        let (mut argv, agent_session) = Self::launch(&terminal, profile, kind, &mode)?;
+        // CORE-6.
+        if let Some(flag) = kind.settings_flag
+            && let Some(log) = self.host.sessions.log_path(&terminal.label.0)
+            && let Some(log) = log.to_str()
+        {
+            argv.extend([flag.to_owned(), hook_settings(log)]);
+        }
+        let mut env = profile.env.clone();
+        let config = config.map(|(var, config)| {
             env.retain(|(key, _)| key != var.var);
             if config.explicit {
                 env.push((var.var.to_owned(), config.path.clone()));
@@ -476,6 +594,15 @@ impl AgentProvider for TerminalAgent {
             env,
             argv,
         };
+        self.host
+            .sessions
+            .clear_log(&terminal.label.0)
+            .map_err(|e| {
+                CoreError::new(
+                    ErrorCode::Internal,
+                    format!("cannot make the hook log: {e}"),
+                )
+            })?;
         let pane = engine.start_session(&spec).await.map_err(engine_error)?;
         let end = self
             .wait_for_start(engine, &terminal.label, kind, &mode, pane.session)
@@ -484,7 +611,7 @@ impl AgentProvider for TerminalAgent {
             agent: AgentBinding::Terminal(TerminalBinding {
                 agent_session,
                 config_dir: config,
-                ..terminal.clone()
+                ..terminal
             }),
             end,
         })
@@ -513,6 +640,88 @@ impl AgentProvider for TerminalAgent {
             Ok(()) | Err(EngineError::NotFound) => None,
             Err(e) => Some(format!("the pane could not be closed: {e}")),
         })
+    }
+
+    fn follow(&self, binding: &Binding) -> Option<AgentBinding> {
+        let (terminal, _) = self.terminal(binding).ok()?;
+        self.kind_with_transcripts(terminal)?;
+        let told = reported_ids(
+            &self
+                .host
+                .sessions
+                .log(&terminal.label.0)
+                .unwrap_or_default(),
+        );
+        let session = match told.last() {
+            Some(last) => last.clone(),
+            // No hook has spoken: follow what Claude Code notes about `/clear`.
+            None => self.cleared_to(terminal, &binding.home)?,
+        };
+        (terminal.agent_session.as_ref() != Some(&session)).then(|| {
+            AgentBinding::Terminal(TerminalBinding {
+                agent_session: Some(session),
+                ..terminal.clone()
+            })
+        })
+    }
+
+    fn forget(&self, binding: &Binding) {
+        let AgentBinding::Terminal(terminal) = &binding.agent;
+        self.host.sessions.remove_log(&terminal.label.0);
+    }
+
+    async fn transcript(&self, binding: &Binding, window: Window) -> Result<Transcript, CoreError> {
+        let (terminal, _) = self.terminal(binding)?;
+        self.kind_with_transcripts(terminal)
+            .ok_or_else(|| unsupported("a transcript of this kind of agent"))?;
+        let session_id = terminal.agent_session.clone();
+        let (Some(config), Some(id)) = (&terminal.config_dir, session_id.clone()) else {
+            return Ok(Transcript {
+                session_id,
+                ..Transcript::default()
+            });
+        };
+        let (sessions, config) = (self.host.sessions.clone(), PathBuf::from(&config.path));
+        let home = binding.home.clone();
+        blocking(move || {
+            let raw = sessions.read(&config, &home, &id).unwrap_or_default();
+            let mut transcript = parse_transcript(&raw).window(window);
+            transcript.session_id = session_id;
+            transcript
+        })
+        .await
+    }
+
+    async fn sessions(&self, binding: &Binding) -> Result<Vec<SessionSummary>, CoreError> {
+        let (terminal, _) = self.terminal(binding)?;
+        self.kind_with_transcripts(terminal)
+            .ok_or_else(|| unsupported("the sessions of this kind of agent"))?;
+        let Some(config) = &terminal.config_dir else {
+            return Ok(Vec::new());
+        };
+        let (sessions, config) = (self.host.sessions.clone(), PathBuf::from(&config.path));
+        let (home, active) = (binding.home.clone(), terminal.agent_session.clone());
+        blocking(move || {
+            let mut found = sessions.list(&config, &home);
+            found.retain(|(id, _)| session_uuid(id).is_some());
+            found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            found.truncate(MAX_SESSIONS);
+            found
+                .into_iter()
+                .map(|(id, last_activity)| {
+                    let head = sessions.head(&config, &home, &id).unwrap_or_default();
+                    let name = first_prompt(&head).unwrap_or_default();
+                    let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+                    SessionSummary {
+                        is_active: active.as_ref() == Some(&id),
+                        name: line.chars().take(MAX_NAME).collect(),
+                        id,
+                        last_activity,
+                    }
+                })
+                .collect()
+        })
+        .await
     }
 
     fn check_message(&self, text: &str) -> Result<(), CoreError> {

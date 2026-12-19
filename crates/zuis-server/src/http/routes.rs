@@ -427,6 +427,93 @@ async fn screen(
     }
 }
 
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct TranscriptQuery {
+    /// At most this many turns, counted from the newest. All without it.
+    limit: Option<usize>,
+    /// Leave out this many of the newest.
+    #[serde(default)]
+    offset: usize,
+    /// All turns from this index on; wins over `limit` and `offset`.
+    since: Option<usize>,
+}
+
+fn turn(t: zuis_core::Turn) -> Turn {
+    Turn {
+        role: t.role.as_str().into(),
+        timestamp: t.timestamp,
+        text: t.text,
+        thinking: t.thinking,
+        tools: t
+            .tools
+            .into_iter()
+            .map(|c| ToolCall {
+                id: c.id,
+                name: c.name,
+                input: c.input,
+                is_task: c.is_task,
+                result: c.result,
+                is_error: c.is_error,
+            })
+            .collect(),
+        usage: t.usage.map(|u| Usage {
+            input_tokens: u.input_tokens,
+            output_tokens: u.output_tokens,
+            cache_creation_input_tokens: u.cache_creation_input_tokens,
+            cache_read_input_tokens: u.cache_read_input_tokens,
+        }),
+        mid_work: t.mid_work,
+        origin: t.origin,
+        kind: t.kind,
+        tool_use_id: t.tool_use_id,
+    }
+}
+
+#[utoipa::path(get, path = "/v1/bots/{name}/transcript",
+    params(("name" = String, Path), TranscriptQuery), responses(
+    (status = 200, body = Transcript), (status = "default", body = ErrorEnvelope)))]
+async fn transcript(
+    State(app): Shared,
+    Name(bot): Name,
+    Params(query): Params<TranscriptQuery>,
+) -> Answer<Transcript> {
+    let window = zuis_core::Window {
+        limit: query.limit,
+        offset: query.offset,
+        since: query.since,
+    };
+    match app.execute(Command::GetTranscript { bot, window }).await? {
+        CommandOutput::Transcript(found) => Ok(Json(Transcript {
+            session_id: found.session_id,
+            turns: found.turns.into_iter().map(turn).collect(),
+            total: found.total as u64,
+        })),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(get, path = "/v1/bots/{name}/sessions", params(("name" = String, Path)), responses(
+    (status = 200, body = SessionList), (status = "default", body = ErrorEnvelope)))]
+async fn sessions(State(app): Shared, Name(bot): Name) -> Answer<SessionList> {
+    match app.execute(Command::ListSessions { bot }).await? {
+        CommandOutput::Sessions(found) => Ok(Json(SessionList {
+            items: found
+                .into_iter()
+                .map(|s| {
+                    Ok(SessionInfo {
+                        id: s.id,
+                        name: s.name,
+                        last_activity: time(s.last_activity)?,
+                        is_active: s.is_active,
+                    })
+                })
+                .collect::<Result<_, Failure>>()?,
+        })),
+        other => Err(unexpected(other)),
+    }
+}
+
 #[derive(OpenApi)]
 #[openapi(
     info(title = "zuisd", description = "Run and talk to agent bots."),
@@ -443,7 +530,9 @@ async fn screen(
         remove,
         send,
         keys,
-        screen
+        screen,
+        transcript,
+        sessions
     )
 )]
 struct Document;
@@ -487,6 +576,8 @@ async fn elsewhere(State(app): State<Arc<App>>, method: Method, uri: Uri) -> Res
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/v1/health", routing::get(health))
+        .route("/v1/bots/{name}/transcript", routing::get(transcript))
+        .route("/v1/bots/{name}/sessions", routing::get(sessions))
         .route("/v1/profiles", routing::get(profiles).post(create_profile))
         .route("/v1/profiles/{name}", routing::delete(remove_profile))
         .route("/v1/bots", routing::get(list).post(create))

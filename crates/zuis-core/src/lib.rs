@@ -13,6 +13,7 @@ pub mod provider;
 pub mod registry;
 pub mod status;
 pub mod terminal;
+pub mod transcript;
 
 pub use self::core::{Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
 pub use binding::{AgentBinding, Binding, Lifecycle};
@@ -25,3 +26,4 @@ pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, Termin
 pub use registry::{BotRegistry, HomeMaker, ProfileStore};
 pub use status::{BotStatus, Delivery, SendOutcome, SendResult, StatusReason};
 pub use time::OffsetDateTime as Timestamp;
+pub use transcript::{SessionSummary, ToolCall, Transcript, Turn, TurnRole, Usage, Window};

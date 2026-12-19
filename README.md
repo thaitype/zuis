@@ -127,9 +127,10 @@ a: stopped (epoch 2)
 ```
 
 A plain `zuis start a` begins a new conversation. To go back to an older one, give its id with
-`--session`. It has to be a conversation saved for this bot's home. `zuis --json ls` shows the id
-of the last start as `agent_session`. No command lists older ids yet; Claude Code names each saved
-conversation `<id>.jsonl` under `~/.claude/projects/`. With your own id in place of this one:
+`--session`. It has to be a conversation saved for this bot's home. `zuis --json ls` shows the
+current one as `agent_session`, which follows `/clear`. No command lists older ids yet; the API
+does, at `GET /v1/bots/{name}/sessions`, and `GET /v1/bots/{name}/transcript` returns what was
+said. With your own id in place of this one:
 
 ```console
 $ zuis start a --session ca8df854-2da3-4c1c-8b6e-f4fe266fb448
@@ -159,7 +160,8 @@ description = "Claude Code, work account"
 
 A profile takes `kind` and `command`, and optionally `description`, `model` and
 `permission_mode`. One named `claude` or `codex` replaces the built-in one. `zuisd` reads the file
-once, so restart it after a change.
+once, so restart it after a change. A Claude Code command cannot have `--settings`: `zuisd`
+passes its own, to be told when the agent moves to another conversation.
 
 A profile can also be stored in `zuisd` over HTTP, with the same fields and a `name`. It works at
 once. The command is never sent back:

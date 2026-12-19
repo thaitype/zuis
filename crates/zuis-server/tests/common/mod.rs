@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// A program that calls itself `claude`, notes what it is given and leaves on
 /// `/exit`.
 const STAND_IN: &str = r#"#!/usr/bin/env python3
-import ctypes, os, re, sys, tty
+import ctypes, json, os, re, subprocess, sys, tty, uuid
 ctypes.CDLL(None).prctl(15, b"claude", 0, 0, 0)
 here = os.path.dirname(os.path.abspath(__file__))
 with open(here + "/argv", "a") as f:
@@ -22,24 +22,55 @@ with open(here + "/argv", "a") as f:
 tty.setraw(0)
 os.write(1, b"stand-in ready\r\n> ")
 seen = b""
-# Like Claude Code, save the conversation once something was said in it.
-def save():
-    args = sys.argv[1:]
-    for flag in ("--session-id", "--resume"):
-        if flag in args:
-            config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
-            there = config + "/projects/" + re.sub("[^A-Za-z0-9]", "-", os.getcwd())
-            os.makedirs(there, exist_ok=True)
-            open(there + "/" + args[args.index(flag) + 1] + ".jsonl", "a").close()
+# Like Claude Code: tell the SessionStart hook which conversation this is, and
+# save it once something was said in it.
+args = sys.argv[1:]
+def value(flag):
+    return args[args.index(flag) + 1] if flag in args else None
+session = value("--session-id") or value("--resume")
+def tell(source):
+    settings = value("--settings")
+    if not settings or os.path.exists(here + "/no-hook"):
+        return
+    for group in json.loads(settings)["hooks"]["SessionStart"]:
+        for hook in group["hooks"]:
+            told = json.dumps({"session_id": session, "source": source})
+            subprocess.run(["sh", "-c", hook["command"]], input=told.encode(), check=True)
+def append(*records):
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    there = config + "/projects/" + re.sub("[^A-Za-z0-9]", "-", os.getcwd())
+    os.makedirs(there, exist_ok=True)
+    with open(there + "/" + session + ".jsonl", "a") as f:
+        for record in records:
+            f.write(json.dumps(record) + "\n")
+def said(role, text):
+    content = text if role == "user" else [{"type": "text", "text": text}]
+    return {"type": role, "message": {"content": content}}
+def heard(line):
+    global session
+    if line == "/clear":
+        parent, session = session, str(uuid.uuid4())
+        append({"type": "derived-from", "sessions": [{"id": parent, "via": "clear"}]},
+               said("user", "<command-name>/clear</command-name>"))
+        tell("clear")
+    elif line and session:
+        append(said("user", line), said("assistant", "heard: " + line))
+if session:
+    tell("resume" if value("--resume") else "startup")
+typed = b""
 with open(here + "/input", "ab", buffering=0) as log:
     while b"/exit\r" not in seen:
         data = os.read(0, 65536)
         if not data:
             break
         log.write(data)
-        save()
         seen = (seen + data)[-64:]
         os.write(1, data.replace(b"\r", b"\r\n> "))
+        *lines, typed = (typed + data).split(b"\r")
+        for line in lines:
+            line = re.sub("\x1b\\[[0-9;]*[~A-Za-z]", "", line.decode(errors="replace"))
+            if line != "/exit":
+                heard(line.strip())
 "#;
 
 fn find_herdr() -> PathBuf {

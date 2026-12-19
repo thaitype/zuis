@@ -19,6 +19,8 @@ follows: [PRN-6, PRN-8]
 | `POST /v1/bots/{name}/messages` | send | 200 |
 | `POST /v1/bots/{name}/keys` | keys | 204 |
 | `GET /v1/bots/{name}/screen` | peek, `lines` 1 to 1000, 80 by default | 200 |
+| `GET /v1/bots/{name}/transcript` | read the conversation, with `limit`, `offset`, `since` | 200 |
+| `GET /v1/bots/{name}/sessions` | list the conversations of the home | 200 |
 | `GET /openapi.json` | the API document | 200 |
 
 | Status | Codes |

@@ -259,3 +259,123 @@ async fn a_stored_profile_starts_its_command() {
     peek_for(&url, "hello there").await;
     ok(&url, &["stop", "a"]).await;
 }
+
+/// Polls the transcript until `text` is its last turn.
+async fn last_turn(api: &zuis_api::Client, text: &str) -> zuis_api::Transcript {
+    let mut found = None;
+    for _ in 0..50 {
+        let read = api
+            .transcript("a", None, 0, None)
+            .await
+            .expect("transcript");
+        let last = read.turns.last().and_then(|t| t.text.as_deref());
+        if last == Some(text) {
+            return read;
+        }
+        found = Some(read);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{text:?} never was the last turn: {found:?}");
+}
+
+#[tokio::test]
+#[ignore = "needs a real Herdr"]
+async fn t20_the_transcript_follows_clear() {
+    let zuisd = build_zuisd();
+    let herdr = Herdr::new();
+    let stand_in = herdr.stand_in();
+    let config = herdr.base().join("c/zuis");
+    fs::create_dir(&config).expect("dir");
+    fs::write(
+        config.join("config.toml"),
+        format!(
+            "[profiles.stand-in]\nkind = \"claude-code\"\ncommand = \"{}\"\n",
+            stand_in.display()
+        ),
+    )
+    .expect("config");
+    let path = format!(
+        "{}:/usr/local/bin:/usr/bin:/bin",
+        herdr.program.parent().expect("dir").display()
+    );
+    let mut daemon = Daemon(
+        Command::new(zuisd)
+            .args(["--listen", "127.0.0.1:0", "--herdr-session", &herdr.session])
+            .env_clear()
+            .envs(herdr.env.clone())
+            .env("PATH", path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("zuisd"),
+    );
+    let mut line = String::new();
+    BufReader::new(daemon.0.stdout.take().expect("stdout"))
+        .read_line(&mut line)
+        .expect("line");
+    let url = line
+        .trim()
+        .strip_prefix("zuisd listening on ")
+        .expect("url");
+    let api = zuis_api::Client::new(url).expect("client");
+    let session = async || {
+        let bot = api.bot("a").await.expect("bot");
+        bot.agent_session.expect("a session")
+    };
+
+    ok(url, &["create", "a", "--profile", "stand-in"]).await;
+    ok(url, &["start", "a"]).await;
+    peek_for(url, "stand-in ready").await;
+    let first = session().await;
+    ok(url, &["send", "a", "one"]).await;
+    last_turn(&api, "heard: one").await;
+
+    ok(url, &["send", "a", "/clear"]).await;
+    let cleared = last_turn(&api, "/clear").await;
+    let second = session().await;
+    assert_ne!(second, first);
+    assert_eq!(cleared.session_id.as_deref(), Some(second.as_str()));
+    assert_eq!(cleared.total, 1);
+
+    ok(url, &["send", "a", "two"]).await;
+    let whole = last_turn(&api, "heard: two").await;
+    assert_eq!(whole.total, 3);
+    let tail = api.transcript("a", Some(1), 1, None).await.expect("window");
+    assert_eq!(tail.turns[0].text.as_deref(), Some("two"));
+    assert_eq!((tail.turns.len(), tail.total), (1, 3));
+    let since = api.transcript("a", None, 0, Some(2)).await.expect("since");
+    assert_eq!(since.turns[0].text.as_deref(), Some("heard: two"));
+
+    let list = api.sessions("a").await.expect("sessions").items;
+    let seen: Vec<_> = list
+        .iter()
+        .map(|s| (s.id.as_str(), s.name.as_str(), s.is_active))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (second.as_str(), "two", true),
+            (first.as_str(), "one", false)
+        ]
+    );
+
+    // The hook log is the user's alone.
+    let logs = herdr.base().join("s/zuis/sessions");
+    let log = fs::read_dir(&logs)
+        .expect("logs")
+        .flatten()
+        .next()
+        .expect("a log");
+    let mode = |path: &Path| {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+    };
+    assert_eq!((mode(&logs), mode(&log.path())), (0o700, 0o600));
+    // The hook told both, so `/clear` was not followed through the files alone.
+    let told = fs::read_to_string(log.path()).expect("log");
+    let told: Vec<_> = told.lines().collect();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(
+        told[0].contains(&first) && told[1].contains(&second),
+        "{told:?}"
+    );
+}

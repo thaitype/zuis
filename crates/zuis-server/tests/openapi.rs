@@ -34,6 +34,8 @@ fn t11_every_route_is_in_the_document() {
             "get /v1/bots",
             "get /v1/bots/{name}",
             "get /v1/bots/{name}/screen",
+            "get /v1/bots/{name}/sessions",
+            "get /v1/bots/{name}/transcript",
             "get /v1/health",
             "get /v1/profiles",
             "post /v1/bots",
@@ -65,5 +67,10 @@ fn t11_query_parameters_are_optional_and_in_the_query() {
         }
     }
     queries.sort();
-    assert_eq!(queries, ["after", "force", "limit", "lines", "q"]);
+    assert_eq!(
+        queries,
+        [
+            "after", "force", "limit", "limit", "lines", "offset", "q", "since"
+        ]
+    );
 }

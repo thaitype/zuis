@@ -14,13 +14,13 @@ The name must be free (`bot_exists`), the profile known (`profile_unknown`) and 
 A started bot can be started again only if its reason is `not_running`, `missing` or
 `unavailable`. Otherwise the error is `bot_running` or `bot_ambiguous`.
 
-A fresh start makes a new session id. Continue passes the stored one; without it the error is
-`no_session`. A start can instead name a session id to resume (`PRN-4`); if the bot's home has no
+A fresh start makes a new session id. Continue passes the newest conversation of the bot that
+was saved (`CORE-10`); without one the error is `no_session`. A start can instead name a session id to resume (`PRN-4`); if the bot's home has no
 such conversation the error is `session_not_found`. A kind without session flags is
 `unsupported`. The profile must still be of the kind the bot was made with.
 
 An agent saves a conversation only once something is said in it. A bot that was started and sent
-nothing has nothing to continue (`continue_failed`).
+nothing has nothing to continue (`no_session`).
 
 The engine is started if needed. The pane is reused if only a shell is in it. Then zuis watches
 the pane:

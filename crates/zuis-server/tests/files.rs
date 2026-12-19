@@ -301,12 +301,15 @@ fn a_session_is_found_only_in_the_resolved_homes_directory() {
         .join(slug(home.to_str().expect("utf8")).expect("slug"));
     std::fs::create_dir_all(&there).expect("dir");
     let id = "0aa35928-0c6e-4b3b-b033-d066bf6c28ce";
-    assert!(!ClaudeSessions.exists(&config, &home, id));
+    let sessions = ClaudeSessions {
+        logs: base.join("logs"),
+    };
+    assert!(!sessions.exists(&config, &home, id));
     std::fs::write(there.join(format!("{id}.jsonl")), "").expect("file");
-    assert!(ClaudeSessions.exists(&config, &home, id));
-    assert!(ClaudeSessions.exists(&config, &base.join("link"), id));
-    assert!(!ClaudeSessions.exists(&config, &base.join("config"), id));
-    assert!(!ClaudeSessions.exists(&base, &home, id));
+    assert!(sessions.exists(&config, &home, id));
+    assert!(sessions.exists(&config, &base.join("link"), id));
+    assert!(!sessions.exists(&config, &base.join("config"), id));
+    assert!(!sessions.exists(&base, &home, id));
 }
 
 fn spec(command: &str) -> ProfileSpec {

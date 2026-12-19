@@ -14,8 +14,11 @@ Answers may carry new fields. Request bodies refuse unknown fields.
 A profile is created from the fields of a `config.toml` profile and a `name`. No answer holds its
 command, errors included. `source` is `builtin`, `config` or `stored`, open like the values above.
 
-After the first start a bot also carries `agent_session`, the conversation that continue would
-resume. An agent saves a conversation only once something is said in it (`CORE-6`).
+After the first start a bot also carries `agent_session`, the conversation its agent is in
+(`CORE-10`). An agent saves a conversation only once something is said in it (`CORE-6`).
+
+A transcript is `{"session_id", "turns", "total"}` and a session list `{"items"}`. The `role` of a
+turn and the `name` of a tool are strings, and a client should show one it does not know.
 
 A start takes `continue`, `session` and `message`, each optional; `continue` and `session`
 exclude each other. With a message, the answer is the bot with either `sent`, the send result, or

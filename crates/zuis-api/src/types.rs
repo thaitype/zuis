@@ -271,6 +271,76 @@ pub struct SendKeys {
     pub epoch: Option<u32>,
 }
 
+/// A window on what was said in a bot's conversation.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Transcript {
+    /// The conversation it was read from: the bot's `agent_session`.
+    pub session_id: Option<String>,
+    pub turns: Vec<Turn>,
+    /// How many turns there are in all.
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Turn {
+    /// `human`, `agent`, `event` or `compact_summary`.
+    pub role: String,
+    pub timestamp: Option<String>,
+    pub text: Option<String>,
+    pub thinking: Option<String>,
+    pub tools: Vec<ToolCall>,
+    pub usage: Option<Usage>,
+    /// Sent while the agent was working.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mid_work: bool,
+    /// Who the record says sent such a message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    /// What an `event` is: `task_notification`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// On an `event`: the tool call that started the task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_use_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    /// As the agent gave it to the tool.
+    pub input: serde_json::Value,
+    /// Starts a subagent.
+    pub is_task: bool,
+    pub result: Option<String>,
+    pub is_error: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Usage {
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub cache_creation_input_tokens: Option<u64>,
+    pub cache_read_input_tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SessionList {
+    /// The newest first.
+    pub items: Vec<SessionInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SessionInfo {
+    pub id: String,
+    /// The first thing a person typed in it, cut short. Empty if nothing.
+    pub name: String,
+    /// RFC 3339.
+    pub last_activity: String,
+    /// The one `continue` resumes.
+    pub is_active: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Screen {
     pub bot: String,

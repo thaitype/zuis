@@ -84,6 +84,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/bots/{name}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bots/{name}/start": {
         parameters: {
             query?: never;
@@ -110,6 +126,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["stop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bots/{name}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["transcript"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -304,6 +336,19 @@ export interface components {
             outcome: components["schemas"]["SendOutcome"];
             removed_chars: number;
         };
+        SessionInfo: {
+            id: string;
+            /** @description The one `continue` resumes. */
+            is_active: boolean;
+            /** @description RFC 3339. */
+            last_activity: string;
+            /** @description The first thing a person typed in it, cut short. Empty if nothing. */
+            name: string;
+        };
+        SessionList: {
+            /** @description The newest first. */
+            items: components["schemas"]["SessionInfo"][];
+        };
         StartBot: {
             /** @description Resume the conversation zuis started for this bot. */
             continue?: boolean;
@@ -318,6 +363,54 @@ export interface components {
          * @enum {string}
          */
         StatusReason: "created" | "stopped" | "ready" | "working" | "blocked" | "unknown" | "not_running" | "missing" | "ambiguous" | "unavailable";
+        ToolCall: {
+            id: string;
+            /** @description As the agent gave it to the tool. */
+            input: unknown;
+            is_error: boolean;
+            /** @description Starts a subagent. */
+            is_task: boolean;
+            name: string;
+            result?: string | null;
+        };
+        /** @description A window on what was said in a bot's conversation. */
+        Transcript: {
+            /** @description The conversation it was read from: the bot's `agent_session`. */
+            session_id?: string | null;
+            /**
+             * Format: int64
+             * @description How many turns there are in all.
+             */
+            total: number;
+            turns: components["schemas"]["Turn"][];
+        };
+        Turn: {
+            /** @description What an `event` is: `task_notification`. */
+            kind?: string | null;
+            /** @description Sent while the agent was working. */
+            mid_work?: boolean;
+            /** @description Who the record says sent such a message. */
+            origin?: string | null;
+            /** @description `human`, `agent`, `event` or `compact_summary`. */
+            role: string;
+            text?: string | null;
+            thinking?: string | null;
+            timestamp?: string | null;
+            /** @description On an `event`: the tool call that started the task. */
+            tool_use_id?: string | null;
+            tools: components["schemas"]["ToolCall"][];
+            usage?: null | components["schemas"]["Usage"];
+        };
+        Usage: {
+            /** Format: int64 */
+            cache_creation_input_tokens?: number | null;
+            /** Format: int64 */
+            cache_read_input_tokens?: number | null;
+            /** Format: int64 */
+            input_tokens?: number | null;
+            /** Format: int64 */
+            output_tokens?: number | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -547,6 +640,35 @@ export interface operations {
             };
         };
     };
+    sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionList"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     start: {
         parameters: {
             query?: never;
@@ -597,6 +719,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BotInfo"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    transcript: {
+        parameters: {
+            query?: {
+                /** @description At most this many turns, counted from the newest. All without it. */
+                limit?: number;
+                /** @description Leave out this many of the newest. */
+                offset?: number;
+                /** @description All turns from this index on; wins over `limit` and `offset`. */
+                since?: number;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Transcript"];
                 };
             };
             default: {

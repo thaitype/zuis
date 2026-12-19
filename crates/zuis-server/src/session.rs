@@ -1,8 +1,12 @@
 //! Where Claude Code saves a conversation:
 //! `<config dir>/projects/<slug of the directory it ran in>/<id>.jsonl`.
 
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 
+use zuis_core::Timestamp;
 use zuis_core::terminal::SessionFiles;
 
 /// Longer slugs are cut and get a hash of Claude Code's own, which is not
@@ -22,17 +26,101 @@ pub fn slug(path: &str) -> Option<String> {
     (slug.len() <= MAX_SLUG).then_some(slug)
 }
 
-pub struct ClaudeSessions;
+/// The most of a hook log that is read: the newest lines.
+const MAX_LOG: u64 = 64 * 1024;
+/// Enough for the records before the first thing a person says.
+const MAX_HEAD: u64 = 256 * 1024;
+
+pub struct ClaudeSessions {
+    /// Where the hook logs of the bots are.
+    pub logs: PathBuf,
+}
+
+fn directory(config_dir: &Path, home: &Path) -> Option<PathBuf> {
+    // Claude Code names the directory after the resolved path.
+    let home = home.canonicalize().ok()?;
+    let slug = home.to_str().and_then(slug)?;
+    Some(config_dir.join("projects").join(slug))
+}
+
+fn transcript(config_dir: &Path, home: &Path, id: &str) -> Option<PathBuf> {
+    Some(directory(config_dir, home)?.join(format!("{id}.jsonl")))
+}
+
+/// A regular file only: opening a pipe would wait for a writer.
+fn open(path: &Path) -> Option<File> {
+    path.is_file().then(|| File::open(path).ok()).flatten()
+}
+
+/// Bytes that are not UTF-8, such as a character cut at a limit, are replaced.
+fn text(mut from: impl Read) -> Option<String> {
+    let mut bytes = Vec::new();
+    from.read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
 
 impl SessionFiles for ClaudeSessions {
     fn exists(&self, config_dir: &Path, home: &Path, id: &str) -> bool {
-        // Claude Code names the directory after the resolved path.
-        let Ok(home) = home.canonicalize() else {
-            return false;
+        transcript(config_dir, home, id).is_some_and(|file| file.is_file())
+    }
+
+    fn read(&self, config_dir: &Path, home: &Path, id: &str) -> Option<String> {
+        text(open(&transcript(config_dir, home, id)?)?)
+    }
+
+    fn head(&self, config_dir: &Path, home: &Path, id: &str) -> Option<String> {
+        text(open(&transcript(config_dir, home, id)?)?.take(MAX_HEAD))
+    }
+
+    fn list(&self, config_dir: &Path, home: &Path) -> Vec<(String, Timestamp)> {
+        let Some(entries) = directory(config_dir, home).and_then(|d| fs::read_dir(d).ok()) else {
+            return Vec::new();
         };
-        home.to_str().and_then(slug).is_some_and(|slug| {
-            let file = config_dir.join("projects").join(slug);
-            file.join(format!("{id}.jsonl")).is_file()
-        })
+        entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let id = name.strip_suffix(".jsonl")?.to_owned();
+                let data = entry.metadata().ok().filter(fs::Metadata::is_file)?;
+                Some((id, data.modified().ok()?.into()))
+            })
+            .collect()
+    }
+
+    fn log_path(&self, label: &str) -> Option<PathBuf> {
+        Some(self.logs.join(format!("{label}.jsonl")))
+    }
+
+    fn clear_log(&self, label: &str) -> io::Result<()> {
+        let Some(path) = self.log_path(label) else {
+            return Ok(());
+        };
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.logs)?;
+        // Made here, so that the hook's `>>` does not choose the mode.
+        let file = File::options()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+    }
+
+    fn log(&self, label: &str) -> Option<String> {
+        let mut file = open(&self.log_path(label)?)?;
+        let length = file.metadata().ok()?.len();
+        file.seek(SeekFrom::Start(length.saturating_sub(MAX_LOG)))
+            .ok()?;
+        text(file)
+    }
+
+    fn remove_log(&self, label: &str) {
+        if let Some(path) = self.log_path(label) {
+            // Nothing to do about a file that stays: it is emptied before use.
+            let _ = fs::remove_file(path);
+        }
     }
 }

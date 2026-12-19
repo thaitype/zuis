@@ -20,8 +20,9 @@ The built-in profiles are `claude` and `codex`.
 A command is split into words as a POSIX shell quotes them, but no shell runs it, so nothing is
 expanded. Leading `KEY=VALUE` words are the environment. A value that starts with `~/` gets the
 user's home. A profile is refused if it has a control character, no program, an unknown kind, a
-model or permission mode its kind cannot take, a model both in the command and in `model`, or
-the permission flag in the command.
+model or permission mode its kind cannot take, a model both in the command and in `model`, the
+permission flag in the command, or, for `claude-code`, `--settings` in the command. zuis passes
+`--settings` itself (`CORE-10`), and Claude Code keeps only the last one (measured on 2.1.353).
 
 A start types one line into a shell: the environment, then every argument in single quotes.
 A control character anywhere refuses the line, since a newline would run a second command.

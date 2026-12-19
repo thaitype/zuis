@@ -319,6 +319,44 @@
         }
       }
     },
+    "/v1/bots/{name}/sessions": {
+      "get": {
+        "tags": [],
+        "operationId": "sessions",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/bots/{name}/start": {
       "post": {
         "tags": [],
@@ -388,6 +426,74 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BotInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bots/{name}/transcript": {
+      "get": {
+        "tags": [],
+        "operationId": "transcript",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many turns, counted from the newest. All without it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Leave out this many of the newest.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "All turns from this index on; wins over `limit` and `offset`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transcript"
                 }
               }
             }
@@ -954,6 +1060,47 @@
           }
         }
       },
+      "SessionInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "last_activity",
+          "is_active"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "The one `continue` resumes."
+          },
+          "last_activity": {
+            "type": "string",
+            "description": "RFC 3339."
+          },
+          "name": {
+            "type": "string",
+            "description": "The first thing a person typed in it, cut short. Empty if nothing."
+          }
+        }
+      },
+      "SessionList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionInfo"
+            },
+            "description": "The newest first."
+          }
+        }
+      },
       "StartBot": {
         "type": "object",
         "properties": {
@@ -993,6 +1140,178 @@
           "ambiguous",
           "unavailable"
         ]
+      },
+      "ToolCall": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "input",
+          "is_task",
+          "is_error"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "input": {
+            "description": "As the agent gave it to the tool."
+          },
+          "is_error": {
+            "type": "boolean"
+          },
+          "is_task": {
+            "type": "boolean",
+            "description": "Starts a subagent."
+          },
+          "name": {
+            "type": "string"
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Transcript": {
+        "type": "object",
+        "description": "A window on what was said in a bot's conversation.",
+        "required": [
+          "turns",
+          "total"
+        ],
+        "properties": {
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The conversation it was read from: the bot's `agent_session`."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many turns there are in all.",
+            "minimum": 0
+          },
+          "turns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Turn"
+            }
+          }
+        }
+      },
+      "Turn": {
+        "type": "object",
+        "required": [
+          "role",
+          "tools"
+        ],
+        "properties": {
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What an `event` is: `task_notification`."
+          },
+          "mid_work": {
+            "type": "boolean",
+            "description": "Sent while the agent was working."
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who the record says sent such a message."
+          },
+          "role": {
+            "type": "string",
+            "description": "`human`, `agent`, `event` or `compact_summary`."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thinking": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timestamp": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tool_use_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On an `event`: the tool call that started the task."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolCall"
+            }
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Usage"
+              }
+            ]
+          }
+        }
+      },
+      "Usage": {
+        "type": "object",
+        "properties": {
+          "cache_creation_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "cache_read_input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "input_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "output_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
       }
     }
   }

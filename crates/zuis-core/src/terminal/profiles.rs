@@ -79,6 +79,13 @@ pub fn resolve_profile(
         argv.iter()
             .any(|a| a == flag || a.strip_prefix(flag).is_some_and(|r| r.starts_with('=')))
     };
+    // Claude Code keeps only the last one (measured on 2.1.353), and zuis's
+    // would replace the profile's or be replaced by it.
+    if let Some(flag) = kind.settings_flag.filter(|flag| has_flag(flag)) {
+        return Err(fail(format!(
+            "zuis passes {flag} itself; put these settings in a settings file of the agent"
+        )));
+    }
     match kind.model_flag {
         Some(flag) if spec.model.is_some() && has_flag(flag) => {
             return Err(fail(format!("{flag} is both in command and set as model")));

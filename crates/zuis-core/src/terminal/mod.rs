@@ -6,6 +6,7 @@ mod engine;
 mod kind;
 mod profiles;
 mod text;
+mod transcript;
 
 pub use agent::{Host, SessionFiles, TerminalAgent, Timing};
 pub use cmdline::command_line;
@@ -16,6 +17,7 @@ pub use engine::{
 pub use kind::{ConfigDirVar, KindSpec, KindTable, SessionFlags};
 pub use profiles::{ProfileError, builtin_profiles, resolve_profile};
 pub use text::{Cleaned, clean_text};
+pub use transcript::parse_transcript;
 
 /// The name of a terminal engine, such as `herdr`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

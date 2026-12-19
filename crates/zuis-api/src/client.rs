@@ -140,6 +140,25 @@ impl Client {
         })
     }
 
+    /// `limit` and `offset` count from the newest turn; `since` is an index.
+    pub fn transcript(
+        &self,
+        name: &str,
+        limit: Option<usize>,
+        offset: usize,
+        since: Option<usize>,
+    ) -> Call<Transcript> {
+        let mut query = vec![("offset", offset.to_string())];
+        query.extend(limit.map(|limit| ("limit", limit.to_string())));
+        query.extend(since.map(|since| ("since", since.to_string())));
+        let request = self.request(Method::GET, &["v1", "bots", name, "transcript"]);
+        Call::new(request.map(|r| r.query(&query)))
+    }
+
+    pub fn sessions(&self, name: &str) -> Call<SessionList> {
+        Call::new(self.request(Method::GET, &["v1", "bots", name, "sessions"]))
+    }
+
     pub fn health(&self) -> Call<Health> {
         Call::new(self.request(Method::GET, &["v1", "health"]))
     }

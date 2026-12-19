@@ -9,7 +9,9 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+regex.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 shlex.workspace = true
 thiserror.workspace = true
 time.workspace = true
@@ -17,5 +19,4 @@ tokio.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

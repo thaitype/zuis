@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use zuis_core::terminal::{
-    BotLabel, EngineError, EngineInfo, EngineKind, Found, KindTable, SessionRef, SessionSpec,
-    StateHint, TerminalAgent, TerminalEngine, builtin_profiles, resolve_profile,
+    BotLabel, EngineError, EngineInfo, EngineKind, Found, Host, KindTable, SessionFiles,
+    SessionRef, SessionSpec, StateHint, TerminalAgent, TerminalEngine, builtin_profiles,
+    resolve_profile,
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, BotView, Caller, Command, CommandOutput, Context,
@@ -272,13 +273,26 @@ pub fn name(s: &str) -> BotName {
     BotName::new(s).expect("name")
 }
 
+/// Every conversation was saved.
+struct AllSaved;
+
+impl SessionFiles for AllSaved {
+    fn exists(&self, _: &std::path::Path, _: &std::path::Path, _: &str) -> bool {
+        true
+    }
+}
+
 pub fn world() -> World {
     let engine = Arc::new(FakeEngine::default());
     let registry = Arc::new(MemoryRegistry::default());
     let homes = Arc::new(MemoryHomes::default());
     let kinds = KindTable::default();
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let agent = TerminalAgent::new(vec![engine.clone()], kinds);
+    let agent = TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
+        user_home: "/".into(),
+        config_dir: None,
+        sessions: Arc::new(AllSaved),
+    });
     let core = Core::new(
         registry.clone(),
         homes.clone(),

@@ -184,7 +184,9 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
             TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
                 user_home: dirs.user_home.clone(),
                 config_dir: dirs.claude_config_dir.clone(),
-                sessions: Arc::new(ClaudeSessions),
+                sessions: Arc::new(ClaudeSessions {
+                    logs: dirs.state.join("sessions"),
+                }),
             }),
         )],
     )

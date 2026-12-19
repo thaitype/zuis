@@ -21,13 +21,16 @@ const ID: &str = "0aa35928-0c6e-4b3b-b033-d066bf6c28ce";
 #[derive(Default)]
 struct Files {
     there: Mutex<PathBuf>,
+    /// Whether that directory has every other id too.
+    any: std::sync::atomic::AtomicBool,
     asked: Mutex<Vec<PathBuf>>,
 }
 
 impl SessionFiles for Files {
     fn exists(&self, config_dir: &Path, _home: &Path, id: &str) -> bool {
         self.asked.lock().expect("lock").push(config_dir.into());
-        id == ID && *self.there.lock().expect("lock") == config_dir
+        let known = id == ID || self.any.load(std::sync::atomic::Ordering::Relaxed);
+        known && *self.there.lock().expect("lock") == config_dir
     }
 }
 
@@ -238,6 +241,7 @@ async fn a_conversation_is_looked_for_where_it_was_written() {
     w.create("a", "claude").await.expect("create");
     comes_up(&w, StateHint::Idle);
     start(&w, "a", StartMode::Fresh, None).await.expect("start");
+    files.any.store(true, std::sync::atomic::Ordering::Relaxed);
 
     // zuisd comes back with another variable.
     let kinds = KindTable::default();

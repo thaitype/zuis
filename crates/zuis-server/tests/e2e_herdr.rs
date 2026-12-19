@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use zuis_core::terminal::{
-    BotLabel, Found, KindSpec, KindTable, TerminalAgent, TerminalEngine, builtin_profiles,
+    BotLabel, Found, Host, KindSpec, KindTable, TerminalAgent, TerminalEngine, builtin_profiles,
     resolve_profile,
 };
 use zuis_core::{
@@ -19,6 +19,7 @@ use zuis_core::{
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 use zuis_server::home::HomeDirs;
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
+use zuis_server::session::ClaudeSessions;
 
 mod common;
 
@@ -33,6 +34,7 @@ const CAT: KindSpec = KindSpec {
     permission_flag: None,
     default_permission_mode: None,
     config_dir: None,
+    settings_flag: None,
     exit_text: None,
 };
 
@@ -87,7 +89,16 @@ impl Sandbox {
                 base: base.join("homes"),
             }),
             registry,
-            vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
+            vec![Arc::new(
+                TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
+                    // The HOME of the Herdr server, and so of the agents.
+                    user_home: base.join("h"),
+                    config_dir: None,
+                    sessions: Arc::new(ClaudeSessions {
+                        logs: base.join("state/sessions"),
+                    }),
+                }),
+            )],
         );
         Self {
             herdr,
