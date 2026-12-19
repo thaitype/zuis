@@ -84,3 +84,18 @@ async fn t17_a_post_is_json_and_a_name_stays_one_segment() {
     let failed = nobody.health().await.expect_err("no server");
     assert!(matches!(failed, ClientError::Unreachable(_)), "{failed:?}");
 }
+
+#[tokio::test]
+async fn a_dot_name_reaches_no_route() {
+    // Nobody listens: a request that left would be `Unreachable`.
+    let client = Client::new("http://127.0.0.1:1").expect("client");
+    for name in [".", ".."] {
+        for failed in [
+            client.bot(name).await.map(drop),
+            client.stop(name).await.map(drop),
+            client.remove(name, true).await,
+        ] {
+            assert!(matches!(failed, Err(ClientError::Name(_))), "{failed:?}");
+        }
+    }
+}

@@ -12,6 +12,9 @@ const TIMEOUT: Duration = Duration::from_secs(90);
 pub enum ClientError {
     #[error("invalid server URL: {0}")]
     Url(String),
+    /// Nothing was sent: `.` and `..` mean something else in a URL.
+    #[error("invalid bot name: {0:?}")]
+    Name(String),
     /// Nothing was sent.
     #[error("cannot reach zuisd: {0}")]
     Unreachable(String),
@@ -55,7 +58,11 @@ impl Client {
     }
 
     /// Each segment is escaped, so a name cannot change the route.
-    fn request(&self, method: Method, segments: &[&str]) -> RequestBuilder {
+    fn request(&self, method: Method, segments: &[&str]) -> Result<RequestBuilder, ClientError> {
+        // Building the URL would drop these and reach another route.
+        if let Some(dots) = segments.iter().find(|s| matches!(**s, "." | "..")) {
+            return Err(ClientError::Name((*dots).to_owned()));
+        }
         let mut url = self.base.clone();
         if let Ok(mut path) = url.path_segments_mut() {
             path.pop_if_empty().extend(segments);
@@ -63,9 +70,9 @@ impl Client {
         let request = self.http.request(method.clone(), url);
         // zuisd asks this of every POST, with or without a body.
         if method == Method::POST {
-            request.header(reqwest::header::CONTENT_TYPE, "application/json")
+            Ok(request.header(reqwest::header::CONTENT_TYPE, "application/json"))
         } else {
-            request
+            Ok(request)
         }
     }
 
@@ -90,11 +97,11 @@ impl Client {
     }
 
     pub async fn health(&self) -> Result<Health, ClientError> {
-        Self::json(self.request(Method::GET, &["v1", "health"])).await
+        Self::json(self.request(Method::GET, &["v1", "health"])?).await
     }
 
     pub async fn profiles(&self) -> Result<ProfileList, ClientError> {
-        Self::json(self.request(Method::GET, &["v1", "profiles"])).await
+        Self::json(self.request(Method::GET, &["v1", "profiles"])?).await
     }
 
     pub async fn bots(
@@ -103,7 +110,7 @@ impl Client {
         after: Option<&str>,
         limit: Option<u32>,
     ) -> Result<BotList, ClientError> {
-        let mut request = self.request(Method::GET, &["v1", "bots"]);
+        let mut request = self.request(Method::GET, &["v1", "bots"])?;
         let limit = limit.map(|l| l.to_string());
         for (key, value) in [("q", query), ("after", after), ("limit", limit.as_deref())] {
             if let Some(value) = value {
@@ -114,44 +121,44 @@ impl Client {
     }
 
     pub async fn bot(&self, name: &str) -> Result<BotInfo, ClientError> {
-        Self::json(self.request(Method::GET, &["v1", "bots", name])).await
+        Self::json(self.request(Method::GET, &["v1", "bots", name])?).await
     }
 
     pub async fn create(&self, bot: &CreateBot) -> Result<BotInfo, ClientError> {
-        Self::json(self.request(Method::POST, &["v1", "bots"]).json(bot)).await
+        Self::json(self.request(Method::POST, &["v1", "bots"])?.json(bot)).await
     }
 
     pub async fn start(&self, name: &str, resume: bool) -> Result<BotInfo, ClientError> {
-        let request = self.request(Method::POST, &["v1", "bots", name, "start"]);
+        let request = self.request(Method::POST, &["v1", "bots", name, "start"])?;
         Self::json(request.json(&StartBot { resume })).await
     }
 
     pub async fn stop(&self, name: &str) -> Result<BotInfo, ClientError> {
-        Self::json(self.request(Method::POST, &["v1", "bots", name, "stop"])).await
+        Self::json(self.request(Method::POST, &["v1", "bots", name, "stop"])?).await
     }
 
     /// The home of the bot is kept.
     pub async fn remove(&self, name: &str, force: bool) -> Result<(), ClientError> {
         let request = self
-            .request(Method::DELETE, &["v1", "bots", name])
+            .request(Method::DELETE, &["v1", "bots", name])?
             .query(&[("force", force)]);
         Self::answer(request).await.map(drop)
     }
 
     pub async fn send(&self, name: &str, text: &str) -> Result<SendResult, ClientError> {
-        let request = self.request(Method::POST, &["v1", "bots", name, "messages"]);
+        let request = self.request(Method::POST, &["v1", "bots", name, "messages"])?;
         let message = SendMessage { text: text.into() };
         Self::json(request.json(&message)).await
     }
 
     pub async fn keys(&self, name: &str, keys: &SendKeys) -> Result<(), ClientError> {
-        let request = self.request(Method::POST, &["v1", "bots", name, "keys"]);
+        let request = self.request(Method::POST, &["v1", "bots", name, "keys"])?;
         Self::answer(request.json(keys)).await.map(drop)
     }
 
     pub async fn screen(&self, name: &str, lines: u16) -> Result<Screen, ClientError> {
         let request = self
-            .request(Method::GET, &["v1", "bots", name, "screen"])
+            .request(Method::GET, &["v1", "bots", name, "screen"])?
             .query(&[("lines", lines)]);
         Self::json(request).await
     }
