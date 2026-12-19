@@ -14,3 +14,7 @@ are kept in the browser.
 
 `pnpm --filter web notices` rewrites the package list in `THIRD-PARTY-NOTICES.md`;
 run it when the contents of the build change.
+
+`pnpm --filter web e2e` builds the UI and `zuisd` and drives them in headless Chromium against a
+Herdr session of its own, with a stand-in for the agent. It needs `herdr`, `python3` and Chromium
+(set `CHROMIUM` to its path if it is not found). `SHOTS=<dir>` keeps pictures.
