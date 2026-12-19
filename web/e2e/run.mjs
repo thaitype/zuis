@@ -20,10 +20,12 @@ async function begin(name) {
 }
 
 const status = () => page.js(`document.querySelector('header [data-status]')?.textContent ?? ''`)
-const isStatus = (want, timeout) =>
-  until(async () => (await status()) === want, `status ${want}`, timeout).catch(async (e) => {
-    throw new Error(`${e.message}; it is ${await status()}`)
+async function isStatus(want, timeout) {
+  let seen
+  await until(async () => (seen = await status()) === want, `status ${want}`, timeout).catch(() => {
+    throw new Error(`timed out waiting for status ${want}; the last one seen was ${seen}`)
   })
+}
 const isReason = async (want) =>
   assert.equal(await page.js(`document.querySelector('header [data-status]').title`), want)
 const bodyHas = (text) => page.js(`document.body.innerText.includes(${JSON.stringify(text)})`)
@@ -48,6 +50,17 @@ async function menu(item) {
   await page.click(`=${item}`)
 }
 const confirm = () => page.click('[role=alertdialog] button:last-of-type')
+
+/** Stops the open bot, and checks that its agent left when asked to. */
+async function stop() {
+  const exits = () => stack.read('exits').split('\n').length
+  const before = exits()
+  await menu('Stop')
+  await confirm()
+  // zuisd waits 20 s for the agent before it closes the pane itself.
+  await isStatus('stopped', 40_000)
+  assert.equal(exits(), before + 1, 'the agent did not obey /exit: zuisd closed its pane')
+}
 
 async function addBot(name, profile) {
   await page.click('[aria-label="Add bot"]')
@@ -138,9 +151,7 @@ try {
   await isStatus('idle')
 
   await begin('8-10: stop, continue the same conversation')
-  await menu('Stop')
-  await confirm()
-  await isStatus('stopped')
+  await stop()
   await see('Start the bot to send messages.')
   await page.click('=Continue')
   await isStatus('idle')
@@ -180,9 +191,7 @@ try {
   await addBot('claude-2', 'stand-in')
   await trust()
   await send('hello')
-  await menu('Stop')
-  await confirm()
-  await isStatus('stopped')
+  await stop()
   await page.click('=Continue')
   await isStatus('idle')
   await addBot('claude-3', 'broken')

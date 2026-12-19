@@ -4,7 +4,7 @@
 It asks to trust a new home, takes pasted messages, and saves a conversation like
 Claude Code does. A message `ask permission` opens a permission form, `work`
 keeps it busy for a few seconds and `/exit` ends it. What it is given is noted
-in `argv` and `input` next to itself.
+in `argv` and `input` next to itself, and each `/exit` it obeys in `exits`.
 """
 
 import ctypes
@@ -97,6 +97,8 @@ with open(here + "/input", "ab", buffering=0) as log:
         message = PASTE.sub(b"", pending[:-1]).decode(errors="replace")
         pending = b""
         if message == "/exit":
+            with open(here + "/exits", "a") as f:
+                f.write("exit\n")
             break
         save()
         if message == "ask permission":
@@ -104,8 +106,10 @@ with open(here + "/input", "ab", buffering=0) as log:
             permission()
         elif message == "work":
             draw("❯ work", "", "✳ Working… (3s · esc to interrupt)", RULE, "❯ ", RULE, "  esc to interrupt")
-            # Escape ends the work early.
-            select.select([0], [], [], 8)
+            # Escape ends the work early. It is read here: left unread, it
+            # would be taken as the start of the next message.
+            if select.select([0], [], [], 8)[0]:
+                log.write(os.read(0, 65536))
             idle("● done")
         else:
             idle("● got: " + message.split("\r")[0].split("\n")[0][:60])
