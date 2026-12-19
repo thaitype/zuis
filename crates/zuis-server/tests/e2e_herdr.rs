@@ -18,7 +18,7 @@ use zuis_core::{
 };
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 use zuis_server::home::HomeDirs;
-use zuis_server::state::StateStore;
+use zuis_server::registry::SqliteRegistry;
 
 mod common;
 
@@ -43,7 +43,7 @@ struct Sandbox {
 }
 
 impl Sandbox {
-    fn new() -> Self {
+    async fn new() -> Self {
         let herdr = common::Herdr::new();
         let base = herdr.base().to_owned();
         let stand_in = herdr.stand_in();
@@ -72,7 +72,11 @@ impl Sandbox {
             profiles.insert(resolve_profile(&name, spec, &kinds, &base).expect("profile"));
         }
         let core = Core::new(
-            Arc::new(StateStore::open(&base.join("state"), &[ENGINE]).expect("state")),
+            Arc::new(
+                SqliteRegistry::open(&base.join("state"), &[ENGINE])
+                    .await
+                    .expect("state"),
+            ),
             Arc::new(HomeDirs {
                 base: base.join("homes"),
             }),
@@ -214,7 +218,7 @@ async fn settle() {
 #[tokio::test]
 #[ignore = "needs a real Herdr"]
 async fn t16_nothing_is_typed_into_a_shell() {
-    let s = Sandbox::new();
+    let s = Sandbox::new().await;
     assert!(s.engine.check().await.is_err(), "no server yet");
     let label = s.create("a", "cat").await;
     assert_eq!(
@@ -285,7 +289,7 @@ async fn t16_nothing_is_typed_into_a_shell() {
 #[tokio::test]
 #[ignore = "needs a real Herdr"]
 async fn t16_a_recognised_agent_goes_from_start_to_resume() {
-    let s = Sandbox::new();
+    let s = Sandbox::new().await;
     let label = s.create("b", "stand-in").await;
     assert_eq!(
         s.start("b", StartMode::Fresh).await,

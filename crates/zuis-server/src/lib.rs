@@ -4,5 +4,5 @@ pub mod config;
 pub mod daemon;
 pub mod home;
 pub mod http;
+pub mod registry;
 pub mod session;
-pub mod state;

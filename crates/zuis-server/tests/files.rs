@@ -11,8 +11,9 @@ use zuis_core::{
 };
 use zuis_server::config::load_profiles;
 use zuis_server::home::HomeDirs;
+use zuis_server::registry::{RegistryError, SqliteRegistry};
 use zuis_server::session::{ClaudeSessions, slug};
-use zuis_server::state::{StateError, StateStore};
+use zuis_store::{Db, Row, SqliteDb, Stmt};
 
 const ENGINES: &[EngineKind] = &[EngineKind("herdr")];
 
@@ -76,89 +77,139 @@ fn t9_home_is_a_fresh_repository() {
     );
 }
 
-#[test]
-fn t9_state_holds_no_pane_id() {
+async fn open(dir: &Path) -> SqliteRegistry {
+    SqliteRegistry::open(dir, ENGINES).await.expect("open")
+}
+
+fn database(dir: &Path) -> SqliteDb {
+    SqliteDb::open(&dir.join("zuis.db")).expect("database")
+}
+
+async fn run(dir: &Path, sql: &str) {
+    database(dir)
+        .batch(vec![Stmt::new(sql)])
+        .await
+        .expect("statement");
+}
+
+/// Every stored row, as SQLite would print it.
+async fn rows(dir: &Path) -> Vec<Row> {
+    let all = Stmt::new("SELECT * FROM bots ORDER BY name");
+    database(dir).query(all).await.expect("rows")
+}
+
+#[tokio::test]
+async fn t9_state_holds_no_pane_id() {
     let tmp = tempfile::tempdir().expect("tmp");
-    let store = StateStore::open(tmp.path(), ENGINES).expect("open");
+    let store = open(tmp.path()).await;
     store.save(&binding("a")).expect("save");
-    let text = fs::read_to_string(tmp.path().join("bots.json")).expect("read");
-    let value: serde_json::Value = serde_json::from_str(&text).expect("json");
-    let keys = |v: &serde_json::Value| {
-        let mut k: Vec<_> = v.as_object().expect("object").keys().cloned().collect();
-        k.sort();
-        k
-    };
+    let columns = Stmt::new("SELECT group_concat(name) AS n FROM pragma_table_info('bots')");
+    let found = database(tmp.path()).query(columns).await.expect("columns");
     assert_eq!(
-        keys(&value["bots"][0]),
-        [
-            "agent",
-            "created_at",
-            "epoch",
-            "home",
-            "lifecycle",
-            "name",
-            "profile"
-        ]
-    );
-    assert_eq!(
-        keys(&value["bots"][0]["agent"]),
-        [
-            "agent_session",
-            "config_dir",
-            "engine",
-            "expect_process",
-            "kind",
-            "label"
-        ]
+        found[0].text("n").expect("names"),
+        "name,profile,home,agent_kind,engine,label,expect_process,agent_session,\
+         config_dir,config_dir_explicit,lifecycle,epoch,created_at"
     );
 }
 
-#[test]
-fn t12_round_trip_mode_and_lock() {
+#[tokio::test]
+async fn t12_every_field_comes_back_after_a_reopen() {
     let tmp = tempfile::tempdir().expect("tmp");
-    let file = tmp.path().join("bots.json");
+    let mut bare = binding("b");
+    let AgentBinding::Terminal(terminal) = &mut bare.agent else {
+        panic!("not a terminal");
+    };
+    terminal.agent_session = None;
+    terminal.config_dir = None;
+    bare.lifecycle = Lifecycle::Created;
+    let mut full = binding("a");
     {
-        let store = StateStore::open(tmp.path(), ENGINES).expect("open");
+        let store = open(tmp.path()).await;
         assert!(store.list().is_empty());
-        store.save(&binding("b")).expect("save");
+        store.save(&bare).expect("save");
+        store.save(&full).expect("save");
+        // A second save replaces the record.
+        full.lifecycle = Lifecycle::Stopped;
+        full.epoch = 4;
+        let AgentBinding::Terminal(terminal) = &mut full.agent else {
+            panic!("not a terminal");
+        };
+        terminal.agent_session = Some("s-2".into());
+        terminal.config_dir = Some(ConfigDir {
+            path: "/srv/other".into(),
+            explicit: false,
+        });
+        store.save(&full).expect("save");
+        assert_eq!(store.get(&name("a")), Some(full.clone()));
+        let second = SqliteRegistry::open(tmp.path(), ENGINES).await;
+        assert!(matches!(second, Err(RegistryError::Locked(_))));
+    }
+    let store = open(tmp.path()).await;
+    assert_eq!(store.list(), [full, bare]);
+    let mode = fs::metadata(tmp.path().join("zuis.db")).expect("meta");
+    assert_eq!(mode.permissions().mode() & 0o777, 0o600);
+}
+
+#[tokio::test]
+async fn a_removed_bot_stays_removed() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    {
+        let store = open(tmp.path()).await;
         store.save(&binding("a")).expect("save");
         store.save(&binding("c")).expect("save");
         store.remove(&name("c")).expect("remove");
-        let second = StateStore::open(tmp.path(), ENGINES);
-        assert!(matches!(second, Err(StateError::Locked(_))));
+        assert_eq!(store.list(), [binding("a")]);
     }
-    let mode = fs::metadata(&file).expect("meta").permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
-    assert!(!tmp.path().join("bots.json.tmp").exists());
-    let store = StateStore::open(tmp.path(), ENGINES).expect("reopen");
-    assert_eq!(store.list(), [binding("a"), binding("b")]);
+    let store = open(tmp.path()).await;
+    assert_eq!(store.list(), [binding("a")]);
 }
 
-#[test]
-fn t12_a_bad_file_stops_the_start() {
-    let good_row = r#"{"name":"a","profile":"claude","home":"/srv/a","lifecycle":"created",
-        "epoch":0,"created_at":"2026-01-01T00:00:00Z",
-        "agent":{"kind":"terminal","engine":"herdr","label":"l","expect_process":"claude"}}"#;
-    let file_with = |row: &str| format!(r#"{{"version":2,"bots":[{row}]}}"#);
-    for bad in [
-        "{".to_owned(),
-        r#"{"version":1,"bots":[]}"#.to_owned(),
-        r#"{"bots":[]}"#.to_owned(),
-        file_with(&good_row.replace("\"terminal\"", "\"sdk\"")),
-        file_with(&good_row.replace("\"herdr\"", "\"other\"")),
-        file_with(&format!("{good_row},{good_row}")),
+#[tokio::test]
+async fn a_write_that_fails_changes_neither_memory_nor_the_database() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let store = open(tmp.path()).await;
+    store.save(&binding("a")).expect("save");
+    let before = rows(tmp.path()).await;
+    for event in ["INSERT", "UPDATE", "DELETE"] {
+        let trigger = format!(
+            "CREATE TRIGGER no_{event} BEFORE {event} ON bots \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+        run(tmp.path(), &trigger).await;
+    }
+    let mut changed = binding("a");
+    changed.epoch = 9;
+    for failed in [
+        store.save(&binding("b")),
+        store.save(&changed),
+        store.remove(&name("a")),
+    ] {
+        assert_eq!(failed.expect_err("refused").code, ErrorCode::Internal);
+    }
+    assert_eq!(store.list(), [binding("a")]);
+    assert_eq!(rows(tmp.path()).await, before);
+}
+
+#[tokio::test]
+async fn a_database_that_cannot_be_used_stops_the_start() {
+    for (sql, expected) in [
+        ("UPDATE bots SET engine = 'other'", "unknown engine"),
+        ("UPDATE bots SET name = 'Not A Name'", ""),
+        (
+            "UPDATE schema_migrations SET sha256 = 'x'",
+            "delete this file",
+        ),
     ] {
         let tmp = tempfile::tempdir().expect("tmp");
-        let path = tmp.path().join("bots.json");
-        fs::write(&path, &bad).expect("write");
-        let error = StateStore::open(tmp.path(), ENGINES).map(|_| ());
-        let error = error.expect_err(&bad).to_string();
-        assert!(error.contains("bots.json"), "{error}");
-        assert_eq!(fs::read_to_string(&path).expect("read"), bad);
+        open(tmp.path()).await.save(&binding("a")).expect("save");
+        run(tmp.path(), sql).await;
+        let failed = SqliteRegistry::open(tmp.path(), ENGINES).await.map(|_| ());
+        let error = failed.expect_err(sql).to_string();
+        assert!(
+            error.contains("zuis.db") && error.contains(expected),
+            "{error}"
+        );
     }
-    let tmp = tempfile::tempdir().expect("tmp");
-    fs::write(tmp.path().join("bots.json"), file_with(good_row)).expect("write");
-    StateStore::open(tmp.path(), ENGINES).expect("the good row loads");
 }
 
 #[test]

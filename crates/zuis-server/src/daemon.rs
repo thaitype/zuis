@@ -16,8 +16,8 @@ use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 use crate::config::{ConfigError, load_profiles};
 use crate::home::HomeDirs;
 use crate::http::{App, HostRule, router};
+use crate::registry::{RegistryError, SqliteRegistry};
 use crate::session::ClaudeSessions;
-use crate::state::{StateError, StateStore};
 
 /// Longer than the longest command, a start.
 const DRAIN: Duration = Duration::from_secs(35);
@@ -51,7 +51,7 @@ impl Default for Options {
 pub struct Dirs {
     pub user_home: PathBuf,
     pub config_home: PathBuf,
-    /// `bots.json`, the lock and the Herdr log.
+    /// The database, the lock and the Herdr log.
     pub state: PathBuf,
     /// The homes of bots.
     pub bots: PathBuf,
@@ -92,7 +92,7 @@ pub enum StartError {
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error(transparent)]
-    State(#[from] StateError),
+    State(#[from] RegistryError),
     #[error("cannot listen on {address}: {source}")]
     Listen {
         address: SocketAddr,
@@ -142,7 +142,7 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         &kinds,
         &dirs.user_home,
     )?;
-    let store = StateStore::open(&dirs.state, &[ENGINE])?;
+    let registry = SqliteRegistry::open(&dirs.state, &[ENGINE]).await?;
 
     let engine = Arc::new(HerdrEngine::new(herdr));
     match engine.check().await {
@@ -158,7 +158,7 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     let address = listener.local_addr().map_err(listen)?;
 
     let core = Core::new(
-        Arc::new(store),
+        Arc::new(registry),
         Arc::new(HomeDirs {
             base: dirs.bots.clone(),
         }),

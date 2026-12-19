@@ -143,7 +143,7 @@ fn t21_a_bad_config_stops_the_start() {
         error.contains("config.toml") && error.contains("mine"),
         "{error}"
     );
-    assert!(!dir.path().join(".local/state/zuis/bots.json").exists());
+    assert!(!dir.path().join(".local/state/zuis/zuis.db").exists());
 }
 
 #[test]

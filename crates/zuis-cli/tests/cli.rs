@@ -19,7 +19,7 @@ use zuis_core::terminal::{
 };
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, router};
-use zuis_server::state::StateStore;
+use zuis_server::registry::SqliteRegistry;
 
 struct Server {
     dir: tempfile::TempDir,
@@ -34,7 +34,9 @@ async fn serve() -> Server {
     let profiles = builtin_profiles(&kinds).expect("profiles");
     let core = Core::new(
         Arc::new(
-            StateStore::open(&dir.path().join("state"), &[EngineKind("fake")]).expect("state"),
+            SqliteRegistry::open(&dir.path().join("state"), &[EngineKind("fake")])
+                .await
+                .expect("state"),
         ),
         Arc::new(HomeDirs {
             base: dir.path().join("bots"),

@@ -3,7 +3,6 @@
 #[path = "../../zuis-core/tests/support/mod.rs"]
 mod support;
 
-use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,7 +14,8 @@ use zuis_core::terminal::{EngineKind, KindTable, StateHint, TerminalAgent, built
 use zuis_core::{Core, ErrorCode};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, router, status_of};
-use zuis_server::state::StateStore;
+use zuis_server::registry::SqliteRegistry;
+use zuis_store::{Db, SqliteDb, Stmt};
 
 struct Server {
     dir: tempfile::TempDir,
@@ -32,7 +32,9 @@ async fn serve() -> Server {
     let profiles = builtin_profiles(&kinds).expect("profiles");
     let core = Core::new(
         Arc::new(
-            StateStore::open(&dir.path().join("state"), &[EngineKind("fake")]).expect("state"),
+            SqliteRegistry::open(&dir.path().join("state"), &[EngineKind("fake")])
+                .await
+                .expect("state"),
         ),
         Arc::new(HomeDirs {
             base: dir.path().join("bots"),
@@ -423,11 +425,12 @@ async fn t18_a_start_goes_on_when_the_client_leaves() {
     );
     assert!(s.app.drain(Duration::from_secs(10)).await);
 
-    let state = fs::read_to_string(s.dir.path().join("state/bots.json")).expect("state");
-    let state: Value = serde_json::from_str(&state).expect("json");
-    assert_eq!(state["bots"][0]["lifecycle"], "started");
-    assert_eq!(state["bots"][0]["epoch"], 1);
-    assert!(state["bots"][0]["agent"]["agent_session"].is_string());
+    let db = SqliteDb::open(&s.dir.path().join("state/zuis.db")).expect("db");
+    let row = Stmt::new("SELECT lifecycle, epoch, agent_session FROM bots");
+    let rows = db.query(row).await.expect("query");
+    assert_eq!(rows[0].text("lifecycle").expect("lifecycle"), "started");
+    assert_eq!(rows[0].int("epoch").expect("epoch"), 1);
+    assert!(rows[0].text("agent_session").is_ok());
 }
 
 #[tokio::test]

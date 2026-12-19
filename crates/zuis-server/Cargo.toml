@@ -11,6 +11,7 @@ publish.workspace = true
 zuis-api.workspace = true
 zuis-core.workspace = true
 zuis-herdr.workspace = true
+zuis-store.workspace = true
 axum.workspace = true
 clap.workspace = true
 tokio.workspace = true
