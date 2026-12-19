@@ -1,0 +1,46 @@
+---
+title: Start, continue, stop and remove
+status: active
+follows: [PRN-2, PRN-3, PRN-4, PRN-10]
+---
+
+## Create
+
+The name must be free (`bot_exists`), the profile known (`profile_unknown`) and its kind known
+(`profile_unknown_kind`). The home is made, then the record is stored as `created`.
+
+## Start
+
+A started bot can be started again only if its status is `not_running`, `missing` or
+`unavailable`. Otherwise the error is `bot_running` or `bot_ambiguous`.
+
+A fresh start makes a new session id. Continue passes the stored one; without it the error is
+`no_session`, and a kind without session flags is `unsupported`. The profile must still be of the
+kind the bot was made with.
+
+The engine is started if needed. The pane is reused if only a shell is in it. Then zuis watches
+the pane:
+
+| What is seen | Result |
+| --- | --- |
+| Ready or blocked | success, with that status |
+| The process was there and has left, the pane is gone, or only a shell for 5 seconds | `start_failed`, or `continue_failed`, with the screen |
+| 30 seconds pass | `start_timeout` with the screen; the record is stored as `started` |
+
+A start that fails in any other way than a timeout leaves the record as it was.
+
+## Stop
+
+If the agent is ready or working, zuis types its exit command and waits up to 20 seconds. Then it
+closes the pane. A blocked or unknown agent gets nothing typed. If the pane cannot be closed, the
+stop still succeeds and says so in `detail`.
+
+The lifecycle becomes `stopped`, except for a bot that was never started, which stays `created`.
+Stopping twice is not an error.
+
+## Remove
+
+A running bot needs `force`, which stops it first. An ambiguous bot cannot be removed. A started
+bot whose engine cannot be reached cannot be removed either, because its agent might live on
+unknown. If the pane cannot be closed, the record is kept (`engine_failed`). The home is never
+removed.

@@ -1,0 +1,46 @@
+---
+title: HTTP routes, status codes, guards and limits
+status: active
+follows: [PRN-6, PRN-8]
+---
+
+| Route | Command | Success |
+| --- | --- | --- |
+| `GET /v1/health` | asks each engine | 200 |
+| `GET /v1/profiles` | list profiles | 200 |
+| `GET /v1/bots` | list, with `q`, `after`, `limit` | 200 |
+| `POST /v1/bots` | create | 201 |
+| `GET /v1/bots/{name}` | get | 200 |
+| `DELETE /v1/bots/{name}` | remove, with `force` | 204 |
+| `POST /v1/bots/{name}/start` | start, or continue with `"continue": true` | 200 |
+| `POST /v1/bots/{name}/stop` | stop | 200 |
+| `POST /v1/bots/{name}/messages` | send | 200 |
+| `POST /v1/bots/{name}/keys` | keys | 204 |
+| `GET /v1/bots/{name}/screen` | peek, `lines` 1 to 1000, 80 by default | 200 |
+| `GET /openapi.json` | the API document | 200 |
+
+| Status | Codes |
+| --- | --- |
+| 400 | `invalid_request`, `invalid_key` |
+| 403 | `forbidden_host` |
+| 404 | `bot_not_found`, `not_found` |
+| 405 | `method_not_allowed` |
+| 409 | `bot_exists`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session` |
+| 413 | `message_too_large` |
+| 415 | `unsupported_media_type` |
+| 422 | `profile_unknown`, `profile_unknown_kind`, `unsupported` |
+| 429 | `bot_busy` |
+| 500 | `internal` |
+| 502 | `engine_failed`, `start_failed`, `continue_failed` |
+| 503 | `engine_unavailable` |
+| 504 | `start_timeout` |
+
+Every error uses the same body, also for a bad query, a bad body or an unknown route.
+
+The `Host` header must name the served port and be `localhost`, a loopback address or the listen
+address. A server opened to a network also accepts any IP address, but no other name, which stops
+DNS rebinding. Every `POST` needs `content-type: application/json`, with or without a body. No
+CORS headers are sent.
+
+A request body is at most 4 MiB. Each command runs in its own task, so a client that goes away
+does not cut it off.

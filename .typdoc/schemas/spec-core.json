@@ -1,0 +1,10 @@
+{
+  "name": "spec-core",
+  "code": "CORE",
+  "fields": {
+    "title": { "type": "string", "required": true },
+    "status": { "type": "enum", "values": ["draft", "active", "superseded"] },
+    "superseded_by": { "type": "ref", "target": ["spec-core"], "acyclic": true },
+    "follows": { "type": "ref[]", "target": ["principle"] }
+  }
+}
