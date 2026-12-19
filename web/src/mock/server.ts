@@ -36,6 +36,7 @@ export interface MockOptions {
 export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOptions = {}) {
   const byName = new Map(bots.map((bot) => [bot.name, bot]))
   const turns = new Map<string, Turn[]>()
+  const sizes = new Map<string, { cols: number; rows: number }>()
   const profiles = fixtures.profiles()
   let teams = fixtures.teams()
   /** Every request, for tests. */
@@ -114,12 +115,17 @@ export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOption
         if (bot.status === 'working' && keys.includes('Escape')) set(bot, 'idle', 'ready')
         return undefined
       }
+      case 'POST resize': {
+        if (!running) throw new Refused(409, 'bot_not_running')
+        sizes.set(name, body as { cols: number; rows: number })
+        return null
+      }
       case 'GET screen': {
         if (!running) throw new Refused(409, 'bot_not_running')
         // A pane of 120 by 40.
         const lines = query.get('source') === 'visible' ? 40 : Number(query.get('lines') ?? 80)
         const all = bot.status === 'blocked' ? fixtures.DIALOG : fixtures.SCREEN
-        return { bot: name, at: new Date().toISOString(), epoch: bot.epoch, text: all.slice(-lines).join('\r\n'), cols: 120, rows: 40 }
+        return { bot: name, at: new Date().toISOString(), epoch: bot.epoch, text: all.slice(-lines).join('\r\n'), ...(sizes.get(name) ?? { cols: 120, rows: 40 }) }
       }
       case 'GET transcript': {
         const list = history(name)

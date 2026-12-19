@@ -190,6 +190,34 @@ try {
   await until(() => stack.read('input').endsWith('\x1b[Z'), 'Shift+Tab to reach the agent')
   await send('after Shift+Tab')
 
+  await begin('resize: the pane takes the size of the box, and again when the window changes')
+  // What the program in the pane is told its terminal is, against what the box holds.
+  const fitted = () =>
+    page.js(`(() => {
+      const xterm = document.querySelector('[data-testid=terminal] .xterm-screen')
+      const box = xterm.closest('.overflow-auto')
+      const [cols, rows] = ${JSON.stringify(stack.read('size'))}.split('x').map(Number)
+      return { cols, rows, zoom: Number(xterm.closest('.w-max').style.zoom || 1), width: box.clientWidth - 16, height: box.clientHeight,
+        screenWidth: xterm.offsetWidth, screenHeight: xterm.offsetHeight }
+    })()`)
+  const fills = async () => {
+    const f = await fitted()
+    const cell = { w: f.screenWidth / f.cols, h: f.screenHeight / f.rows }
+    // The xterm is as large as the pane, and no more cells would fit.
+    const full = (used, room, one) => used <= room + 1 && room - used < one + 1
+    return f.zoom === 1 && full(f.screenWidth, f.width, cell.w) && full(f.screenHeight, f.height, cell.h) && f
+  }
+  const wide = await until(fills, 'the pane to fill the box')
+  if (shots) await page.shot(`${shots}/resize-wide.png`)
+  await page.size(900, 600)
+  const narrow = await until(async () => {
+    const f = await fills()
+    return f && f.cols < wide.cols && f.rows < wide.rows && f
+  }, 'a smaller pane for a smaller window')
+  if (shots) await page.shot(`${shots}/resize-narrow.png`)
+  await page.size(1280, 800)
+  await until(async () => (await fills())?.cols > narrow.cols, 'the wide pane again')
+
   await begin('keyboard capture: keys typed at the terminal reach the agent, the composer keeps its own')
   await page.click('[aria-label="Toggle keyboard capture"]')
   await page.click('[data-testid=terminal] .xterm-screen')

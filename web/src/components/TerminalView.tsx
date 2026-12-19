@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type TouchEvent, type WheelEvent } from 'react'
+import { useApi } from '@/api/context'
 import { errorText } from '@/api/errors'
 import { useHistory, useScreen } from '@/api/hooks'
 import type { Screen } from '@/api/types'
 import { CaptureArea, type Capture } from '@/components/CaptureArea'
 import { XtermScreen } from '@/components/XtermScreen'
 import { MAX_LINES, nextDepth } from '@/lib/peekDepth'
+import { gridFor, type Grid } from '@/lib/paneSize'
 import { findRow, rowsOf } from '@/lib/screenText'
 import { useGrowUp, useStayAtBottom } from '@/lib/useReachTop'
 
 /** How far a finger moves down at the top before the history opens. */
 const PULL_PX = 30
+/** How long the box holds still before the pane is given its size. */
+const SETTLE_MS = 500
 
 const SCROLLER = 'min-h-0 flex-1 overflow-auto bg-terminal-bg px-2 text-terminal-fg'
 // On the terminal's black, whatever the theme.
@@ -38,6 +42,28 @@ export function TerminalView({
   // the bot's state change; reading again then shows why, and polls.
   const { refetch } = screen
   useEffect(() => void refetch({ cancelRefetch: false }), [state, refetch])
+  // Counts the connections: zuisd forgets the size when it restarts.
+  const [link, setLink] = useState({ live, count: 0 })
+  if (link.live !== live) setLink({ live, count: link.count + (live ? 1 : 0) })
+  const connection = Math.max(1, link.count)
+
+  // Kept here, so that coming back from the history sends nothing anew.
+  const api = useApi()
+  const sent = useRef('')
+  const resize = useCallback(
+    (grid: Grid) => {
+      const size = `${connection}:${grid.cols}x${grid.rows}`
+      if (sent.current === size) return
+      sent.current = size
+      api.resize(name, grid).then(
+        () => refetch(),
+        // The screen stays scaled to fit, and the next change tries again.
+        () => (sent.current = ''),
+      )
+    },
+    [api, name, refetch, connection],
+  )
+
   const [history, setHistory] = useState(false)
   const close = useCallback(() => setHistory(false), [])
 
@@ -51,6 +77,8 @@ export function TerminalView({
           error={screen.isError ? errorText(screen.error) : null}
           onBack={() => setHistory(true)}
           capture={capture}
+          state={state}
+          onSize={resize}
         />
       )}
     </div>
@@ -62,11 +90,15 @@ function Live({
   error,
   onBack,
   capture,
+  state,
+  onSize,
 }: {
   screen: Screen | undefined
   error: string | null
   onBack: () => void
   capture: Capture | null
+  state: string
+  onSize: (grid: Grid) => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const touch = useRef<number | null>(null)
@@ -80,6 +112,32 @@ function Live({
     if (el && following.current) el.scrollTop = el.scrollHeight
   }, [drawn])
   useStayAtBottom(ref, following, drawn)
+
+  const shown = useRef<Grid | null>(null)
+  useLayoutEffect(() => {
+    shown.current = screen ? size(screen) : null
+  })
+  const ready = drawn > 0
+  useEffect(() => {
+    const el = ref.current
+    if (!el || !ready) return
+    let timer: ReturnType<typeof setTimeout>
+    const settle = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        const grid = shown.current && gridFor(el, shown.current)
+        if (grid) onSize(grid)
+      }, SETTLE_MS)
+    }
+    const box = new ResizeObserver(settle)
+    box.observe(el)
+    settle()
+    return () => {
+      box.disconnect()
+      clearTimeout(timer)
+    }
+    // A new state is looked at again: a send that failed may work by now.
+  }, [ready, state, onSize])
 
   return (
     <>

@@ -15,7 +15,11 @@ vi.mock('@/lib/xterm', () => ({
   createTerm: (host: HTMLElement) => ({
     write: (data: string, done: () => void) => {
       written.push(data)
-      host.textContent = data.replace('\x1b[?25l\x1bc', '')
+      // Where a real one draws, and what is measured for the size of a cell.
+      const screen = document.createElement('div')
+      screen.className = 'xterm-screen'
+      screen.textContent = data.replace('\x1b[?25l\x1bc', '')
+      host.replaceChildren(screen)
       done()
     },
     resize: () => {},

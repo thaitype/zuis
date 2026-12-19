@@ -6,7 +6,8 @@ Claude Code does. A message `ask permission` opens a permission form, `work`
 keeps it busy for a few seconds, `later` changes the screen by itself after a
 while, `rows` prints more than a screen holds, `burst` saves many turns at
 once and `/exit` ends it. What it is given is noted
-in `argv` and `input` next to itself, and each `/exit` it obeys in `exits`.
+in `argv` and `input` next to itself, each `/exit` it obeys in `exits`, and the
+size of its terminal, whenever that changes, in `size`.
 """
 
 import ctypes
@@ -14,6 +15,7 @@ import json
 import os
 import re
 import select
+import signal
 import sys
 import tty
 
@@ -22,6 +24,17 @@ here = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[1:]
 with open(here + "/argv", "a") as f:
     f.write(" ".join(args) + "\n")
+
+
+
+def note_size(*_):
+    columns, lines = os.get_terminal_size(0)
+    with open(here + "/size", "w") as f:
+        f.write("%dx%d" % (columns, lines))
+
+
+signal.signal(signal.SIGWINCH, note_size)
+note_size()
 
 RULE = "─" * 60
 PASTE = re.compile(rb"\x1b\[20[01]~")
