@@ -4,7 +4,8 @@
 It asks to trust a new home, takes pasted messages, and saves a conversation like
 Claude Code does. A message `ask permission` opens a permission form, `work`
 keeps it busy for a few seconds, `later` changes the screen by itself after a
-while, `rows` prints more than a screen holds and `/exit` ends it. What it is given is noted
+while, `rows` prints more than a screen holds, `burst` saves many turns at
+once and `/exit` ends it. What it is given is noted
 in `argv` and `input` next to itself, and each `/exit` it obeys in `exits`.
 """
 
@@ -127,6 +128,11 @@ with open(here + "/input", "ab", buffering=0) as log:
             idle("● waiting")
             select.select([], [], [], 6)
             answer("done later")
+        elif message == "burst":
+            for i in range(1, 93):
+                save("user", "old question %d." % i)
+                save("assistant", "old reply %d." % i)
+            answer("burst over")
         elif message == "rows":
             os.write(1, "".join("row %d\r\n" % i for i in range(1, 601)).encode())
             os.write(1, "\r\n".join((RULE, "❯ ", RULE, "  ? for shortcuts")).encode())

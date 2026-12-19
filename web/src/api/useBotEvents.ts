@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useApi } from './context'
+import type { BotEvent } from './types'
 
 /** Waits before connecting again: 1 s, 2 s, then every 5 s. */
 const RECONNECT_MS = [1_000, 2_000, 5_000]
@@ -53,9 +54,9 @@ export function useBotEvents(name: string): boolean {
         setConnected(true)
       }
       ws.onmessage = (event) => {
-        let channel: unknown
+        let channel: BotEvent['channel']
         try {
-          channel = (JSON.parse(String(event.data)) as { channel?: unknown }).channel
+          channel = (JSON.parse(String(event.data)) as BotEvent).channel
         } catch {
           return
         }

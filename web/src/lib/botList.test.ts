@@ -34,6 +34,20 @@ describe('the bot list', () => {
     }
     const items = buildItems(bots, doc, '', new Set(['1']))
     const shape = items.map((i) => (i.kind === 'team' ? `${i.team.name}:${i.bots.map((b) => b.name)}:${i.open}` : i.bot.name))
-    expect(shape).toEqual(['two:a-new:true', 'one:b-old:false', 'stuck', 'never-a', 'never-b'])
+    expect(shape).toEqual(['stuck', 'two:a-new:true', 'one:b-old:false', 'never-a', 'never-b'])
+  })
+
+  it('puts a team that holds a blocked bot before newer ones, also when folded', () => {
+    const doc = {
+      version: 1,
+      rev: 1,
+      teams: [
+        { id: '1', name: 'new', members: ['a-new'] },
+        { id: '2', name: 'waits', members: ['never-a', 'stuck'] },
+      ],
+    }
+    const items = buildItems(bots, doc, '', new Set(['2']))
+    const shape = items.map((i) => (i.kind === 'team' ? i.team.name : i.bot.name))
+    expect(shape).toEqual(['waits', 'new', 'b-old', 'never-b'])
   })
 })

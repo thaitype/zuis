@@ -1,11 +1,11 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useApi } from '@/api/context'
-import { useTranscriptTail } from '@/api/hooks'
+import { useTranscriptGap, useTranscriptTail } from '@/api/hooks'
 import type { ToolCall, Turn } from '@/api/types'
 import { Markdown } from '@/components/Markdown'
 import { buildDisplayItems, groupHeader, type ToolGroup } from '@/lib/displayItems'
-import { addEarlier, earlierOffset, EMPTY_LIST, entries, mergeWindow } from '@/lib/mergeWindow'
+import { addEarlier, earlierOffset, EMPTY_LIST, entries, firstGap, mergeWindow } from '@/lib/mergeWindow'
 import { useGrowUp } from '@/lib/useReachTop'
 import { cn } from '@/lib/utils'
 
@@ -66,11 +66,6 @@ function TurnRow({ turn }: { turn: Turn }) {
   }
   return (
     <div className="max-w-[90%] text-sm">
-      {turn.thinking && (
-        <Fold label="Thinking">
-          <Markdown text={turn.thinking} />
-        </Fold>
-      )}
       {turn.text && <Markdown text={turn.text} />}
       {turn.tools.map((tool) => (
         <Tool key={tool.id} tool={tool} />
@@ -102,6 +97,15 @@ export function TranscriptView({
   if (tail.data && tail.data !== seen) {
     setSeen(tail.data)
     setList(mergeWindow(list, tail.data, 0))
+  }
+
+  // From the turn before the hole: its tool calls may have results by now.
+  const hole = firstGap(list)
+  const gap = useTranscriptGap(name, list.session, hole === null ? null : hole - 1)
+  const [filled, setFilled] = useState<typeof gap.data>(undefined)
+  if (gap.data && gap.data !== filled) {
+    setFilled(gap.data)
+    setList(addEarlier(list, gap.data, 0))
   }
 
   const ref = useRef<HTMLDivElement>(null)

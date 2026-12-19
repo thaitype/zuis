@@ -4,7 +4,6 @@ import { NavLink } from 'react-router'
 import type { BotInfo } from '@/api/types'
 import { useTeams } from '@/api/hooks'
 import { Avatar } from '@/components/Avatar'
-import { ManageTeamsDialog } from '@/components/ManageTeamsDialog'
 import { StatusBadge } from '@/components/StatusBadge'
 import { Button } from '@/components/ui/button'
 import { sortBots } from '@/lib/botList'
@@ -34,18 +33,19 @@ export function BotList({
   loading,
   none,
   onAdd,
+  onManage,
 }: {
   bots: BotInfo[]
   loading: boolean
   /** There is no bot at all, and the list is the whole screen. */
   none: boolean
   onAdd: () => void
+  onManage: () => void
 }) {
   const teams = useTeams().data
   const [search, setSearch] = useState('')
   const [grouped, setGrouped] = useState(readGrouped)
   const [collapsed, setCollapsed] = useState(readCollapsed)
-  const [managing, setManaging] = useState(false)
 
   const toggle = (id: string) => {
     const next = new Set(collapsed)
@@ -84,7 +84,7 @@ export function BotList({
         >
           <Layers className="h-4 w-4" />
         </Button>
-        <Button variant="ghost" size="icon" aria-label="Manage teams" title="Manage teams" onClick={() => setManaging(true)}>
+        <Button variant="ghost" size="icon" aria-label="Manage teams" title="Manage teams" onClick={onManage}>
           <Settings2 className="h-4 w-4" />
         </Button>
         <Button size="icon" aria-label="Add bot" title="Add bot" onClick={onAdd}>
@@ -122,7 +122,6 @@ export function BotList({
           ),
         )}
       </div>
-      {managing && teams && <ManageTeamsDialog doc={teams} bots={bots} onClose={() => setManaging(false)} />}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch'
 import type { paths } from '../../../api/schema'
-import type { TeamsDoc, Transcript } from './types'
+import type { ErrorEnvelope, TeamsDoc, Transcript } from './types'
 import type { BotInfo, Health, NewProfile, Screen, SendResult, StartBot } from './types'
 
 export class ApiError extends Error {
@@ -15,8 +15,9 @@ export class ApiError extends Error {
 
 export type Fetch = (request: Request) => Promise<Response>
 
-function toError(status: number, body: unknown): ApiError {
-  const error = (body as { error?: { code?: string; message?: string } } | undefined)?.error
+/** `body` is not the envelope when something between here and zuisd answered. */
+function toError(status: number, body: Partial<ErrorEnvelope> | undefined): ApiError {
+  const error = body?.error
   return new ApiError(status, error?.code ?? 'internal', error?.message ?? `zuisd answered ${status}`)
 }
 
@@ -38,7 +39,7 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
   }
   const client = createClient<paths>({ baseUrl, fetch: send })
 
-  async function unwrap<T>(call: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
+  async function unwrap<T>(call: Promise<{ data?: T; error?: ErrorEnvelope; response: Response }>): Promise<T> {
     const { data, error, response } = await call
     if (!response.ok) throw toError(response.status, error)
     return data as T
@@ -85,6 +86,13 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
     async transcript(name: string, limit: number, offset: number): Promise<Transcript> {
       const window = await unwrap(
         client.GET('/v1/bots/{name}/transcript', { params: { ...at(name), query: { limit, offset } } }),
+      )
+      return { ...window, session_id: window.session_id ?? null }
+    },
+    /** Every turn from position `since` on. */
+    async transcriptSince(name: string, since: number): Promise<Transcript> {
+      const window = await unwrap(
+        client.GET('/v1/bots/{name}/transcript', { params: { ...at(name), query: { since } } }),
       )
       return { ...window, session_id: window.session_id ?? null }
     },

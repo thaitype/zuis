@@ -37,3 +37,13 @@ export function earlierOffset(list: GrowingList): number | null {
   const oldest = Math.min(...list.byIndex.keys())
   return oldest > 0 ? list.total - oldest : null
 }
+
+/**
+ * The first position that is missing between the oldest turn here and the
+ * newest: more arrived between two reads than one window holds.
+ */
+export function firstGap(list: GrowingList): number | null {
+  const held = entries(list)
+  const after = held.findIndex(([index], i) => i > 0 && index !== held[i - 1][0] + 1)
+  return after < 0 ? null : held[after - 1][0] + 1
+}

@@ -72,6 +72,21 @@ export function useTranscriptTail(name: string, limit: number, live: boolean) {
   })
 }
 
+/**
+ * The turns from `since` on, asked while there is a hole to fill, and again
+ * until it is filled.
+ */
+export function useTranscriptGap(name: string, session: string | null, since: number | null) {
+  const api = useApi()
+  return useQuery({
+    queryKey: ['transcript-gap', name, session, since],
+    queryFn: () => api.transcriptSince(name, since!),
+    enabled: since !== null,
+    refetchInterval: TRANSCRIPT_POLL_MS,
+    gcTime: 0,
+  })
+}
+
 /** Saves the whole document. Refused as old, the newer one is read. */
 export function useUpdateTeams() {
   const api = useApi()

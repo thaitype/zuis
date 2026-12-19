@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import { Outlet, useParams } from 'react-router'
 import { errorText } from '@/api/errors'
-import { useBots } from '@/api/hooks'
+import { useBots, useTeams } from '@/api/hooks'
 import { AddBotDialog } from '@/components/AddBotDialog'
 import { BotList } from '@/components/BotList'
+import { ManageTeamsDialog } from '@/components/ManageTeamsDialog'
 import { RESIZE_HANDLE } from '@/lib/panels'
 import { useIsDesktop } from '@/lib/useMediaQuery'
 import type { BotsContext } from './botsContext'
@@ -15,9 +16,12 @@ export function BotsLayout() {
   const open = useParams().name !== undefined
   const query = useBots()
   const [adding, setAdding] = useState(false)
+  // Held here and not by the list, which a narrow window drops from a bot's page.
+  const [managing, setManaging] = useState(false)
+  const teams = useTeams().data
   const context: BotsContext = { bots: query.data ?? [], loaded: query.data !== undefined, addBot: () => setAdding(true) }
   const list = (
-    <BotList bots={context.bots} loading={query.isPending} none={!desktop && query.data?.length === 0} onAdd={context.addBot} />
+    <BotList bots={context.bots} loading={query.isPending} none={!desktop && query.data?.length === 0} onAdd={context.addBot} onManage={() => setManaging(true)} />
   )
 
   return (
@@ -41,6 +45,7 @@ export function BotsLayout() {
           </Panel>
         )}
       </PanelGroup>
+      {managing && teams && <ManageTeamsDialog doc={teams} bots={context.bots} onClose={() => setManaging(false)} />}
       {adding && <AddBotDialog onClose={() => setAdding(false)} />}
     </div>
   )

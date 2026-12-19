@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createApi, ZUISD } from '@/api/client'
@@ -9,10 +9,18 @@ import { createMock } from '@/mock/server'
 import { App } from './App'
 
 let wide = true
+const widthChanged = new Set<() => void>()
 beforeEach(() => {
   wide = true
   window.matchMedia = (query: string) =>
-    ({ matches: wide && query.includes('768'), media: query, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList
+    ({
+      get matches() {
+        return wide && query.includes('768')
+      },
+      media: query,
+      addEventListener: (_: string, changed: () => void) => widthChanged.add(changed),
+      removeEventListener: (_: string, changed: () => void) => widthChanged.delete(changed),
+    }) as unknown as MediaQueryList
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -26,7 +34,7 @@ const put = (mock: ReturnType<typeof createMock>, doc: TeamsDoc) =>
   mock.fetch(new Request('http://zuis.test/v1/teams', { method: 'PUT', body: JSON.stringify(doc) }))
 
 /** The dialog, open over one team with `docs-bot` in it and one empty team. */
-async function manage() {
+async function manage(path = '/bots') {
   const mock = createMock({ delay: 0 })
   const rev = (await get(mock)).rev
   await put(mock, {
@@ -45,7 +53,7 @@ async function manage() {
   render(
     <ApiContext.Provider value={createApi(fetch, 'http://zuis.test', ZUISD)}>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter initialEntries={['/bots']}>
+        <MemoryRouter initialEntries={[path]}>
           <App />
         </MemoryRouter>
       </QueryClientProvider>
@@ -111,6 +119,18 @@ describe('managing teams', () => {
     expect(await t.dialog.findByRole('button', { name: /^Elsewhere/ })).toBeTruthy()
     expect(t.dialog.getByText('No changes')).toBeTruthy()
     expect(names(await get(t.mock))[0]).toEqual(['Docs', ['docs-bot']])
+  })
+
+  it('stays, with its changes, when a bot page gets narrow', async () => {
+    const t = await manage('/bots/helper')
+    t.team('Release')
+    fireEvent.click(t.dialog.getByRole('checkbox', { name: 'docs-bot in Release' }))
+    act(() => {
+      wide = false
+      widthChanged.forEach((changed) => changed())
+    })
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    expect(t.dialog.getByText('1 change')).toBeTruthy()
   })
 
   it('is two screens on a phone', async () => {

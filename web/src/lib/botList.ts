@@ -19,10 +19,11 @@ export function byActivity(a: { ms: number | null; name: string }, b: { ms: numb
 
 export const matches = (bot: BotInfo, search: string): boolean => bot.name.includes(search.trim().toLowerCase())
 
+export const isBlocked = (bot: BotInfo): boolean => knownStatus(bot.status) === 'blocked'
+
 /** Blocked bots first, then by activity. */
 export function sortBots(bots: readonly BotInfo[], search = ''): BotInfo[] {
-  const blocked = (bot: BotInfo) => Number(knownStatus(bot.status) === 'blocked')
   return bots
     .filter((bot) => matches(bot, search))
-    .sort((a, b) => blocked(b) - blocked(a) || byActivity({ ms: activeMs(a), name: a.name }, { ms: activeMs(b), name: b.name }))
+    .sort((a, b) => Number(isBlocked(b)) - Number(isBlocked(a)) || byActivity({ ms: activeMs(a), name: a.name }, { ms: activeMs(b), name: b.name }))
 }

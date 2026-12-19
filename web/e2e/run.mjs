@@ -283,6 +283,18 @@ try {
   await page.click('[aria-label=Sessions]')
   await page.click('=terminal')
 
+  await begin('a burst of turns, more than one window: none is lost')
+  await page.click('=transcript')
+  await send('burst')
+  await transcriptHas('burst over')
+  const numbers = (kind) => page.js(`(${textOf('[data-testid=transcript]')}.match(/old ${kind} \\d+\\./g) ?? []).map((t) => parseInt(t.split(' ')[2]))`)
+  const all = Array.from({ length: 92 }, (_, i) => i + 1)
+  await until(async () => (await numbers('question')).length === 92, 'every question')
+  assert.deepEqual(await numbers('question'), all)
+  assert.deepEqual(await numbers('reply'), all)
+  if (shots) await page.shot(`${shots}/burst.png`)
+  await page.click('=terminal')
+
   await begin('11: zuisd restarts')
   await countReads()
   await stack.stopDaemon()
