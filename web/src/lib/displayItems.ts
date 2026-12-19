@@ -1,4 +1,4 @@
-import type { ToolCall, Turn } from '@/api/pending'
+import type { ToolCall, Turn } from '@/api/types'
 
 export interface ToolGroup {
   tools: ToolCall[]

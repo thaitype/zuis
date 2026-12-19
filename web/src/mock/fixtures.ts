@@ -1,5 +1,6 @@
 // Made-up data. No text here comes from a real session.
-import type { SessionInfo, TeamsDoc, Turn } from '../api/pending'
+import type { SessionInfo, Turn } from '../api/types'
+import type { TeamsDoc } from '../api/pending'
 import type { BotInfo, BotStatus, ProfileInfo, StatusReason } from '../api/types'
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString()
@@ -61,10 +62,10 @@ export function transcript(): Turn[] {
     ...old,
     turn('human', 300, 'Review the retry change and sum it up.'),
     turn('agent', 290, null, {
-      tools: [{ id: 't1', name: 'Read', input: { file_path: 'src/send.rs' }, result: 'fn send() {}' }],
+      tools: [{ id: 't1', name: 'Read', input: { file_path: 'src/send.rs' }, result: 'fn send() {}', is_task: false, is_error: false }],
     }),
     turn('agent', 270, null, {
-      tools: [{ id: 't2', name: 'Bash', input: { command: 'cargo test' }, result: '2 passed' }],
+      tools: [{ id: 't2', name: 'Bash', input: { command: 'cargo test' }, result: '2 passed', is_task: false, is_error: false }],
     }),
     turn(
       'agent',

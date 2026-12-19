@@ -1,4 +1,4 @@
-import type { Turn } from '@/api/pending'
+import type { Turn } from '@/api/types'
 
 export interface GrowingList {
   session: string | null

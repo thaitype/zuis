@@ -11,3 +11,8 @@ export type NewProfile = Schemas['CreateProfile']
 export type Screen = Schemas['Screen']
 export type Health = Schemas['Health'] & { machine?: string }
 export type StartBot = Schemas['StartBot']
+export type ToolCall = Schemas['ToolCall']
+export type Turn = Schemas['Turn']
+// zuisd always sends it, as null when there is none.
+export type Transcript = Schemas['Transcript'] & { session_id: string | null }
+export type SessionInfo = Schemas['SessionInfo']

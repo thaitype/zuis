@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Turn } from '@/api/pending'
+import type { Turn } from '@/api/types'
 import { addEarlier, earlierOffset, EMPTY_LIST, entries, mergeWindow } from './mergeWindow'
 
 const all: Turn[] = Array.from({ length: 10 }, (_, i) => ({ role: 'agent', text: `${i}`, tools: [] }))

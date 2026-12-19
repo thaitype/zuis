@@ -1,6 +1,7 @@
 // zuisd in memory, behind the `fetch` the client is given. It follows the API
 // contract closely enough to drive every screen.
-import type { TeamsDoc, Turn } from '../api/pending'
+import type { Turn } from '../api/types'
+import type { TeamsDoc } from '../api/pending'
 import type { BotInfo, BotStatus, NewProfile, StatusReason, ProfileInfo } from '../api/types'
 import * as fixtures from './fixtures'
 

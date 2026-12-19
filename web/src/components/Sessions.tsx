@@ -1,4 +1,4 @@
-import type { SessionInfo } from '@/api/pending'
+import type { SessionInfo } from '@/api/types'
 import { shortRelativeTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 

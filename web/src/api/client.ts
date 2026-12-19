@@ -1,7 +1,8 @@
 import createClient from 'openapi-fetch'
 import { readJson, write } from '../lib/storage'
 import type { paths } from '../../../api/schema'
-import type { SessionInfo, TeamsDoc, Transcript } from './pending'
+import type { Transcript } from './types'
+import type { TeamsDoc } from './pending'
 import type { BotInfo, Health, NewProfile, Screen, SendResult, StartBot } from './types'
 
 export class ApiError extends Error {
@@ -21,7 +22,7 @@ function toError(status: number, body: unknown): ApiError {
   return new ApiError(status, error?.code ?? 'internal', error?.message ?? `zuisd answered ${status}`)
 }
 
-/** Which of the routes in `pending.ts` the other end answers. */
+/** Which of the newer routes the UI may ask for. */
 export interface Served {
   transcript: boolean
   sessions: boolean
@@ -66,7 +67,6 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
   }
 
   const at = (name: string) => ({ path: { name } })
-  const bot = (name: string) => `/v1/bots/${encodeURIComponent(name)}`
 
   return {
     served,
@@ -99,9 +99,14 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
 
     addProfile: (profile: NewProfile) => unwrap(client.POST('/v1/profiles', { body: profile })),
     removeProfile: (name: string) => unwrap<void>(client.DELETE('/v1/profiles/{name}', { params: at(name) })),
-    transcript: (name: string, limit: number, offset: number) =>
-      pending<Transcript>('GET', `${bot(name)}/transcript?limit=${limit}&offset=${offset}`),
-    sessions: async (name: string) => (await pending<{ items: SessionInfo[] }>('GET', `${bot(name)}/sessions`)).items,
+    async transcript(name: string, limit: number, offset: number): Promise<Transcript> {
+      const window = await unwrap(
+        client.GET('/v1/bots/{name}/transcript', { params: { ...at(name), query: { limit, offset } } }),
+      )
+      return { ...window, session_id: window.session_id ?? null }
+    },
+    sessions: async (name: string) =>
+      (await unwrap(client.GET('/v1/bots/{name}/sessions', { params: at(name) }))).items,
     teams: async () =>
       served.teams ? pending<TeamsDoc>('GET', '/v1/teams') : (readJson<TeamsDoc>(TEAMS_KEY) ?? NO_TEAMS),
     async putTeams(doc: TeamsDoc) {
