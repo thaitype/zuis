@@ -15,8 +15,18 @@ use tokio::io::AsyncWriteExt;
 use zuis_api::{Client, CreateBot};
 use zuis_server::daemon::{Dirs, Options, prepare};
 
-fn zuisd(dir: &tempfile::TempDir, args: &[&str]) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_zuisd"))
+/// A `zuisd` that is killed when the test ends, also by failing.
+struct Zuisd(Child);
+
+impl Drop for Zuisd {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn zuisd(dir: &tempfile::TempDir, args: &[&str]) -> Zuisd {
+    let child = Command::new(env!("CARGO_BIN_EXE_zuisd"))
         .args(["--herdr-socket", "/nonexistent/herdr.sock"])
         .args(args)
         .env_clear()
@@ -24,11 +34,13 @@ fn zuisd(dir: &tempfile::TempDir, args: &[&str]) -> Child {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("zuisd")
+        .expect("zuisd");
+    Zuisd(child)
 }
 
 /// The URL it serves, or what it said before giving up.
-fn started(child: &mut Child) -> Result<String, String> {
+fn started(child: &mut Zuisd) -> Result<String, String> {
+    let child = &mut child.0;
     let stdout = child.stdout.take().expect("stdout");
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
@@ -53,7 +65,8 @@ fn started(child: &mut Child) -> Result<String, String> {
     Err(error)
 }
 
-fn stop(mut child: Child) {
+fn stop(mut zuisd: Zuisd) {
+    let child = &mut zuisd.0;
     let pid = child.id().to_string();
     let kill = Command::new("kill").args(["-TERM", &pid]).status();
     assert!(kill.expect("kill").success());
@@ -65,7 +78,6 @@ fn refused(dir: &tempfile::TempDir, args: &[&str]) -> String {
     match started(&mut child) {
         Err(error) => error,
         Ok(url) => {
-            let _ = child.kill();
             panic!("started at {url} with {args:?}");
         }
     }
