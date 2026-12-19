@@ -35,6 +35,9 @@ struct Args {
     /// Largest message in bytes.
     #[arg(long, default_value_t = DEFAULT_MAX_MESSAGE)]
     max_message: usize,
+    /// Serve the web UI from this directory, not the one built into zuisd.
+    #[arg(long)]
+    web_dir: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -51,6 +54,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         herdr_socket: args.herdr_socket,
         start_herdr: !args.no_start_herdr,
         max_message: args.max_message,
+        web_dir: args.web_dir,
     };
     let dirs = Dirs::from_env(|name| std::env::var_os(name))?;
     let daemon = prepare(&options, &dirs).await?;

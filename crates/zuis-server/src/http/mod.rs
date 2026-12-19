@@ -4,6 +4,7 @@
 mod error;
 mod guard;
 mod routes;
+mod ui;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,11 +16,13 @@ use zuis_core::{Caller, Command, CommandOutput, Context, Core, CoreError, ErrorC
 pub use error::status_of;
 pub use guard::HostRule;
 pub use routes::{openapi, router};
+pub use ui::Ui;
 
 pub struct App {
     core: Arc<Core>,
     engines: Vec<Arc<dyn TerminalEngine>>,
     hosts: HostRule,
+    ui: Ui,
     /// Read-held by every command that runs.
     running: Arc<RwLock<()>>,
 }
@@ -30,8 +33,14 @@ impl App {
             core: Arc::new(core),
             engines,
             hosts,
+            ui: Ui::default(),
             running: Arc::default(),
         }
+    }
+
+    pub fn with_ui(mut self, ui: Ui) -> Self {
+        self.ui = ui;
+        self
     }
 
     /// Runs a command in a task of its own, so a client that goes away cannot

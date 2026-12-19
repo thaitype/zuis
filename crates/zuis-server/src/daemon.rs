@@ -15,7 +15,7 @@ use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 
 use crate::config::{ConfigError, load_profiles};
 use crate::home::HomeDirs;
-use crate::http::{App, HostRule, router};
+use crate::http::{App, HostRule, Ui, router};
 use crate::registry::{ProfileBase, RegistryError, SqliteRegistry};
 use crate::session::ClaudeSessions;
 
@@ -31,6 +31,8 @@ pub struct Options {
     pub herdr_socket: Option<PathBuf>,
     pub start_herdr: bool,
     pub max_message: usize,
+    /// Serve the web UI from here, not the one built into the program.
+    pub web_dir: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -42,6 +44,7 @@ impl Default for Options {
             herdr_socket: None,
             start_herdr: true,
             max_message: DEFAULT_MAX_MESSAGE,
+            web_dir: None,
         }
     }
 }
@@ -87,6 +90,8 @@ pub enum StartError {
     Remote(SocketAddr),
     #[error("invalid Herdr session name {0:?}")]
     Session(String),
+    #[error("no index.html in --web-dir {0:?}")]
+    WebDir(PathBuf),
     #[error("--max-message must be 1 to {MAX_MESSAGE_CAP}")]
     MaxMessage,
     #[error(transparent)]
@@ -135,6 +140,13 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     if !(1..=MAX_MESSAGE_CAP).contains(&options.max_message) {
         return Err(StartError::MaxMessage);
     }
+    let ui = match &options.web_dir {
+        Some(dir) if !dir.join("index.html").is_file() => {
+            return Err(StartError::WebDir(dir.clone()));
+        }
+        Some(dir) => Ui::Dir(dir.clone()),
+        None => Ui::BuiltIn,
+    };
     let herdr = herdr_config(options, dirs)?;
     let kinds = KindTable::default();
     let profiles = load_profiles(
@@ -183,7 +195,7 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         address,
         drain: DRAIN,
         listener,
-        app: Arc::new(App::new(core, vec![engine], hosts)),
+        app: Arc::new(App::new(core, vec![engine], hosts).with_ui(ui)),
     })
 }
 

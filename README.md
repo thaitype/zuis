@@ -8,7 +8,7 @@ ZUIS (pronounced "Zeus") is a starter for building your own agent control system
 `zuisd`, runs coding agents as long-lived bots in [Herdr](https://herdr.dev) panes, and the
 `zuis` command drives them. It is not a framework: you fork it and own every line.
 
-Status: 0.1. There is a command line and an HTTP API. A web UI is planned.
+Status: 0.1. There is a command line, an HTTP API and a web UI.
 
 ## Requirements
 
@@ -16,6 +16,7 @@ Status: 0.1. There is a command line and an HTTP API. A web UI is planned.
 - Rust 1.98 or newer
 - A C compiler (SQLite is built from source)
 - `git`
+- Node 22.12 or newer and pnpm, only for the web UI
 - Herdr (tried with 0.9.5)
 - Claude Code (tried with 2.1.353), signed in: run `claude` once by hand first. Codex has a
   built-in profile, but it has not been tried with a real agent.
@@ -25,6 +26,7 @@ Status: 0.1. There is a command line and an HTTP API. A web UI is planned.
 From a clone of this repository:
 
 ```sh
+pnpm install && pnpm --filter web build   # the web UI; leave it out for none
 cargo install --locked --path crates/zuis-server
 cargo install --locked --path crates/zuis-cli
 ```
@@ -48,6 +50,12 @@ it.
 > with any command and start a bot with it, which runs that command directly. Do not run it on a shared
 > machine, and do not forward or proxy the port. Listening on any other address needs
 > `--allow-remote-without-auth`, which opens all of this to the network.
+
+## The web UI
+
+`zuisd` serves it on its own address: open <http://127.0.0.1:7420>. It is built into `zuisd`
+from `web/dist` when `zuisd` is compiled, so build the UI first, as above. `--web-dir web/dist`
+serves a directory instead, read on every request. See [web/README.md](web/README.md).
 
 ## A first session
 

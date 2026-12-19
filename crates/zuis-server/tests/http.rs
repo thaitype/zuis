@@ -15,7 +15,7 @@ use zuis_api::{
 use zuis_core::terminal::{EngineKind, KindTable, StateHint, TerminalAgent, builtin_profiles};
 use zuis_core::{Core, ErrorCode};
 use zuis_server::home::HomeDirs;
-use zuis_server::http::{App, HostRule, router, status_of};
+use zuis_server::http::{App, HostRule, Ui, router, status_of};
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
 use zuis_store::{Db, SqliteDb, Stmt};
 
@@ -28,6 +28,11 @@ struct Server {
 }
 
 async fn serve() -> Server {
+    serve_ui(None).await
+}
+
+/// `files` are written to a directory that the UI is then served from.
+async fn serve_ui(files: Option<&[(&str, &str)]>) -> Server {
     let dir = tempfile::tempdir().expect("dir");
     let engine = Arc::new(FakeEngine::default());
     let kinds = KindTable::default();
@@ -59,7 +64,17 @@ async fn serve() -> Server {
         .expect("bind");
     let address = listener.local_addr().expect("address");
     let hosts = HostRule::new(address.ip(), address.port(), false);
-    let app = Arc::new(App::new(core, vec![engine.clone()], hosts));
+    let mut app = App::new(core, vec![engine.clone()], hosts);
+    if let Some(files) = files {
+        let ui = dir.path().join("ui");
+        for (name, text) in files {
+            let path = ui.join(name);
+            std::fs::create_dir_all(path.parent().expect("dir")).expect("dir");
+            std::fs::write(path, text).expect("file");
+        }
+        app = app.with_ui(Ui::Dir(ui));
+    }
+    let app = Arc::new(app);
     let routes = router(Arc::clone(&app));
     tokio::spawn(async move { axum::serve(listener, routes).await });
     let url = format!("http://{address}");
@@ -567,4 +582,62 @@ async fn profiles_are_made_and_removed_over_http() {
     s.client.remove("a", false).await.expect("rm");
     s.client.remove_profile("mine").await.expect("removed");
     assert_eq!(s.client.profiles().await.expect("list").items.len(), 2);
+}
+
+/// The UI is served next to the API and takes none of its paths.
+#[tokio::test]
+async fn t20_the_web_ui_from_a_directory() {
+    let files = [("index.html", "<p>page</p>"), ("assets/a-1.js", "1")];
+    let server = serve_ui(Some(&files)).await;
+    std::fs::write(server.dir.path().join("secret"), "secret").expect("secret");
+    let address = server.url.strip_prefix("http://").expect("url");
+
+    let http = reqwest::Client::new();
+    let get = |path: &str| http.get(format!("http://{address}{path}")).send();
+    for page in ["/", "/bots/a.b", "/profiles"] {
+        let answer = get(page).await.expect("page");
+        assert_eq!(answer.status(), StatusCode::OK, "{page}");
+        assert_eq!(answer.headers()["content-type"], "text/html; charset=utf-8");
+        assert_eq!(
+            answer.headers()["content-security-policy"],
+            "frame-ancestors 'none'"
+        );
+        assert_eq!(answer.headers()["cache-control"], "no-cache");
+        assert_eq!(answer.text().await.expect("text"), "<p>page</p>");
+    }
+    let asset = get("/assets/a-1.js").await.expect("asset");
+    assert!(
+        asset.headers()["content-type"]
+            .to_str()
+            .expect("type")
+            .starts_with("text/javascript")
+    );
+    let missing = get("/assets/gone.js").await.expect("missing");
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    let api = get("/v1/nothing").await.expect("api");
+    assert_eq!(api.status(), StatusCode::NOT_FOUND);
+    assert!(api.text().await.expect("text").contains("not_found"));
+
+    let foreign = http
+        .get(format!("http://{address}/"))
+        .header("host", "evil.example")
+        .send()
+        .await
+        .expect("foreign");
+    assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
+
+    // A client would tidy the dots away, so the request is written by hand.
+    let mut socket = tokio::net::TcpStream::connect(address)
+        .await
+        .expect("connect");
+    let request =
+        format!("GET /../secret HTTP/1.1\r\nhost: {address}\r\nconnection: close\r\n\r\n");
+    tokio::io::AsyncWriteExt::write_all(&mut socket, request.as_bytes())
+        .await
+        .expect("write");
+    let mut answer = String::new();
+    tokio::io::AsyncReadExt::read_to_string(&mut socket, &mut answer)
+        .await
+        .expect("read");
+    assert!(!answer.ends_with("secret"), "{answer}");
 }

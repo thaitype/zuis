@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State};
-use axum::http::StatusCode;
 use axum::http::request::Parts;
+use axum::http::{Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, middleware, routing};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -472,6 +473,16 @@ async fn no_method() -> Failure {
     )
 }
 
+/// What no route took: a page of the web UI, unless it is under the API.
+async fn elsewhere(State(app): State<Arc<App>>, method: Method, uri: Uri) -> Response {
+    let path = uri.path();
+    let api = path == "/v1" || path.starts_with("/v1/");
+    if api || !matches!(method, Method::GET | Method::HEAD) {
+        return no_route().await.into_response();
+    }
+    app.ui.answer(path).await
+}
+
 /// No CORS headers are sent, so browsers keep other sites from reading answers.
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
@@ -486,7 +497,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bots/{name}/keys", routing::post(keys))
         .route("/v1/bots/{name}/screen", routing::get(screen))
         .route("/openapi.json", routing::get(document))
-        .fallback(no_route)
+        .fallback(elsewhere)
         .method_not_allowed_fallback(no_method)
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn_with_state(

@@ -13,7 +13,7 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
 use zuis_api::{Client, CreateBot};
-use zuis_server::daemon::{Dirs, Options, prepare};
+use zuis_server::daemon::{Dirs, Options, StartError, prepare};
 
 /// A `zuisd` that is killed when the test ends, also by failing.
 struct Zuisd(Child);
@@ -206,4 +206,17 @@ async fn t12_an_unfinished_request_does_not_hold_it_open() {
     stop.send(()).expect("stop");
     let served = tokio::time::timeout(Duration::from_secs(5), serving).await;
     served.expect("still open").expect("task").expect("serve");
+}
+
+#[tokio::test]
+async fn t21_a_web_dir_without_a_page_is_refused() {
+    let dir = tempfile::tempdir().expect("dir");
+    let dirs = Dirs::from_env(|name| (name == "HOME").then(|| dir.path().into())).expect("dirs");
+    let options = Options {
+        listen: "127.0.0.1:0".parse().expect("address"),
+        web_dir: Some(dir.path().join("none")),
+        ..Options::default()
+    };
+    let refused = prepare(&options, &dirs).await;
+    assert!(matches!(refused, Err(StartError::WebDir(_))));
 }
