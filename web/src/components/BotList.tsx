@@ -9,6 +9,7 @@ import { StatusBadge } from '@/components/StatusBadge'
 import { Button } from '@/components/ui/button'
 import { sortBots } from '@/lib/botList'
 import { readCollapsed, readGrouped, writeCollapsed, writeGrouped } from '@/lib/prefs'
+import { EmptyBots } from '@/components/EmptyBots'
 import { buildItems } from '@/lib/teams'
 import { cn } from '@/lib/utils'
 
@@ -28,7 +29,18 @@ function BotRow({ bot, nested = false }: { bot: BotInfo; nested?: boolean }) {
   )
 }
 
-export function BotList({ bots, loading, onAdd }: { bots: BotInfo[]; loading: boolean; onAdd: () => void }) {
+export function BotList({
+  bots,
+  loading,
+  none,
+  onAdd,
+}: {
+  bots: BotInfo[]
+  loading: boolean
+  /** There is no bot at all, and the list is the whole screen. */
+  none: boolean
+  onAdd: () => void
+}) {
   const teams = useTeams().data
   const [search, setSearch] = useState('')
   const [grouped, setGrouped] = useState(readGrouped)
@@ -81,7 +93,8 @@ export function BotList({ bots, loading, onAdd }: { bots: BotInfo[]; loading: bo
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {loading && <p className="p-3 text-sm text-muted-fg">Loading…</p>}
-        {!loading && items.length === 0 && (
+        {none && <EmptyBots onAdd={onAdd} />}
+        {!loading && !none && items.length === 0 && (
           <p className="p-3 text-sm text-muted-fg">{search ? 'No bot matches.' : 'No bots yet.'}</p>
         )}
         {items.map((item) =>

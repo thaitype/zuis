@@ -1,5 +1,5 @@
 import { Navigate } from 'react-router'
-import { Button } from '@/components/ui/button'
+import { EmptyBots } from '@/components/EmptyBots'
 import { readLastBot } from '@/lib/prefs'
 import { useIsDesktop } from '@/lib/useMediaQuery'
 import { useBotsContext } from './botsContext'
@@ -14,11 +14,7 @@ export function BotsIndex() {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
       {loaded && bots.length === 0 ? (
-        <>
-          <p className="text-base font-semibold">No bots yet</p>
-          <p className="text-sm text-muted-fg">Create a bot and zuis starts it for you.</p>
-          <Button onClick={addBot}>Add bot</Button>
-        </>
+        <EmptyBots onAdd={addBot} />
       ) : (
         <p className="text-sm text-muted-fg">Pick a bot from the list.</p>
       )}

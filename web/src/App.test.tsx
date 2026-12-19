@@ -70,7 +70,7 @@ describe('the app on the mock', () => {
     const { mock } = open('/bots')
     fireEvent.click(await screen.findByRole('button', { name: 'Add bot' }))
     const dialog = screen.getByRole('dialog', { name: 'Add bot' })
-    await within(dialog).findByRole('option', { name: 'claude (claude-code)' })
+    await within(dialog).findByRole('option', { name: 'claude (Claude Code)' })
     fireEvent.change(within(dialog).getByPlaceholderText('e.g. reviewer'), { target: { value: 'fresh' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
     await waitFor(() => expect(mock.calls).toContain('POST /v1/bots/fresh/start'))
@@ -164,5 +164,47 @@ describe('a start that fails', () => {
     expect((starting as HTMLButtonElement).disabled).toBe(true)
     answer()
     expect(await screen.findByText('the agent exited while starting')).toBeTruthy()
+  })
+})
+
+describe('the transcript', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('is still there after a look at the Terminal', async () => {
+    open('/bots/docs-bot')
+    await screen.findByText('Read the timeout from the config, please.')
+    fireEvent.click(screen.getByRole('button', { name: 'terminal' }))
+    fireEvent.click(screen.getByRole('button', { name: 'transcript' }))
+    expect(await screen.findByText('Read the timeout from the config, please.')).toBeTruthy()
+  })
+})
+
+describe('with no bot', () => {
+  beforeEach(() => localStorage.clear())
+
+  it.each([
+    ['on a wide screen', true],
+    ['on a phone', false],
+  ])('offers to add one, once, %s', async (_, wide) => {
+    window.matchMedia = (query: string) =>
+      ({ matches: wide && query.includes('768'), media: query, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList
+    open('/bots', createMock({ delay: 0, bots: [] }))
+    await screen.findByText('Create a bot and zuis starts it for you.')
+    // The button in words, not the icon of the list's bar.
+    const offers = screen.getAllByRole('button', { name: 'Add bot' }).filter((b) => b.textContent === 'Add bot')
+    expect(offers).toHaveLength(1)
+    fireEvent.click(offers[0])
+    expect(screen.getByRole('dialog', { name: 'Add bot' })).toBeTruthy()
+  })
+})
+
+describe('labels', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('names agents and sources in words', async () => {
+    open('/profiles')
+    expect((await screen.findAllByText('Claude Code')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('built-in').length).toBeGreaterThan(0)
+    expect(screen.queryByText('claude-code')).toBeNull()
   })
 })

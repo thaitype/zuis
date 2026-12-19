@@ -4,6 +4,7 @@ import { errorText } from '@/api/errors'
 import { useAction, useProfiles, useStart } from '@/api/hooks'
 import { Modal } from '@/components/Modal'
 import { Button } from '@/components/ui/button'
+import { agentLabel } from '@/lib/labels'
 
 const NAME = /^[a-z][a-z0-9-]{0,31}$/
 
@@ -60,7 +61,7 @@ export function AddBotDialog({ onClose }: { onClose: () => void }) {
           >
             {profiles.map((p) => (
               <option key={p.name} value={p.name}>
-                {p.name} ({p.kind})
+                {p.name} ({agentLabel(p.kind)})
               </option>
             ))}
           </select>

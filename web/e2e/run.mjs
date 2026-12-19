@@ -105,6 +105,7 @@ try {
 
   await begin('1-4: add a bot, answer the trust question')
   await page.goto(`${stack.url}/bots`)
+  await see('No bots yet')
   await addBot('claude-1', 'stand-in')
   await isStatus('blocked')
   assert.ok(existsSync(path.join(stack.bots, 'claude-1/CLAUDE.md')), 'the home has CLAUDE.md')

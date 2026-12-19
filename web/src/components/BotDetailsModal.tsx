@@ -1,6 +1,7 @@
 import { useHealth, useProfiles } from '@/api/hooks'
 import type { BotInfo } from '@/api/types'
 import { Modal } from '@/components/Modal'
+import { agentLabel } from '@/lib/labels'
 import { dateTime } from '@/lib/time'
 
 export function BotDetailsModal({ bot, onClose }: { bot: BotInfo; onClose: () => void }) {
@@ -10,7 +11,7 @@ export function BotDetailsModal({ bot, onClose }: { bot: BotInfo; onClose: () =>
   const rows: [string, string][] = [
     ['Status', bot.status],
     ['Reason', bot.reason],
-    ['Profile', `${bot.profile} · ${kind}`],
+    ['Profile', `${bot.profile} · ${agentLabel(kind)}`],
     ['Home', bot.home],
     ['Created', dateTime(bot.created_at)],
     ['Last active', bot.last_active_at ? dateTime(bot.last_active_at) : '-'],

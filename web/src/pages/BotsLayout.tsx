@@ -16,7 +16,9 @@ export function BotsLayout() {
   const query = useBots()
   const [adding, setAdding] = useState(false)
   const context: BotsContext = { bots: query.data ?? [], loaded: query.data !== undefined, addBot: () => setAdding(true) }
-  const list = <BotList bots={context.bots} loading={query.isPending} onAdd={context.addBot} />
+  const list = (
+    <BotList bots={context.bots} loading={query.isPending} none={!desktop && query.data?.length === 0} onAdd={context.addBot} />
+  )
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

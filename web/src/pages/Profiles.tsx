@@ -5,6 +5,7 @@ import type { NewProfile } from '@/api/types'
 import { Modal } from '@/components/Modal'
 import { Confirm } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { agentLabel, sourceLabel } from '@/lib/labels'
 
 const EMPTY: NewProfile = { name: '', kind: 'claude-code', command: '', description: '', model: '' }
 const FIELD = 'rounded border border-border bg-background px-2 py-1.5'
@@ -34,14 +35,14 @@ export function Profiles() {
           {profiles.data?.map((p) => (
             <li key={p.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
               <span className="font-semibold">{p.name}</span>
-              <span className="text-muted-fg">{p.kind}</span>
+              <span className="text-muted-fg">{agentLabel(p.kind)}</span>
               <span className="min-w-0 text-muted-fg max-md:order-last max-md:basis-full md:flex-1">{p.description}</span>
               {p.source === 'stored' ? (
                 <Button variant="outline" size="sm" className="max-md:ml-auto" onClick={() => setRemoving(p.name)}>
                   Delete
                 </Button>
               ) : (
-                <span className="rounded border border-border px-1 text-xs text-muted-fg max-md:ml-auto">{p.source}</span>
+                <span className="rounded border border-border px-1 text-xs text-muted-fg max-md:ml-auto">{sourceLabel(p.source)}</span>
               )}
             </li>
           ))}
