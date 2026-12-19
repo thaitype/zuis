@@ -55,6 +55,9 @@ fn t21_builtins_and_profile_checks() {
     let mut unsupported = spec("codex", "codex");
     unsupported.permission_mode = Some("manual".into());
     assert!(resolve(unsupported).is_err());
+    let mut model = spec("codex", "codex");
+    model.model = Some("m".into());
+    assert!(resolve(model).is_err());
 
     let split = resolve(spec("claude-code", "A=~/x B='~/y z' claude C=~/kept")).expect("split");
     assert_eq!(

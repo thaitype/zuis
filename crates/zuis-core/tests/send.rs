@@ -273,6 +273,7 @@ async fn t15_bots_come_in_pages_of_50() {
             panic!("not a list");
         };
         sizes.push(items.len());
+        assert!(sizes.len() <= 3, "the cursor does not move on");
         seen.extend(items.into_iter().map(|v| v.binding.bot));
         after = next;
         if after.is_none() {

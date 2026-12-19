@@ -58,9 +58,12 @@ async fn t18_start_waits_for_all_three_signs() {
     assert_eq!(w.view("a").await.status, BotStatus::Created);
     assert!(w.engine.calls().is_empty());
 
+    let mut unnamed = agent(StateHint::Idle);
+    unnamed.agent = None;
     w.engine.play([
         vec![],
         vec![stale_idle()],
+        vec![unnamed],
         vec![agent(StateHint::Unknown)],
         vec![agent(StateHint::Idle)],
     ]);
@@ -69,7 +72,10 @@ async fn t18_start_waits_for_all_three_signs() {
         panic!("{started:?}");
     };
     assert_eq!((view.status, view.binding.epoch), (BotStatus::Ready, 1));
-    assert_eq!(w.engine.calls(), ["find", "start", "find", "find", "find"]);
+    assert_eq!(
+        w.engine.calls(),
+        ["find", "start", "find", "find", "find", "find"]
+    );
     assert_eq!(w.record("a"), view.binding);
 
     let again = start(&w, "a", StartMode::Fresh).await;
