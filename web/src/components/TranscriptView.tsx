@@ -1,8 +1,7 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { useApi } from '@/api/context'
-import { TRANSCRIPT_POLL_MS } from '@/api/hooks'
+import { useTranscriptTail } from '@/api/hooks'
 import type { ToolCall, Turn } from '@/api/pending'
 import { Markdown } from '@/components/Markdown'
 import { buildDisplayItems, groupHeader, type ToolGroup } from '@/lib/displayItems'
@@ -94,11 +93,7 @@ export function TranscriptView({
   const api = useApi()
   const [list, setList] = useState(EMPTY_LIST)
   const [earlier, setEarlier] = useState(false)
-  const tail = useQuery({
-    queryKey: ['transcript', name],
-    queryFn: () => api.transcript(name, WINDOW, 0),
-    refetchInterval: TRANSCRIPT_POLL_MS,
-  })
+  const tail = useTranscriptTail(name, WINDOW)
 
   const [seen, setSeen] = useState(tail.data)
   if (tail.data && tail.data !== seen) {
