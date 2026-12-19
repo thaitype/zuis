@@ -273,7 +273,11 @@ fn bot(status: &str, home: &str) -> String {
 
 #[tokio::test]
 async fn t17_the_cli_shows_values_it_does_not_know() {
-    let page = format!(r#"{{"items":[{}],"next":null}}"#, bot("sleeping", "/srv/a"));
+    // Laid out as no JSON writer here would, to show it is passed on untouched.
+    let page = format!(
+        r#"{{ "next": null,  "items": [{}] }}"#,
+        bot("sleeping", "/srv/a")
+    );
     let body = page.clone();
     let (url, _) = stub(move |_| Some(body.clone())).await;
     let ran = zuis(&url, &["ls"], "").await;
