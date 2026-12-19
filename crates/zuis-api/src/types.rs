@@ -171,6 +171,10 @@ pub struct BotInfo {
     pub epoch: u32,
     /// RFC 3339.
     pub created_at: String,
+    /// The conversation that continue would resume. Absent until a start of an
+    /// agent that has sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_session: Option<String>,
     /// Set when stopping left something behind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,

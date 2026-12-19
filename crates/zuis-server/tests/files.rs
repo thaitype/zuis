@@ -2,6 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 use zuis_core::terminal::SessionFiles;
 use zuis_core::terminal::{BotLabel, ConfigDir, EngineKind, KindTable, TerminalBinding};
@@ -77,8 +78,20 @@ fn t9_home_is_a_fresh_repository() {
     );
 }
 
+/// Opens a directory whose last registry was dropped. Another test that runs a
+/// program holds a copy of the lock until that program has started.
+async fn reopen(dir: &Path) -> Result<SqliteRegistry, RegistryError> {
+    for _ in 0..100 {
+        match SqliteRegistry::open(dir, ENGINES).await {
+            Err(RegistryError::Locked(_)) => std::thread::sleep(Duration::from_millis(10)),
+            other => return other,
+        }
+    }
+    SqliteRegistry::open(dir, ENGINES).await
+}
+
 async fn open(dir: &Path) -> SqliteRegistry {
-    SqliteRegistry::open(dir, ENGINES).await.expect("open")
+    reopen(dir).await.expect("open")
 }
 
 fn database(dir: &Path) -> SqliteDb {
@@ -203,7 +216,7 @@ async fn a_database_that_cannot_be_used_stops_the_start() {
         let tmp = tempfile::tempdir().expect("tmp");
         open(tmp.path()).await.save(&binding("a")).expect("save");
         run(tmp.path(), sql).await;
-        let failed = SqliteRegistry::open(tmp.path(), ENGINES).await.map(|_| ());
+        let failed = reopen(tmp.path()).await.map(|_| ());
         let error = failed.expect_err(sql).to_string();
         assert!(
             error.contains("zuis.db") && error.contains(expected),

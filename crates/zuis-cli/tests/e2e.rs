@@ -171,6 +171,11 @@ async fn t16_a_first_message_and_a_chosen_session() {
     let argv = fs::read_to_string(herdr.base().join("argv")).expect("argv");
     let mut words = argv.split_whitespace().skip_while(|w| *w != "--session-id");
     let id = words.nth(1).expect("id").to_owned();
+    let listed = ok(url, &["--json", "ls"]).await;
+    assert!(
+        listed.contains(&format!("\"agent_session\":\"{id}\"")),
+        "{listed}"
+    );
     assert!(!wrong.exists(), "the pane's variable reached the agent");
     assert!(herdr.base().join("h/.claude/projects").is_dir());
 

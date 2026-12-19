@@ -109,6 +109,10 @@ fn time(at: Timestamp) -> Result<String, Failure> {
 
 fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
     let binding = view.binding;
+    let agent_session = match &binding.agent {
+        AgentBinding::Terminal(t) => t.agent_session.clone(),
+        _ => None,
+    };
     let agent = match &binding.agent {
         AgentBinding::Terminal(t) => AgentInfo {
             kind: binding.agent.kind().into(),
@@ -132,6 +136,7 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         reason: zuis_api::StatusReason::from_wire(view.reason.as_str()),
         epoch: binding.epoch,
         created_at: time(binding.created_at)?,
+        agent_session,
         detail,
         sent: None,
         not_sent: None,

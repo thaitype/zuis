@@ -470,3 +470,20 @@ async fn a_start_takes_a_message_and_a_session() {
     assert_eq!(bot.sent.expect("sent").outcome, SendOutcome::Delivered);
     assert!(bot.not_sent.is_none());
 }
+
+#[tokio::test]
+async fn a_bot_says_which_session_it_would_continue() {
+    let s = serve().await;
+    s.create("a").await;
+    let bot = s.client.bot("a").await.expect("get");
+    assert_eq!(bot.agent_session, None);
+    s.engine.play([vec![], vec![agent(StateHint::Idle)]]);
+    let started = s.client.start("a", &StartBot::default()).await;
+    let id = started.expect("start").agent_session.expect("a session");
+    let db = SqliteDb::open(&s.dir.path().join("state/zuis.db")).expect("db");
+    let row = Stmt::new("SELECT agent_session FROM bots");
+    let rows = db.query(row).await.expect("query");
+    assert_eq!(rows[0].text("agent_session").expect("stored"), id);
+    let list = s.client.bots(None, None, None).await.expect("list");
+    assert_eq!(list.items[0].agent_session.as_deref(), Some(id.as_str()));
+}

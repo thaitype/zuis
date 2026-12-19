@@ -517,6 +517,13 @@
           "agent": {
             "$ref": "#/components/schemas/AgentInfo"
           },
+          "agent_session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The conversation that continue would resume. Absent until a start of an\nagent that has sessions."
+          },
           "created_at": {
             "type": "string",
             "description": "RFC 3339."

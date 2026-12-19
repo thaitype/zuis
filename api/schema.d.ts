@@ -175,6 +175,11 @@ export interface components {
         };
         BotInfo: {
             agent: components["schemas"]["AgentInfo"];
+            /**
+             * @description The conversation that continue would resume. Absent until a start of an
+             *     agent that has sessions.
+             */
+            agent_session?: string | null;
             /** @description RFC 3339. */
             created_at: string;
             /** @description Set when stopping left something behind. */
