@@ -1,0 +1,67 @@
+//! `api/openapi.json` is committed so others can generate clients from it.
+
+use std::fs;
+
+use serde_json::Value;
+use zuis_server::http::openapi;
+
+#[test]
+fn t11_the_committed_document_matches_the_code() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../api/openapi.json");
+    let committed = fs::read_to_string(path).expect("api/openapi.json");
+    assert!(
+        committed == openapi(),
+        "api/openapi.json is out of date; run: \
+         cargo run -p zuis-server -- openapi > api/openapi.json"
+    );
+}
+
+#[test]
+fn t11_every_route_is_in_the_document() {
+    let document: Value = serde_json::from_str(&openapi()).expect("json");
+    let mut routes = Vec::new();
+    for (path, operations) in document["paths"].as_object().expect("paths") {
+        for method in operations.as_object().expect("operations").keys() {
+            routes.push(format!("{method} {path}"));
+        }
+    }
+    routes.sort();
+    assert_eq!(
+        routes,
+        [
+            "delete /v1/bots/{name}",
+            "get /v1/bots",
+            "get /v1/bots/{name}",
+            "get /v1/bots/{name}/screen",
+            "get /v1/health",
+            "get /v1/profiles",
+            "post /v1/bots",
+            "post /v1/bots/{name}/keys",
+            "post /v1/bots/{name}/messages",
+            "post /v1/bots/{name}/start",
+            "post /v1/bots/{name}/stop",
+        ]
+    );
+}
+
+#[test]
+fn t11_query_parameters_are_optional_and_in_the_query() {
+    let document: Value = serde_json::from_str(&openapi()).expect("json");
+    let mut queries = Vec::new();
+    for operations in document["paths"].as_object().expect("paths").values() {
+        for operation in operations.as_object().expect("operations").values() {
+            for p in operation["parameters"].as_array().into_iter().flatten() {
+                let name = p["name"].as_str().expect("name");
+                match p["in"].as_str() {
+                    Some("path") => assert_eq!(name, "name"),
+                    _ => {
+                        assert_ne!(p["required"], true, "{name}");
+                        queries.push(name.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    queries.sort();
+    assert_eq!(queries, ["after", "force", "limit", "lines", "q"]);
+}

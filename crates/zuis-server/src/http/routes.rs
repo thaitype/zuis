@@ -60,6 +60,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Params<T> {
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct ListQuery {
     /// Only bots whose name contains this.
     q: Option<String>,
@@ -70,6 +71,7 @@ struct ListQuery {
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct RemoveQuery {
     /// Stop a running bot first.
     #[serde(default)]
@@ -77,6 +79,7 @@ struct RemoveQuery {
 }
 
 #[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct ScreenQuery {
     /// 1 to 1000, 80 by default.
     lines: Option<u16>,
