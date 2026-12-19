@@ -12,13 +12,15 @@ use zuis_core::terminal::{
 
 use crate::config::HerdrConfig;
 use crate::keys::herdr_name;
-use crate::{ENGINE, client, wire};
+use crate::{ENGINE, client, server, wire};
 
 pub struct HerdrEngine {
     config: HerdrConfig,
 }
 
 const POLL: Duration = Duration::from_millis(100);
+/// A started server answers within milliseconds; this is for a loaded host.
+const SERVER_WAIT: Duration = Duration::from_secs(5);
 
 fn refused(code: &str, message: impl Into<String>) -> EngineError {
     EngineError::Rejected {
@@ -152,6 +154,28 @@ impl TerminalEngine for HerdrEngine {
         Ok(EngineInfo {
             version: pong.version,
         })
+    }
+
+    async fn ensure_running(&self) -> Result<(), EngineError> {
+        let Err(down) = self.check().await else {
+            return Ok(());
+        };
+        // Only an unreachable server is started; one that answers oddly or
+        // slowly is there.
+        let (EngineError::Unavailable(_), Some(session)) = (&down, &self.config.spawn) else {
+            return Err(down);
+        };
+        server::spawn(&self.config, session)
+            .map_err(|e| EngineError::Unavailable(format!("cannot start herdr: {e}")))?;
+        let began = Instant::now();
+        loop {
+            sleep(POLL).await;
+            match self.check().await {
+                Ok(_) => return Ok(()),
+                Err(e) if began.elapsed() >= SERVER_WAIT => return Err(e),
+                Err(_) => {}
+            }
+        }
     }
 
     async fn find(&self, label: &BotLabel) -> Result<Vec<Found>, EngineError> {

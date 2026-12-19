@@ -72,6 +72,11 @@ pub fn only_a_shell(foreground: &[String]) -> bool {
 pub trait TerminalEngine: Send + Sync {
     fn kind(&self) -> EngineKind;
     async fn check(&self) -> Result<EngineInfo, EngineError>;
+    /// Starts the engine if it is not there and may be started. Called before
+    /// an agent is started, and at no other time.
+    async fn ensure_running(&self) -> Result<(), EngineError> {
+        self.check().await.map(drop)
+    }
     /// Every pane that carries this label.
     async fn find(&self, label: &BotLabel) -> Result<Vec<Found>, EngineError>;
     /// Runs the command in the labelled pane if only a shell is there,

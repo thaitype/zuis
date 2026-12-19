@@ -180,9 +180,10 @@ impl Core {
         let provider = self.provider(&binding)?;
         if binding.lifecycle == Lifecycle::Started {
             match provider.status(&binding).await {
-                BotStatus::NotRunning | BotStatus::Missing => {}
+                // An engine that is gone took its agents with it, and the
+                // start may bring it back. The provider looks again then.
+                BotStatus::NotRunning | BotStatus::Missing | BotStatus::Unavailable => {}
                 BotStatus::Ambiguous => return Err(ambiguous(&bot)),
-                BotStatus::Unavailable => return Err(unavailable(&bot)),
                 _ => return Err(running(&bot)),
             }
         }

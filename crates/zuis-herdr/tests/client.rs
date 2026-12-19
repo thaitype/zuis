@@ -321,3 +321,60 @@ async fn t22_a_new_pane_without_a_shell_is_closed() {
     let methods: Vec<_> = changes(&server).into_iter().map(|(m, _)| m).collect();
     assert_eq!(methods, ["workspace.create", "pane.rename", "pane.close"]);
 }
+
+/// A stand-in for the `herdr` program that notes how it was run.
+fn noting_program(dir: &std::path::Path) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let program = dir.join("herdr");
+    let notes = dir.join("notes");
+    let script = format!(
+        "#!/bin/sh\nread -r _ _ _ _ _ sid _ < /proc/$$/stat\necho \"$* mark=$MARK leader=$((sid == $$))\" >> {}\n",
+        notes.display()
+    );
+    std::fs::write(&program, script).expect("script");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    (program, notes)
+}
+
+#[tokio::test]
+async fn t16_a_missing_server_is_started_detached() {
+    let dir = tempfile::tempdir_in("/tmp").expect("dir");
+    let (program, notes) = noting_program(dir.path());
+    let config = HerdrConfig::session("zuis-try-unit", dir.path(), dir.path().join("log/h.log"))
+        .with_program(program)
+        .with_env(vec![("MARK".into(), "1".into())]);
+    assert_eq!(
+        config.socket_path(),
+        dir.path().join("herdr/sessions/zuis-try-unit/herdr.sock")
+    );
+
+    let off = HerdrEngine::new(config.clone().without_spawn());
+    assert!(off.ensure_running().await.is_err());
+    assert!(!notes.exists(), "not allowed to start");
+
+    let error = HerdrEngine::new(config).ensure_running().await;
+    assert!(
+        matches!(error, Err(EngineError::Unavailable(_))),
+        "{error:?}"
+    );
+    let noted = std::fs::read_to_string(&notes).expect("notes");
+    assert_eq!(noted, "--session zuis-try-unit server mark=1 leader=1\n");
+}
+
+#[tokio::test]
+async fn t16_a_running_server_is_left_alone() {
+    let server = Server::start();
+    server.on("ping", line(fixture("ping")));
+    server.engine().ensure_running().await.expect("running");
+    assert_eq!(server.params().len(), 1);
+}
+
+#[test]
+fn t16_the_default_session_has_its_own_socket_path() {
+    let at = |name| {
+        let config = HerdrConfig::session(name, "/srv/c".as_ref(), "/srv/log".into());
+        config.socket_path().to_owned()
+    };
+    assert_eq!(at("default"), PathBuf::from("/srv/c/herdr/herdr.sock"));
+    assert_eq!(at("x"), PathBuf::from("/srv/c/herdr/sessions/x/herdr.sock"));
+}

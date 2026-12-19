@@ -276,3 +276,22 @@ async fn t26_stop_types_exit_only_into_a_listening_agent() {
     assert!(detail.contains("could not be closed"), "{detail}");
     assert_eq!(w.view("a").await.status, BotStatus::Stopped);
 }
+
+#[tokio::test(start_paused = true)]
+async fn t18_a_start_brings_a_gone_engine_back() {
+    let w = world();
+    w.started("a").await;
+    w.engine.script().down = true;
+    let failed = start(&w, "a", StartMode::Fresh).await;
+    assert_eq!(code(failed), ErrorCode::EngineUnavailable);
+
+    w.engine.script().can_start = true;
+    comes_up(&w);
+    start(&w, "a", StartMode::Fresh).await.expect("start");
+
+    // Also for the first start of a bot.
+    w.create("b", "claude").await.expect("create");
+    w.engine.script().down = true;
+    comes_up(&w);
+    start(&w, "b", StartMode::Fresh).await.expect("first start");
+}

@@ -355,6 +355,7 @@ impl AgentProvider for TerminalAgent {
         let (argv, agent_session) = Self::launch(terminal, profile, kind, mode)?;
         command_line(&profile.env, &argv)?;
 
+        engine.ensure_running().await.map_err(engine_error)?;
         let panes = engine.find(&terminal.label).await.map_err(engine_error)?;
         match panes.as_slice() {
             [] => {}

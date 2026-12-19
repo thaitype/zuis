@@ -4,6 +4,7 @@ mod client;
 mod config;
 mod engine;
 mod keys;
+mod server;
 mod wire;
 
 pub use config::HerdrConfig;

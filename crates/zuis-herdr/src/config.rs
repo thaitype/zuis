@@ -9,7 +9,6 @@ pub struct HerdrConfig {
     /// The session to start a server for; `None` never starts one.
     pub(crate) spawn: Option<String>,
     pub(crate) program: PathBuf,
-    #[allow(dead_code)] // used once servers are started
     pub(crate) log: PathBuf,
     pub(crate) env: Option<Vec<(OsString, OsString)>>,
     pub(crate) timeout: Duration,
