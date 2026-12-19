@@ -21,7 +21,7 @@ pub use error::{CoreError, ErrorCode};
 pub use key::Key;
 pub use name::{BotName, ProfileName};
 pub use profile::{AgentKind, Profile, ProfileInfo, ProfileSet, ProfileSpec};
-pub use provider::{AgentProvider, NewAgent, TerminalControl};
+pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl};
 pub use registry::{BotRegistry, HomeMaker};
 pub use status::{BotStatus, Delivery, SendOutcome, SendResult};
 pub use time::OffsetDateTime as Timestamp;

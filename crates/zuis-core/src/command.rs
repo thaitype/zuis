@@ -6,6 +6,7 @@ use crate::binding::Binding;
 use crate::key::Key;
 use crate::name::{BotName, ProfileName};
 use crate::profile::ProfileInfo;
+use crate::provider::StartMode;
 use crate::status::{BotStatus, SendResult};
 
 #[derive(Debug, Clone)]
@@ -15,6 +16,18 @@ pub enum Command {
         bot: BotName,
         profile: ProfileName,
         home: Option<PathBuf>,
+    },
+    StartBot {
+        bot: BotName,
+        mode: StartMode,
+    },
+    StopBot {
+        bot: BotName,
+    },
+    /// The home is never removed.
+    RemoveBot {
+        bot: BotName,
+        force: bool,
     },
     SendMessage {
         bot: BotName,
@@ -55,6 +68,11 @@ pub enum CommandOutput {
         next: Option<BotName>,
     },
     Profiles(Vec<ProfileInfo>),
+    Stopped {
+        bot: BotView,
+        detail: Option<String>,
+    },
+    Removed,
     Sent(SendResult),
     KeysSent,
     Screen {

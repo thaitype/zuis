@@ -14,7 +14,7 @@ use crate::error::{CoreError, ErrorCode};
 use crate::key::Key;
 use crate::name::{BotName, ProfileName};
 use crate::profile::ProfileSet;
-use crate::provider::{AgentProvider, unsupported};
+use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
 use crate::registry::{BotRegistry, HomeMaker};
 use crate::status::{BotStatus, SendResult};
 
@@ -67,6 +67,9 @@ impl Core {
     ) -> Result<CommandOutput, CoreError> {
         match command {
             Command::CreateBot { bot, profile, home } => self.create(bot, profile, home).await,
+            Command::StartBot { bot, mode } => self.start(bot, mode).await,
+            Command::StopBot { bot } => self.stop(bot).await,
+            Command::RemoveBot { bot, force } => self.remove(bot, force).await,
             Command::SendMessage { bot, text } => self.send(bot, &text).await,
             Command::SendKeys { bot, keys, epoch } => self.send_keys(bot, &keys, epoch).await,
             Command::PeekBot { bot, lines } => self.peek(bot, lines).await,
@@ -169,6 +172,96 @@ impl Core {
         };
         self.registry.save(&binding)?;
         Ok(CommandOutput::Bot(self.view(binding).await?))
+    }
+
+    async fn start(&self, bot: BotName, mode: StartMode) -> Result<CommandOutput, CoreError> {
+        let _guard = self.lock(&bot).await?;
+        let mut binding = self.record(&bot)?;
+        let provider = self.provider(&binding)?;
+        if binding.lifecycle == Lifecycle::Started {
+            match provider.status(&binding).await {
+                BotStatus::NotRunning | BotStatus::Missing => {}
+                BotStatus::Ambiguous => return Err(ambiguous(&bot)),
+                BotStatus::Unavailable => return Err(unavailable(&bot)),
+                _ => return Err(running(&bot)),
+            }
+        }
+        let profile = self.profiles.get(&binding.profile).ok_or_else(|| {
+            CoreError::new(
+                ErrorCode::ProfileUnknown,
+                format!("no profile {}", binding.profile),
+            )
+        })?;
+        let started = provider.start(&binding, profile, mode).await?;
+        binding.agent = started.agent;
+        binding.lifecycle = Lifecycle::Started;
+        match started.end {
+            StartEnd::Running(status) => {
+                binding.epoch += 1;
+                self.registry.save(&binding)?;
+                Ok(CommandOutput::Bot(BotView { binding, status }))
+            }
+            StartEnd::TimedOut(screen) => {
+                // Stored all the same: there is a pane, and a session to resume.
+                self.registry.save(&binding)?;
+                Err(CoreError::new(
+                    ErrorCode::StartTimeout,
+                    format!("{bot} was not ready in time; look at its screen"),
+                )
+                .with_detail(screen))
+            }
+        }
+    }
+
+    async fn stop(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
+        let _guard = self.lock(&bot).await?;
+        let mut binding = self.record(&bot)?;
+        // Also for a bot that is stopped or was never started: a failed start
+        // or close can leave its pane behind.
+        let detail = self.close(&binding).await?;
+        if binding.lifecycle != Lifecycle::Created {
+            binding.lifecycle = Lifecycle::Stopped;
+            self.registry.save(&binding)?;
+        }
+        let bot = self.view(binding).await?;
+        Ok(CommandOutput::Stopped { bot, detail })
+    }
+
+    /// Stops whatever the bot has. A bot that was never started can be handled
+    /// while its engine is unreachable.
+    async fn close(&self, binding: &Binding) -> Result<Option<String>, CoreError> {
+        match self.provider(binding)?.stop(binding).await {
+            Err(e)
+                if binding.lifecycle == Lifecycle::Created
+                    && e.code == ErrorCode::EngineUnavailable =>
+            {
+                Ok(None)
+            }
+            result => result,
+        }
+    }
+
+    async fn remove(&self, bot: BotName, force: bool) -> Result<CommandOutput, CoreError> {
+        let _guard = self.lock(&bot).await?;
+        let binding = self.record(&bot)?;
+        if binding.lifecycle != Lifecycle::Stopped {
+            match self.provider(&binding)?.status(&binding).await {
+                BotStatus::NotRunning | BotStatus::Missing => {}
+                BotStatus::Ambiguous => return Err(ambiguous(&bot)),
+                // Removing now could leave an agent nobody knows about.
+                BotStatus::Unavailable if binding.lifecycle == Lifecycle::Started => {
+                    return Err(unavailable(&bot));
+                }
+                BotStatus::Unavailable => {}
+                _ if !force => return Err(running(&bot)),
+                _ => {}
+            }
+        }
+        if let Some(detail) = self.close(&binding).await? {
+            return Err(CoreError::new(ErrorCode::EngineFailed, detail));
+        }
+        self.registry.remove(&bot)?;
+        Ok(CommandOutput::Removed)
     }
 
     async fn send(&self, bot: BotName, text: &str) -> Result<CommandOutput, CoreError> {
@@ -277,4 +370,22 @@ impl Core {
         }
         Ok(CommandOutput::Bots { items, next })
     }
+}
+
+fn running(bot: &BotName) -> CoreError {
+    CoreError::new(ErrorCode::BotRunning, format!("{bot} is running"))
+}
+
+fn ambiguous(bot: &BotName) -> CoreError {
+    CoreError::new(
+        ErrorCode::BotAmbiguous,
+        format!("more than one pane has the label of {bot}"),
+    )
+}
+
+fn unavailable(bot: &BotName) -> CoreError {
+    CoreError::new(
+        ErrorCode::EngineUnavailable,
+        format!("cannot reach the engine of {bot}"),
+    )
 }

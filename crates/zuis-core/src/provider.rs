@@ -17,12 +17,43 @@ pub struct NewAgent {
     pub instruction_file: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartMode {
+    Fresh,
+    /// Resume the conversation zuis started for this bot.
+    Continue,
+}
+
+/// How a start ended once the agent was launched.
+#[derive(Debug, Clone)]
+pub enum StartEnd {
+    Running(BotStatus),
+    /// Not ready in time, with the last screen. The agent may still come up.
+    TimedOut(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct Started {
+    /// The binding to store from now on.
+    pub agent: AgentBinding,
+    pub end: StartEnd,
+}
+
 #[async_trait]
 pub trait AgentProvider: Send + Sync {
     /// Matches [`AgentBinding::kind`] of the bots it drives.
     fn agent_kind(&self) -> &'static str;
     /// `None` if this provider does not run the profile's kind.
     fn bind(&self, bot: &BotName, profile: &Profile) -> Option<NewAgent>;
+    /// An error means nothing about the bot's record should change.
+    async fn start(
+        &self,
+        binding: &Binding,
+        profile: &Profile,
+        mode: StartMode,
+    ) -> Result<Started, CoreError>;
+    /// Returns a note if the bot is stopped but something was left behind.
+    async fn stop(&self, binding: &Binding) -> Result<Option<String>, CoreError>;
     async fn send(&self, binding: &Binding, text: &str) -> Result<Delivery, CoreError>;
     async fn status(&self, binding: &Binding) -> BotStatus;
     async fn peek(&self, binding: &Binding, lines: u16) -> Result<String, CoreError>;

@@ -6,16 +6,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use tokio::time::{Instant, sleep};
 
 use super::{
-    BotLabel, EngineError, Found, KindTable, StateHint, TerminalBinding, TerminalEngine, clean_text,
+    BotLabel, EngineError, Found, KindSpec, KindTable, SessionRef, SessionSpec, StateHint,
+    TerminalBinding, TerminalEngine, clean_text, command_line,
 };
 use crate::binding::{AgentBinding, Binding};
 use crate::error::{CoreError, ErrorCode};
 use crate::key::Key;
 use crate::name::BotName;
 use crate::profile::Profile;
-use crate::provider::{AgentProvider, NewAgent, TerminalControl};
+use crate::provider::{
+    AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl, unsupported,
+};
 use crate::status::{BotStatus, Delivery, SendOutcome};
 
 /// How long to wait for things to happen in a pane.
@@ -23,12 +27,21 @@ use crate::status::{BotStatus, Delivery, SendOutcome};
 pub struct Timing {
     /// Between two looks at the pane.
     pub poll: Duration,
+    /// For a started agent to become ready or ask a question.
+    pub start: Duration,
+    /// For an agent asked to exit to be gone.
+    pub exit: Duration,
+    /// A start has failed if only a shell is there for this long.
+    pub shell_grace: Duration,
 }
 
 impl Default for Timing {
     fn default() -> Self {
         Self {
             poll: Duration::from_millis(100),
+            start: Duration::from_secs(30),
+            exit: Duration::from_secs(20),
+            shell_grace: Duration::from_secs(5),
         }
     }
 }
@@ -42,6 +55,18 @@ pub struct TerminalAgent {
 
 fn runs(found: &Found, process: &str) -> bool {
     found.foreground.iter().any(|p| p == process)
+}
+
+const SHELLS: [&str; 6] = ["bash", "sh", "zsh", "fish", "dash", "ksh"];
+/// Screen lines kept with a failed start.
+const FAILURE_LINES: u16 = 200;
+
+fn only_a_shell(found: &Found) -> bool {
+    !found.foreground.is_empty()
+        && found
+            .foreground
+            .iter()
+            .all(|p| SHELLS.contains(&p.as_str()))
 }
 
 fn engine_error(error: EngineError) -> CoreError {
@@ -132,6 +157,149 @@ impl TerminalAgent {
         }
     }
 
+    /// The command of a start, with the session it belongs to.
+    fn launch(
+        terminal: &TerminalBinding,
+        profile: &Profile,
+        kind: &KindSpec,
+        mode: StartMode,
+    ) -> Result<(Vec<String>, Option<String>), CoreError> {
+        let session = match mode {
+            // zuis picks the id, so it only ever resumes its own.
+            StartMode::Fresh => kind
+                .session
+                .map(|flags| (flags.fresh, uuid::Uuid::new_v4().to_string())),
+            StartMode::Continue => {
+                let flags = kind
+                    .session
+                    .ok_or_else(|| unsupported("continue for this kind"))?;
+                let id = terminal.agent_session.clone().ok_or_else(|| {
+                    CoreError::new(ErrorCode::NoSession, "there is no session to continue")
+                })?;
+                Some((flags.resume, id))
+            }
+        };
+        let mut argv = profile.argv.clone();
+        let flags = [
+            (kind.model_flag, &profile.model),
+            (kind.permission_flag, &profile.permission_mode),
+        ];
+        for (flag, value) in flags {
+            if let (Some(flag), Some(value)) = (flag, value) {
+                argv.extend([flag.to_owned(), value.clone()]);
+            }
+        }
+        if let Some((flag, id)) = &session {
+            argv.extend([(*flag).to_owned(), id.clone()]);
+        }
+        Ok((argv, session.map(|(_, id)| id)))
+    }
+
+    /// Looks at the pane until the agent is ready, asks a question, goes away
+    /// or the time is up. It never answers the question.
+    async fn wait_for_start(
+        &self,
+        engine: &Arc<dyn TerminalEngine>,
+        label: &BotLabel,
+        kind: &KindSpec,
+        mode: StartMode,
+        mut session: SessionRef,
+    ) -> Result<StartEnd, CoreError> {
+        let began = Instant::now();
+        let mut seen = false;
+        loop {
+            sleep(self.timing.poll).await;
+            let mut gone = false;
+            match engine.find(label).await.as_deref() {
+                Ok([found]) => {
+                    session = found.session.clone();
+                    if runs(found, kind.expect_process) {
+                        seen = true;
+                        if kind.engine_agent.is_none() {
+                            return Ok(StartEnd::Running(BotStatus::Unknown));
+                        }
+                        if found.agent.as_deref() == kind.engine_agent {
+                            match found.hint {
+                                StateHint::Idle => {
+                                    return Ok(StartEnd::Running(BotStatus::Ready));
+                                }
+                                StateHint::Blocked => {
+                                    return Ok(StartEnd::Running(BotStatus::Blocked));
+                                }
+                                StateHint::Working | StateHint::Unknown => {}
+                            }
+                        }
+                    } else {
+                        // Right after typing, the shell is still there.
+                        gone = seen
+                            || (only_a_shell(found) && began.elapsed() >= self.timing.shell_grace);
+                    }
+                }
+                Ok([]) => gone = true,
+                Ok(_) => {
+                    return Err(CoreError::new(
+                        ErrorCode::BotAmbiguous,
+                        "more than one pane has the bot's label",
+                    ));
+                }
+                // A passing failure; the time limit still holds.
+                Err(_) => {}
+            }
+            if gone || began.elapsed() >= self.timing.start {
+                let screen = engine
+                    .peek(&session, FAILURE_LINES)
+                    .await
+                    .unwrap_or_default();
+                if !gone {
+                    return Ok(StartEnd::TimedOut(screen));
+                }
+                let code = match mode {
+                    StartMode::Fresh => ErrorCode::StartFailed,
+                    StartMode::Continue => ErrorCode::ContinueFailed,
+                };
+                return Err(
+                    CoreError::new(code, "the agent exited while starting").with_detail(screen)
+                );
+            }
+        }
+    }
+
+    /// Asks the agent to exit and waits for it, within the time limit.
+    async fn ask_to_exit(
+        &self,
+        engine: &Arc<dyn TerminalEngine>,
+        terminal: &TerminalBinding,
+        found: &Found,
+    ) {
+        // Only when it surely reads input: text typed at a question picks an
+        // answer.
+        if !matches!(
+            self.assess(terminal, found),
+            BotStatus::Ready | BotStatus::Working
+        ) {
+            return;
+        }
+        let Some(text) = self
+            .kinds
+            .by_process(&terminal.expect_process)
+            .and_then(|k| k.exit_text)
+        else {
+            return;
+        };
+        if engine.submit(&found.session, text).await.is_err() {
+            return;
+        }
+        let began = Instant::now();
+        while began.elapsed() < self.timing.exit {
+            sleep(self.timing.poll).await;
+            match engine.find(&terminal.label).await.as_deref() {
+                Ok([found]) if runs(found, &terminal.expect_process) => {}
+                Err(_) => {}
+                Ok(_) => return,
+            }
+        }
+    }
+
     /// The pane, if the agent is still in it.
     async fn running_pane(
         &self,
@@ -171,6 +339,97 @@ impl AgentProvider for TerminalAgent {
                 agent_session: None,
             }),
             instruction_file: kind.instruction_file.to_owned(),
+        })
+    }
+
+    async fn start(
+        &self,
+        binding: &Binding,
+        profile: &Profile,
+        mode: StartMode,
+    ) -> Result<Started, CoreError> {
+        let (terminal, engine) = self.terminal(binding)?;
+        // The profile may have been changed to another kind since create.
+        let kind = self
+            .kinds
+            .get(&profile.kind.0)
+            .filter(|k| k.expect_process == terminal.expect_process)
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorCode::ProfileUnknownKind,
+                    format!("profile {} no longer fits this bot", profile.name),
+                )
+            })?;
+        let (argv, agent_session) = Self::launch(terminal, profile, kind, mode)?;
+        command_line(&profile.env, &argv)?;
+
+        let panes = engine.find(&terminal.label).await.map_err(engine_error)?;
+        match panes.as_slice() {
+            [] => {}
+            [pane] if runs(pane, kind.expect_process) => {
+                return Err(CoreError::new(
+                    ErrorCode::BotRunning,
+                    format!("{} is running", binding.bot),
+                ));
+            }
+            [pane] if only_a_shell(pane) => {}
+            [pane] => {
+                return Err(CoreError::new(
+                    ErrorCode::StartFailed,
+                    format!(
+                        "the bot's pane runs {}; nothing was typed",
+                        pane.foreground.join(", ")
+                    ),
+                ));
+            }
+            _ => {
+                return Err(CoreError::new(
+                    ErrorCode::BotAmbiguous,
+                    "more than one pane has the bot's label",
+                ));
+            }
+        }
+        let spec = SessionSpec {
+            label: terminal.label.clone(),
+            cwd: binding.home.clone(),
+            env: profile.env.clone(),
+            argv,
+        };
+        let pane = engine.start_session(&spec).await.map_err(engine_error)?;
+        let end = self
+            .wait_for_start(engine, &terminal.label, kind, mode, pane.session)
+            .await?;
+        Ok(Started {
+            agent: AgentBinding::Terminal(TerminalBinding {
+                agent_session,
+                ..terminal.clone()
+            }),
+            end,
+        })
+    }
+
+    async fn stop(&self, binding: &Binding) -> Result<Option<String>, CoreError> {
+        let (terminal, engine) = self.terminal(binding)?;
+        let panes = engine.find(&terminal.label).await.map_err(engine_error)?;
+        match panes.as_slice() {
+            [] => return Ok(None),
+            [pane] => self.ask_to_exit(engine, terminal, pane).await,
+            _ => {
+                return Err(CoreError::new(
+                    ErrorCode::BotAmbiguous,
+                    "more than one pane has the bot's label",
+                ));
+            }
+        }
+        // Looked up again: waiting takes time and pane ids are reused.
+        let closed = match engine.find(&terminal.label).await.as_deref() {
+            Ok([pane]) => engine.stop_session(&pane.session).await,
+            Ok(_) => Ok(()),
+            Err(e) => Err(e.clone()),
+        };
+        Ok(match closed {
+            Ok(()) | Err(EngineError::NotFound) => None,
+            Err(e) => Some(format!("the pane could not be closed: {e}")),
         })
     }
 

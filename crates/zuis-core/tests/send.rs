@@ -9,7 +9,7 @@ use support::*;
 use zuis_core::terminal::{EngineError, KindTable, StateHint, builtin_profiles};
 use zuis_core::{
     AgentProvider, Binding, BotName, BotStatus, Command, CommandOutput, Core, CoreError, Delivery,
-    ErrorCode, Key, NewAgent, Profile, SendOutcome,
+    ErrorCode, Key, NewAgent, Profile, SendOutcome, StartMode, Started,
 };
 
 /// A provider with no terminal, no label and no process.
@@ -22,6 +22,17 @@ impl AgentProvider for PlainProvider {
     }
     fn bind(&self, _bot: &BotName, _profile: &Profile) -> Option<NewAgent> {
         None
+    }
+    async fn start(
+        &self,
+        _binding: &Binding,
+        _profile: &Profile,
+        _mode: StartMode,
+    ) -> Result<Started, CoreError> {
+        Err(CoreError::new(ErrorCode::Unsupported, "plain"))
+    }
+    async fn stop(&self, _binding: &Binding) -> Result<Option<String>, CoreError> {
+        Ok(None)
     }
     async fn send(&self, _binding: &Binding, text: &str) -> Result<Delivery, CoreError> {
         Ok(Delivery {
