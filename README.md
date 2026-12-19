@@ -1,11 +1,166 @@
 # ZUIS
 
-ZUIS (pronounced "Zeus") is a starter for building your own agent control system: a Rust daemon, a CLI, and a React web UI.
+ZUIS (pronounced "Zeus") is a starter for building your own agent control system. A Rust daemon,
+`zuisd`, runs coding agents as long-lived bots in [Herdr](https://herdr.dev) panes, and the
+`zuis` command drives them. It is not a framework: you fork it and own every line.
 
-It is a starter, not a framework. You fork it and own every line.
+Status: 0.1. There is a command line and an HTTP API. A web UI is planned.
 
-Status: early design. Nothing runs yet.
+## Requirements
+
+- Linux (the only system it has been tried on)
+- Rust 1.98 or newer
+- `git`
+- Herdr (tried with 0.9.5)
+- Claude Code (tried with 2.1.353), signed in: run `claude` once by hand first. Codex has a
+  built-in profile, but it has not been tried with a real agent.
+
+## Install
+
+From a clone of this repository:
+
+```sh
+cargo install --locked --path crates/zuis-server
+cargo install --locked --path crates/zuis-cli
+```
+
+## Start the daemon
+
+```sh
+zuisd
+```
+
+```
+zuisd listening on http://127.0.0.1:7420
+```
+
+A line saying that Herdr is not reachable yet is fine. `zuisd` starts it when the first bot needs
+it.
+
+> **There is no authentication.** `zuisd` listens on loopback only, so other machines cannot reach
+> it. But every program and every user on this machine can: they can create bots, type into them
+> and read their screens, which amounts to running commands as you. Do not run it on a shared
+> machine, and do not forward or proxy the port. Listening on any other address needs
+> `--allow-remote-without-auth`, which opens all of this to the network.
+
+## A first session
+
+Run these in a second terminal. A bot is made from a profile:
+
+```console
+$ zuis profiles
+NAME    KIND         MODEL  DESCRIPTION
+claude  claude-code  -      Claude Code
+codex   codex        -      Codex
+
+$ zuis create a --profile claude
+created a (profile claude)
+home: ~/.local/share/zuis/bots/a
+```
+
+Start it with a first message. A new home is a folder Claude Code has not seen, so it asks
+whether to trust it. `zuis` does not type a message into a question:
+
+```console
+$ zuis start a "What is 2 + 2? Answer with the number only."
+a: blocked (epoch 1)
+started, but the message was not sent: bot_blocked: a: waiting at a question
+hint: zuis peek a
+
+$ zuis peek a -n 20
+...
+ Trust this folder?
+...
+ ❯ No, exit
+   Yes, I trust this folder
+```
+
+Answer it with keys, then send the message:
+
+```console
+$ zuis keys a Down Enter
+
+$ zuis ls
+NAME  STATUS  REASON  PROFILE  HOME
+a     idle    ready   claude   ~/.local/share/zuis/bots/a
+
+$ zuis send a "What is 2 + 2? Answer with the number only."
+delivered (43 bytes)
+
+$ zuis peek a -n 12
+❯ What is 2 + 2? Answer with the number only.
+
+● 4
+...
+```
+
+`STATUS` says what the bot is doing and `REASON` says more: a message goes in only when the reason
+is `ready`. Bots start in Claude Code's `manual` permission mode, so it asks before it acts.
+Answer those questions with `peek` and `keys` too.
+
+Stop it, and later continue the same conversation:
+
+```console
+$ zuis stop a
+a: stopped (epoch 1)
+
+$ zuis start a --continue "Now add 1. Answer with the number only."
+a: idle (ready, epoch 2)
+delivered (39 bytes)
+
+$ zuis stop a
+a: stopped (epoch 2)
+```
+
+A plain `zuis start a` begins a new conversation. To go back to an older one, give its id with
+`--session`. It has to be a conversation saved for this bot's home. No command lists the ids yet.
+The id of the last start is `agent_session` in `~/.local/state/zuis/bots.json`, and Claude Code
+names each saved conversation `<id>.jsonl` under `~/.claude/projects/`. With your own id in place
+of this one:
+
+```console
+$ zuis start a --session ca8df854-2da3-4c1c-8b6e-f4fe266fb448
+a: idle (ready, epoch 3)
+
+$ zuis rm a
+error: bot_running: a is running
+
+$ zuis rm a --force
+removed a; its home is kept
+```
+
+`zuis --help` lists the commands. `--json` prints what `zuisd` answers.
+
+## Configuration
+
+`~/.config/zuis/config.toml` is optional. It adds profiles, for example one for a second Claude
+account:
+
+```toml
+[profiles.work]
+kind = "claude-code"
+command = "CLAUDE_CONFIG_DIR=~/.claude-work claude"
+model = "haiku"
+description = "Claude Code, work account"
+```
+
+A profile takes `kind` and `command`, and optionally `description`, `model` and
+`permission_mode`. One named `claude` or `codex` replaces the built-in one. `zuisd` reads the file
+once, so restart it after a change.
+
+| What | Where |
+| --- | --- |
+| Bot homes | `~/.local/share/zuis/bots/` |
+| Bot records | `~/.local/state/zuis/bots.json` |
+
+The `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` variables move these. `rm` never
+deletes a home.
+
+## More
+
+- [Design documents](docs/design/README.md): what zuis keeps true and how each part behaves
+- [HTTP API](api/openapi.json) (OpenAPI), with TypeScript types in [`api/`](api/)
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). See also [third-party notices](THIRD-PARTY-NOTICES.md).
