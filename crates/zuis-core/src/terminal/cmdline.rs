@@ -1,0 +1,42 @@
+use crate::error::{CoreError, ErrorCode};
+
+fn quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
+
+pub(crate) fn is_env_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Builds the one line that is typed into a shell to start an agent. Every
+/// value and argument is quoted, so none of it is read as shell syntax.
+///
+/// Control characters are refused: a newline would run a second command and a
+/// tab would start completion.
+pub fn command_line(env: &[(String, String)], argv: &[String]) -> Result<String, CoreError> {
+    let refuse = |what: &str| Err(CoreError::new(ErrorCode::InvalidRequest, what.to_owned()));
+    let mut words = Vec::new();
+    for (key, value) in env {
+        if !is_env_key(key) {
+            return refuse("invalid environment variable name");
+        }
+        if value.chars().any(char::is_control) {
+            return refuse("control character in the command");
+        }
+        words.push(format!("{key}={}", quote(value)));
+    }
+    if argv.is_empty() {
+        return refuse("empty command");
+    }
+    for arg in argv {
+        if arg.chars().any(char::is_control) {
+            return refuse("control character in the command");
+        }
+        words.push(quote(arg));
+    }
+    Ok(words.join(" "))
+}

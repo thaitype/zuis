@@ -1,0 +1,107 @@
+/// Stable error codes. Callers match on these, not on messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ErrorCode {
+    InvalidRequest,
+    InvalidKey,
+    BotNotFound,
+    BotExists,
+    HomeNotEmpty,
+    BotRunning,
+    BotNotStarted,
+    StaleEpoch,
+    BotMissing,
+    BotAmbiguous,
+    BotNotRunning,
+    BotBlocked,
+    MessageTooLarge,
+    ProfileUnknown,
+    ProfileUnknownKind,
+    Unsupported,
+    BotBusy,
+    EngineFailed,
+    EngineUnavailable,
+    NoSession,
+    BotNotReady,
+    BotWorking,
+    StartFailed,
+    ContinueFailed,
+    StartTimeout,
+    Internal,
+}
+
+impl ErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidRequest => "invalid_request",
+            Self::InvalidKey => "invalid_key",
+            Self::BotNotFound => "bot_not_found",
+            Self::BotExists => "bot_exists",
+            Self::HomeNotEmpty => "home_not_empty",
+            Self::BotRunning => "bot_running",
+            Self::BotNotStarted => "bot_not_started",
+            Self::StaleEpoch => "stale_epoch",
+            Self::BotMissing => "bot_missing",
+            Self::BotAmbiguous => "bot_ambiguous",
+            Self::BotNotRunning => "bot_not_running",
+            Self::BotBlocked => "bot_blocked",
+            Self::MessageTooLarge => "message_too_large",
+            Self::ProfileUnknown => "profile_unknown",
+            Self::ProfileUnknownKind => "profile_unknown_kind",
+            Self::Unsupported => "unsupported",
+            Self::BotBusy => "bot_busy",
+            Self::EngineFailed => "engine_failed",
+            Self::EngineUnavailable => "engine_unavailable",
+            Self::NoSession => "no_session",
+            Self::BotNotReady => "bot_not_ready",
+            Self::BotWorking => "bot_working",
+            Self::StartFailed => "start_failed",
+            Self::ContinueFailed => "continue_failed",
+            Self::StartTimeout => "start_timeout",
+            Self::Internal => "internal",
+        }
+    }
+
+    /// Whether the same request can be sent again without doing harm.
+    pub fn retry_safe(self) -> bool {
+        matches!(
+            self,
+            Self::BotNotFound
+                | Self::BotNotStarted
+                | Self::BotMissing
+                | Self::BotNotRunning
+                | Self::BotBlocked
+                | Self::BotBusy
+                | Self::EngineFailed
+                | Self::EngineUnavailable
+                | Self::BotNotReady
+                | Self::BotWorking
+        )
+    }
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{}: {message}", code.as_str())]
+pub struct CoreError {
+    pub code: ErrorCode,
+    pub message: String,
+    /// Longer context, such as the last screen of a failed start.
+    pub detail: Option<String>,
+    pub retry_safe: bool,
+}
+
+impl CoreError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            detail: None,
+            retry_safe: code.retry_safe(),
+        }
+    }
+
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+}

@@ -1,0 +1,74 @@
+/// The flags that pick a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionFlags {
+    pub fresh: &'static str,
+    pub resume: &'static str,
+}
+
+/// What differs between agent programs in a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KindSpec {
+    pub kind: &'static str,
+    pub expect_process: &'static str,
+    pub instruction_file: &'static str,
+    /// The agent name the engine reports. Without one, readiness is unknown.
+    pub engine_agent: Option<&'static str>,
+    pub session: Option<SessionFlags>,
+    pub model_flag: Option<&'static str>,
+    pub permission_flag: Option<&'static str>,
+    /// Used when a profile sets no permission mode.
+    pub default_permission_mode: Option<&'static str>,
+    /// Typed to ask the agent to exit.
+    pub exit_text: Option<&'static str>,
+}
+
+const CLAUDE_CODE: KindSpec = KindSpec {
+    kind: "claude-code",
+    expect_process: "claude",
+    instruction_file: "CLAUDE.md",
+    engine_agent: Some("claude"),
+    session: Some(SessionFlags {
+        fresh: "--session-id",
+        resume: "--resume",
+    }),
+    model_flag: Some("--model"),
+    permission_flag: Some("--permission-mode"),
+    // Listed by `claude --help` 2.1.353. Its behaviour is not measured yet.
+    default_permission_mode: Some("manual"),
+    exit_text: Some("/exit"),
+};
+
+/// Not measured with a real agent. A wrong process or agent name only makes
+/// zuis refuse to write.
+const CODEX: KindSpec = KindSpec {
+    kind: "codex",
+    expect_process: "codex",
+    instruction_file: "AGENTS.md",
+    engine_agent: Some("codex"),
+    session: None,
+    model_flag: None,
+    permission_flag: None,
+    default_permission_mode: None,
+    exit_text: None,
+};
+
+#[derive(Debug, Clone)]
+pub struct KindTable(Vec<KindSpec>);
+
+impl Default for KindTable {
+    fn default() -> Self {
+        Self(vec![CLAUDE_CODE, CODEX])
+    }
+}
+
+impl KindTable {
+    pub fn get(&self, kind: &str) -> Option<&KindSpec> {
+        self.0.iter().find(|k| k.kind == kind)
+    }
+
+    /// Adds a kind, for tests that run a stand-in program.
+    pub fn with(mut self, spec: KindSpec) -> Self {
+        self.0.insert(0, spec);
+        self
+    }
+}

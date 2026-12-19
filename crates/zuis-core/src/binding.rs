@@ -1,0 +1,40 @@
+use std::path::PathBuf;
+
+use crate::name::{BotName, ProfileName};
+use crate::terminal::TerminalBinding;
+
+/// What the user asked for last. The live state is [`crate::BotStatus`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lifecycle {
+    Created,
+    Started,
+    Stopped,
+}
+
+/// The data one kind of agent needs to find its bot again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AgentBinding {
+    Terminal(TerminalBinding),
+}
+
+impl AgentBinding {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Terminal(_) => "terminal",
+        }
+    }
+}
+
+/// One bot's record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    pub bot: BotName,
+    pub profile: ProfileName,
+    pub home: PathBuf,
+    pub agent: AgentBinding,
+    pub lifecycle: Lifecycle,
+    /// Goes up by one on every successful start.
+    pub epoch: u32,
+    pub created_at: crate::Timestamp,
+}

@@ -1,0 +1,129 @@
+use std::path::Path;
+
+use super::cmdline::is_env_key;
+use super::kind::KindTable;
+use crate::name::ProfileName;
+use crate::profile::{AgentKind, Profile, ProfileSet, ProfileSpec};
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("profile {profile}: {reason}")]
+pub struct ProfileError {
+    pub profile: String,
+    pub reason: String,
+}
+
+/// Checks a profile and splits its command.
+///
+/// The command is split into words the way a POSIX shell quotes them, but no
+/// shell runs it, so nothing is expanded. The one exception: a `KEY=VALUE`
+/// prefix whose value starts with `~/` has it replaced by `user_home`, because
+/// the value is quoted when typed and the shell would keep the `~`.
+pub fn resolve_profile(
+    name: &ProfileName,
+    spec: ProfileSpec,
+    kinds: &KindTable,
+    user_home: &Path,
+) -> Result<Profile, ProfileError> {
+    let fail = |reason: String| ProfileError {
+        profile: name.to_string(),
+        reason,
+    };
+    let kind = kinds
+        .get(&spec.kind)
+        .ok_or_else(|| fail(format!("unknown kind {:?}", spec.kind)))?;
+
+    let has_control = |s: &str| s.chars().any(char::is_control);
+    if has_control(&spec.command)
+        || spec.model.as_deref().is_some_and(has_control)
+        || spec.permission_mode.as_deref().is_some_and(has_control)
+    {
+        return Err(fail("control character (such as a newline)".into()));
+    }
+
+    let words =
+        shlex::split(&spec.command).ok_or_else(|| fail("unbalanced quote in command".into()))?;
+    let mut env = Vec::new();
+    let mut argv = Vec::new();
+    for word in words {
+        match word.split_once('=') {
+            Some((key, value)) if argv.is_empty() && is_env_key(key) => {
+                let value = match value.strip_prefix("~/") {
+                    Some(rest) => user_home
+                        .join(rest)
+                        .to_str()
+                        .ok_or_else(|| fail("home directory is not UTF-8".into()))?
+                        .to_owned(),
+                    None => value.to_owned(),
+                };
+                env.push((key.to_owned(), value));
+            }
+            _ => argv.push(word),
+        }
+    }
+    if argv.is_empty() {
+        return Err(fail("command has no program".into()));
+    }
+
+    let has_flag = |flag: &str| {
+        argv.iter()
+            .any(|a| a == flag || a.strip_prefix(flag).is_some_and(|r| r.starts_with('=')))
+    };
+    match kind.model_flag {
+        Some(flag) if spec.model.is_some() && has_flag(flag) => {
+            return Err(fail(format!("{flag} is both in command and set as model")));
+        }
+        None if spec.model.is_some() => {
+            return Err(fail(format!("model is not supported for {}", spec.kind)));
+        }
+        _ => {}
+    }
+    match kind.permission_flag {
+        Some(flag) if has_flag(flag) => {
+            return Err(fail(format!("set permission_mode, not {flag} in command")));
+        }
+        None if spec.permission_mode.is_some() => {
+            return Err(fail(format!(
+                "permission_mode is not supported for {}",
+                spec.kind
+            )));
+        }
+        _ => {}
+    }
+
+    Ok(Profile {
+        name: name.clone(),
+        permission_mode: spec
+            .permission_mode
+            .or_else(|| kind.default_permission_mode.map(str::to_owned)),
+        kind: AgentKind(spec.kind),
+        env,
+        argv,
+        description: spec.description,
+        model: spec.model,
+        builtin: false,
+    })
+}
+
+/// The profiles that exist without a config file.
+pub fn builtin_profiles(kinds: &KindTable) -> Result<ProfileSet, ProfileError> {
+    let mut set = ProfileSet::default();
+    for (name, kind, command, description) in [
+        ("claude", "claude-code", "claude", "Claude Code"),
+        ("codex", "codex", "codex", "Codex"),
+    ] {
+        let spec = ProfileSpec {
+            kind: kind.to_owned(),
+            command: command.to_owned(),
+            description: Some(description.to_owned()),
+            ..ProfileSpec::default()
+        };
+        let name = ProfileName::new(name).map_err(|e| ProfileError {
+            profile: name.to_owned(),
+            reason: e.message,
+        })?;
+        let mut profile = resolve_profile(&name, spec, kinds, Path::new("/"))?;
+        profile.builtin = true;
+        set.insert(profile);
+    }
+    Ok(set)
+}

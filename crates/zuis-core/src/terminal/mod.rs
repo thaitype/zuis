@@ -1,0 +1,30 @@
+//! Everything about agents that live in a terminal.
+
+mod cmdline;
+mod kind;
+mod profiles;
+mod text;
+
+pub use cmdline::command_line;
+pub use kind::{KindSpec, KindTable, SessionFlags};
+pub use profiles::{ProfileError, builtin_profiles, resolve_profile};
+pub use text::{Cleaned, clean_text};
+
+/// The name of a terminal engine, such as `herdr`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineKind(pub &'static str);
+
+/// The label zuisd puts on a bot's pane. Engines reuse pane ids, so the label
+/// is how a bot is found again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotLabel(pub String);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalBinding {
+    pub engine: EngineKind,
+    pub label: BotLabel,
+    /// The foreground process that proves the agent is there.
+    pub expect_process: String,
+    /// The session id zuis made, if any. Only this one is ever resumed.
+    pub agent_session: Option<String>,
+}
