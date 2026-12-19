@@ -28,4 +28,6 @@ pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, Termin
 pub use registry::{BotRegistry, HomeMaker, ProfileStore};
 pub use status::{BotStatus, Delivery, SendOutcome, SendResult, StatusReason};
 pub use time::OffsetDateTime as Timestamp;
-pub use transcript::{SessionSummary, ToolCall, Transcript, Turn, TurnRole, Usage, Window};
+pub use transcript::{
+    SessionSummary, ToolCall, Transcript, TranscriptStamp, Turn, TurnRole, Usage, Window,
+};

@@ -66,10 +66,13 @@ async fn terminal_sample(app: &App, bot: &BotName) -> Option<u64> {
     }
 }
 
-/// The size and time of change of the bot's session file, `(0, None)` when
-/// there is none. zuisd does not read transcripts yet, so there never is.
-async fn transcript_sample(_app: &App, _bot: &BotName) -> Option<u64> {
-    Some(hashed((0_u64, None::<std::time::SystemTime>)))
+/// Which conversation the bot is in, and the size and time of change of its file.
+async fn transcript_sample(app: &App, bot: &BotName) -> Option<u64> {
+    let command = Command::StampTranscript { bot: bot.clone() };
+    match app.execute(command).await {
+        Ok(CommandOutput::TranscriptStamp(stamp)) => Some(hashed(stamp)),
+        _ => None,
+    }
 }
 
 /// A browser sends the origin of the page with every WebSocket, and lets any

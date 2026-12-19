@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 
+use crate::TranscriptStamp;
 use crate::binding::{AgentBinding, Binding};
 use crate::command::{ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
@@ -82,6 +83,10 @@ pub trait AgentProvider: Send + Sync {
         _window: Window,
     ) -> Result<Transcript, CoreError> {
         Err(unsupported("a transcript of this kind of agent"))
+    }
+    /// Nothing, for a kind of agent without transcripts.
+    async fn transcript_stamp(&self, _binding: &Binding) -> Result<TranscriptStamp, CoreError> {
+        Ok(TranscriptStamp::default())
     }
     async fn sessions(&self, _binding: &Binding) -> Result<Vec<SessionSummary>, CoreError> {
         Err(unsupported("the sessions of this kind of agent"))

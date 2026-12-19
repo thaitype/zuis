@@ -1,6 +1,7 @@
 //! What a bot and the people talking to it have said, as zuis shows it (API-1).
 
 use serde_json::Value;
+use std::time::SystemTime;
 
 use crate::Timestamp;
 
@@ -88,6 +89,14 @@ pub struct Usage {
     pub output_tokens: Option<u64>,
     pub cache_creation_input_tokens: Option<u64>,
     pub cache_read_input_tokens: Option<u64>,
+}
+
+/// Enough of a bot's transcript to see that it changed, without reading it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct TranscriptStamp {
+    pub session_id: Option<String>,
+    /// Size and time of change, when the conversation has been saved.
+    pub file: Option<(u64, SystemTime)>,
 }
 
 /// Which turns to return. Without any, all of them.

@@ -97,6 +97,11 @@ impl Core {
                 let transcript = provider.transcript(&binding, window).await?;
                 Ok(CommandOutput::Transcript(transcript))
             }
+            Command::StampTranscript { bot } => {
+                let binding = self.followed(self.record(&bot)?)?;
+                let stamp = self.provider(&binding)?.transcript_stamp(&binding).await?;
+                Ok(CommandOutput::TranscriptStamp(stamp))
+            }
             Command::ListSessions { bot } => {
                 let binding = self.followed(self.record(&bot)?)?;
                 let sessions = self.provider(&binding)?.sessions(&binding).await?;

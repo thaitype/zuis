@@ -12,11 +12,14 @@ use support::{FakeEngine, agent, stale_idle};
 use zuis_api::{
     Client, ClientError, CreateBot, ProfileSource, SendKeys, SendOutcome, StartBot, StatusReason,
 };
-use zuis_core::terminal::{EngineKind, KindTable, StateHint, TerminalAgent, builtin_profiles};
+use zuis_core::terminal::{
+    EngineKind, Host, KindTable, StateHint, TerminalAgent, builtin_profiles,
+};
 use zuis_core::{Core, ErrorCode};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, Ui, router, status_of};
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
+use zuis_server::session::{ClaudeSessions, slug};
 use zuis_store::{Db, SqliteDb, Stmt};
 
 struct Server {
@@ -34,6 +37,11 @@ async fn serve() -> Server {
 /// `files` are written to a directory that the UI is then served from.
 async fn serve_ui(files: Option<&[(&str, &str)]>) -> Server {
     let dir = tempfile::tempdir().expect("dir");
+    serve_in(dir, files).await
+}
+
+/// Claude Code's conversations are looked for under `dir`/config.
+async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Server {
     let engine = Arc::new(FakeEngine::default());
     let kinds = KindTable::default();
     let profiles = builtin_profiles(&kinds).expect("profiles");
@@ -57,7 +65,15 @@ async fn serve_ui(files: Option<&[(&str, &str)]>) -> Server {
             base: dir.path().join("bots"),
         }),
         registry,
-        vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
+        vec![Arc::new(
+            TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
+                user_home: dir.path().to_owned(),
+                config_dir: Some(dir.path().join("config").to_str().expect("utf8").into()),
+                sessions: Arc::new(ClaudeSessions {
+                    logs: dir.path().join("logs"),
+                }),
+            }),
+        )],
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -702,4 +718,37 @@ async fn t22_events_tell_of_a_changed_screen() {
     use futures_util::StreamExt;
     let end = tokio::time::timeout(Duration::from_secs(2), socket.next()).await;
     assert!(!matches!(end.expect("still open"), Some(Ok(m)) if m.is_text()));
+}
+
+#[tokio::test]
+async fn t23_events_tell_of_a_written_transcript() {
+    let server = serve().await;
+    server.create("a").await;
+    server.start("a").await;
+    let bot = server.client.bot("a").await.expect("bot");
+    let id = bot.agent_session.expect("a conversation");
+    let home = server
+        .dir
+        .path()
+        .join("bots/a")
+        .canonicalize()
+        .expect("home");
+    let there = server
+        .dir
+        .path()
+        .join("config/projects")
+        .join(slug(home.to_str().expect("utf8")).expect("slug"));
+    std::fs::create_dir_all(&there).expect("dir");
+
+    let mut socket = listen(&server, "a", None).await.expect("socket");
+    assert_eq!(heard(&mut socket).await, None, "nothing saved yet");
+    let file = there.join(format!("{id}.jsonl"));
+    for text in ["{}\n", "{}\n{}\n"] {
+        std::fs::write(&file, text).expect("file");
+        assert_eq!(
+            heard(&mut socket).await.as_deref(),
+            Some(r#"{"channel":"transcript"}"#)
+        );
+        assert_eq!(heard(&mut socket).await, None, "told once");
+    }
 }

@@ -9,7 +9,7 @@ use crate::name::{BotName, ProfileName};
 use crate::profile::{ProfileInfo, ProfileSpec};
 use crate::provider::StartMode;
 use crate::status::{SendResult, StatusReason};
-use crate::transcript::{SessionSummary, Transcript, Window};
+use crate::transcript::{SessionSummary, Transcript, TranscriptStamp, Window};
 
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -59,6 +59,9 @@ pub enum Command {
         window: Window,
     },
     ListSessions {
+        bot: BotName,
+    },
+    StampTranscript {
         bot: BotName,
     },
     ListProfiles,
@@ -138,6 +141,7 @@ pub enum CommandOutput {
     Sent(SendResult),
     KeysSent,
     Transcript(Transcript),
+    TranscriptStamp(TranscriptStamp),
     Sessions(Vec<SessionSummary>),
     Screen {
         bot: BotName,

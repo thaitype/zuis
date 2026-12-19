@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use tokio::time::{Instant, sleep};
@@ -27,7 +28,7 @@ use crate::provider::{
     AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl, unsupported,
 };
 use crate::status::{Delivery, SendOutcome, StatusReason};
-use crate::transcript::{SessionSummary, Transcript, Window};
+use crate::transcript::{SessionSummary, Transcript, TranscriptStamp, Window};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
@@ -57,6 +58,10 @@ pub trait SessionFiles: Send + Sync {
     fn exists(&self, config_dir: &Path, home: &Path, id: &str) -> bool;
     /// The whole transcript.
     fn read(&self, _config_dir: &Path, _home: &Path, _id: &str) -> Option<String> {
+        None
+    }
+    /// The size of a transcript and when it last changed.
+    fn stamp(&self, _config_dir: &Path, _home: &Path, _id: &str) -> Option<(u64, SystemTime)> {
         None
     }
     /// The start of a transcript.
@@ -697,6 +702,23 @@ impl AgentProvider for TerminalAgent {
             transcript
         })
         .await
+    }
+
+    async fn transcript_stamp(&self, binding: &Binding) -> Result<TranscriptStamp, CoreError> {
+        let (terminal, _) = self.terminal(binding)?;
+        if self.kind_with_transcripts(terminal).is_none() {
+            return Ok(TranscriptStamp::default());
+        }
+        let session_id = terminal.agent_session.clone();
+        let file = match (&terminal.config_dir, &session_id) {
+            (Some(config), Some(id)) => {
+                self.host
+                    .sessions
+                    .stamp(Path::new(&config.path), &binding.home, id)
+            }
+            _ => None,
+        };
+        Ok(TranscriptStamp { session_id, file })
     }
 
     async fn sessions(&self, binding: &Binding) -> Result<Vec<SessionSummary>, CoreError> {

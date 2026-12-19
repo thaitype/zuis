@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use zuis_core::Timestamp;
 use zuis_core::terminal::SessionFiles;
@@ -66,6 +67,12 @@ impl SessionFiles for ClaudeSessions {
 
     fn read(&self, config_dir: &Path, home: &Path, id: &str) -> Option<String> {
         text(open(&transcript(config_dir, home, id)?)?)
+    }
+
+    fn stamp(&self, config_dir: &Path, home: &Path, id: &str) -> Option<(u64, SystemTime)> {
+        let data = fs::metadata(transcript(config_dir, home, id)?).ok()?;
+        let file = Some(&data).filter(|data| data.is_file())?;
+        Some((file.len(), file.modified().ok()?))
     }
 
     fn head(&self, config_dir: &Path, home: &Path, id: &str) -> Option<String> {
