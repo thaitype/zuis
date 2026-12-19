@@ -9,14 +9,6 @@ export const SCREEN_POLL_MS = 2_000
 export const TRANSCRIPT_POLL_MS = 2_000
 export const HEALTH_POLL_MS = 10_000
 
-/**
- * Whether the changes of a bot are pushed to the page. zuisd has no events route
- * yet, so never, and the screen and the transcript are polled.
- */
-function useLive(): boolean {
-  return false
-}
-
 export function useBots() {
   const api = useApi()
   return useQuery({ queryKey: ['bots'], queryFn: api.bots, refetchInterval: LIST_POLL_MS })
@@ -42,26 +34,40 @@ export function useSessions(name: string, enabled: boolean) {
   return useQuery({ queryKey: ['sessions', name], queryFn: () => api.sessions(name), enabled })
 }
 
-export function useScreen(name: string, lines: number) {
+// A bot whose changes are pushed (`live`) is not polled, unless the last read failed.
+const poll = (live: boolean, ms: number) => (query: { state: { status: string } }) =>
+  live && query.state.status !== 'error' ? false : ms
+
+/** What the pane shows now. */
+export function useScreen(name: string, live: boolean) {
   const api = useApi()
-  const live = useLive()
   return useQuery({
-    queryKey: ['screen', name, lines],
+    queryKey: ['screen', name],
+    queryFn: () => api.screen(name),
+    refetchInterval: poll(live, SCREEN_POLL_MS),
+  })
+}
+
+/** The screen and `lines` rows before it, read once: it is for reading back. */
+export function useHistory(name: string, lines: number) {
+  const api = useApi()
+  return useQuery({
+    queryKey: ['history', name, lines],
     queryFn: () => api.screen(name, lines),
-    refetchInterval: live ? false : SCREEN_POLL_MS,
+    staleTime: Infinity,
+    gcTime: 0,
     // The old depth stays on screen until the deeper one arrives.
-    placeholderData: (previous, query) => (query?.queryKey[1] === name ? previous : undefined),
+    placeholderData: (previous) => previous,
   })
 }
 
 /** The newest turns of a bot's transcript. */
-export function useTranscriptTail(name: string, limit: number) {
+export function useTranscriptTail(name: string, limit: number, live: boolean) {
   const api = useApi()
-  const live = useLive()
   return useQuery({
     queryKey: ['transcript', name],
     queryFn: () => api.transcript(name, limit, 0),
-    refetchInterval: live ? false : TRANSCRIPT_POLL_MS,
+    refetchInterval: poll(live, TRANSCRIPT_POLL_MS),
   })
 }
 

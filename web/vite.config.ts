@@ -9,6 +9,7 @@ export default defineConfig({
   resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
   server: {
     // Used with VITE_API=real. zuisd accepts only its own address as Host.
-    proxy: { '/v1': { target: 'http://127.0.0.1:7420', changeOrigin: true } },
+    // The events socket too; zuisd checks that it comes from its own origin.
+    proxy: { '/v1': { target: 'http://127.0.0.1:7420', changeOrigin: true, ws: true, rewriteWsOrigin: true } },
   },
 })

@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { errorText } from '@/api/errors'
 import { useApi } from '@/api/context'
 import { useAction, useSessions, useStart } from '@/api/hooks'
+import { useBotEvents } from '@/api/useBotEvents'
 import type { SessionInfo } from '@/api/types'
 import type { BotInfo } from '@/api/types'
 import { Avatar } from '@/components/Avatar'
@@ -48,6 +49,7 @@ function Bot({ bot }: { bot: BotInfo }) {
   const status = knownStatus(bot.status)
   const running = isRunning(bot)
   const { served } = useApi()
+  const live = useBotEvents(name)
 
   // With no transcript to read, a bot opens on its Terminal.
   const [viewState, setViewState] = useState(() => initialView(served.transcript ? getStoredView(name) : 'terminal'))
@@ -151,9 +153,9 @@ function Bot({ bot }: { bot: BotInfo }) {
       {view === 'transcript' && !served.transcript ? (
         <p className="flex-1 p-4 text-sm text-muted-fg">zuisd does not serve transcripts yet. The Terminal shows the bot.</p>
       ) : view === 'transcript' ? (
-        <TranscriptView name={name} working={status === 'working'} blocked={status === 'blocked'} constrained={!wide} />
+        <TranscriptView name={name} working={status === 'working'} blocked={status === 'blocked'} constrained={!wide} live={live} />
       ) : running ? (
-        <TerminalView key={bot.epoch} name={name} />
+        <TerminalView key={bot.epoch} name={name} live={live} state={bot.reason} />
       ) : (
         <div className="flex flex-1 items-center justify-center bg-terminal-bg text-sm text-terminal-fg">
           {status === 'created' ? 'Not started yet.' : 'The bot is stopped.'}

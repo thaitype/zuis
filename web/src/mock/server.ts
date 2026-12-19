@@ -113,9 +113,10 @@ export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOption
       }
       case 'GET screen': {
         if (!running) throw new Refused(409, 'bot_not_running')
-        const lines = Number(query.get('lines') ?? 80)
+        // A pane of 120 by 40.
+        const lines = query.get('source') === 'visible' ? 40 : Number(query.get('lines') ?? 80)
         const all = bot.status === 'blocked' ? fixtures.DIALOG : fixtures.SCREEN
-        return { bot: name, at: new Date().toISOString(), epoch: bot.epoch, text: all.slice(-lines).join('\n') }
+        return { bot: name, at: new Date().toISOString(), epoch: bot.epoch, text: all.slice(-lines).join('\r\n'), cols: 120, rows: 40 }
       }
       case 'GET transcript': {
         const list = history(name)

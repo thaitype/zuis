@@ -30,19 +30,33 @@ const isReason = async (want) =>
   assert.equal(await page.js(`document.querySelector('header [data-status]').title`), want)
 const bodyHas = (text) => page.js(`document.body.innerText.includes(${JSON.stringify(text)})`)
 const see = (text, timeout) => until(() => bodyHas(text), `the text ${JSON.stringify(text)}`, timeout)
-const screenHas = (text) =>
-  until(() => page.js(`document.querySelector('[data-testid=terminal]')?.textContent.includes(${JSON.stringify(text)})`), `${text} on the screen`)
+// xterm writes some spaces as non-breaking ones.
+const textOf = (selector) => `document.querySelector('${selector}')?.textContent.replaceAll('\\u00a0', ' ')`
+const screenHas = (text, selector = '[data-testid=terminal]') =>
+  until(() => page.js(`${textOf(selector)}?.includes(${JSON.stringify(text)})`), `${text} on the screen`)
+
+/** Counts the reads of a screen that the page makes from here on. */
+const countReads = () =>
+  page.js(`(() => {
+    const real = window.fetch
+    window.reads = 0
+    window.fetch = (request) => {
+      if (String(request.url ?? request).includes('/screen')) window.reads++
+      return real(request)
+    }
+  })()`)
+const reads = () => page.js('window.reads')
 const sendDisabled = () => page.js(`document.querySelector('[aria-label=Send]')?.disabled`)
 
 /** Sends from the composer and checks the agent got exactly `want`. */
 async function send(text, want = text) {
   const before = stack.read('input').length
-  await page.click('textarea')
+  await page.click('textarea[aria-label=Message]')
   await page.type(text)
   await page.click('[aria-label=Send]')
   const got = () => stack.read('input').slice(before).replace(/\x1b\[20[01]~/g, '').replaceAll('\r', '\n')
   await until(() => got() === `${want}\n`, `the agent to get the message (${got().length} of ${want.length + 1} characters)`)
-  await until(() => page.js(`document.querySelector('textarea')?.value !== ${JSON.stringify(text)}`), 'the box to clear')
+  await until(() => page.js(`document.querySelector('textarea[aria-label=Message]')?.value !== ${JSON.stringify(text)}`), 'the box to clear')
 }
 
 async function menu(item) {
@@ -110,12 +124,12 @@ try {
   await isStatus('blocked')
   assert.ok(existsSync(path.join(stack.bots, 'claude-1/CLAUDE.md')), 'the home has CLAUDE.md')
   assert.equal(await page.js(`document.querySelector('[aria-label=View] [aria-pressed=true]').textContent`), 'terminal')
-  await page.click('textarea')
+  await page.click('textarea[aria-label=Message]')
   await page.type('hi')
   assert.equal(await sendDisabled(), true, 'no send to a blocked bot')
   if (shots) await page.shot(`${shots}/trust.png`)
   await trust()
-  await page.js(`document.querySelector('textarea').select(); document.execCommand('delete')`)
+  await page.js(`document.querySelector('textarea[aria-label=Message]').select(); document.execCommand('delete')`)
 
   await begin('5-6: messages arrive as typed')
   await send('Reply with the word PONG only.')
@@ -125,6 +139,41 @@ try {
   await send('x'.repeat(20_000))
   // The control characters go; what is left of the sequence is plain text.
   await send('before\x1b[201~after\x03', 'before[201~after')
+
+  await begin('live: the screen changes on the page without being asked for')
+  await countReads()
+  await send('later')
+  await screenHas('● waiting')
+  await sleep(1000)
+  const quiet = await reads()
+  await sleep(3000)
+  assert.equal(await reads(), quiet, 'no reads while nothing changes')
+  await screenHas('● done later')
+  assert.ok((await reads()) > quiet, 'read when it changed')
+
+  await begin('history: earlier output holds still, and more comes at the top')
+  await send('rows')
+  await screenHas('row 600')
+  await page.click('=Earlier output')
+  const history = '[data-testid=history]'
+  await screenHas('row 450', history)
+  assert.equal(await page.js(`${textOf(history)}.includes('row 250')`), false, '200 rows at first')
+  // The first row of the history that is in view.
+  const at = () => page.js(`(() => {
+    const view = document.querySelector('${history}').getBoundingClientRect()
+    const rows = [...document.querySelectorAll('${history} .xterm-rows > div')]
+    return rows.find((r) => r.getBoundingClientRect().bottom > view.top + 2)?.textContent.replaceAll('\\u00a0', ' ').trim()
+  })()`)
+  await sleep(500)
+  await page.js(`document.querySelector('${history}').scrollTop = 0`)
+  const top = await at()
+  assert.ok(/^row 4\d\d$/.test(top), `200 rows back: ${top}`)
+  await screenHas('row 250', history)
+  await sleep(500)
+  assert.equal(await at(), top, 'the place was kept')
+  if (shots) await page.shot(`${shots}/history.png`)
+  await page.click('=Back to live')
+  await screenHas('? for shortcuts')
 
   // Shift+Tab is how Claude Code changes its permission mode.
   await page.click('[aria-label="Send BackTab key"]')
@@ -137,10 +186,10 @@ try {
   await send('ask permission')
   await isStatus('blocked')
   await screenHas('Do you want to proceed?')
-  await page.click('textarea')
+  await page.click('textarea[aria-label=Message]')
   await page.type('no')
   assert.equal(await sendDisabled(), true, 'no send at a permission form')
-  await page.js(`document.querySelector('textarea').select(); document.execCommand('delete')`)
+  await page.js(`document.querySelector('textarea[aria-label=Message]').select(); document.execCommand('delete')`)
   await page.click('[aria-label="Send Enter key"]')
   await isStatus('idle')
   await see('does not serve transcripts yet')
@@ -149,10 +198,10 @@ try {
   await page.click('=terminal')
   await send('work')
   await isStatus('working')
-  await page.click('textarea')
+  await page.click('textarea[aria-label=Message]')
   await page.type('too soon')
   assert.equal(await sendDisabled(), true, 'no send while working')
-  await page.js(`document.querySelector('textarea').select(); document.execCommand('delete')`)
+  await page.js(`document.querySelector('textarea[aria-label=Message]').select(); document.execCommand('delete')`)
   await page.click('[aria-label=Interrupt]')
   await isStatus('idle')
 
@@ -166,10 +215,18 @@ try {
   assert.ok(starts.at(-1).includes(`--resume ${id}`), `resumed: ${starts.at(-1)}`)
 
   await begin('11: zuisd restarts')
+  await countReads()
   await stack.stopDaemon()
   await see('zuisd cannot be reached', 30_000).catch(() => console.log('  (the page does not say that zuisd is down)'))
+  const down = await reads()
+  await until(async () => (await reads()) >= down + 2, 'polling while the socket is down', 10_000)
   await stack.startDaemon()
   await isStatus('idle')
+  // Connected again within the longest wait, the page stops polling.
+  await sleep(7000)
+  const back = await reads()
+  await sleep(3000)
+  assert.equal(await reads(), back, 'no reads once the socket is back')
   await send('after the restart')
 
   await begin('12: the agent exits')
@@ -177,7 +234,7 @@ try {
   await isStatus('stopped')
   await isReason('not_running')
   await see('Start the bot to send messages.')
-  assert.equal(await page.js(`!!document.querySelector('[aria-label="Keys"]') || !!document.querySelector('textarea')`), false)
+  assert.equal(await page.js(`!!document.querySelector('[aria-label="Keys"]') || !!document.querySelector('textarea[aria-label=Message]')`), false)
   await page.click('=Continue')
   await isStatus('idle')
 

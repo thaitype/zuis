@@ -28,11 +28,13 @@ export interface Served {
   sessions: boolean
   /** When not, teams are kept in this browser. */
   teams: boolean
+  /** The events socket, at the page's own address. When not, the page polls. */
+  events: boolean
 }
 
 /** The mock answers everything. */
-export const EVERYTHING: Served = { transcript: true, sessions: true, teams: true }
-export const ZUISD: Served = { transcript: false, sessions: false, teams: false }
+export const EVERYTHING: Served = { transcript: true, sessions: true, teams: true, events: false }
+export const ZUISD: Served = { transcript: false, sessions: false, teams: false, events: true }
 
 const TEAMS_KEY = 'zuis-teams'
 const NO_TEAMS: TeamsDoc = { version: 1, rev: 0, teams: [] }
@@ -93,8 +95,13 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
       unwrap<SendResult>(client.POST('/v1/bots/{name}/messages', { params: at(name), body: { text } })),
     keys: (name: string, keys: string[], epoch: number) =>
       unwrap<void>(client.POST('/v1/bots/{name}/keys', { params: at(name), body: { keys, epoch } })),
-    screen: (name: string, lines: number) =>
-      unwrap<Screen>(client.GET('/v1/bots/{name}/screen', { params: { ...at(name), query: { lines } } })),
+    /** With colour codes: what the pane shows, or `lines` rows back from there. */
+    screen: (name: string, lines?: number) =>
+      unwrap<Screen>(
+        client.GET('/v1/bots/{name}/screen', {
+          params: { ...at(name), query: { format: 'ansi', source: lines ? 'recent' : 'visible', lines } },
+        }),
+      ),
     profiles: async () => (await unwrap(client.GET('/v1/profiles'))).items,
 
     addProfile: (profile: NewProfile) => unwrap(client.POST('/v1/profiles', { body: profile })),

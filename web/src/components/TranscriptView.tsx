@@ -84,16 +84,18 @@ export function TranscriptView({
   working,
   blocked,
   constrained,
+  live,
 }: {
   name: string
   working: boolean
   blocked: boolean
   constrained: boolean
+  live: boolean
 }) {
   const api = useApi()
   const [list, setList] = useState(EMPTY_LIST)
   const [earlier, setEarlier] = useState(false)
-  const tail = useTranscriptTail(name, WINDOW)
+  const tail = useTranscriptTail(name, WINDOW, live)
 
   // Nothing is seen yet, also when the answer is already there from an earlier look.
   const [seen, setSeen] = useState<typeof tail.data>(undefined)

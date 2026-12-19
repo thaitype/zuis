@@ -1,43 +1,143 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type TouchEvent, type WheelEvent } from 'react'
 import { errorText } from '@/api/errors'
-import { useScreen } from '@/api/hooks'
-import { MAX_LINES, MIN_LINES, nextDepth } from '@/lib/peekDepth'
+import { useHistory, useScreen } from '@/api/hooks'
+import type { Screen } from '@/api/types'
+import { XtermScreen } from '@/components/XtermScreen'
+import { MAX_LINES, nextDepth } from '@/lib/peekDepth'
+import { findRow, rowsOf } from '@/lib/screenText'
 import { useGrowUp } from '@/lib/useReachTop'
 
-/** The screen of a running bot as plain text. It holds still while scrolled up. */
-export function TerminalView({ name }: { name: string }) {
-  const [lines, setLines] = useState(MIN_LINES)
-  const [held, setHeld] = useState<{ text: string; lines: number } | null>(null)
-  const screen = useScreen(name, lines)
-  const live = screen.data?.text ?? ''
+/** How far a finger moves down at the top before the history opens. */
+const PULL_PX = 30
 
-  // Scrolled up, the text changes only when a deeper capture arrives.
-  if (held && held.lines !== lines && !screen.isPlaceholderData && screen.data) setHeld({ text: live, lines })
-  const text = held ? held.text : live
+const SCROLLER = 'min-h-0 flex-1 overflow-auto bg-terminal-bg px-2 text-terminal-fg'
+// On the terminal's black, whatever the theme.
+const LINK = 'px-1 py-1 text-xs text-terminal-fg underline'
 
-  const ref = useRef<HTMLPreElement>(null)
-  const onScroll = useGrowUp(ref, text, {
-    onLeaveBottom: () => setHeld({ text: live, lines }),
-    onBottom: () => {
-      setHeld(null)
-      setLines((n) => nextDepth(n, 'bottom'))
-    },
+const size = (screen: Screen) => ({ cols: screen.cols ?? 80, rows: screen.rows ?? rowsOf(screen.text).length })
+
+/**
+ * The screen of a running bot. Scrolling up past it opens what came before,
+ * which holds still until the bottom is reached again.
+ */
+export function TerminalView({ name, live, state }: { name: string; live: boolean; state: string }) {
+  const screen = useScreen(name, live)
+  // Nothing is told when the screen can no longer be read. The list still sees
+  // the bot's state change; reading again then shows why, and polls.
+  const { refetch } = screen
+  useEffect(() => void refetch({ cancelRefetch: false }), [state, refetch])
+  const [history, setHistory] = useState(false)
+  const close = useCallback(() => setHistory(false), [])
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="terminal">
+      {history ? (
+        <History name={name} onLive={close} />
+      ) : (
+        <Live screen={screen.data} error={screen.isError ? errorText(screen.error) : null} onBack={() => setHistory(true)} />
+      )}
+    </div>
+  )
+}
+
+function Live({ screen, error, onBack }: { screen: Screen | undefined; error: string | null; onBack: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const touch = useRef<number | null>(null)
+  const [drawn, setDrawn] = useState(0)
+  const atTop = () => (ref.current?.scrollTop ?? 0) <= 0
+
+  // The newest rows are the ones to see when the pane is taller than the view.
+  const following = useRef(true)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el && following.current) el.scrollTop = el.scrollHeight
+  }, [drawn])
+
+  return (
+    <>
+      <div className="flex justify-end bg-terminal-bg px-2">
+        <button type="button" className={LINK} onClick={onBack}>
+          Earlier output
+        </button>
+      </div>
+      <div
+        ref={ref}
+        tabIndex={0}
+        className={SCROLLER}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8
+        }}
+        onWheel={(e: WheelEvent) => {
+          if (e.deltaY < 0 && atTop()) onBack()
+        }}
+        onTouchStart={(e: TouchEvent) => (touch.current = atTop() ? e.touches[0].clientY : null)}
+        onTouchMove={(e: TouchEvent) => {
+          if (touch.current !== null && e.touches[0].clientY - touch.current > PULL_PX) onBack()
+        }}
+      >
+        {error ? (
+          <p className="p-3 text-sm">{error}</p>
+        ) : (
+          screen && <XtermScreen text={screen.text} {...size(screen)} onDrawn={() => setDrawn((n) => n + 1)} />
+        )}
+      </div>
+    </>
+  )
+}
+
+function History({ name, onLive }: { name: string; onLive: () => void }) {
+  const [lines, setLines] = useState(() => nextDepth(0))
+  const past = useHistory(name, lines)
+  const [drawn, setDrawn] = useState(0)
+  const shown = useRef<string[]>([])
+  const ref = useRef<HTMLDivElement>(null)
+
+  const onScroll = useGrowUp(ref, drawn, {
+    onBottom: onLive,
     onTop: () => {
-      if (lines >= MAX_LINES || screen.isPlaceholderData) return false
-      setLines(nextDepth(lines, 'top'))
-      return true
+      if (lines >= MAX_LINES || past.isPlaceholderData || !past.data) return false
+      const before = shown.current
+      const el = ref.current!
+      const rowHeight = el.scrollHeight / Math.max(1, before.length)
+      const top = Math.floor(el.scrollTop / rowHeight)
+      const within = el.scrollTop - top * rowHeight
+      setLines(nextDepth(lines))
+      // Found by what the top rows say: more may have come in below as well.
+      return (now: HTMLElement) => {
+        const after = shown.current
+        const row = findRow(before, top, after) ?? top + after.length - before.length
+        now.scrollTop = row * (now.scrollHeight / Math.max(1, after.length)) + within
+      }
     },
   })
 
+  const data = past.data
   return (
-    <pre
-      ref={ref}
-      onScroll={onScroll}
-      data-testid="terminal"
-      tabIndex={0}
-      className="m-0 min-h-0 flex-1 overflow-auto bg-terminal-bg p-3 font-mono text-xs leading-5 text-terminal-fg"
-    >
-      {screen.isError ? errorText(screen.error) : text}
-    </pre>
+    <>
+      <div className="flex items-center justify-end gap-2 bg-terminal-bg px-2 text-xs text-terminal-fg/70">
+        <span className="mr-auto">Earlier output, held still</span>
+        <button type="button" className={LINK} onClick={onLive}>
+          Back to live
+        </button>
+      </div>
+      <div ref={ref} onScroll={onScroll} tabIndex={0} className={SCROLLER} data-testid="history">
+        {past.isError ? (
+          <p className="p-3 text-sm">{errorText(past.error)}</p>
+        ) : (
+          data && (
+            <XtermScreen
+              text={data.text}
+              cols={size(data).cols}
+              rows={rowsOf(data.text).length}
+              onDrawn={() => {
+                shown.current = rowsOf(data.text)
+                setDrawn((n) => n + 1)
+              }}
+            />
+          )
+        )}
+      </div>
+    </>
   )
 }

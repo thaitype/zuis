@@ -3,7 +3,8 @@
 
 It asks to trust a new home, takes pasted messages, and saves a conversation like
 Claude Code does. A message `ask permission` opens a permission form, `work`
-keeps it busy for a few seconds and `/exit` ends it. What it is given is noted
+keeps it busy for a few seconds, `later` changes the screen by itself after a
+while, `rows` prints more than a screen holds and `/exit` ends it. What it is given is noted
 in `argv` and `input` next to itself, and each `/exit` it obeys in `exits`.
 """
 
@@ -114,5 +115,12 @@ with open(here + "/input", "ab", buffering=0) as log:
             if select.select([0], [], [], 8)[0]:
                 log.write(os.read(0, 65536))
             idle("● done")
+        elif message == "later":
+            idle("● waiting")
+            select.select([], [], [], 6)
+            idle("● done later")
+        elif message == "rows":
+            os.write(1, "".join("row %d\r\n" % i for i in range(1, 601)).encode())
+            os.write(1, "\r\n".join((RULE, "❯ ", RULE, "  ? for shortcuts")).encode())
         else:
             idle("● got: " + message.split("\r")[0].split("\n")[0][:60])
