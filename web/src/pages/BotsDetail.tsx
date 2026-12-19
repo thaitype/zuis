@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import { Link, useNavigate, useParams } from 'react-router'
 import { errorText } from '@/api/errors'
-import { useApi } from '@/api/context'
 import { useAction, useSessions, useStart } from '@/api/hooks'
 import { useBotEvents } from '@/api/useBotEvents'
 import type { SessionInfo } from '@/api/types'
@@ -48,11 +47,9 @@ function Bot({ bot }: { bot: BotInfo }) {
   const navigate = useNavigate()
   const status = knownStatus(bot.status)
   const running = isRunning(bot)
-  const { served } = useApi()
   const live = useBotEvents(name)
 
-  // With no transcript to read, a bot opens on its Terminal.
-  const [viewState, setViewState] = useState(() => initialView(served.transcript ? getStoredView(name) : 'terminal'))
+  const [viewState, setViewState] = useState(() => initialView(getStoredView(name)))
   const next = onBlocked(viewState, status === 'blocked')
   if (next !== viewState) setViewState(next)
   const view = shownView(next)
@@ -61,7 +58,7 @@ function Bot({ bot }: { bot: BotInfo }) {
   const [dialog, setDialog] = useState<'details' | 'stop' | 'remove' | 'sessions' | null>(null)
   const [session, setSession] = useState<SessionInfo | null>(null)
   const [sessionsOpen, setSessionsOpen] = useState(readSessionsOpen)
-  const sessions = useSessions(name, served.sessions && (desktop ? sessionsOpen : dialog === 'sessions'))
+  const sessions = useSessions(name, desktop ? sessionsOpen : dialog === 'sessions')
   const wide = fullWidth.useValue()
   const dismiss = useCallback(() => setError(null), [])
   const failed = { onError: (e: unknown) => setError(errorText(e)) }
@@ -81,7 +78,7 @@ function Bot({ bot }: { bot: BotInfo }) {
   const keys = useAction((api, key: string) => api.keys(name, [key], bot.epoch))
 
   const choose = (chosen: View) => {
-    if (served.transcript) setStoredView(name, chosen)
+    setStoredView(name, chosen)
     setViewState(onChoose(next, chosen))
   }
 
@@ -143,16 +140,12 @@ function Bot({ bot }: { bot: BotInfo }) {
             </button>
           ))}
         </div>
-        {served.sessions && (
-          <Button variant="ghost" size="icon" aria-label="Sessions" title="Sessions" onClick={toggleSessions}>
-            <PanelRight className="h-4 w-4" />
-          </Button>
-        )}
+        <Button variant="ghost" size="icon" aria-label="Sessions" title="Sessions" onClick={toggleSessions}>
+          <PanelRight className="h-4 w-4" />
+        </Button>
       </header>
 
-      {view === 'transcript' && !served.transcript ? (
-        <p className="flex-1 p-4 text-sm text-muted-fg">zuisd does not serve transcripts yet. The Terminal shows the bot.</p>
-      ) : view === 'transcript' ? (
+      {view === 'transcript' ? (
         <TranscriptView name={name} working={status === 'working'} blocked={status === 'blocked'} constrained={!wide} live={live} />
       ) : running ? (
         <TerminalView key={bot.epoch} name={name} live={live} state={bot.reason} />
@@ -202,20 +195,21 @@ function Bot({ bot }: { bot: BotInfo }) {
 
   return (
     <>
-      {served.sessions && desktop && sessionsOpen ? (
-        <PanelGroup direction="horizontal" autoSaveId="zuis-bots-detail-h" className="min-h-0 flex-1">
-          <Panel id="detail-main" order={1} minSize={50} className="flex min-h-0 flex-col">
-            {main}
-          </Panel>
-          <PanelResizeHandle aria-label="Resize the session list" className={RESIZE_HANDLE} />
-          <Panel id="detail-sessions" order={2} defaultSize={26} minSize={16} className="overflow-y-auto p-2">
-            <h2 className="px-2 pb-1 text-xs text-muted-fg">Sessions</h2>
-            {list}
-          </Panel>
-        </PanelGroup>
-      ) : (
-        main
-      )}
+      {/* One tree with and without the list: another one would open the page anew. */}
+      <PanelGroup direction="horizontal" autoSaveId="zuis-bots-detail-h" className="min-h-0 flex-1">
+        <Panel id="detail-main" order={1} minSize={50} className="flex min-h-0 flex-col">
+          {main}
+        </Panel>
+        {desktop && sessionsOpen && (
+          <>
+            <PanelResizeHandle aria-label="Resize the session list" className={RESIZE_HANDLE} />
+            <Panel id="detail-sessions" order={2} defaultSize={26} minSize={16} className="overflow-y-auto p-2">
+              <h2 className="px-2 pb-1 text-xs text-muted-fg">Sessions</h2>
+              {list}
+            </Panel>
+          </>
+        )}
+      </PanelGroup>
 
       {dialog === 'details' && <BotDetailsModal bot={bot} onClose={() => setDialog(null)} />}
       {dialog === 'sessions' && (

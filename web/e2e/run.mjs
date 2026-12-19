@@ -35,17 +35,21 @@ const textOf = (selector) => `document.querySelector('${selector}')?.textContent
 const screenHas = (text, selector = '[data-testid=terminal]') =>
   until(() => page.js(`${textOf(selector)}?.includes(${JSON.stringify(text)})`), `${text} on the screen`)
 
-/** Counts the reads of a screen that the page makes from here on. */
+/** Counts the reads of a screen or a transcript that the page makes from here on. */
 const countReads = () =>
   page.js(`(() => {
     const real = window.fetch
     window.reads = 0
+    window.turns = 0
     window.fetch = (request) => {
-      if (String(request.url ?? request).includes('/screen')) window.reads++
+      const url = String(request.url ?? request)
+      if (url.includes('/screen')) window.reads++
+      if (url.includes('/transcript')) window.turns++
       return real(request)
     }
   })()`)
 const reads = () => page.js('window.reads')
+const transcriptHas = (text) => screenHas(text, '[data-testid=transcript]')
 const sendDisabled = () => page.js(`document.querySelector('[aria-label=Send]')?.disabled`)
 
 /** Sends from the composer and checks the agent got exactly `want`. */
@@ -105,6 +109,8 @@ async function trust() {
   await screenHas('❯ Yes')
   await page.click('[aria-label="Send Enter key"]')
   await isStatus('idle')
+  // Once answered, a bot goes back to its transcript.
+  await page.click('=terminal')
 }
 
 try {
@@ -182,7 +188,7 @@ try {
 
   await begin('7: a permission form, from the Transcript tab')
   await page.click('=transcript')
-  await see('does not serve transcripts yet')
+  await transcriptHas('got: after Shift+Tab')
   await send('ask permission')
   await isStatus('blocked')
   await screenHas('Do you want to proceed?')
@@ -192,7 +198,29 @@ try {
   await page.js(`document.querySelector('textarea[aria-label=Message]').select(); document.execCommand('delete')`)
   await page.click('[aria-label="Send Enter key"]')
   await isStatus('idle')
-  await see('does not serve transcripts yet')
+  await transcriptHas('made')
+
+  await begin('the transcript: it grows without being asked for, and the session is listed')
+  await countReads()
+  const answers = () => page.js(`${textOf('[data-testid=transcript]')}.split('done later').length - 1`)
+  const earlier = await answers()
+  await send('later')
+  await sleep(1000)
+  const settled = await page.js('window.turns')
+  await sleep(3000)
+  assert.equal(await page.js('window.turns'), settled, 'no transcript reads while nothing is written')
+  await until(async () => (await answers()) === earlier + 1, 'the answer in the transcript')
+  const atBottom = () =>
+    page.js(`(() => { const el = document.querySelector('[data-testid=transcript]'); return el.scrollHeight - el.scrollTop - el.clientHeight < 8 })()`)
+  await until(atBottom, 'the newest turn in view')
+  if (shots) await page.shot(`${shots}/transcript.png`)
+  await page.click('[aria-label=Sessions]')
+  // Named by the first thing said in it.
+  await see('Reply with the word PONG only.')
+  await sleep(500)
+  assert.ok(await atBottom(), 'still at the newest turn beside the sessions')
+  if (shots) await page.shot(`${shots}/sessions.png`)
+  await page.click('[aria-label=Sessions]')
 
   await begin('7b: no send while working')
   await page.click('=terminal')

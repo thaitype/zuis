@@ -27,21 +27,20 @@ export function BotsLayout() {
           {errorText(query.error)}
         </p>
       )}
-      {desktop ? (
-        <PanelGroup direction="horizontal" autoSaveId="zuis-bots-h" className="min-h-0 flex-1">
-          <Panel id="bots-list" order={1} defaultSize={26} minSize={18} className="flex min-h-0 flex-col">
+      {/* One tree at every width: another one would open the bot's page anew. */}
+      <PanelGroup direction="horizontal" autoSaveId="zuis-bots-h" className="min-h-0 flex-1">
+        {(desktop || !open) && (
+          <Panel id="bots-list" order={1} defaultSize={desktop ? 26 : 100} minSize={18} className="flex min-h-0 flex-col">
             {list}
           </Panel>
-          <PanelResizeHandle aria-label="Resize the bot list" className={RESIZE_HANDLE} />
+        )}
+        {desktop && <PanelResizeHandle aria-label="Resize the bot list" className={RESIZE_HANDLE} />}
+        {(desktop || open) && (
           <Panel id="bots-main" order={2} minSize={40} className="flex min-h-0 flex-col">
             <Outlet context={context} />
           </Panel>
-        </PanelGroup>
-      ) : open ? (
-        <Outlet context={context} />
-      ) : (
-        list
-      )}
+        )}
+      </PanelGroup>
       {adding && <AddBotDialog onClose={() => setAdding(false)} />}
     </div>
   )

@@ -120,15 +120,13 @@ describe('the app on the mock', () => {
 describe('the app on what zuisd serves', () => {
   beforeEach(() => localStorage.clear())
 
-  it('opens a bot on its Terminal and asks for no route zuisd lacks', async () => {
-    localStorage.setItem('zuis-bot-view:docs-bot', 'transcript')
+  it('opens a bot on its transcript and never asks for teams', async () => {
     const { mock } = open('/bots/docs-bot', createMock({ delay: 0 }), ZUISD)
-    await screen.findByRole('button', { name: 'terminal' })
-    expect(pressed('terminal')).toBe('true')
-    expect(screen.queryByRole('button', { name: 'Sessions' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'transcript' }))
-    expect(screen.getByText(/does not serve transcripts yet/)).toBeTruthy()
-    expect(mock.calls.filter((c) => /transcript|sessions|teams/.test(c))).toEqual([])
+    await screen.findByText('Read the timeout from the config, please.')
+    expect(pressed('transcript')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions' }))
+    await waitFor(() => expect(mock.calls).toContain('GET /v1/bots/docs-bot/sessions'))
+    expect(mock.calls.filter((c) => c.includes('teams'))).toEqual([])
   })
 
   it('keeps teams in the browser', async () => {

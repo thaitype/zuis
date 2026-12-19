@@ -24,6 +24,14 @@ class FakeSocket {
   }
 }
 
+let wide = true
+const widthChanged = new Set<() => void>()
+const resize = (to: boolean) =>
+  act(async () => {
+    wide = to
+    widthChanged.forEach((changed) => changed())
+  })
+
 const socket = () => FakeSocket.all.at(-1)!
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
 
@@ -32,8 +40,17 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', FakeSocket)
   FakeSocket.all = []
   written.length = 0
+  wide = true
   window.matchMedia = (query: string) =>
-    ({ matches: query.includes('768'), media: query, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList
+    ({
+      get matches() {
+        return wide && query.includes('768')
+      },
+      media: query,
+      addEventListener: (_: string, changed: () => void) => widthChanged.add(changed),
+      removeEventListener: (_: string, changed: () => void) => widthChanged.delete(changed),
+    }) as unknown as MediaQueryList
+  localStorage.setItem('zuis-bot-view:docs-bot', 'terminal')
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -69,8 +86,6 @@ async function terminal() {
       </QueryClientProvider>
     </ApiContext.Provider>,
   )
-  await pass(50)
-  fireEvent.click(screen.getByRole('button', { name: 'terminal' }))
   await pass(50)
   return { reads, pane, shown: () => screen.getByTestId('terminal').textContent }
 }
@@ -140,5 +155,17 @@ describe('a live Terminal', () => {
     expect(t.reads.at(-1)).toBe('?format=ansi&source=recent&lines=400')
     fireEvent.click(screen.getByRole('button', { name: 'Back to live' }))
     expect(screen.queryByTestId('history')).toBeNull()
+  })
+
+  it('keeps the history open across the width of a phone, and beside the sessions', async () => {
+    await terminal()
+    fireEvent.click(screen.getByRole('button', { name: 'Earlier output' }))
+    await pass(50)
+    const history = screen.getByTestId('history')
+    await resize(false)
+    await resize(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions' }))
+    await pass(50)
+    expect(screen.getByTestId('history')).toBe(history)
   })
 })

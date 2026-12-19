@@ -5,7 +5,7 @@ import type { Screen } from '@/api/types'
 import { XtermScreen } from '@/components/XtermScreen'
 import { MAX_LINES, nextDepth } from '@/lib/peekDepth'
 import { findRow, rowsOf } from '@/lib/screenText'
-import { useGrowUp } from '@/lib/useReachTop'
+import { useGrowUp, useStayAtBottom } from '@/lib/useReachTop'
 
 /** How far a finger moves down at the top before the history opens. */
 const PULL_PX = 30
@@ -52,6 +52,7 @@ function Live({ screen, error, onBack }: { screen: Screen | undefined; error: st
     const el = ref.current
     if (el && following.current) el.scrollTop = el.scrollHeight
   }, [drawn])
+  useStayAtBottom(ref, following, drawn)
 
   return (
     <>

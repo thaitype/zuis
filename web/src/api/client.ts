@@ -24,8 +24,6 @@ function toError(status: number, body: unknown): ApiError {
 
 /** Which of the newer routes the UI may ask for. */
 export interface Served {
-  transcript: boolean
-  sessions: boolean
   /** When not, teams are kept in this browser. */
   teams: boolean
   /** The events socket, at the page's own address. When not, the page polls. */
@@ -33,8 +31,8 @@ export interface Served {
 }
 
 /** The mock answers everything. */
-export const EVERYTHING: Served = { transcript: true, sessions: true, teams: true, events: false }
-export const ZUISD: Served = { transcript: false, sessions: false, teams: false, events: true }
+export const EVERYTHING: Served = { teams: true, events: false }
+export const ZUISD: Served = { teams: false, events: true }
 
 const TEAMS_KEY = 'zuis-teams'
 const NO_TEAMS: TeamsDoc = { version: 1, rev: 0, teams: [] }

@@ -9,6 +9,7 @@ in `argv` and `input` next to itself, and each `/exit` it obeys in `exits`.
 """
 
 import ctypes
+import json
 import os
 import re
 import select
@@ -49,13 +50,20 @@ def permission():
          " ❯ 1. Yes", "   2. No", "", " Esc to cancel")
 
 
-def save():
+def save(role, text):
     for flag in ("--session-id", "--resume"):
         if flag in args:
             config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
             there = config + "/projects/" + re.sub("[^A-Za-z0-9]", "-", os.getcwd())
             os.makedirs(there, exist_ok=True)
-            open(there + "/" + args[args.index(flag) + 1] + ".jsonl", "a").close()
+            content = text if role == "user" else [{"type": "text", "text": text}]
+            with open(there + "/" + args[args.index(flag) + 1] + ".jsonl", "a") as f:
+                f.write(json.dumps({"type": role, "message": {"content": content}}) + "\n")
+
+
+def answer(text):
+    save("assistant", text)
+    idle("● " + text)
 
 
 tty.setraw(0)
@@ -89,7 +97,7 @@ with open(here + "/input", "ab", buffering=0) as log:
         if state == "permission":
             if b"\r" in data:
                 state = "idle"
-                idle("● made")
+                answer("made")
             continue
         # A key pressed on its own is no part of a message.
         if data.startswith(b"\x1b") and not data.startswith(b"\x1b[20"):
@@ -104,7 +112,7 @@ with open(here + "/input", "ab", buffering=0) as log:
             with open(here + "/exits", "a") as f:
                 f.write("exit\n")
             break
-        save()
+        save("user", message)
         if message == "ask permission":
             state = "permission"
             permission()
@@ -114,13 +122,13 @@ with open(here + "/input", "ab", buffering=0) as log:
             # would be taken as the start of the next message.
             if select.select([0], [], [], 8)[0]:
                 log.write(os.read(0, 65536))
-            idle("● done")
+            answer("done")
         elif message == "later":
             idle("● waiting")
             select.select([], [], [], 6)
-            idle("● done later")
+            answer("done later")
         elif message == "rows":
             os.write(1, "".join("row %d\r\n" % i for i in range(1, 601)).encode())
             os.write(1, "\r\n".join((RULE, "❯ ", RULE, "  ? for shortcuts")).encode())
         else:
-            idle("● got: " + message.split("\r")[0].split("\n")[0][:60])
+            answer("got: " + message.split("\r")[0].split("\n")[0][:60])

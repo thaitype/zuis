@@ -4,6 +4,23 @@ const NEAR_TOP_PX = 40
 const AT_BOTTOM_PX = 8
 
 /**
+ * A view that was at the bottom stays there when it is resized and its text
+ * wraps anew, which no scroll event tells.
+ */
+export function useStayAtBottom(ref: RefObject<HTMLElement | null>, following: RefObject<boolean>, content: unknown) {
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const sizes = new ResizeObserver(() => {
+      if (following.current) el.scrollTop = el.scrollHeight
+    })
+    sizes.observe(el)
+    if (el.firstElementChild) sizes.observe(el.firstElementChild)
+    return () => sizes.disconnect()
+  }, [ref, following, content])
+}
+
+/**
  * Scrolling of a view that grows upwards: `onTop` once per reach of the top, and
  * the same text stays in place when older content arrives above it. `content`
  * changes whenever what is shown changes. `onTop` returns whether more is
@@ -21,6 +38,7 @@ export function useGrowUp(
   const following = useRef(true)
   const anchor = useRef<number | null>(null)
   const restore = useRef<((el: HTMLElement) => void) | null>(null)
+  useStayAtBottom(ref, following, content)
 
   useLayoutEffect(() => {
     const el = ref.current
