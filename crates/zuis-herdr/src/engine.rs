@@ -1,9 +1,13 @@
+use std::path::Path;
+use std::time::Duration;
+
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use tokio::time::{Instant, sleep};
 use zuis_core::Key;
 use zuis_core::terminal::{
     BotLabel, EngineError, EngineInfo, EngineKind, Found, SessionRef, SessionSpec, StateHint,
-    TerminalEngine,
+    TerminalEngine, command_line, only_a_shell,
 };
 
 use crate::config::HerdrConfig;
@@ -12,6 +16,28 @@ use crate::{ENGINE, client, wire};
 
 pub struct HerdrEngine {
     config: HerdrConfig,
+}
+
+const POLL: Duration = Duration::from_millis(100);
+
+fn refused(code: &str, message: impl Into<String>) -> EngineError {
+    EngineError::Rejected {
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
+fn same_directory(a: &str, b: &Path) -> bool {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+    real(Path::new(a)) == real(b)
+}
+
+fn names(processes: &[wire::Process]) -> Vec<String> {
+    processes.iter().map(|p| p.name.clone()).collect()
+}
+
+fn is_shell(processes: &[wire::Process]) -> bool {
+    only_a_shell(&names(processes))
 }
 
 fn hint(status: &str) -> StateHint {
@@ -48,10 +74,66 @@ impl HerdrEngine {
         let processes = self.processes(pane).await?;
         Ok(Found {
             session: SessionRef(info.pane.pane_id),
-            foreground: processes.into_iter().map(|p| p.name).collect(),
+            foreground: names(&processes),
             agent: info.pane.agent,
             hint: hint(&info.pane.agent_status),
         })
+    }
+
+    /// A new workspace with one pane that carries the label.
+    async fn new_pane(&self, spec: &SessionSpec) -> Result<String, EngineError> {
+        let params = json!({ "cwd": spec.cwd, "focus": false });
+        let reply: wire::WorkspaceCreated =
+            client::read(self.call("workspace.create", params).await?)?;
+        let pane = reply.root_pane.pane_id;
+        let params = json!({ "pane_id": pane, "label": spec.label.0 });
+        if let Err(e) = self.pane_action("pane.rename", params).await {
+            self.discard(&pane).await;
+            return Err(e);
+        }
+        Ok(pane)
+    }
+
+    /// Closes a pane that was made for a start that cannot go on.
+    async fn discard(&self, pane: &str) {
+        // The start already failed; that error is the one worth reporting.
+        let _ = self
+            .pane_action("pane.close", json!({ "pane_id": pane }))
+            .await;
+    }
+
+    /// Waits until only a shell is in the foreground of a new pane.
+    async fn shell_in(&self, pane: &str) -> Result<Vec<wire::Process>, EngineError> {
+        let began = Instant::now();
+        loop {
+            let processes = self.processes(pane).await?;
+            if is_shell(&processes) {
+                return Ok(processes);
+            }
+            if began.elapsed() >= self.config.shell_wait {
+                return Err(refused("no_shell", "no shell appeared in the new pane"));
+            }
+            sleep(POLL).await;
+        }
+    }
+
+    /// The shell of a pane left from an earlier start, if a command can be
+    /// typed there as it is.
+    async fn old_shell(&self, pane: &str, home: &Path) -> Result<Vec<wire::Process>, EngineError> {
+        let processes = self.processes(pane).await?;
+        if !is_shell(&processes) {
+            return Err(refused("pane_busy", "the bot's pane is not at a shell"));
+        }
+        let elsewhere = processes
+            .iter()
+            .any(|p| p.cwd.as_deref().is_none_or(|c| !same_directory(c, home)));
+        if elsewhere {
+            return Err(refused(
+                "wrong_directory",
+                "the shell in the bot's pane is not in its home; stop the bot, then start it",
+            ));
+        }
+        Ok(processes)
     }
 
     async fn pane_action(&self, method: &str, params: Value) -> Result<(), EngineError> {
@@ -89,10 +171,35 @@ impl TerminalEngine for HerdrEngine {
         Ok(found)
     }
 
-    async fn start_session(&self, _spec: &SessionSpec) -> Result<Found, EngineError> {
-        Err(EngineError::Rejected {
-            code: "unsupported".into(),
-            message: "starting is not built yet".into(),
+    async fn start_session(&self, spec: &SessionSpec) -> Result<Found, EngineError> {
+        let line = command_line(&spec.env, &spec.argv)
+            .map_err(|e| refused("invalid_command", e.message))?;
+        let mut panes = self.find(&spec.label).await?;
+        let (pane, processes) = match panes.len() {
+            0 => {
+                let pane = self.new_pane(spec).await?;
+                match self.shell_in(&pane).await {
+                    Ok(processes) => (pane, processes),
+                    Err(e) => {
+                        self.discard(&pane).await;
+                        return Err(e);
+                    }
+                }
+            }
+            1 => {
+                let pane = panes.remove(0).session.0;
+                let processes = self.old_shell(&pane, &spec.cwd).await?;
+                (pane, processes)
+            }
+            _ => return Err(refused("ambiguous", "two panes have the bot's label")),
+        };
+        let params = json!({ "pane_id": pane, "text": line, "keys": ["Enter"] });
+        self.pane_action("pane.send_input", params).await?;
+        Ok(Found {
+            session: SessionRef(pane),
+            foreground: names(&processes),
+            agent: None,
+            hint: StateHint::Unknown,
         })
     }
 

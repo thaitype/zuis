@@ -29,7 +29,6 @@ pub(crate) struct PaneInfo {
 #[derive(Deserialize)]
 pub(crate) struct Process {
     pub name: String,
-    #[allow(dead_code)] // used when starting
     pub cwd: Option<String>,
 }
 
@@ -44,7 +43,6 @@ pub(crate) struct ProcessInfo {
     pub process_info: Processes,
 }
 
-#[allow(dead_code)] // used when starting
 #[derive(Deserialize)]
 pub(crate) struct WorkspaceCreated {
     pub root_pane: Pane,

@@ -13,6 +13,7 @@ pub struct HerdrConfig {
     pub(crate) log: PathBuf,
     pub(crate) env: Option<Vec<(OsString, OsString)>>,
     pub(crate) timeout: Duration,
+    pub(crate) shell_wait: Duration,
 }
 
 impl HerdrConfig {
@@ -24,6 +25,7 @@ impl HerdrConfig {
             log,
             env: None,
             timeout: Duration::from_secs(5),
+            shell_wait: Duration::from_secs(5),
         }
     }
 
@@ -65,6 +67,12 @@ impl HerdrConfig {
     /// How long to wait for one answer.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// How long a new pane may take to show its shell.
+    pub fn with_shell_wait(mut self, wait: Duration) -> Self {
+        self.shell_wait = wait;
         self
     }
 

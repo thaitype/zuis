@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use zuis_core::Key;
-use zuis_core::terminal::{BotLabel, EngineError, SessionRef, StateHint, TerminalEngine};
+use zuis_core::terminal::{
+    BotLabel, EngineError, SessionRef, SessionSpec, StateHint, TerminalEngine,
+};
 use zuis_herdr::{HerdrConfig, HerdrEngine};
 
 #[derive(Clone)]
@@ -90,7 +92,11 @@ impl Server {
 
     fn engine(&self) -> HerdrEngine {
         let config = HerdrConfig::socket(self.socket.clone());
-        HerdrEngine::new(config.with_timeout(Duration::from_millis(300)))
+        HerdrEngine::new(
+            config
+                .with_timeout(Duration::from_millis(300))
+                .with_shell_wait(Duration::from_millis(300)),
+        )
     }
 
     fn params(&self) -> Vec<(String, Value)> {
@@ -216,4 +222,102 @@ async fn t13_each_action_is_one_request() {
             ("pane.close".to_owned(), json!({ "pane_id": "w1:p1" })),
         ]
     );
+}
+
+/// A server with the labelled pane (or none) whose foreground is `process`.
+fn pane_running(labelled: bool, process: &str, cwd: &str) -> Server {
+    let server = Server::start();
+    let mut list = fixture("pane_list");
+    if !labelled {
+        list["result"]["panes"] = json!([]);
+    }
+    server.on("pane.list", line(list));
+    server.on("pane.get", line(fixture("pane_get")));
+    let mut processes = fixture("process_info");
+    processes["result"]["process_info"]["foreground_processes"] =
+        json!([{ "pid": 1, "name": process, "cwd": cwd }]);
+    server.on("pane.process_info", line(processes));
+    server.on("workspace.create", line(fixture("workspace_create")));
+    for method in ["pane.rename", "pane.close", "pane.send_input"] {
+        server.on(method, line(fixture("ok")));
+    }
+    server
+}
+
+fn spec() -> SessionSpec {
+    SessionSpec {
+        label: label(),
+        cwd: "/srv/work".into(),
+        env: vec![("A".into(), "x y".into())],
+        argv: vec!["claude".into(), "it's".into()],
+    }
+}
+
+/// The calls that change something.
+fn changes(server: &Server) -> Vec<(String, Value)> {
+    let mut calls = server.params();
+    calls.retain(|(m, _)| !matches!(m.as_str(), "pane.list" | "pane.get" | "pane.process_info"));
+    calls
+}
+
+fn typed(pane: &str) -> (String, Value) {
+    let text = r"A='x y' 'claude' 'it'\''s'";
+    (
+        "pane.send_input".into(),
+        json!({ "pane_id": pane, "text": text, "keys": ["Enter"] }),
+    )
+}
+
+#[tokio::test]
+async fn t22_a_new_pane_is_labelled_then_typed_into() {
+    let server = pane_running(false, "bash", "/srv/work");
+    let found = server.engine().start_session(&spec()).await.expect("start");
+    assert_eq!(found.session, SessionRef("w2:p1".into()));
+    assert_eq!(
+        changes(&server),
+        [
+            (
+                "workspace.create".to_owned(),
+                json!({ "cwd": "/srv/work", "focus": false })
+            ),
+            (
+                "pane.rename".to_owned(),
+                json!({ "pane_id": "w2:p1", "label": "zuis-a-0a1b2c3d" })
+            ),
+            typed("w2:p1"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn t22_a_shell_pane_at_home_is_used_again() {
+    let server = pane_running(true, "bash", "/srv/work");
+    server.engine().start_session(&spec()).await.expect("start");
+    assert_eq!(changes(&server), [typed("w1:p1")]);
+}
+
+#[tokio::test]
+async fn t22_nothing_is_typed_unless_a_shell_waits_at_home() {
+    for (process, cwd, code) in [
+        ("claude", "/srv/work", "pane_busy"),
+        ("vim", "/srv/work", "pane_busy"),
+        ("bash", "/srv/other", "wrong_directory"),
+    ] {
+        let server = pane_running(true, process, cwd);
+        let error = server.engine().start_session(&spec()).await;
+        let Err(EngineError::Rejected { code: got, .. }) = error else {
+            panic!("{process}: {error:?}");
+        };
+        assert_eq!(got, code);
+        assert!(changes(&server).is_empty(), "{process}");
+    }
+}
+
+#[tokio::test]
+async fn t22_a_new_pane_without_a_shell_is_closed() {
+    let server = pane_running(false, "vim", "/srv/work");
+    let error = server.engine().start_session(&spec()).await;
+    assert!(matches!(error, Err(EngineError::Rejected { .. })));
+    let methods: Vec<_> = changes(&server).into_iter().map(|(m, _)| m).collect();
+    assert_eq!(methods, ["workspace.create", "pane.rename", "pane.close"]);
 }
