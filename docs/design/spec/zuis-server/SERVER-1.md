@@ -12,7 +12,7 @@ follows: [PRN-6, PRN-8]
 | `POST /v1/bots` | create | 201 |
 | `GET /v1/bots/{name}` | get | 200 |
 | `DELETE /v1/bots/{name}` | remove, with `force` | 204 |
-| `POST /v1/bots/{name}/start` | start, or continue with `"continue": true` | 200 |
+| `POST /v1/bots/{name}/start` | start; `continue`, `session` and `message` are optional | 200 |
 | `POST /v1/bots/{name}/stop` | stop | 200 |
 | `POST /v1/bots/{name}/messages` | send | 200 |
 | `POST /v1/bots/{name}/keys` | keys | 204 |
@@ -25,7 +25,7 @@ follows: [PRN-6, PRN-8]
 | 403 | `forbidden_host` |
 | 404 | `bot_not_found`, `not_found` |
 | 405 | `method_not_allowed` |
-| 409 | `bot_exists`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session` |
+| 409 | `bot_exists`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found` |
 | 413 | `message_too_large` |
 | 415 | `unsupported_media_type` |
 | 422 | `profile_unknown`, `profile_unknown_kind`, `unsupported` |

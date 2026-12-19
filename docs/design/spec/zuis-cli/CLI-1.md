@@ -10,7 +10,7 @@ default `http://127.0.0.1:7420`.
 | Command | Does |
 | --- | --- |
 | `create <name> --profile <p> [--home <dir>]` | creates a bot; a relative home is made absolute here |
-| `start <name> [--continue]` | starts or continues |
+| `start <name> [<message>] [--continue \| --session <id>]` | starts, continues or resumes; `-` reads the message from standard input |
 | `stop <name>` | stops |
 | `rm <name> [--force]` | removes the record; the home is kept |
 | `ls [--search <text>]` | lists every page |
@@ -27,11 +27,15 @@ default `http://127.0.0.1:7420`.
 | 3 | zuisd not reached, or its answer was lost on a command that types nothing |
 | 4 | a message or keys may or may not have arrived |
 
+A start with a message exits 0 if it was delivered, 4 if it may or may not have arrived, and 1
+if the bot was started but the message was not sent.
+
 Exit 4 covers a lost answer to `send` or `keys`, keys refused with `engine_failed` and
 `retry_safe` false, and a send whose outcome is not `delivered`. After it, look at the screen
 before sending again.
 
-A lost answer to `start`, `stop` or another command that types no text of the user's exits 3. The
+A lost answer to a start with a message exits 4. A lost answer to another `start`, to `stop` or
+to any command that types no text of the user's exits 3. The
 message says that the request may have been carried out.
 
 For some refusals a hint names the next command.

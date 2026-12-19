@@ -209,7 +209,7 @@ impl TerminalAgent {
         mode: &StartMode,
     ) -> Result<(Vec<String>, Option<String>), CoreError> {
         let session = match mode {
-            // zuis picks the id, so it only ever resumes its own (PRN-4).
+            // zuis picks the id of every new conversation (PRN-4).
             StartMode::Fresh => kind
                 .session
                 .map(|flags| (flags.fresh, uuid::Uuid::new_v4().to_string())),
@@ -410,6 +410,7 @@ impl AgentProvider for TerminalAgent {
                 )
             })?;
         let (argv, agent_session) = Self::launch(terminal, profile, kind, &mode)?;
+        // CORE-6.
         let mut argv = argv;
         let mut env = profile.env.clone();
         let config = kind.config_dir.map(|var| {

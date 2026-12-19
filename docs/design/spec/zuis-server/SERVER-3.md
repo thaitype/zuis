@@ -25,6 +25,14 @@ it. A missing file is fine. An unknown field or a bad profile stops zuisd. The f
 | `--no-start-herdr` | off |
 | `--max-message` | 32 KiB, at most 512 KiB |
 
+zuisd reads its own `CLAUDE_CONFIG_DIR` once (`CORE-6`).
+
+To resume a named session it looks for `<config dir>/projects/<slug>/<id>.jsonl` and never opens
+it. The slug is the resolved path of the home with every UTF-16 unit that is not an ASCII letter
+or digit replaced by `-`, so an emoji gives two. Measured on Claude Code 2.1.353. Claude Code
+cuts a slug over 200 characters and adds a hash that zuis does not copy, so for such a home a
+named session is refused.
+
 At start-up zuisd checks the flags, loads the profiles, locks and loads the state, asks each
 engine for its version and listens. An engine that does not answer does not stop it.
 

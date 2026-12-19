@@ -15,8 +15,12 @@ A started bot can be started again only if its reason is `not_running`, `missing
 `unavailable`. Otherwise the error is `bot_running` or `bot_ambiguous`.
 
 A fresh start makes a new session id. Continue passes the stored one; without it the error is
-`no_session`, and a kind without session flags is `unsupported`. The profile must still be of the
-kind the bot was made with.
+`no_session`. A start can instead name a session id to resume (`PRN-4`); if the bot's home has no
+such conversation the error is `session_not_found`. A kind without session flags is
+`unsupported`. The profile must still be of the kind the bot was made with.
+
+An agent saves a conversation only once something is said in it. A bot that was started and sent
+nothing has nothing to continue (`continue_failed`).
 
 The engine is started if needed. The pane is reused if only a shell is in it. Then zuis watches
 the pane:
@@ -29,6 +33,27 @@ the pane:
 
 A start that fails in any other way than a timeout leaves the record as it was.
 
+### A first message
+
+A start can carry a message. An empty or oversize one is refused before anything starts. Once the
+agent is ready or at a question, it goes through the send gate (`CORE-4`) while the bot is still
+locked, so it never answers a question. The start succeeds whether or not the message went out,
+and the answer says which. After `start_timeout` nothing was sent.
+
+### The config directory
+
+Claude Code keeps settings and conversations in a config directory. At a start zuis takes
+`CLAUDE_CONFIG_DIR` from the profile, else from zuisd's own environment, else none. It writes the
+choice into the typed command, because the pane has the environment of the engine, which may
+have been started by somebody else: `CLAUDE_CONFIG_DIR=<dir>` when there is one, and
+`env -u CLAUDE_CONFIG_DIR` when there is none.
+
+Setting the variable to `~/.claude` is not the same as leaving it unset. Measured on Claude Code
+2.1.353: unset, the user's settings file is `~/.claude.json`; set to `~/.claude`, it is
+`~/.claude/.claude.json`, and MCP servers and trust recorded in the first are not seen.
+
+The record keeps the directory and whether the variable was set. Continue and resume use the
+kept one, so a conversation is looked for where it was written. A fresh start chooses again.
 ## Stop
 
 If the agent is ready or working, zuis types its exit command and waits up to 20 seconds. Then it

@@ -32,7 +32,7 @@ pub struct TerminalBinding {
     pub label: BotLabel,
     /// The foreground process that proves the agent is there.
     pub expect_process: String,
-    /// The session id zuis made, if any. Only this one is ever resumed (PRN-4).
+    /// The conversation to continue: made by zuis, or named by the user (PRN-4).
     pub agent_session: Option<String>,
     /// The config directory the last start gave the agent, which is where the
     /// conversation is.

@@ -6,7 +6,8 @@ follows: [PRN-2, PRN-10]
 
 The records are in `bots.json` in the state directory, with `"version": 2`. Each bot has `name`,
 `profile`, `home`, `agent`, `lifecycle`, `epoch` and `created_at`. `agent` has `kind`, `engine`,
-`label`, `expect_process` and, if there is one, `agent_session`. There is no pane id.
+`label`, `expect_process` and, after a start, `agent_session` and `config_dir` (`path`, and
+`explicit`: whether the variable is set to it). There is no pane id.
 
 A missing file means no bots. A file that is broken, has another version, names an unknown kind
 or engine, or lists a bot twice stops zuisd with the path. It is never read as an empty list.

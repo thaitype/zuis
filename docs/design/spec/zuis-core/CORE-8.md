@@ -26,4 +26,8 @@ the permission flag in the command.
 A start types one line into a shell: the environment, then every argument in single quotes.
 A control character anywhere refuses the line, since a newline would run a second command.
 
+For `claude-code`, `CLAUDE_CONFIG_DIR` is given as a leading `KEY=VALUE` word. A profile that
+sets it anywhere else in the command is refused, because zuis writes this variable itself
+(`CORE-6`).
+
 A profile's command is never shown, because it can hold account paths.

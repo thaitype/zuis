@@ -15,7 +15,8 @@ keeps neither.
 
 `ls` sorts by status, in the order of `CORE-3`, then by name. A status this build does not know
 sorts with `unknown`. `REASON` is `-` when it is the same word as the status. `start` and `stop`
-print the status, and the reason in brackets when it says more.
+print the status, and the reason in brackets when it says more. `start` with a message then
+prints what became of it, as `send` does.
 
 With `--json`, a successful answer is printed as zuisd sent it, with fields this build does not
 know. It has both `status` and `reason`, and `ls` keeps the order of the server, which is by name. `ls` over several pages prints one object with all items and `next` set to null. A refusal
