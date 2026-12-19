@@ -55,20 +55,28 @@ fn table(header: &[&str], rows: &[Vec<String>]) -> String {
         .collect()
 }
 
+/// Sorted by what needs a person first, then by name.
 pub fn bots(bots: &[BotInfo]) -> String {
+    let mut bots: Vec<&BotInfo> = bots.iter().collect();
+    bots.sort_by_key(|b| (b.status.rank(), &b.name));
     let rows: Vec<Vec<String>> = bots
-        .iter()
+        .into_iter()
         .map(|b| {
             vec![
                 word(&b.name),
-                word(&b.profile),
                 word(b.status.as_str()),
-                b.epoch.to_string(),
+                word(reason(b).unwrap_or("-")),
+                word(&b.profile),
                 word(&b.home),
             ]
         })
         .collect();
-    table(&["NAME", "PROFILE", "STATUS", "EPOCH", "HOME"], &rows)
+    table(&["NAME", "STATUS", "REASON", "PROFILE", "HOME"], &rows)
+}
+
+/// The reason, if it says more than the status does.
+pub fn reason(bot: &BotInfo) -> Option<&str> {
+    Some(bot.reason.as_str()).filter(|r| *r != bot.status.as_str())
 }
 
 pub fn profiles(profiles: &[ProfileInfo]) -> String {

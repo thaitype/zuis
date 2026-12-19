@@ -7,7 +7,7 @@ use crate::key::Key;
 use crate::name::{BotName, ProfileName};
 use crate::profile::ProfileInfo;
 use crate::provider::StartMode;
-use crate::status::{BotStatus, SendResult};
+use crate::status::{SendResult, StatusReason};
 
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -56,7 +56,7 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotView {
     pub binding: Binding,
-    pub status: BotStatus,
+    pub reason: StatusReason,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

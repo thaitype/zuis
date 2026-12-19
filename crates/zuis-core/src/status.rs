@@ -41,8 +41,22 @@ macro_rules! open_enum {
 }
 
 open_enum! {
-    /// `Unknown` means the agent runs but its readiness cannot be told.
+    /// The status at a glance, the same six words for every kind of agent. The
+    /// variants are in the order of what needs a person first.
     BotStatus {
+        Blocked => "blocked",
+        Working => "working",
+        Idle => "idle",
+        Unknown => "unknown",
+        Created => "created",
+        Stopped => "stopped",
+    } fallback Unknown
+}
+
+open_enum! {
+    /// The detail behind a [`BotStatus`]. The rules of the core go by it.
+    /// `Unknown` means the agent runs but its readiness cannot be told.
+    StatusReason {
         Created => "created",
         Stopped => "stopped",
         Ready => "ready",
@@ -64,6 +78,21 @@ open_enum! {
         Uncertain => "uncertain",
         Unknown => "unknown",
     } fallback Unknown
+}
+
+impl StatusReason {
+    /// The one place a reason becomes a status. It has no wildcard, so a new
+    /// reason does not build until it is placed here.
+    pub fn status(self) -> BotStatus {
+        match self {
+            Self::Blocked => BotStatus::Blocked,
+            Self::Working => BotStatus::Working,
+            Self::Ready => BotStatus::Idle,
+            Self::Unknown | Self::Ambiguous | Self::Unavailable => BotStatus::Unknown,
+            Self::Created => BotStatus::Created,
+            Self::Stopped | Self::NotRunning | Self::Missing => BotStatus::Stopped,
+        }
+    }
 }
 
 /// What an agent provider reports for one send.

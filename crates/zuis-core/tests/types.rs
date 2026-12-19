@@ -2,7 +2,9 @@ use std::path::Path;
 use std::process::Command;
 
 use zuis_core::terminal::{KindTable, builtin_profiles, clean_text, command_line, resolve_profile};
-use zuis_core::{BotName, BotStatus, ErrorCode, Key, ProfileName, ProfileSpec, SendOutcome};
+use zuis_core::{
+    BotName, BotStatus, ErrorCode, Key, ProfileName, ProfileSpec, SendOutcome, StatusReason,
+};
 
 fn spec(kind: &str, command: &str) -> ProfileSpec {
     ProfileSpec {
@@ -28,12 +30,32 @@ fn t6_control_characters_are_removed() {
 
 #[test]
 fn t17_unknown_values_decode_as_unknown() {
-    let status: BotStatus = serde_json::from_str("\"sleeping\"").expect("status");
+    let status: StatusReason = serde_json::from_str("\"sleeping\"").expect("status");
     let outcome: SendOutcome = serde_json::from_str("\"queued\"").expect("outcome");
-    assert_eq!(status, BotStatus::Unknown);
+    assert_eq!(status, StatusReason::Unknown);
     assert_eq!(outcome, SendOutcome::Unknown);
-    let wire = serde_json::to_string(&BotStatus::NotRunning).expect("encode");
+    let wire = serde_json::to_string(&StatusReason::NotRunning).expect("encode");
     assert_eq!(wire, "\"not_running\"");
+}
+
+#[test]
+fn t27_every_reason_has_its_status() {
+    use BotStatus as S;
+    use StatusReason as R;
+    for (reason, status) in [
+        (R::Ready, S::Idle),
+        (R::Working, S::Working),
+        (R::Blocked, S::Blocked),
+        (R::Unknown, S::Unknown),
+        (R::Ambiguous, S::Unknown),
+        (R::Unavailable, S::Unknown),
+        (R::Created, S::Created),
+        (R::Stopped, S::Stopped),
+        (R::NotRunning, S::Stopped),
+        (R::Missing, S::Stopped),
+    ] {
+        assert_eq!(reason.status(), status, "{reason:?}");
+    }
 }
 
 #[test]

@@ -23,5 +23,5 @@ pub use name::{BotName, ProfileName};
 pub use profile::{AgentKind, Profile, ProfileInfo, ProfileSet, ProfileSpec};
 pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl};
 pub use registry::{BotRegistry, HomeMaker};
-pub use status::{BotStatus, Delivery, SendOutcome, SendResult};
+pub use status::{BotStatus, Delivery, SendOutcome, SendResult, StatusReason};
 pub use time::OffsetDateTime as Timestamp;

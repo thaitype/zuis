@@ -97,7 +97,7 @@ async fn t16_a_bot_through_the_cli() {
         .expect("url");
 
     ok(url, &["create", "a", "--profile", "stand-in"]).await;
-    assert_eq!(ok(url, &["start", "a"]).await, "a: ready (epoch 1)\n");
+    assert_eq!(ok(url, &["start", "a"]).await, "a: idle (ready, epoch 1)\n");
     peek_for(url, "stand-in ready").await;
     ok(url, &["keys", "a", "o", "k", "Enter"]).await;
     let sent = ok(url, &["send", "a", "first message"]).await;
@@ -106,7 +106,7 @@ async fn t16_a_bot_through_the_cli() {
 
     assert_eq!(ok(url, &["stop", "a"]).await, "a: stopped (epoch 1)\n");
     let again = ok(url, &["start", "a", "--continue"]).await;
-    assert_eq!(again, "a: ready (epoch 2)\n");
+    assert_eq!(again, "a: idle (ready, epoch 2)\n");
     ok(url, &["send", "a", "second message"]).await;
     peek_for(url, "second message").await;
     ok(url, &["rm", "a", "--force"]).await;

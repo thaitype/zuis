@@ -7,7 +7,7 @@ use crate::error::{CoreError, ErrorCode};
 use crate::key::Key;
 use crate::name::BotName;
 use crate::profile::Profile;
-use crate::status::{BotStatus, Delivery};
+use crate::status::{Delivery, StatusReason};
 
 /// What a provider sets up for a new bot.
 #[derive(Debug, Clone)]
@@ -27,7 +27,7 @@ pub enum StartMode {
 /// How a start ended once the agent was launched.
 #[derive(Debug, Clone)]
 pub enum StartEnd {
-    Running(BotStatus),
+    Running(StatusReason),
     /// Not ready in time, with the last screen. The agent may still come up.
     TimedOut(String),
 }
@@ -55,7 +55,7 @@ pub trait AgentProvider: Send + Sync {
     /// Returns a note if the bot is stopped but something was left behind.
     async fn stop(&self, binding: &Binding) -> Result<Option<String>, CoreError>;
     async fn send(&self, binding: &Binding, text: &str) -> Result<Delivery, CoreError>;
-    async fn status(&self, binding: &Binding) -> BotStatus;
+    async fn reason(&self, binding: &Binding) -> StatusReason;
     async fn peek(&self, binding: &Binding, lines: u16) -> Result<String, CoreError>;
 
     /// Key control, for providers that have it.

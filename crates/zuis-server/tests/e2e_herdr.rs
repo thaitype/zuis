@@ -13,8 +13,8 @@ use zuis_core::terminal::{
     resolve_profile,
 };
 use zuis_core::{
-    AgentBinding, BotName, BotStatus, Caller, Command, CommandOutput, Context, Core, CoreError,
-    ErrorCode, Key, ProfileName, ProfileSpec, StartMode,
+    AgentBinding, BotName, Caller, Command, CommandOutput, Context, Core, CoreError, ErrorCode,
+    Key, ProfileName, ProfileSpec, StartMode, StatusReason,
 };
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 use zuis_server::home::HomeDirs;
@@ -96,14 +96,14 @@ impl Sandbox {
         self.core.execute(&context, command).await
     }
 
-    async fn status(&self, bot: &str) -> BotStatus {
+    async fn status(&self, bot: &str) -> StatusReason {
         match self.run(Command::GetBot { bot: name(bot) }).await {
-            Ok(CommandOutput::Bot(view)) => view.status,
+            Ok(CommandOutput::Bot(view)) => view.reason,
             other => panic!("{other:?}"),
         }
     }
 
-    async fn wait_for(&self, bot: &str, status: BotStatus) {
+    async fn wait_for(&self, bot: &str, status: StatusReason) {
         for _ in 0..100 {
             if self.status(bot).await == status {
                 return;
@@ -128,13 +128,13 @@ impl Sandbox {
         terminal.label
     }
 
-    async fn start(&self, bot: &str, mode: StartMode) -> (BotStatus, u32) {
+    async fn start(&self, bot: &str, mode: StartMode) -> (StatusReason, u32) {
         let command = Command::StartBot {
             bot: name(bot),
             mode,
         };
         match self.run(command).await {
-            Ok(CommandOutput::Bot(view)) => (view.status, view.binding.epoch),
+            Ok(CommandOutput::Bot(view)) => (view.reason, view.binding.epoch),
             other => panic!("start: {other:?}"),
         }
     }
@@ -176,7 +176,7 @@ impl Sandbox {
         let Ok(CommandOutput::Stopped { detail: None, .. }) = stopped else {
             panic!("stop: {stopped:?}");
         };
-        assert_eq!(self.status(bot).await, BotStatus::Stopped);
+        assert_eq!(self.status(bot).await, StatusReason::Stopped);
         assert!(self.panes(label).await.is_empty());
         let remove = Command::RemoveBot {
             bot: name(bot),
@@ -217,7 +217,7 @@ async fn t16_nothing_is_typed_into_a_shell() {
     let label = s.create("a", "cat").await;
     assert_eq!(
         s.start("a", StartMode::Fresh).await,
-        (BotStatus::Unknown, 1)
+        (StatusReason::Unknown, 1)
     );
 
     // A second server for the session leaves the first one running.
@@ -238,7 +238,7 @@ async fn t16_nothing_is_typed_into_a_shell() {
 
     let pane = s.panes(&label).await[0].session.clone();
     s.keys("a", &[Key::CtrlD]).await.expect("end cat");
-    s.wait_for("a", BotStatus::NotRunning).await;
+    s.wait_for("a", StatusReason::NotRunning).await;
     let target = s.path("pwned");
     let mut keys: Vec<Key> = format!("touch {}", target.display())
         .chars()
@@ -254,26 +254,26 @@ async fn t16_nothing_is_typed_into_a_shell() {
     // The same pane takes the next start.
     assert_eq!(
         s.start("a", StartMode::Fresh).await,
-        (BotStatus::Unknown, 2)
+        (StatusReason::Unknown, 2)
     );
     assert_eq!(s.panes(&label).await[0].session, pane);
 
     // A server that went away: the panes come back as plain shells.
     assert!(s.herdr.run(&["server", "stop"]).status.success());
-    assert_eq!(s.status("a").await, BotStatus::Unavailable);
+    assert_eq!(s.status("a").await, StatusReason::Unavailable);
     s.engine.ensure_running().await.expect("restart");
-    s.wait_for("a", BotStatus::NotRunning).await;
+    s.wait_for("a", StatusReason::NotRunning).await;
     assert!(!s.screen("a").await.contains("never"));
     assert_eq!(
         s.start("a", StartMode::Fresh).await,
-        (BotStatus::Unknown, 3)
+        (StatusReason::Unknown, 3)
     );
 
     // And a start alone brings the server back.
     assert!(s.herdr.run(&["server", "stop"]).status.success());
     assert_eq!(
         s.start("a", StartMode::Fresh).await,
-        (BotStatus::Unknown, 4)
+        (StatusReason::Unknown, 4)
     );
     assert_eq!(s.panes(&label).await.len(), 1);
 
@@ -285,7 +285,10 @@ async fn t16_nothing_is_typed_into_a_shell() {
 async fn t16_a_recognised_agent_goes_from_start_to_resume() {
     let s = Sandbox::new();
     let label = s.create("b", "stand-in").await;
-    assert_eq!(s.start("b", StartMode::Fresh).await, (BotStatus::Ready, 1));
+    assert_eq!(
+        s.start("b", StartMode::Fresh).await,
+        (StatusReason::Ready, 1)
+    );
 
     s.send("b", "line one\nบรรทัด two\x1b[201~")
         .await
@@ -308,7 +311,7 @@ async fn t16_a_recognised_agent_goes_from_start_to_resume() {
 
     assert_eq!(
         s.start("b", StartMode::Continue).await,
-        (BotStatus::Ready, 2)
+        (StatusReason::Ready, 2)
     );
     let argv = String::from_utf8(read(&s.path("argv"))).expect("utf8");
     let runs: Vec<Vec<&str>> = argv.lines().map(|l| l.split(' ').collect()).collect();

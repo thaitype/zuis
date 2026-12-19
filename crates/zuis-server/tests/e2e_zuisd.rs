@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use zuis_api::{BotStatus, Client, CreateBot, SendKeys, SendOutcome};
+use zuis_api::{Client, CreateBot, SendKeys, SendOutcome, StatusReason};
 
 mod common;
 
@@ -70,7 +70,7 @@ async fn t16_a_bot_over_http() {
     };
     client.create(&bot).await.expect("create");
     let started = client.start("a", false).await.expect("start");
-    assert_eq!((started.status, started.epoch), (BotStatus::Ready, 1));
+    assert_eq!((started.reason, started.epoch), (StatusReason::Ready, 1));
     assert!(client.health().await.expect("health").engines[0].available);
 
     let sent = client.send("a", "hello from http").await.expect("send");
@@ -85,11 +85,11 @@ async fn t16_a_bot_over_http() {
     assert!(screen.text.contains("hello from http"), "{}", screen.text);
 
     assert_eq!(
-        client.stop("a").await.expect("stop").status,
-        BotStatus::Stopped
+        client.stop("a").await.expect("stop").reason,
+        StatusReason::Stopped
     );
     let again = client.start("a", true).await.expect("continue");
-    assert_eq!((again.status, again.epoch), (BotStatus::Ready, 2));
+    assert_eq!((again.reason, again.epoch), (StatusReason::Ready, 2));
     client.remove("a", true).await.expect("remove");
 
     // zuisd leaves Herdr running when it goes.

@@ -118,8 +118,9 @@ where
 }
 
 fn say_bot(bot: BotInfo) {
+    let reason = output::reason(&bot).map_or_else(String::new, |r| format!("{}, ", word(r)));
     print(&format!(
-        "{}: {} (epoch {})",
+        "{}: {} ({reason}epoch {})",
         word(&bot.name),
         word(bot.status.as_str()),
         bot.epoch

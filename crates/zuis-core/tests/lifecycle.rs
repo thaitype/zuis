@@ -6,7 +6,7 @@ use support::*;
 use tokio::time::Instant;
 use zuis_core::terminal::{EngineError, StateHint};
 use zuis_core::{
-    BotRegistry, BotStatus, Command, CommandOutput, CoreError, ErrorCode, Lifecycle, StartMode,
+    BotRegistry, Command, CommandOutput, CoreError, ErrorCode, Lifecycle, StartMode, StatusReason,
 };
 
 async fn start(w: &World, bot: &str, mode: StartMode) -> Result<CommandOutput, CoreError> {
@@ -55,7 +55,7 @@ fn exits_on_request(w: &World) {
 async fn t18_start_waits_for_all_three_signs() {
     let w = world();
     w.create("a", "claude").await.expect("create");
-    assert_eq!(w.view("a").await.status, BotStatus::Created);
+    assert_eq!(w.view("a").await.reason, StatusReason::Created);
     assert!(w.engine.calls().is_empty());
 
     let mut unnamed = agent(StateHint::Idle);
@@ -71,7 +71,7 @@ async fn t18_start_waits_for_all_three_signs() {
     let CommandOutput::Bot(view) = started else {
         panic!("{started:?}");
     };
-    assert_eq!((view.status, view.binding.epoch), (BotStatus::Ready, 1));
+    assert_eq!((view.reason, view.binding.epoch), (StatusReason::Ready, 1));
     assert_eq!(
         w.engine.calls(),
         ["find", "start", "find", "find", "find", "find"]
@@ -94,7 +94,7 @@ async fn t18_start_waits_for_all_three_signs() {
     stop(&w, "a").await;
     stop(&w, "a").await;
     w.engine.forget();
-    assert_eq!(w.view("a").await.status, BotStatus::Stopped);
+    assert_eq!(w.view("a").await.reason, StatusReason::Stopped);
     assert!(w.engine.calls().is_empty());
 }
 
@@ -274,7 +274,7 @@ async fn t26_stop_types_exit_only_into_a_listening_agent() {
     w.engine.script().close_error = Some(EngineError::Timeout);
     let detail = stop(&w, "a").await.expect("a note");
     assert!(detail.contains("could not be closed"), "{detail}");
-    assert_eq!(w.view("a").await.status, BotStatus::Stopped);
+    assert_eq!(w.view("a").await.reason, StatusReason::Stopped);
 }
 
 #[tokio::test(start_paused = true)]

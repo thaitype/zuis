@@ -184,6 +184,8 @@ export interface components {
             home: string;
             name: string;
             profile: string;
+            /** @description The detail behind `status`. */
+            reason: components["schemas"]["StatusReason"];
             status: components["schemas"]["BotStatus"];
         };
         BotList: {
@@ -192,11 +194,10 @@ export interface components {
             next?: string | null;
         };
         /**
-         * @description `unknown` means the agent runs but its readiness cannot be told. Treat
-         *     a value you do not know the same way.
+         * @description The status at a glance. Treat a value you do not know like `unknown`.
          * @enum {string}
          */
-        BotStatus: "created" | "stopped" | "ready" | "working" | "blocked" | "unknown" | "not_running" | "missing" | "ambiguous" | "unavailable";
+        BotStatus: "blocked" | "working" | "idle" | "unknown" | "created" | "stopped";
         CreateBot: {
             /** @description An absolute path. The default is under the data directory of zuisd. */
             home?: string | null;
@@ -267,6 +268,12 @@ export interface components {
             /** @description Resume the conversation zuis started for this bot. */
             continue?: boolean;
         };
+        /**
+         * @description `unknown` means the agent runs but its readiness cannot be told. Treat
+         *     a value you do not know the same way.
+         * @enum {string}
+         */
+        StatusReason: "created" | "stopped" | "ready" | "working" | "blocked" | "unknown" | "not_running" | "missing" | "ambiguous" | "unavailable";
     };
     responses: never;
     parameters: never;

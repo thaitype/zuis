@@ -10,7 +10,7 @@ use std::time::Duration;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use support::{FakeEngine, agent, stale_idle};
-use zuis_api::{BotStatus, Client, ClientError, CreateBot, SendKeys, SendOutcome};
+use zuis_api::{Client, ClientError, CreateBot, SendKeys, SendOutcome, StatusReason};
 use zuis_core::terminal::{EngineKind, KindTable, StateHint, TerminalAgent, builtin_profiles};
 use zuis_core::{Core, ErrorCode};
 use zuis_server::home::HomeDirs;
@@ -261,12 +261,14 @@ async fn t10_a_bot_from_create_to_remove() {
     let (status, created, _) = s.raw(Method::POST, "/v1/bots", &json, body).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(created["status"], "created");
+    assert_eq!(created["reason"], "created");
     assert_eq!(created["agent"]["expect_process"], "claude");
     assert!(created["agent"].get("agent_session").is_none());
 
     s.start("a").await;
     let bot = s.client.bot("a").await.expect("get");
-    assert_eq!((bot.status, bot.epoch), (BotStatus::Ready, 1));
+    assert_eq!((bot.reason, bot.epoch), (StatusReason::Ready, 1));
+    assert_eq!(bot.status, zuis_api::BotStatus::Idle);
     assert!(bot.created_at.ends_with('Z'));
     let sent = s.client.send("a", "hi\x1b").await.expect("send");
     assert_eq!(
@@ -291,7 +293,10 @@ async fn t10_a_bot_from_create_to_remove() {
     assert_eq!(refused, (409, "bot_running".into()));
     s.engine.set(vec![stale_idle()]);
     let stopped = s.client.stop("a").await.expect("stop");
-    assert_eq!((stopped.status, stopped.detail), (BotStatus::Stopped, None));
+    assert_eq!(
+        (stopped.reason, stopped.detail),
+        (StatusReason::Stopped, None)
+    );
     s.engine.set(vec![]);
     s.client.remove("a", false).await.expect("remove");
     assert!(s.dir.path().join("bots/a").is_dir());

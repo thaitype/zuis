@@ -20,7 +20,7 @@ use crate::profile::Profile;
 use crate::provider::{
     AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl, unsupported,
 };
-use crate::status::{BotStatus, Delivery, SendOutcome};
+use crate::status::{Delivery, SendOutcome, StatusReason};
 
 /// How long to wait for things to happen in a pane.
 #[derive(Debug, Clone, Copy)]
@@ -132,19 +132,19 @@ impl TerminalAgent {
 
     /// Ready needs the process, the engine's agent name and an idle hint. A
     /// hint alone can stay "idle" after the agent has exited.
-    fn assess(&self, terminal: &TerminalBinding, found: &Found) -> BotStatus {
+    fn assess(&self, terminal: &TerminalBinding, found: &Found) -> StatusReason {
         if !runs(found, &terminal.expect_process) {
-            return BotStatus::NotRunning;
+            return StatusReason::NotRunning;
         }
         let expected = self.engine_agent(terminal);
         if expected.is_none() || found.agent.as_deref() != expected {
-            return BotStatus::Unknown;
+            return StatusReason::Unknown;
         }
         match found.hint {
-            StateHint::Idle => BotStatus::Ready,
-            StateHint::Working => BotStatus::Working,
-            StateHint::Blocked => BotStatus::Blocked,
-            StateHint::Unknown => BotStatus::Unknown,
+            StateHint::Idle => StatusReason::Ready,
+            StateHint::Working => StatusReason::Working,
+            StateHint::Blocked => StatusReason::Blocked,
+            StateHint::Unknown => StatusReason::Unknown,
         }
     }
 
@@ -207,15 +207,15 @@ impl TerminalAgent {
                     if runs(found, kind.expect_process) {
                         seen = true;
                         if kind.engine_agent.is_none() {
-                            return Ok(StartEnd::Running(BotStatus::Unknown));
+                            return Ok(StartEnd::Running(StatusReason::Unknown));
                         }
                         if found.agent.as_deref() == kind.engine_agent {
                             match found.hint {
                                 StateHint::Idle => {
-                                    return Ok(StartEnd::Running(BotStatus::Ready));
+                                    return Ok(StartEnd::Running(StatusReason::Ready));
                                 }
                                 StateHint::Blocked => {
-                                    return Ok(StartEnd::Running(BotStatus::Blocked));
+                                    return Ok(StartEnd::Running(StatusReason::Blocked));
                                 }
                                 StateHint::Working | StateHint::Unknown => {}
                             }
@@ -267,7 +267,7 @@ impl TerminalAgent {
         // answer.
         if !matches!(
             self.assess(terminal, found),
-            BotStatus::Ready | BotStatus::Working
+            StatusReason::Ready | StatusReason::Working
         ) {
             return;
         }
@@ -438,12 +438,12 @@ impl AgentProvider for TerminalAgent {
         let found = self.pane(engine, &terminal.label).await?;
         let refuse = |code, why: &str| Err(CoreError::new(code, format!("{}: {why}", binding.bot)));
         match self.assess(terminal, &found) {
-            BotStatus::Ready => {}
-            BotStatus::NotRunning => {
+            StatusReason::Ready => {}
+            StatusReason::NotRunning => {
                 return refuse(ErrorCode::BotNotRunning, "the agent is not running");
             }
-            BotStatus::Blocked => return refuse(ErrorCode::BotBlocked, "waiting at a question"),
-            BotStatus::Working => return refuse(ErrorCode::BotWorking, "still working"),
+            StatusReason::Blocked => return refuse(ErrorCode::BotBlocked, "waiting at a question"),
+            StatusReason::Working => return refuse(ErrorCode::BotWorking, "still working"),
             _ => return refuse(ErrorCode::BotNotReady, "not ready for a message"),
         }
         let (outcome, detail) = match engine.submit(&found.session, &cleaned.text).await {
@@ -462,15 +462,15 @@ impl AgentProvider for TerminalAgent {
         })
     }
 
-    async fn status(&self, binding: &Binding) -> BotStatus {
+    async fn reason(&self, binding: &Binding) -> StatusReason {
         let Ok((terminal, engine)) = self.terminal(binding) else {
-            return BotStatus::Unavailable;
+            return StatusReason::Unavailable;
         };
         match engine.find(&terminal.label).await.as_deref() {
-            Err(_) => BotStatus::Unavailable,
-            Ok([]) => BotStatus::Missing,
+            Err(_) => StatusReason::Unavailable,
+            Ok([]) => StatusReason::Missing,
             Ok([found]) => self.assess(terminal, found),
-            Ok(_) => BotStatus::Ambiguous,
+            Ok(_) => StatusReason::Ambiguous,
         }
     }
 

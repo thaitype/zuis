@@ -65,9 +65,36 @@ macro_rules! open_enum {
 }
 
 open_enum! {
+    /// The status at a glance. Treat a value you do not know like `unknown`.
+    BotStatus: "The status at a glance. Treat a value you do not know like `unknown`." {
+        Blocked => "blocked",
+        Working => "working",
+        Idle => "idle",
+        Unknown => "unknown",
+        Created => "created",
+        Stopped => "stopped",
+    }
+}
+
+impl BotStatus {
+    /// Sorts what needs a person first. A status this build does not know
+    /// ranks with `unknown`.
+    pub fn rank(&self) -> u8 {
+        match self {
+            Self::Blocked => 0,
+            Self::Working => 1,
+            Self::Idle => 2,
+            Self::Unknown | Self::Other(_) => 3,
+            Self::Created => 4,
+            Self::Stopped => 5,
+        }
+    }
+}
+
+open_enum! {
     /// `unknown` means the agent runs but its readiness cannot be told. Treat
     /// a value you do not know the same way.
-    BotStatus: "`unknown` means the agent runs but its readiness cannot be told. Treat\na value you do not know the same way." {
+    StatusReason: "`unknown` means the agent runs but its readiness cannot be told. Treat\na value you do not know the same way." {
         Created => "created",
         Stopped => "stopped",
         Ready => "ready",
@@ -139,6 +166,8 @@ pub struct BotInfo {
     pub home: String,
     pub agent: AgentInfo,
     pub status: BotStatus,
+    /// The detail behind `status`.
+    pub reason: StatusReason,
     pub epoch: u32,
     /// RFC 3339.
     pub created_at: String,

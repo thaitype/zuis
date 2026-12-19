@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::thread;
 
-use zuis_api::{BotStatus, Client, ClientError, SendOutcome};
+use zuis_api::{BotStatus, Client, ClientError, SendOutcome, StatusReason};
 
 /// Answers one request with `body` and returns the request's first line and
 /// headers.
@@ -43,12 +43,14 @@ fn answer_once(status: &str, body: &str) -> (Client, thread::JoinHandle<String>)
 #[tokio::test]
 async fn t17_values_from_a_newer_server_do_not_fail() {
     let bot = r#"{"items":[{"name":"a","profile":"p","home":"/srv/a","epoch":1,
-        "agent":{"kind":"sdk","url":"x"},"status":"sleeping","created_at":"2026-01-01T00:00:00Z",
+        "agent":{"kind":"sdk","url":"x"},"status":"sleeping","reason":"dreaming","created_at":"2026-01-01T00:00:00Z",
         "new_field":true}],"next":null}"#;
     let (client, _server) = answer_once("200 OK", bot);
     let list = client.bots(None, None, None).await.expect("list");
     assert_eq!(list.items[0].status, BotStatus::Other("sleeping".into()));
     assert_eq!(list.items[0].status.as_str(), "sleeping");
+    assert_eq!(list.items[0].reason, StatusReason::Other("dreaming".into()));
+    assert_eq!(list.items[0].status.rank(), BotStatus::Unknown.rank());
     assert_eq!(list.items[0].agent.kind, "sdk");
 
     let sent = r#"{"bot":"a","outcome":"queued","bytes":2,"removed_chars":0,

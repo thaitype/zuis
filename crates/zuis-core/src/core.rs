@@ -16,7 +16,7 @@ use crate::name::{BotName, ProfileName};
 use crate::profile::ProfileSet;
 use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
 use crate::registry::{BotRegistry, HomeMaker};
-use crate::status::{BotStatus, SendResult};
+use crate::status::{SendResult, StatusReason};
 
 pub const DEFAULT_MAX_MESSAGE: usize = 32 * 1024;
 /// Engines drop much larger requests without an answer.
@@ -126,12 +126,12 @@ impl Core {
     }
 
     async fn view(&self, binding: Binding) -> Result<BotView, CoreError> {
-        let status = match binding.lifecycle {
-            Lifecycle::Created => BotStatus::Created,
-            Lifecycle::Stopped => BotStatus::Stopped,
-            Lifecycle::Started => self.provider(&binding)?.status(&binding).await,
+        let reason = match binding.lifecycle {
+            Lifecycle::Created => StatusReason::Created,
+            Lifecycle::Stopped => StatusReason::Stopped,
+            Lifecycle::Started => self.provider(&binding)?.reason(&binding).await,
         };
-        Ok(BotView { binding, status })
+        Ok(BotView { binding, reason })
     }
 
     async fn create(
@@ -179,11 +179,11 @@ impl Core {
         let mut binding = self.record(&bot)?;
         let provider = self.provider(&binding)?;
         if binding.lifecycle == Lifecycle::Started {
-            match provider.status(&binding).await {
+            match provider.reason(&binding).await {
                 // An engine that is gone took its agents with it, and the
                 // start may bring it back. The provider looks again then.
-                BotStatus::NotRunning | BotStatus::Missing | BotStatus::Unavailable => {}
-                BotStatus::Ambiguous => return Err(ambiguous(&bot)),
+                StatusReason::NotRunning | StatusReason::Missing | StatusReason::Unavailable => {}
+                StatusReason::Ambiguous => return Err(ambiguous(&bot)),
                 _ => return Err(running(&bot)),
             }
         }
@@ -197,10 +197,10 @@ impl Core {
         binding.agent = started.agent;
         binding.lifecycle = Lifecycle::Started;
         match started.end {
-            StartEnd::Running(status) => {
+            StartEnd::Running(reason) => {
                 binding.epoch += 1;
                 self.registry.save(&binding)?;
-                Ok(CommandOutput::Bot(BotView { binding, status }))
+                Ok(CommandOutput::Bot(BotView { binding, reason }))
             }
             StartEnd::TimedOut(screen) => {
                 // Stored all the same: there is a pane, and a session to resume.
@@ -246,14 +246,14 @@ impl Core {
         let _guard = self.lock(&bot).await?;
         let binding = self.record(&bot)?;
         if binding.lifecycle != Lifecycle::Stopped {
-            match self.provider(&binding)?.status(&binding).await {
-                BotStatus::NotRunning | BotStatus::Missing => {}
-                BotStatus::Ambiguous => return Err(ambiguous(&bot)),
+            match self.provider(&binding)?.reason(&binding).await {
+                StatusReason::NotRunning | StatusReason::Missing => {}
+                StatusReason::Ambiguous => return Err(ambiguous(&bot)),
                 // Removing now could leave an agent nobody knows about.
-                BotStatus::Unavailable if binding.lifecycle == Lifecycle::Started => {
+                StatusReason::Unavailable if binding.lifecycle == Lifecycle::Started => {
                     return Err(unavailable(&bot));
                 }
-                BotStatus::Unavailable => {}
+                StatusReason::Unavailable => {}
                 _ if !force => return Err(running(&bot)),
                 _ => {}
             }

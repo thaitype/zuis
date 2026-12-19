@@ -86,15 +86,15 @@ async fn t14_a_bot_from_create_to_remove() {
         "{out}"
     );
     s.engine.play([vec![], vec![agent(StateHint::Idle)]]);
-    assert_eq!(s.ok(&["start", "a"]).await, "a: ready (epoch 1)\n");
+    assert_eq!(s.ok(&["start", "a"]).await, "a: idle (ready, epoch 1)\n");
 
     let table = s.ok(&["ls"]).await;
     let rows: Vec<Vec<&str>> = table
         .lines()
         .map(|l| l.split_whitespace().take(4).collect())
         .collect();
-    assert_eq!(rows[0], ["NAME", "PROFILE", "STATUS", "EPOCH"]);
-    assert_eq!(rows[1], ["a", "claude", "ready", "1"]);
+    assert_eq!(rows[0], ["NAME", "STATUS", "REASON", "PROFILE"]);
+    assert_eq!(rows[1], ["a", "idle", "ready", "claude"]);
 
     s.engine.forget();
     assert_eq!(s.ok(&["send", "a", "hello"]).await, "delivered (5 bytes)\n");
@@ -264,8 +264,13 @@ async fn stub(reply: impl Fn(&str) -> Option<String> + Send + 'static) -> (Strin
 }
 
 fn bot(status: &str, home: &str) -> String {
+    named("a", status, status, home)
+}
+
+fn named(name: &str, status: &str, reason: &str, home: &str) -> String {
     json!({
-        "name": "a", "profile": "p", "home": home, "epoch": 3, "status": status,
+        "name": name, "profile": "p", "home": home, "epoch": 3,
+        "status": status, "reason": reason,
         "agent": { "kind": "sdk" }, "created_at": "2026-01-01T00:00:00Z", "later": 1
     })
     .to_string()
@@ -292,6 +297,63 @@ async fn t17_the_cli_shows_values_it_does_not_know() {
     let ran = zuis(&url, &["send", "a", "hi"], "").await;
     assert_eq!(ran.code, 4, "{}", ran.err);
     assert_eq!(ran.out, "queued (2 bytes)\n");
+}
+
+#[tokio::test]
+async fn t27_ls_sorts_by_status_and_shows_a_reason_that_says_more() {
+    // Sent by name, the order of the server.
+    let bots = [
+        ("a", "stopped", "not_running"),
+        ("b", "created", "created"),
+        ("c", "unknown", "unavailable"),
+        ("d", "idle", "ready"),
+        ("e", "working", "working"),
+        ("f", "sleeping", "dreaming"),
+        ("g", "blocked", "blocked"),
+        ("h", "stopped", "stopped"),
+    ]
+    .map(|(name, status, reason)| named(name, status, reason, "/srv/x"));
+    let page = format!(r#"{{"items":[{}],"next":null}}"#, bots.join(","));
+    let body = page.clone();
+    let (url, _) = stub(move |_| Some(body.clone())).await;
+
+    let ran = zuis(&url, &["ls"], "").await;
+    let rows: Vec<Vec<&str>> = ran
+        .out
+        .lines()
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert_eq!(rows[0], ["NAME", "STATUS", "REASON", "PROFILE", "HOME"]);
+    let shown: Vec<_> = rows[1..].iter().map(|r| (r[0], r[1], r[2])).collect();
+    assert_eq!(
+        shown,
+        [
+            ("g", "blocked", "-"),
+            ("e", "working", "-"),
+            ("d", "idle", "ready"),
+            ("c", "unknown", "unavailable"),
+            ("f", "sleeping", "dreaming"),
+            ("b", "created", "-"),
+            ("a", "stopped", "not_running"),
+            ("h", "stopped", "-"),
+        ]
+    );
+    // Both fields, in the order they came.
+    let ran = zuis(&url, &["ls", "--json"], "").await;
+    assert_eq!(ran.out, format!("{page}\n"));
+}
+
+#[tokio::test]
+async fn t27_start_and_stop_name_a_reason_that_says_more() {
+    for (status, reason, line) in [
+        ("idle", "ready", "a: idle (ready, epoch 3)\n"),
+        ("stopped", "stopped", "a: stopped (epoch 3)\n"),
+    ] {
+        let body = named("a", status, reason, "/srv/a");
+        let (url, _) = stub(move |_| Some(body.clone())).await;
+        let ran = zuis(&url, &["stop", "a"], "").await;
+        assert_eq!(ran.out, line, "{}", ran.err);
+    }
 }
 
 #[tokio::test]

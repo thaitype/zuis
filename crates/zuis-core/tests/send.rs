@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use support::*;
 use zuis_core::terminal::{EngineError, KindTable, StateHint, builtin_profiles};
 use zuis_core::{
-    AgentProvider, Binding, BotName, BotStatus, Command, CommandOutput, Core, CoreError, Delivery,
-    ErrorCode, Key, NewAgent, Profile, SendOutcome, StartMode, Started,
+    AgentProvider, Binding, BotName, Command, CommandOutput, Core, CoreError, Delivery, ErrorCode,
+    Key, NewAgent, Profile, SendOutcome, StartMode, Started, StatusReason,
 };
 
 /// A provider with no terminal, no label and no process.
@@ -42,8 +42,8 @@ impl AgentProvider for PlainProvider {
             detail: Some("plain".into()),
         })
     }
-    async fn status(&self, _binding: &Binding) -> BotStatus {
-        BotStatus::Ready
+    async fn reason(&self, _binding: &Binding) -> StatusReason {
+        StatusReason::Ready
     }
     async fn peek(&self, _binding: &Binding, _lines: u16) -> Result<String, CoreError> {
         Ok("plain".into())
@@ -91,7 +91,7 @@ async fn t3_no_text_once_the_agent_has_gone() {
     w.engine.set(vec![stale_idle()]);
     assert_eq!(code(w.send("a", "rm x").await), ErrorCode::BotNotRunning);
     assert!(w.engine.writes().is_empty());
-    assert_eq!(w.view("a").await.status, BotStatus::NotRunning);
+    assert_eq!(w.view("a").await.reason, StatusReason::NotRunning);
 }
 
 #[tokio::test]
@@ -106,24 +106,24 @@ async fn t4_only_an_idle_agent_gets_text() {
         (
             agent(StateHint::Blocked),
             ErrorCode::BotBlocked,
-            BotStatus::Blocked,
+            StatusReason::Blocked,
         ),
         (
             agent(StateHint::Working),
             ErrorCode::BotWorking,
-            BotStatus::Working,
+            StatusReason::Working,
         ),
         (
             agent(StateHint::Unknown),
             ErrorCode::BotNotReady,
-            BotStatus::Unknown,
+            StatusReason::Unknown,
         ),
-        (other_agent, ErrorCode::BotNotReady, BotStatus::Unknown),
-        (no_name, ErrorCode::BotNotReady, BotStatus::Unknown),
+        (other_agent, ErrorCode::BotNotReady, StatusReason::Unknown),
+        (no_name, ErrorCode::BotNotReady, StatusReason::Unknown),
     ] {
         w.engine.set(vec![found]);
         assert_eq!(code(w.send("a", "hi").await), expected);
-        assert_eq!(w.view("a").await.status, status);
+        assert_eq!(w.view("a").await.reason, status);
     }
     assert!(w.engine.writes().is_empty());
 }
@@ -133,17 +133,17 @@ async fn t5_one_pane_exactly() {
     let w = world();
     w.started("a").await;
     for (found, expected, status) in [
-        (vec![], ErrorCode::BotMissing, BotStatus::Missing),
+        (vec![], ErrorCode::BotMissing, StatusReason::Missing),
         (
             vec![agent(StateHint::Idle), agent(StateHint::Idle)],
             ErrorCode::BotAmbiguous,
-            BotStatus::Ambiguous,
+            StatusReason::Ambiguous,
         ),
     ] {
         w.engine.set(found);
         assert_eq!(code(w.send("a", "hi").await), expected);
         assert_eq!(code(w.keys("a", &[Key::Enter], None).await), expected);
-        assert_eq!(w.view("a").await.status, status);
+        assert_eq!(w.view("a").await.reason, status);
     }
     assert!(w.engine.writes().is_empty());
 }
@@ -248,7 +248,10 @@ async fn t9_create_makes_a_record_and_touches_no_engine() {
     assert_eq!(code(w.create("y", "nope").await), ErrorCode::ProfileUnknown);
     assert_eq!(w.homes.0.lock().expect("homes").len(), 1001);
     let view = w.view("x").await;
-    assert_eq!((view.status, view.binding.epoch), (BotStatus::Created, 0));
+    assert_eq!(
+        (view.reason, view.binding.epoch),
+        (StatusReason::Created, 0)
+    );
     assert!(w.engine.calls().is_empty());
 }
 

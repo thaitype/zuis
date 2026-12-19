@@ -509,6 +509,7 @@
           "home",
           "agent",
           "status",
+          "reason",
           "epoch",
           "created_at"
         ],
@@ -541,6 +542,10 @@
           "profile": {
             "type": "string"
           },
+          "reason": {
+            "$ref": "#/components/schemas/StatusReason",
+            "description": "The detail behind `status`."
+          },
           "status": {
             "$ref": "#/components/schemas/BotStatus"
           }
@@ -569,18 +574,14 @@
       },
       "BotStatus": {
         "type": "string",
-        "description": "`unknown` means the agent runs but its readiness cannot be told. Treat\na value you do not know the same way.",
+        "description": "The status at a glance. Treat a value you do not know like `unknown`.",
         "enum": [
-          "created",
-          "stopped",
-          "ready",
-          "working",
           "blocked",
+          "working",
+          "idle",
           "unknown",
-          "not_running",
-          "missing",
-          "ambiguous",
-          "unavailable"
+          "created",
+          "stopped"
         ]
       },
       "CreateBot": {
@@ -818,6 +819,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "StatusReason": {
+        "type": "string",
+        "description": "`unknown` means the agent runs but its readiness cannot be told. Treat\na value you do not know the same way.",
+        "enum": [
+          "created",
+          "stopped",
+          "ready",
+          "working",
+          "blocked",
+          "unknown",
+          "not_running",
+          "missing",
+          "ambiguous",
+          "unavailable"
+        ]
       }
     }
   }
