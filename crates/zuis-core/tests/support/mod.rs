@@ -1,0 +1,318 @@
+//! A terminal engine, a registry and homes that live in memory.
+
+#![allow(dead_code)]
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use zuis_core::terminal::{
+    BotLabel, EngineError, EngineInfo, EngineKind, Found, KindTable, SessionRef, SessionSpec,
+    StateHint, TerminalAgent, TerminalEngine, builtin_profiles,
+};
+use zuis_core::{
+    AgentBinding, Binding, BotName, BotRegistry, BotView, Caller, Command, CommandOutput, Context,
+    Core, CoreError, ErrorCode, HomeMaker, Key, Lifecycle, ProfileName,
+};
+
+/// A pane with the agent in it.
+pub fn agent(hint: StateHint) -> Found {
+    Found {
+        session: SessionRef("p1".into()),
+        foreground: vec!["claude".into()],
+        agent: Some("claude".into()),
+        hint,
+    }
+}
+
+/// The agent has exited; the engine still says idle.
+pub fn stale_idle() -> Found {
+    Found {
+        session: SessionRef("p1".into()),
+        foreground: vec!["bash".into()],
+        agent: None,
+        hint: StateHint::Idle,
+    }
+}
+
+#[derive(Default)]
+pub struct Script {
+    /// Every call, in order.
+    pub calls: Vec<String>,
+    /// Answers of `find`; the last one stays.
+    pub finds: VecDeque<Vec<Found>>,
+    pub down: bool,
+    pub submit_error: Option<EngineError>,
+    pub keys_error: Option<EngineError>,
+    pub close_error: Option<EngineError>,
+    pub submit_delay: Duration,
+    /// Only the bot with this label is slow.
+    pub slow_label: Option<String>,
+    /// What `find` answers once text was submitted.
+    pub after_submit: Option<Vec<Found>>,
+    pub specs: Vec<SessionSpec>,
+    pub submitted: Vec<String>,
+    pub running: usize,
+    pub most_running: usize,
+}
+
+#[derive(Default)]
+pub struct FakeEngine(pub Mutex<Script>);
+
+impl FakeEngine {
+    pub fn script(&self) -> MutexGuard<'_, Script> {
+        self.0.lock().expect("script")
+    }
+
+    pub fn set(&self, found: Vec<Found>) {
+        self.script().finds = VecDeque::from([found]);
+    }
+
+    pub fn play(&self, finds: impl IntoIterator<Item = Vec<Found>>) {
+        self.script().finds = finds.into_iter().collect();
+    }
+
+    pub fn calls(&self) -> Vec<String> {
+        self.script().calls.clone()
+    }
+
+    pub fn forget(&self) {
+        let mut script = self.script();
+        script.calls.clear();
+        script.submitted.clear();
+    }
+
+    /// Calls that change the pane.
+    pub fn writes(&self) -> Vec<String> {
+        let mut calls = self.calls();
+        calls.retain(|c| c != "find" && c != "peek");
+        calls
+    }
+}
+
+#[async_trait]
+impl TerminalEngine for FakeEngine {
+    fn kind(&self) -> EngineKind {
+        EngineKind("fake")
+    }
+
+    async fn check(&self) -> Result<EngineInfo, EngineError> {
+        Ok(EngineInfo {
+            version: "0".into(),
+        })
+    }
+
+    async fn find(&self, label: &BotLabel) -> Result<Vec<Found>, EngineError> {
+        let mut script = self.script();
+        script.calls.push("find".into());
+        if script.down {
+            return Err(EngineError::Unavailable(label.0.clone()));
+        }
+        let next = match script.finds.len() {
+            0 => Vec::new(),
+            1 => script.finds[0].clone(),
+            _ => script.finds.pop_front().unwrap_or_default(),
+        };
+        // The session name tells `submit` which bot it is writing to.
+        Ok(next
+            .into_iter()
+            .map(|mut f| {
+                f.session = SessionRef(label.0.clone());
+                f
+            })
+            .collect())
+    }
+
+    async fn start_session(&self, spec: &SessionSpec) -> Result<Found, EngineError> {
+        let mut script = self.script();
+        script.calls.push("start".into());
+        script.specs.push(spec.clone());
+        Ok(stale_idle())
+    }
+
+    async fn stop_session(&self, _session: &SessionRef) -> Result<(), EngineError> {
+        let mut script = self.script();
+        script.calls.push("close".into());
+        script.close_error.clone().map_or(Ok(()), Err)
+    }
+
+    async fn submit(&self, session: &SessionRef, text: &str) -> Result<(), EngineError> {
+        let delay = {
+            let mut script = self.script();
+            script.calls.push("submit".into());
+            script.submitted.push(text.to_owned());
+            script.running += 1;
+            script.most_running = script.most_running.max(script.running);
+            match &script.slow_label {
+                Some(label) if !session.0.starts_with(label) => Duration::ZERO,
+                _ => script.submit_delay,
+            }
+        };
+        tokio::time::sleep(delay).await;
+        let mut script = self.script();
+        script.running -= 1;
+        if let Some(after) = script.after_submit.take() {
+            script.finds = VecDeque::from([after]);
+        }
+        script.submit_error.clone().map_or(Ok(()), Err)
+    }
+
+    async fn send_keys(&self, _session: &SessionRef, _keys: &[Key]) -> Result<(), EngineError> {
+        let mut script = self.script();
+        script.calls.push("keys".into());
+        script.keys_error.clone().map_or(Ok(()), Err)
+    }
+
+    async fn peek(&self, _session: &SessionRef, _lines: u16) -> Result<String, EngineError> {
+        self.script().calls.push("peek".into());
+        Ok("screen".into())
+    }
+}
+
+#[derive(Default)]
+pub struct MemoryRegistry(pub Mutex<BTreeMap<BotName, Binding>>);
+
+impl BotRegistry for MemoryRegistry {
+    fn get(&self, bot: &BotName) -> Option<Binding> {
+        self.0.lock().expect("registry").get(bot).cloned()
+    }
+
+    fn list(&self) -> Vec<Binding> {
+        self.0.lock().expect("registry").values().cloned().collect()
+    }
+
+    fn save(&self, binding: &Binding) -> Result<(), CoreError> {
+        let mut map = self.0.lock().expect("registry");
+        map.insert(binding.bot.clone(), binding.clone());
+        Ok(())
+    }
+
+    fn remove(&self, bot: &BotName) -> Result<(), CoreError> {
+        self.0.lock().expect("registry").remove(bot);
+        Ok(())
+    }
+}
+
+/// Records what it was asked to make.
+#[derive(Default)]
+pub struct MemoryHomes(pub Mutex<Vec<(PathBuf, String)>>);
+
+impl HomeMaker for MemoryHomes {
+    fn create(
+        &self,
+        bot: &BotName,
+        home: Option<PathBuf>,
+        instruction_file: &str,
+    ) -> Result<PathBuf, CoreError> {
+        let home = home.unwrap_or_else(|| PathBuf::from("/srv/bots").join(bot.as_str()));
+        let mut made = self.0.lock().expect("homes");
+        made.push((home.clone(), instruction_file.to_owned()));
+        Ok(home)
+    }
+}
+
+pub struct World {
+    pub engine: Arc<FakeEngine>,
+    pub registry: Arc<MemoryRegistry>,
+    pub homes: Arc<MemoryHomes>,
+    pub core: Core,
+}
+
+pub fn name(s: &str) -> BotName {
+    BotName::new(s).expect("name")
+}
+
+pub fn world() -> World {
+    let engine = Arc::new(FakeEngine::default());
+    let registry = Arc::new(MemoryRegistry::default());
+    let homes = Arc::new(MemoryHomes::default());
+    let kinds = KindTable::default();
+    let profiles = builtin_profiles(&kinds).expect("profiles");
+    let agent = TerminalAgent::new(vec![engine.clone()], kinds);
+    let core = Core::new(
+        registry.clone(),
+        homes.clone(),
+        profiles,
+        vec![Arc::new(agent)],
+    );
+    World {
+        engine,
+        registry,
+        homes,
+        core,
+    }
+}
+
+impl World {
+    pub async fn run(&self, command: Command) -> Result<CommandOutput, CoreError> {
+        let context = Context {
+            caller: Caller::Local,
+        };
+        self.core.execute(&context, command).await
+    }
+
+    pub async fn create(&self, bot: &str, profile: &str) -> Result<CommandOutput, CoreError> {
+        self.run(Command::CreateBot {
+            bot: name(bot),
+            profile: ProfileName::new(profile).expect("profile"),
+            home: None,
+        })
+        .await
+    }
+
+    /// A created bot whose record says it was started once.
+    pub async fn started(&self, bot: &str) {
+        self.create(bot, "claude").await.expect("create");
+        let mut binding = self.record(bot);
+        binding.lifecycle = Lifecycle::Started;
+        binding.epoch = 1;
+        self.registry.save(&binding).expect("save");
+        self.engine.forget();
+    }
+
+    pub fn record(&self, bot: &str) -> Binding {
+        self.registry.get(&name(bot)).expect("record")
+    }
+
+    pub fn label(&self, bot: &str) -> String {
+        let AgentBinding::Terminal(terminal) = self.record(bot).agent else {
+            panic!("not a terminal bot");
+        };
+        terminal.label.0
+    }
+
+    pub async fn send(&self, bot: &str, text: &str) -> Result<CommandOutput, CoreError> {
+        self.run(Command::SendMessage {
+            bot: name(bot),
+            text: text.into(),
+        })
+        .await
+    }
+
+    pub async fn keys(
+        &self,
+        bot: &str,
+        keys: &[Key],
+        epoch: Option<u32>,
+    ) -> Result<CommandOutput, CoreError> {
+        self.run(Command::SendKeys {
+            bot: name(bot),
+            keys: keys.to_vec(),
+            epoch,
+        })
+        .await
+    }
+
+    pub async fn view(&self, bot: &str) -> BotView {
+        match self.run(Command::GetBot { bot: name(bot) }).await {
+            Ok(CommandOutput::Bot(view)) => view,
+            other => panic!("not a bot: {other:?}"),
+        }
+    }
+}
+
+pub fn code(result: Result<CommandOutput, CoreError>) -> ErrorCode {
+    result.expect_err("an error").code
+}

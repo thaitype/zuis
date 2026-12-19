@@ -1,0 +1,280 @@
+//! The layer every kind of bot shares. It knows bots, profiles, locks and
+//! limits, and nothing about where an agent runs.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use tokio::sync::OwnedMutexGuard;
+
+use crate::binding::{Binding, Lifecycle};
+use crate::command::{BotView, Command, CommandOutput, Context};
+use crate::error::{CoreError, ErrorCode};
+use crate::key::Key;
+use crate::name::{BotName, ProfileName};
+use crate::profile::ProfileSet;
+use crate::provider::{AgentProvider, unsupported};
+use crate::registry::{BotRegistry, HomeMaker};
+use crate::status::{BotStatus, SendResult};
+
+pub const DEFAULT_MAX_MESSAGE: usize = 32 * 1024;
+/// Engines drop much larger requests without an answer.
+pub const MAX_MESSAGE_CAP: usize = 512 * 1024;
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+const PAGE: usize = 50;
+const MAX_KEYS: usize = 64;
+const MAX_LINES: u16 = 1000;
+
+type Locks = Mutex<HashMap<BotName, Arc<tokio::sync::Mutex<()>>>>;
+
+pub struct Core {
+    registry: Arc<dyn BotRegistry>,
+    homes: Arc<dyn HomeMaker>,
+    profiles: ProfileSet,
+    providers: Vec<Arc<dyn AgentProvider>>,
+    max_message: usize,
+    locks: Locks,
+}
+
+impl Core {
+    pub fn new(
+        registry: Arc<dyn BotRegistry>,
+        homes: Arc<dyn HomeMaker>,
+        profiles: ProfileSet,
+        providers: Vec<Arc<dyn AgentProvider>>,
+    ) -> Self {
+        Self {
+            registry,
+            homes,
+            profiles,
+            providers,
+            max_message: DEFAULT_MAX_MESSAGE,
+            locks: Locks::default(),
+        }
+    }
+
+    /// Sets the message limit in bytes, up to [`MAX_MESSAGE_CAP`].
+    pub fn with_max_message(mut self, bytes: usize) -> Self {
+        self.max_message = bytes.min(MAX_MESSAGE_CAP);
+        self
+    }
+
+    pub async fn execute(
+        &self,
+        _context: &Context,
+        command: Command,
+    ) -> Result<CommandOutput, CoreError> {
+        match command {
+            Command::CreateBot { bot, profile, home } => self.create(bot, profile, home).await,
+            Command::SendMessage { bot, text } => self.send(bot, &text).await,
+            Command::SendKeys { bot, keys, epoch } => self.send_keys(bot, &keys, epoch).await,
+            Command::PeekBot { bot, lines } => self.peek(bot, lines).await,
+            Command::GetBot { bot } => {
+                let binding = self.record(&bot)?;
+                Ok(CommandOutput::Bot(self.view(binding).await?))
+            }
+            Command::ListBots {
+                query,
+                after,
+                limit,
+            } => self.list(query, after, limit).await,
+            Command::ListProfiles => Ok(CommandOutput::Profiles(self.profiles.list())),
+        }
+    }
+
+    fn record(&self, bot: &BotName) -> Result<Binding, CoreError> {
+        self.registry
+            .get(bot)
+            .ok_or_else(|| CoreError::new(ErrorCode::BotNotFound, format!("no bot named {bot}")))
+    }
+
+    /// The record of a bot the user has started.
+    fn started(&self, bot: &BotName) -> Result<Binding, CoreError> {
+        let binding = self.record(bot)?;
+        if binding.lifecycle != Lifecycle::Started {
+            return Err(CoreError::new(
+                ErrorCode::BotNotStarted,
+                format!("{bot} is not started"),
+            ));
+        }
+        Ok(binding)
+    }
+
+    fn provider(&self, binding: &Binding) -> Result<&Arc<dyn AgentProvider>, CoreError> {
+        self.providers
+            .iter()
+            .find(|p| p.agent_kind() == binding.agent.kind())
+            .ok_or_else(|| unsupported(binding.agent.kind()))
+    }
+
+    /// One operation at a time per bot; different bots run side by side.
+    async fn lock(&self, bot: &BotName) -> Result<OwnedMutexGuard<()>, CoreError> {
+        let lock = self
+            .locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(bot.clone())
+            .or_default()
+            .clone();
+        tokio::time::timeout(LOCK_WAIT, lock.lock_owned())
+            .await
+            .map_err(|_| CoreError::new(ErrorCode::BotBusy, format!("{bot} is busy")))
+    }
+
+    async fn view(&self, binding: Binding) -> Result<BotView, CoreError> {
+        let status = match binding.lifecycle {
+            Lifecycle::Created => BotStatus::Created,
+            Lifecycle::Stopped => BotStatus::Stopped,
+            Lifecycle::Started => self.provider(&binding)?.status(&binding).await,
+        };
+        Ok(BotView { binding, status })
+    }
+
+    async fn create(
+        &self,
+        bot: BotName,
+        profile: ProfileName,
+        home: Option<PathBuf>,
+    ) -> Result<CommandOutput, CoreError> {
+        let _guard = self.lock(&bot).await?;
+        if self.registry.get(&bot).is_some() {
+            return Err(CoreError::new(
+                ErrorCode::BotExists,
+                format!("{bot} already exists"),
+            ));
+        }
+        let profile = self.profiles.get(&profile).ok_or_else(|| {
+            CoreError::new(ErrorCode::ProfileUnknown, format!("no profile {profile}"))
+        })?;
+        let new = self
+            .providers
+            .iter()
+            .find_map(|p| p.bind(&bot, profile))
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorCode::ProfileUnknownKind,
+                    format!("unknown kind {}", profile.kind.0),
+                )
+            })?;
+        let home = self.homes.create(&bot, home, &new.instruction_file)?;
+        let binding = Binding {
+            bot,
+            profile: profile.name.clone(),
+            home,
+            agent: new.agent,
+            lifecycle: Lifecycle::Created,
+            epoch: 0,
+            created_at: crate::Timestamp::now_utc(),
+        };
+        self.registry.save(&binding)?;
+        Ok(CommandOutput::Bot(self.view(binding).await?))
+    }
+
+    async fn send(&self, bot: BotName, text: &str) -> Result<CommandOutput, CoreError> {
+        self.started(&bot)?;
+        if text.is_empty() {
+            return Err(CoreError::new(ErrorCode::InvalidRequest, "empty message"));
+        }
+        if text.len() > self.max_message {
+            return Err(CoreError::new(
+                ErrorCode::MessageTooLarge,
+                format!("message is over {} bytes", self.max_message),
+            ));
+        }
+        let _guard = self.lock(&bot).await?;
+        // Read again: the bot may have been stopped while waiting.
+        let binding = self.started(&bot)?;
+        let delivery = self.provider(&binding)?.send(&binding, text).await?;
+        Ok(CommandOutput::Sent(SendResult {
+            bot,
+            outcome: delivery.outcome,
+            bytes: delivery.bytes,
+            removed_chars: delivery.removed_chars,
+            at: crate::Timestamp::now_utc(),
+            detail: delivery.detail,
+        }))
+    }
+
+    async fn send_keys(
+        &self,
+        bot: BotName,
+        keys: &[Key],
+        epoch: Option<u32>,
+    ) -> Result<CommandOutput, CoreError> {
+        self.started(&bot)?;
+        if keys.is_empty() || keys.len() > MAX_KEYS {
+            return Err(CoreError::new(
+                ErrorCode::InvalidRequest,
+                format!("send 1 to {MAX_KEYS} keys"),
+            ));
+        }
+        if keys
+            .iter()
+            .any(|k| matches!(k, Key::Char(c) if c.is_control()))
+        {
+            return Err(CoreError::new(
+                ErrorCode::InvalidKey,
+                "control characters are not keys",
+            ));
+        }
+        let _guard = self.lock(&bot).await?;
+        let binding = self.started(&bot)?;
+        if epoch.is_some_and(|e| e != binding.epoch) {
+            return Err(CoreError::new(
+                ErrorCode::StaleEpoch,
+                format!("{bot} is at epoch {}", binding.epoch),
+            ));
+        }
+        let control = self
+            .provider(&binding)?
+            .control()
+            .ok_or_else(|| unsupported("keys"))?;
+        control.send_keys(&binding, keys, binding.epoch).await?;
+        Ok(CommandOutput::KeysSent)
+    }
+
+    async fn peek(&self, bot: BotName, lines: u16) -> Result<CommandOutput, CoreError> {
+        let binding = self.started(&bot)?;
+        if !(1..=MAX_LINES).contains(&lines) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidRequest,
+                format!("lines must be 1 to {MAX_LINES}"),
+            ));
+        }
+        let text = self.provider(&binding)?.peek(&binding, lines).await?;
+        Ok(CommandOutput::Screen {
+            bot,
+            text,
+            epoch: binding.epoch,
+            at: crate::Timestamp::now_utc(),
+        })
+    }
+
+    /// A page of bots by name. `limit` 0 or over 50 means 50.
+    async fn list(
+        &self,
+        query: Option<String>,
+        after: Option<BotName>,
+        limit: u8,
+    ) -> Result<CommandOutput, CoreError> {
+        let limit = match usize::from(limit) {
+            0 => PAGE,
+            n => n.min(PAGE),
+        };
+        let mut matching = self.registry.list().into_iter().filter(|b| {
+            after.as_ref().is_none_or(|a| b.bot > *a)
+                && query.as_deref().is_none_or(|q| b.bot.as_str().contains(q))
+        });
+        let page: Vec<_> = matching.by_ref().take(limit).collect();
+        let next = match (matching.next(), page.last()) {
+            (Some(_), Some(last)) => Some(last.bot.clone()),
+            _ => None,
+        };
+        let mut items = Vec::with_capacity(page.len());
+        for binding in page {
+            items.push(self.view(binding).await?);
+        }
+        Ok(CommandOutput::Bots { items, next })
+    }
+}

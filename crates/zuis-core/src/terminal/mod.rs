@@ -1,11 +1,17 @@
 //! Everything about agents that live in a terminal.
 
+mod agent;
 mod cmdline;
+mod engine;
 mod kind;
 mod profiles;
 mod text;
 
+pub use agent::{TerminalAgent, Timing};
 pub use cmdline::command_line;
+pub use engine::{
+    EngineError, EngineInfo, Found, SessionRef, SessionSpec, StateHint, TerminalEngine,
+};
 pub use kind::{KindSpec, KindTable, SessionFlags};
 pub use profiles::{ProfileError, builtin_profiles, resolve_profile};
 pub use text::{Cleaned, clean_text};

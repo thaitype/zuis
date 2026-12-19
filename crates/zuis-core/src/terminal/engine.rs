@@ -1,0 +1,79 @@
+//! What a terminal program such as Herdr has to offer.
+
+use std::path::PathBuf;
+
+use async_trait::async_trait;
+
+use super::{BotLabel, EngineKind};
+use crate::key::Key;
+
+/// A pane, as the engine names it. Good for one request only; never stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRef(pub String);
+
+/// The engine's own view of the agent. It can be stale, so it is never enough
+/// on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateHint {
+    Idle,
+    Working,
+    Blocked,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub session: SessionRef,
+    /// Names of the foreground processes.
+    pub foreground: Vec<String>,
+    /// The agent the engine detects in the pane, if it can.
+    pub agent: Option<String>,
+    pub hint: StateHint,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSpec {
+    pub label: BotLabel,
+    pub cwd: PathBuf,
+    pub env: Vec<(String, String)>,
+    pub argv: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineInfo {
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EngineError {
+    /// The engine could not be reached. Nothing was sent.
+    #[error("engine unavailable: {0}")]
+    Unavailable(String),
+    #[error("pane not found")]
+    NotFound,
+    #[error("engine refused ({code}): {message}")]
+    Rejected { code: String, message: String },
+    /// No answer in time. The request may have been carried out.
+    #[error("engine did not answer in time")]
+    Timeout,
+    /// The connection broke after the request was written.
+    #[error("connection to the engine lost")]
+    Lost,
+}
+
+#[async_trait]
+pub trait TerminalEngine: Send + Sync {
+    fn kind(&self) -> EngineKind;
+    async fn check(&self) -> Result<EngineInfo, EngineError>;
+    /// Every pane that carries this label.
+    async fn find(&self, label: &BotLabel) -> Result<Vec<Found>, EngineError>;
+    /// Runs the command in the labelled pane if only a shell is there,
+    /// otherwise in a new pane with that label. Before typing, the engine
+    /// checks again that the foreground is a shell.
+    async fn start_session(&self, spec: &SessionSpec) -> Result<Found, EngineError>;
+    async fn stop_session(&self, session: &SessionRef) -> Result<(), EngineError>;
+    /// Gives `text` to the program as one input, then presses Enter.
+    async fn submit(&self, session: &SessionRef, text: &str) -> Result<(), EngineError>;
+    async fn send_keys(&self, session: &SessionRef, keys: &[Key]) -> Result<(), EngineError>;
+    async fn peek(&self, session: &SessionRef, lines: u16) -> Result<String, EngineError>;
+}

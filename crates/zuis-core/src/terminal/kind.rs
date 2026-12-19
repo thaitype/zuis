@@ -66,6 +66,11 @@ impl KindTable {
         self.0.iter().find(|k| k.kind == kind)
     }
 
+    /// The kind a stored bot came from, told by the process it expects.
+    pub fn by_process(&self, process: &str) -> Option<&KindSpec> {
+        self.0.iter().find(|k| k.expect_process == process)
+    }
+
     /// Adds a kind, for tests that run a stand-in program.
     pub fn with(mut self, spec: KindSpec) -> Self {
         self.0.insert(0, spec);

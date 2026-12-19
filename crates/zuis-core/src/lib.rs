@@ -3,19 +3,25 @@
 //! Everything outside the [`terminal`] module knows nothing about terminals.
 
 pub mod binding;
+pub mod command;
+mod core;
 pub mod error;
 pub mod key;
 pub mod name;
 pub mod profile;
+pub mod provider;
 pub mod registry;
 pub mod status;
 pub mod terminal;
 
+pub use self::core::{Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
 pub use binding::{AgentBinding, Binding, Lifecycle};
+pub use command::{BotView, Caller, Command, CommandOutput, Context};
 pub use error::{CoreError, ErrorCode};
 pub use key::Key;
 pub use name::{BotName, ProfileName};
 pub use profile::{AgentKind, Profile, ProfileInfo, ProfileSet, ProfileSpec};
+pub use provider::{AgentProvider, NewAgent, TerminalControl};
 pub use registry::{BotRegistry, HomeMaker};
 pub use status::{BotStatus, Delivery, SendOutcome, SendResult};
 pub use time::OffsetDateTime as Timestamp;
