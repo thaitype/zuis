@@ -850,6 +850,17 @@ impl TerminalControl for TerminalAgent {
         _epoch: u32,
     ) -> Result<(), CoreError> {
         let (terminal, engine) = self.terminal(binding)?;
+        let kind = self.kinds.by_process(&terminal.expect_process);
+        if let Some(kind) = kind
+            && keys
+                .iter()
+                .any(|k| matches!(k, Input::Key(k) if kind.refused_keys.contains(k)))
+        {
+            return Err(CoreError::new(
+                ErrorCode::KeyNotAllowed,
+                format!("Ctrl+Z would suspend {}; nothing was typed", kind.kind),
+            ));
+        }
         let found = self.running_pane(engine, terminal).await?;
         engine
             .send_keys(&found.session, keys)

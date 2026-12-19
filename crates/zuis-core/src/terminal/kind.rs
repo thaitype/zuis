@@ -1,3 +1,5 @@
+use crate::key::Key;
+
 /// The flags that pick a conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionFlags {
@@ -27,6 +29,8 @@ pub struct KindSpec {
     pub exit_text: Option<&'static str>,
     /// Set for every start, over what a profile says.
     pub fixed_env: &'static [(&'static str, &'static str)],
+    /// Keys that would leave the bot unusable.
+    pub refused_keys: &'static [Key],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +63,8 @@ const CLAUDE_CODE: KindSpec = KindSpec {
     // One Left key opens the agent view and moves the conversation to the
     // background, where stop and remove do not reach it (measured on 2.1.353).
     fixed_env: &[("CLAUDE_CODE_DISABLE_AGENT_VIEW", "1")],
+    // Ctrl+Z suspends Claude Code, and nothing typed later brings it back.
+    refused_keys: &[Key::Ctrl('z')],
 };
 
 /// Not measured with a real agent. A wrong process or agent name only makes
@@ -76,6 +82,7 @@ const CODEX: KindSpec = KindSpec {
     settings_flag: None,
     exit_text: None,
     fixed_env: &[],
+    refused_keys: &[],
 };
 
 #[derive(Debug, Clone)]

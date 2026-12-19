@@ -1070,7 +1070,7 @@
             "$ref": "#/components/schemas/KeyText"
           }
         ],
-        "description": "One key by name, or a text.\n\nThe names are `Enter`, `Escape`, `Tab`, `BackTab` (Shift+Tab), `Up`,\n`Down`, `Left`, `Right`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`,\n`PageDown`, `Insert`, `F1` to `F12`, `C-a` to `C-z`, `M-` (Alt) with a\nprintable character, `Enter`, `Backspace`, `Up`, `Down`, `Left` or\n`Right`, and any one printable character."
+        "description": "One key by name, or a text.\n\nThe names are `Enter`, `Escape`, `Tab`, `BackTab` (Shift+Tab), `Up`,\n`Down`, `Left`, `Right`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`,\n`PageDown`, `Insert`, `F1` to `F12`, `C-a` to `C-z`, `M-` (Alt) with a\nprintable character, `Enter`, `Backspace`, `Up`, `Down`, `Left` or\n`Right`, and any one printable character. A `claude-code` bot refuses\n`C-z`."
       },
       "KeyText": {
         "type": "object",

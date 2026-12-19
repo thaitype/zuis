@@ -417,6 +417,7 @@ async fn t19_bad_keys_are_refused_over_http() {
     let keys = |keys: Vec<KeyItem>, epoch| SendKeys { keys, epoch };
     for (request, expected) in [
         (keys(vec!["F13".into()], None), (400, "invalid_key")),
+        (keys(vec!["C-z".into()], None), (409, "key_not_allowed")),
         (keys(vec!["\u{3}".into()], None), (400, "invalid_key")),
         (
             keys(vec!["Enter".into(); 65], None),

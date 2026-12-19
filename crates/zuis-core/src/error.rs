@@ -4,6 +4,8 @@
 pub enum ErrorCode {
     InvalidRequest,
     InvalidKey,
+    /// A key that this kind of agent must not get.
+    KeyNotAllowed,
     BotNotFound,
     BotExists,
     HomeNotEmpty,
@@ -41,6 +43,7 @@ impl ErrorCode {
         match self {
             Self::InvalidRequest => "invalid_request",
             Self::InvalidKey => "invalid_key",
+            Self::KeyNotAllowed => "key_not_allowed",
             Self::BotNotFound => "bot_not_found",
             Self::BotExists => "bot_exists",
             Self::HomeNotEmpty => "home_not_empty",

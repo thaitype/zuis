@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use support::*;
+use zuis_core::terminal::Found;
 use zuis_core::terminal::{EngineError, KindTable, StateHint, builtin_profiles};
 use zuis_core::{
     AgentProvider, Binding, BotName, Command, CommandOutput, Core, CoreError, Delivery, ErrorCode,
@@ -370,6 +371,35 @@ async fn t19_text_prints_and_has_a_limit() {
 
     w.run(typed(&"ก".repeat(10_000))).await.expect("the limit");
     w.run(typed("สวัสดี 👍🏽")).await.expect("text");
+    assert_eq!(w.engine.writes(), ["keys", "keys"]);
+}
+
+#[tokio::test]
+async fn t19_ctrl_z_is_refused_for_claude_code_only() {
+    let w = world();
+    w.started("a").await;
+    w.engine.set(vec![agent(StateHint::Idle)]);
+    let batch = [Key::Char('y'), Key::Ctrl('z'), Key::Enter];
+    let refused = w.keys("a", &batch, None).await;
+    assert_eq!(code(refused), ErrorCode::KeyNotAllowed);
+    assert!(
+        w.engine.writes().is_empty(),
+        "nothing of the request is typed"
+    );
+    w.keys("a", &[Key::Ctrl('y')], None).await.expect("C-y");
+
+    w.create("x", "codex").await.expect("codex");
+    let mut binding = w.record("x");
+    binding.lifecycle = zuis_core::Lifecycle::Started;
+    zuis_core::BotRegistry::save(&*w.registry, &binding).expect("save");
+    w.engine.set(vec![Found {
+        foreground: vec!["codex".into()],
+        agent: Some("codex".into()),
+        ..agent(StateHint::Idle)
+    }]);
+    w.keys("x", &[Key::Ctrl('z')], None)
+        .await
+        .expect("codex takes it");
     assert_eq!(w.engine.writes(), ["keys", "keys"]);
 }
 

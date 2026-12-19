@@ -31,7 +31,7 @@ follows: [PRN-6, PRN-8]
 | 403 | `forbidden_host` |
 | 404 | `bot_not_found`, `profile_not_found`, `not_found` |
 | 405 | `method_not_allowed` |
-| 409 | `bot_exists`, `profile_exists`, `profile_read_only`, `profile_in_use`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `stale_rev`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found` |
+| 409 | `bot_exists`, `profile_exists`, `profile_read_only`, `profile_in_use`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `stale_rev`, `key_not_allowed`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found` |
 | 413 | `message_too_large` |
 | 415 | `unsupported_media_type` |
 | 422 | `profile_unknown`, `profile_unknown_kind`, `unsupported` |

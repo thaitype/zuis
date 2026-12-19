@@ -338,7 +338,8 @@ export interface components {
          *     `Down`, `Left`, `Right`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`,
          *     `PageDown`, `Insert`, `F1` to `F12`, `C-a` to `C-z`, `M-` (Alt) with a
          *     printable character, `Enter`, `Backspace`, `Up`, `Down`, `Left` or
-         *     `Right`, and any one printable character.
+         *     `Right`, and any one printable character. A `claude-code` bot refuses
+         *     `C-z`.
          */
         KeyItem: string | components["schemas"]["KeyText"];
         /**

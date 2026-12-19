@@ -18,6 +18,7 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
         | C::BotNotStarted
         | C::StaleEpoch
         | C::StaleRev
+        | C::KeyNotAllowed
         | C::BotMissing
         | C::BotAmbiguous
         | C::BotNotRunning

@@ -18,8 +18,8 @@ of text (`invalid_request`).
 Herdr 0.9.5 has no name for Delete, Home, End, Page Up, Page Down or Insert. They are typed as the
 bytes xterm sends, whatever modes the program has set. Its other keys follow those modes.
 
-Some keys do more than type. In Claude Code, `C-z` suspends it: the bot is then not running and
-takes no more keys, so it has to be stopped.
+A `claude-code` bot refuses `C-z` (`key_not_allowed`), and nothing of that request is typed:
+Ctrl+Z suspends Claude Code, after which the bot takes no more input. Other kinds take it.
 
 The request may carry an epoch. If it differs from the epoch of the record, the keys are refused
 with `stale_epoch`, so keys meant for an earlier start do not reach a later one. Without an

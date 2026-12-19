@@ -37,6 +37,7 @@ const CAT: KindSpec = KindSpec {
     settings_flag: None,
     exit_text: None,
     fixed_env: &[],
+    refused_keys: &[],
 };
 
 struct Sandbox {
@@ -338,7 +339,7 @@ async fn t16_a_recognised_agent_goes_from_start_to_resume() {
         "F5",
         "F12",
         "C-a",
-        "C-z",
+        "C-y",
         "M-b",
         "M-B",
         "M-ก",
@@ -360,7 +361,7 @@ async fn t16_a_recognised_agent_goes_from_start_to_resume() {
     settle().await;
     let input = read(&s.path("input"));
     let exact = "<สวัสดี 👍🏽 Enter\x1b[3~\x1b[H\x1b[F\x1b[5~\x1b[6~\x1b[2~\x7f\x1bOP\x1b[15~\x1b[24~\
-                 \x01\x1a\x1bb\x1bB\x1bก\x1b\r\x1b\x7f\x1b[1;3D>";
+                 \x01\x19\x1bb\x1bB\x1bก\x1b\r\x1b\x7f\x1b[1;3D>";
     assert!(has(&input, exact), "{input:?}");
 
     let stopped = s.run(Command::StopBot { bot: name("b") }).await;
