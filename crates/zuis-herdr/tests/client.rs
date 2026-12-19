@@ -260,6 +260,120 @@ async fn t13_keys_and_text_keep_their_order() {
     );
 }
 
+/// A `herdr` that notes what it was run with, then does `then`.
+fn program(dir: &std::path::Path, then: &str) -> PathBuf {
+    let path = dir.join("herdr");
+    let noted = dir.display();
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >{noted}/args\necho \"$HERDR_SOCKET_PATH\" >{noted}/socket\n{then}\n"
+    );
+    std::fs::write(&path, script).expect("program");
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&path, mode).expect("mode");
+    path
+}
+
+const DETACHED: &str = r#"cat >"$(dirname "$0")/stdin"
+echo '{"type":"terminal.frame","seq":1}'
+echo '{"type":"terminal.closed","reason":"detached"}'"#;
+
+fn resizing(server: &Server, then: &str) -> (HerdrEngine, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("dir");
+    let config = HerdrConfig::socket(server.socket.clone())
+        .with_program(program(dir.path(), then))
+        .with_env(vec![("PATH".into(), "/usr/bin:/bin".into())])
+        .with_timeout(Duration::from_millis(500));
+    (HerdrEngine::new(config), dir)
+}
+
+/// `pane.get` of a pane with this terminal and this many rows.
+fn pane_get(terminal: &str, rows: u16) -> Reply {
+    let mut reply = fixture("pane_get");
+    reply["result"]["pane"]["terminal_id"] = json!(terminal);
+    reply["result"]["pane"]["scroll"]["viewport_rows"] = json!(rows);
+    line(reply)
+}
+
+const SIZE: PaneSize = PaneSize {
+    cols: 100,
+    rows: 30,
+};
+
+async fn size_of(engine: &HerdrEngine) -> Option<PaneSize> {
+    let request = ScreenRequest {
+        size: true,
+        ..ScreenRequest::text(10)
+    };
+    engine.peek(&pane(), &request).await.expect("peek").size
+}
+
+#[tokio::test]
+async fn t13_resize_runs_the_control_command_and_lets_go() {
+    let server = Server::start();
+    server.on("pane.get", pane_get("term_1", 30));
+    server.on("pane.read", line(fixture("pane_read")));
+    let layout = json!({ "id": "1", "result": { "layout": { "panes": [
+        { "pane_id": "w1:p1", "rect": { "width": 120, "height": 40 } }
+    ] } } });
+    server.on("pane.layout", line(layout));
+    let (engine, dir) = resizing(&server, DETACHED);
+    let own = Some(PaneSize {
+        cols: 120,
+        rows: 40,
+    });
+    assert_eq!(size_of(&engine).await, own);
+
+    engine.resize(&pane(), SIZE).await.expect("resize");
+    let noted = |name: &str| std::fs::read_to_string(dir.path().join(name)).expect("noted");
+    assert_eq!(
+        noted("args"),
+        "terminal session control term_1 --cols 100 --rows 30\n"
+    );
+    assert_eq!(noted("socket"), format!("{}\n", server.socket.display()));
+    assert_eq!(noted("stdin"), "{\"type\":\"terminal.release\"}\n");
+    assert_eq!(size_of(&engine).await, Some(SIZE));
+
+    // An attached window took the size back.
+    server.on("pane.get", pane_get("term_1", 44));
+    assert_eq!(size_of(&engine).await, own);
+    server.on("pane.get", pane_get("term_1", 30));
+    assert_eq!(size_of(&engine).await, Some(SIZE));
+
+    // The pane id is used again, for another terminal.
+    server.on("pane.get", pane_get("term_2", 30));
+    assert_eq!(size_of(&engine).await, own);
+    server.on("pane.get", pane_get("term_1", 30));
+    assert_eq!(size_of(&engine).await, own, "forgotten");
+}
+
+#[tokio::test]
+async fn t13_a_resize_that_did_not_happen_says_why() {
+    let server = Server::start();
+    server.on("pane.get", pane_get("term_1", 30));
+    server.on("pane.read", line(fixture("pane_read")));
+    let layout = json!({ "id": "1", "result": { "layout": { "panes": [] } } });
+    server.on("pane.layout", line(layout));
+    // It exits with 0 also when it refuses.
+    let refused = r#"echo '{"type":"terminal.closed","reason":"already has an attached client"}'"#;
+    let (engine, _dir) = resizing(&server, refused);
+    let error = engine.resize(&pane(), SIZE).await.expect_err("refused");
+    assert!(
+        matches!(&error, EngineError::Rejected { message, .. } if message.contains("attached client")),
+        "{error}"
+    );
+    assert_eq!(size_of(&engine).await, None, "not remembered");
+
+    let (engine, _dir) = resizing(&server, "echo 'no server here' >&2; exit 1");
+    let error = engine.resize(&pane(), SIZE).await.expect_err("failed");
+    assert!(error.to_string().contains("no server here"), "{error}");
+
+    let (engine, _dir) = resizing(&server, "exec sleep 5");
+    let began = std::time::Instant::now();
+    let error = engine.resize(&pane(), SIZE).await.expect_err("silent");
+    assert_eq!(error, EngineError::Timeout);
+    assert!(began.elapsed() < Duration::from_secs(3));
+}
+
 #[tokio::test]
 async fn t13_each_action_is_one_request() {
     let server = Server::start();

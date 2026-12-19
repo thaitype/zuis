@@ -10,8 +10,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use support::{FakeEngine, agent, stale_idle};
 use zuis_api::{
-    Client, ClientError, CreateBot, KeyItem, KeyText, ProfileSource, SendKeys, SendOutcome,
-    StartBot, StatusReason,
+    Client, ClientError, CreateBot, KeyItem, KeyText, ProfileSource, ResizePane, SendKeys,
+    SendOutcome, StartBot, StatusReason,
 };
 use zuis_core::terminal::{
     EngineKind, Host, KindTable, StateHint, TerminalAgent, builtin_profiles,
@@ -444,6 +444,30 @@ async fn t19_bad_keys_are_refused_over_http() {
     let mixed = keys(vec![typed("สวัสดี"), "Home".into()], None);
     s.client.keys("a", &mixed).await.expect("text and a key");
     assert_eq!(s.engine.writes(), ["keys", "keys"]);
+}
+
+#[tokio::test]
+async fn t19_resize_over_http() {
+    let s = serve().await;
+    s.create("a").await;
+    let size = ResizePane {
+        cols: 100,
+        rows: 30,
+    };
+    assert_eq!(
+        api_error(s.client.resize("a", &size).await),
+        (409, "bot_not_running".to_owned())
+    );
+    s.start("a").await;
+    s.engine.set(vec![agent(StateHint::Idle)]);
+    s.engine.forget();
+    let wide = ResizePane { cols: 301, ..size };
+    assert_eq!(
+        api_error(s.client.resize("a", &wide).await),
+        (400, "invalid_request".to_owned())
+    );
+    s.client.resize("a", &size).await.expect("resize");
+    assert_eq!(s.engine.writes(), ["resize 100x30"]);
 }
 
 #[tokio::test]

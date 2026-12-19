@@ -30,3 +30,17 @@ foreground. The readiness hint is not checked.
 
 If the engine does not answer, or the connection breaks after the request was written, the error
 is `engine_failed` with `retry_safe` set to false.
+
+## The size of the pane
+
+A resize gives a bot's pane 40 to 300 columns and 10 to 100 rows (`invalid_request` outside
+them). The agent has to be running (`bot_not_running`); the readiness hint is not checked. The
+screen then says the size that was set. It is kept in memory, so after a restart of zuisd the
+screen says the pane's layout until the next resize. A new pane has the engine's own size.
+
+Three things to know:
+
+- Each resize makes Claude Code draw again, and lines repeat in the history of the terminal
+  (measured on 2.1.353). The transcript is not affected.
+- A `herdr` window attached to the session decides the size: a resize does not last.
+- The last resize wins, also between two browsers.

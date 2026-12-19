@@ -10,8 +10,8 @@ use zuis_core::terminal::Found;
 use zuis_core::terminal::{EngineError, KindTable, StateHint, builtin_profiles};
 use zuis_core::{
     AgentProvider, Binding, BotName, Command, CommandOutput, Core, CoreError, Delivery, ErrorCode,
-    Input, Key, NewAgent, Profile, ScreenRequest, ScreenText, SendOutcome, StartMode, Started,
-    StatusReason,
+    Input, Key, NewAgent, PaneSize, Profile, ScreenRequest, ScreenText, SendOutcome, StartMode,
+    Started, StatusReason,
 };
 
 /// A provider with no terminal, no label and no process.
@@ -401,6 +401,57 @@ async fn t19_ctrl_z_is_refused_for_claude_code_only() {
         .await
         .expect("codex takes it");
     assert_eq!(w.engine.writes(), ["keys", "keys"]);
+}
+
+#[tokio::test]
+async fn t19_resize_has_limits_and_needs_a_running_agent() {
+    let w = world();
+    let resize = |cols, rows| Command::ResizeBot {
+        bot: name("a"),
+        size: PaneSize { cols, rows },
+    };
+    w.create("b", "claude").await.expect("create");
+    let never = w
+        .run(Command::ResizeBot {
+            bot: name("b"),
+            size: PaneSize {
+                cols: 100,
+                rows: 30,
+            },
+        })
+        .await;
+    assert_eq!(code(never), ErrorCode::BotNotRunning);
+    w.started("a").await;
+    w.engine.set(vec![agent(StateHint::Idle)]);
+    w.engine.forget();
+    for (cols, rows) in [(39, 30), (301, 30), (100, 9), (100, 101)] {
+        let refused = w.run(resize(cols, rows)).await;
+        assert_eq!(code(refused), ErrorCode::InvalidRequest, "{cols}x{rows}");
+    }
+    assert!(w.engine.writes().is_empty());
+
+    w.run(resize(40, 10)).await.expect("smallest");
+    // Not a message: a working or blocked agent takes it too.
+    for hint in [StateHint::Working, StateHint::Blocked] {
+        w.engine.set(vec![agent(hint)]);
+        w.run(resize(300, 100)).await.expect("largest");
+    }
+    assert_eq!(
+        w.engine.writes(),
+        ["resize 40x10", "resize 300x100", "resize 300x100"]
+    );
+
+    w.engine.forget();
+    w.engine.set(vec![stale_idle()]);
+    let gone = w.run(resize(100, 30)).await;
+    assert_eq!(code(gone), ErrorCode::BotNotRunning);
+    w.run(Command::StopBot { bot: name("a") })
+        .await
+        .expect("stop");
+    w.engine.forget();
+    let stopped = w.run(resize(100, 30)).await;
+    assert_eq!(code(stopped), ErrorCode::BotNotRunning);
+    assert!(w.engine.writes().is_empty());
 }
 
 #[tokio::test]

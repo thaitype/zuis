@@ -240,6 +240,11 @@ impl Client {
         Call::new(request.map(|r| r.json(&message)))
     }
 
+    pub async fn resize(&self, name: &str, size: &ResizePane) -> Result<(), ClientError> {
+        let request = self.request(Method::POST, &["v1", "bots", name, "resize"])?;
+        Self::answer(request.json(size)).await.map(drop)
+    }
+
     pub async fn keys(&self, name: &str, keys: &SendKeys) -> Result<(), ClientError> {
         let request = self.request(Method::POST, &["v1", "bots", name, "keys"])?;
         Self::answer(request.json(keys)).await.map(drop)

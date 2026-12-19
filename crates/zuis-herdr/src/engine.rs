@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -8,14 +10,23 @@ use zuis_core::terminal::{
     BotLabel, EngineError, EngineInfo, EngineKind, Found, SessionRef, SessionSpec, StateHint,
     TerminalEngine, command_line, only_a_shell,
 };
-use zuis_core::{Input, ScreenRequest, ScreenText};
+use zuis_core::{Input, PaneSize, ScreenRequest, ScreenText};
 
 use crate::config::HerdrConfig;
 use crate::keys::{Sent, sent};
-use crate::{ENGINE, client, server, wire};
+use crate::{ENGINE, client, resize, server, wire};
 
 pub struct HerdrEngine {
     config: HerdrConfig,
+    /// What zuis resized, by pane: the layout of a pane does not say it. It is
+    /// kept in memory only.
+    resized: Mutex<HashMap<String, Resized>>,
+}
+
+#[derive(Clone)]
+struct Resized {
+    terminal: String,
+    size: PaneSize,
 }
 
 const POLL: Duration = Duration::from_millis(100);
@@ -54,7 +65,10 @@ fn hint(status: &str) -> StateHint {
 
 impl HerdrEngine {
     pub fn new(config: HerdrConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            resized: Mutex::default(),
+        }
     }
 
     async fn call(&self, method: &str, params: Value) -> Result<Value, EngineError> {
@@ -133,6 +147,31 @@ impl HerdrEngine {
             ));
         }
         Ok(processes)
+    }
+
+    async fn pane_info(&self, pane: &str) -> Result<wire::Pane, EngineError> {
+        let result = self.call("pane.get", json!({ "pane_id": pane })).await?;
+        let info: wire::PaneInfo = client::read(result)?;
+        Ok(info.pane)
+    }
+
+    fn resized(&self) -> MutexGuard<'_, HashMap<String, Resized>> {
+        self.resized.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The size zuis set, while it still holds: the pane has the same terminal,
+    /// and its rows are those (an attached herdr window takes the size back).
+    async fn size_set(&self, pane: &str) -> Result<Option<PaneSize>, EngineError> {
+        let Some(set) = self.resized().get(pane).cloned() else {
+            return Ok(None);
+        };
+        let now = self.pane_info(pane).await?;
+        if now.terminal_id.as_deref() != Some(&set.terminal) {
+            self.resized().remove(pane);
+            return Ok(None);
+        }
+        let rows = now.scroll.map(|s| s.viewport_rows);
+        Ok((rows.is_none_or(|rows| rows == set.size.rows)).then_some(set.size))
     }
 
     async fn pane_action(&self, method: &str, params: Value) -> Result<(), EngineError> {
@@ -279,6 +318,18 @@ impl TerminalEngine for HerdrEngine {
         self.type_text(session, &mut text).await
     }
 
+    async fn resize(&self, session: &SessionRef, size: PaneSize) -> Result<(), EngineError> {
+        let terminal = self
+            .pane_info(&session.0)
+            .await?
+            .terminal_id
+            .ok_or_else(|| refused("no_terminal", "the pane has no terminal id"))?;
+        resize::once(&self.config, &terminal, size).await?;
+        let set = Resized { terminal, size };
+        self.resized().insert(session.0.clone(), set);
+        Ok(())
+    }
+
     async fn peek(
         &self,
         session: &SessionRef,
@@ -300,12 +351,17 @@ impl TerminalEngine for HerdrEngine {
             params["lines"] = json!(request.lines);
         }
         let reply: wire::PaneRead = client::read(self.call("pane.read", params).await?)?;
-        let size = if request.size {
-            let params = json!({ "pane_id": session.0 });
-            let reply: wire::PaneLayout = client::read(self.call("pane.layout", params).await?)?;
-            reply.size_of(&session.0)
-        } else {
-            None
+        let size = match request.size {
+            false => None,
+            true => match self.size_set(&session.0).await? {
+                Some(size) => Some(size),
+                None => {
+                    let params = json!({ "pane_id": session.0 });
+                    let reply: wire::PaneLayout =
+                        client::read(self.call("pane.layout", params).await?)?;
+                    reply.size_of(&session.0)
+                }
+            },
         };
         Ok(ScreenText {
             text: reply.read.text,

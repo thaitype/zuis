@@ -84,6 +84,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/bots/{name}/resize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resize"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bots/{name}/screen": {
         parameters: {
             query?: never;
@@ -383,6 +399,18 @@ export interface components {
              * @description 1.
              */
             version: number;
+        };
+        ResizePane: {
+            /**
+             * Format: int32
+             * @description 40 to 300.
+             */
+            cols: number;
+            /**
+             * Format: int32
+             * @description 10 to 100.
+             */
+            rows: number;
         };
         Screen: {
             at: string;
@@ -737,6 +765,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SendResult"];
                 };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resize: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResizePane"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: {
                 headers: {

@@ -9,7 +9,9 @@ use std::time::Duration;
 use tokio::sync::OwnedMutexGuard;
 
 use crate::binding::{Binding, Lifecycle};
-use crate::command::{BotView, Command, CommandOutput, Context, ScreenRequest, ScreenText};
+use crate::command::{
+    BotView, Command, CommandOutput, Context, PaneSize, ScreenRequest, ScreenText,
+};
 use crate::error::{CoreError, ErrorCode};
 use crate::key::{Input, Key};
 use crate::name::{BotName, ProfileName};
@@ -26,6 +28,8 @@ const PAGE: usize = 50;
 const MAX_KEYS: usize = 64;
 /// The most characters of literal text in one request.
 const MAX_KEY_TEXT: usize = 10_000;
+const PANE_COLS: std::ops::RangeInclusive<u16> = 40..=300;
+const PANE_ROWS: std::ops::RangeInclusive<u16> = 10..=100;
 const MAX_LINES: u16 = 1000;
 
 type Locks = Mutex<HashMap<BotName, Arc<tokio::sync::Mutex<()>>>>;
@@ -83,6 +87,7 @@ impl Core {
             Command::RemoveBot { bot, force } => self.remove(bot, force).await,
             Command::SendMessage { bot, text } => self.send(bot, &text).await,
             Command::SendKeys { bot, keys, epoch } => self.send_keys(bot, &keys, epoch).await,
+            Command::ResizeBot { bot, size } => self.resize(bot, size).await,
             Command::PeekBot { bot, screen } => self.peek(bot, screen).await,
             Command::GetBot { bot } => {
                 let binding = self.followed(self.record(&bot)?)?;
@@ -498,6 +503,37 @@ impl Core {
         control.send_keys(&binding, keys, binding.epoch).await?;
         self.touch(binding, crate::Timestamp::now_utc());
         Ok(CommandOutput::KeysSent)
+    }
+
+    // CORE-5. Not a message: the send gate is not asked.
+    async fn resize(&self, bot: BotName, size: PaneSize) -> Result<CommandOutput, CoreError> {
+        let (cols, rows) = (PANE_COLS, PANE_ROWS);
+        if !cols.contains(&size.cols) || !rows.contains(&size.rows) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidRequest,
+                format!(
+                    "cols must be {} to {} and rows {} to {}",
+                    cols.start(),
+                    cols.end(),
+                    rows.start(),
+                    rows.end()
+                ),
+            ));
+        }
+        let _guard = self.lock(&bot).await?;
+        let binding = self.record(&bot)?;
+        if binding.lifecycle != Lifecycle::Started {
+            return Err(CoreError::new(
+                ErrorCode::BotNotRunning,
+                format!("{bot} is not running"),
+            ));
+        }
+        let control = self
+            .provider(&binding)?
+            .control()
+            .ok_or_else(|| unsupported("resize"))?;
+        control.resize(&binding, size).await?;
+        Ok(CommandOutput::Resized)
     }
 
     async fn peek(&self, bot: BotName, request: ScreenRequest) -> Result<CommandOutput, CoreError> {

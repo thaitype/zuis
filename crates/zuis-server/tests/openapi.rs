@@ -43,6 +43,7 @@ fn t11_every_route_is_in_the_document() {
             "post /v1/bots",
             "post /v1/bots/{name}/keys",
             "post /v1/bots/{name}/messages",
+            "post /v1/bots/{name}/resize",
             "post /v1/bots/{name}/start",
             "post /v1/bots/{name}/stop",
             "post /v1/profiles",

@@ -14,7 +14,9 @@ use crate::config::HerdrConfig;
 /// The environment a server gets when none is given: ours without the variables
 /// Herdr sets in its panes, which would point the new server's clients at the
 /// pane zuisd was started from. Panes inherit what is left.
-fn inherited(vars: impl Iterator<Item = (OsString, OsString)>) -> Vec<(OsString, OsString)> {
+pub(crate) fn inherited(
+    vars: impl Iterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
     vars.filter(|(key, _)| !key.to_string_lossy().starts_with("HERDR_"))
         .collect()
 }

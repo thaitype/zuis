@@ -43,6 +43,10 @@ pub enum Command {
         keys: Vec<Input>,
         epoch: Option<u32>,
     },
+    ResizeBot {
+        bot: BotName,
+        size: PaneSize,
+    },
     PeekBot {
         bot: BotName,
         screen: ScreenRequest,
@@ -147,6 +151,7 @@ pub enum CommandOutput {
     Removed,
     Sent(SendResult),
     KeysSent,
+    Resized,
     Transcript(Transcript),
     TranscriptStamp(TranscriptStamp),
     Sessions(Vec<SessionSummary>),

@@ -4,6 +4,7 @@ mod client;
 mod config;
 mod engine;
 mod keys;
+mod resize;
 mod server;
 mod wire;
 

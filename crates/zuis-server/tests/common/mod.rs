@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// A program that calls itself `claude`, notes what it is given and leaves on
 /// `/exit`.
 const STAND_IN: &str = r#"#!/usr/bin/env python3
-import ctypes, json, os, re, subprocess, sys, tty, uuid
+import ctypes, json, os, re, signal, subprocess, sys, tty, uuid
 ctypes.CDLL(None).prctl(15, b"claude", 0, 0, 0)
 here = os.path.dirname(os.path.abspath(__file__))
 with open(here + "/argv", "a") as f:
@@ -23,6 +23,13 @@ with open(here + "/env", "w") as f:
     view = "CLAUDE_CODE_DISABLE_AGENT_VIEW"
     f.write(view + "=" + os.environ.get(view, "") + "\n")
 tty.setraw(0)
+# The size the program really has, after each change.
+def sized(*_):
+    size = os.get_terminal_size(0)
+    with open(here + "/size", "w") as f:
+        f.write("%dx%d\n" % (size.columns, size.lines))
+signal.signal(signal.SIGWINCH, sized)
+sized()
 os.write(1, b"stand-in ready\r\n> ")
 seen = b""
 # Like Claude Code: tell the SessionStart hook which conversation this is, and

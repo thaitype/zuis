@@ -310,6 +310,47 @@
         }
       }
     },
+    "/v1/bots/{name}/resize": {
+      "post": {
+        "tags": [],
+        "operationId": "resize",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResizePane"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/bots/{name}/screen": {
       "get": {
         "tags": [],
@@ -1188,6 +1229,28 @@
             "type": "integer",
             "format": "int32",
             "description": "1.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "ResizePane": {
+        "type": "object",
+        "required": [
+          "cols",
+          "rows"
+        ],
+        "properties": {
+          "cols": {
+            "type": "integer",
+            "format": "int32",
+            "description": "40 to 300.",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int32",
+            "description": "10 to 100.",
             "minimum": 0
           }
         },

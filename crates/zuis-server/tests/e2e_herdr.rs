@@ -14,7 +14,7 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, BotName, Caller, Command, CommandOutput, Context, Core, CoreError, ErrorCode,
-    Input, Key, ProfileName, ProfileSpec, ScreenRequest, StartMode, StatusReason,
+    Input, Key, PaneSize, ProfileName, ProfileSpec, ScreenRequest, StartMode, StatusReason,
 };
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 use zuis_server::home::HomeDirs;
@@ -363,6 +363,32 @@ async fn t16_a_recognised_agent_goes_from_start_to_resume() {
     let exact = "<สวัสดี 👍🏽 Enter\x1b[3~\x1b[H\x1b[F\x1b[5~\x1b[6~\x1b[2~\x7f\x1bOP\x1b[15~\x1b[24~\
                  \x01\x19\x1bb\x1bB\x1bก\x1b\r\x1b\x7f\x1b[1;3D>";
     assert!(has(&input, exact), "{input:?}");
+
+    // The pane takes a new size, the program in it sees it, and the screen
+    // says it. This guards the one Herdr command zuis runs.
+    let size = PaneSize { cols: 93, rows: 27 };
+    s.run(Command::ResizeBot {
+        bot: name("b"),
+        size,
+    })
+    .await
+    .expect("resize");
+    settle().await;
+    assert_eq!(read(&s.path("size")), b"93x27\n");
+    let request = ScreenRequest {
+        size: true,
+        ..ScreenRequest::text(10)
+    };
+    let screen = s
+        .run(Command::PeekBot {
+            bot: name("b"),
+            screen: request,
+        })
+        .await;
+    let Ok(CommandOutput::Screen { size: said, .. }) = screen else {
+        panic!("screen: {screen:?}");
+    };
+    assert_eq!(said, Some(size));
 
     let stopped = s.run(Command::StopBot { bot: name("b") }).await;
     assert!(matches!(

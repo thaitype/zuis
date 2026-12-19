@@ -4,7 +4,7 @@ use async_trait::async_trait;
 
 use crate::TranscriptStamp;
 use crate::binding::{AgentBinding, Binding};
-use crate::command::{ScreenRequest, ScreenText};
+use crate::command::{PaneSize, ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
 use crate::key::Input;
 use crate::name::{BotName, SessionId};
@@ -111,6 +111,8 @@ pub trait TerminalControl: Send + Sync {
         keys: &[Input],
         epoch: u32,
     ) -> Result<(), CoreError>;
+    /// The size of what the agent draws on. The core holds the bot's lock.
+    async fn resize(&self, binding: &Binding, size: PaneSize) -> Result<(), CoreError>;
 }
 
 pub(crate) fn unsupported(what: &str) -> CoreError {

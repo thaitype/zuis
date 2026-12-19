@@ -185,6 +185,12 @@ impl TerminalEngine for FakeEngine {
         script.keys_error.clone().map_or(Ok(()), Err)
     }
 
+    async fn resize(&self, _session: &SessionRef, size: PaneSize) -> Result<(), EngineError> {
+        let call = format!("resize {}x{}", size.cols, size.rows);
+        self.script().calls.push(call);
+        Ok(())
+    }
+
     async fn peek(
         &self,
         _session: &SessionRef,

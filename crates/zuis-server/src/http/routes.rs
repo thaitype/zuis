@@ -13,7 +13,7 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use zuis_api::*;
 use zuis_core::{
     AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Input, Key,
-    ProfileName, ProfileSpec, ScreenRequest, SessionId, StartMode, Timestamp,
+    PaneSize, ProfileName, ProfileSpec, ScreenRequest, SessionId, StartMode, Timestamp,
 };
 
 use super::App;
@@ -437,6 +437,24 @@ async fn keys(
     }
 }
 
+#[utoipa::path(post, path = "/v1/bots/{name}/resize", params(("name" = String, Path)),
+    request_body = ResizePane, responses(
+    (status = 204), (status = "default", body = ErrorEnvelope)))]
+async fn resize(
+    State(app): Shared,
+    Name(bot): Name,
+    Body(body): Body<ResizePane>,
+) -> Result<StatusCode, Failure> {
+    let size = PaneSize {
+        cols: body.cols,
+        rows: body.rows,
+    };
+    match app.execute(Command::ResizeBot { bot, size }).await? {
+        CommandOutput::Resized => Ok(StatusCode::NO_CONTENT),
+        other => Err(unexpected(other)),
+    }
+}
+
 #[utoipa::path(get, path = "/v1/bots/{name}/screen", params(("name" = String, Path), ScreenQuery),
     responses((status = 200, body = Screen), (status = "default", body = ErrorEnvelope)))]
 async fn screen(
@@ -631,6 +649,7 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
         remove,
         send,
         keys,
+        resize,
         screen,
         transcript,
         sessions,
@@ -691,6 +710,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bots/{name}/stop", routing::post(stop))
         .route("/v1/bots/{name}/messages", routing::post(send))
         .route("/v1/bots/{name}/keys", routing::post(keys))
+        .route("/v1/bots/{name}/resize", routing::post(resize))
         .route("/v1/bots/{name}/screen", routing::get(screen))
         .route("/v1/bots/{name}/events", routing::get(events))
         .route("/openapi.json", routing::get(document))

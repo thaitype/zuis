@@ -19,7 +19,7 @@ use super::{
 };
 use crate::Timestamp;
 use crate::binding::{AgentBinding, Binding};
-use crate::command::{ScreenRequest, ScreenText};
+use crate::command::{PaneSize, ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
 use crate::key::Input;
 use crate::name::BotName;
@@ -842,6 +842,15 @@ impl AgentProvider for TerminalAgent {
 
 #[async_trait]
 impl TerminalControl for TerminalAgent {
+    async fn resize(&self, binding: &Binding, size: PaneSize) -> Result<(), CoreError> {
+        let (terminal, engine) = self.terminal(binding)?;
+        let found = self.running_pane(engine, terminal).await?;
+        engine
+            .resize(&found.session, size)
+            .await
+            .map_err(engine_error)
+    }
+
     /// No check of the hint: keys are how a person answers a dialog (CORE-5).
     async fn send_keys(
         &self,

@@ -47,6 +47,14 @@ pub(crate) struct Pane {
     pub agent: Option<String>,
     #[serde(default)]
     pub agent_status: String,
+    /// Names the terminal itself; a pane id can be used again.
+    pub terminal_id: Option<String>,
+    pub scroll: Option<Scroll>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Scroll {
+    pub viewport_rows: u16,
 }
 
 #[derive(Deserialize)]

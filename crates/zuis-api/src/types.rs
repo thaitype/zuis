@@ -295,6 +295,15 @@ pub struct KeyText {
     pub text: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResizePane {
+    /// 40 to 300.
+    pub cols: u16,
+    /// 10 to 100.
+    pub rows: u16,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendKeys {
