@@ -68,7 +68,9 @@ struct Sandbox {
 
 fn find_herdr() -> PathBuf {
     if let Some(path) = std::env::var_os("HERDR_BIN") {
-        return path.into();
+        let path = PathBuf::from(path);
+        assert!(path.is_file(), "HERDR_BIN is not a file");
+        return path;
     }
     std::env::var_os("PATH")
         .iter()
@@ -165,15 +167,19 @@ impl Sandbox {
         }
     }
 
-    /// Runs `herdr` against this sandbox's session.
-    fn herdr(&self, args: &[&str]) -> Output {
-        Process::new(&self.herdr)
+    /// A `herdr` command against this sandbox's session.
+    fn command(&self, args: &[&str]) -> Process {
+        let mut command = Process::new(&self.herdr);
+        command
             .args(["--session", &self.session])
             .args(args)
             .env_clear()
-            .envs(self.env.clone())
-            .output()
-            .expect("herdr")
+            .envs(self.env.clone());
+        command
+    }
+
+    fn herdr(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("herdr")
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -281,7 +287,8 @@ impl Sandbox {
 impl Drop for Sandbox {
     fn drop(&mut self) {
         // Ends the server this test started, and with it its panes.
-        self.herdr(&["server", "stop"]);
+        // No panic here: a test that already failed would abort.
+        let _ = self.command(&["server", "stop"]).output();
     }
 }
 
