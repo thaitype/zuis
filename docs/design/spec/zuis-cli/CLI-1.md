@@ -1,0 +1,44 @@
+---
+title: Commands, exit codes and hints
+status: active
+follows: [PRN-5, PRN-6]
+---
+
+`zuis` turns each command into requests to zuisd. The address is `--url` or `ZUIS_URL`, by
+default `http://127.0.0.1:7420`.
+
+| Command | Does |
+| --- | --- |
+| `create <name> --profile <p> [--home <dir>]` | creates a bot; a relative home is made absolute here |
+| `start <name> [--continue]` | starts or continues |
+| `stop <name>` | stops |
+| `rm <name> [--force]` | removes the record; the home is kept |
+| `ls [--search <text>]` | lists every page |
+| `send <name> <text>` | sends; `-` reads the text from standard input, up to 5 MiB |
+| `peek <name> [-n <lines>]` | shows the screen, 80 lines by default |
+| `keys <name> <key>... [--epoch <n>]` | presses keys; without `--epoch` it reads the current one first |
+| `profiles` | lists profiles |
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | done |
+| 1 | zuisd refused |
+| 2 | bad arguments, address or bot name |
+| 3 | zuisd not reached, or its answer was lost on a command that types nothing |
+| 4 | a message or keys may or may not have arrived |
+
+Exit 4 covers a lost answer to `send` or `keys`, keys refused with `engine_failed` and
+`retry_safe` false, and a send whose outcome is not `delivered`. After it, look at the screen
+before sending again.
+
+A lost answer to `start`, `stop` or another command that types no text of the user's exits 3. The
+message says that the request may have been carried out.
+
+For some refusals a hint names the next command.
+
+| Code | Hint |
+| --- | --- |
+| `bot_not_started`, `no_session` | `zuis start <name>` |
+| `bot_not_running`, `bot_missing` | `zuis start <name> --continue` |
+| `bot_blocked`, `bot_not_ready`, `start_timeout` | `zuis peek <name>` |
+| `bot_working` | wait, then try again |

@@ -3,7 +3,10 @@
     "last": 10
   },
   "spec-api": {
-    "last": 1
+    "last": 2
+  },
+  "spec-cli": {
+    "last": 2
   },
   "spec-core": {
     "last": 9
