@@ -153,12 +153,13 @@ async fn t12_every_field_comes_back_after_a_reopen() {
             explicit: false,
         });
         store.save(&full).expect("save");
+        store.save(&binding("c")).expect("save");
         assert_eq!(store.get(&name("a")), Some(full.clone()));
         let second = SqliteRegistry::open(tmp.path(), ENGINES).await;
         assert!(matches!(second, Err(RegistryError::Locked(_))));
     }
     let store = open(tmp.path()).await;
-    assert_eq!(store.list(), [full, bare]);
+    assert_eq!(store.list(), [full, bare, binding("c")]);
     let mode = fs::metadata(tmp.path().join("zuis.db")).expect("meta");
     assert_eq!(mode.permissions().mode() & 0o777, 0o600);
 }
