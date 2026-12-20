@@ -90,9 +90,21 @@ describe('the transcript of a Grok bot', () => {
     expect(await screen.findByText('One item could not be read.')).toBeTruthy()
   })
 
-  it('says there is nothing where there is no transcript, rather than an error', async () => {
-    const error = { code: 'unsupported', message: 'zuis cannot read a transcript of this kind of agent', retry_safe: false }
+  const error = { code: 'unsupported', message: 'unsupported Grok session format', retry_safe: false }
+
+  it('says why when the conversation cannot be read, rather than that there is nothing', async () => {
     open('/bots/scout', transcriptAnswers(422, { error }))
+    expect(await screen.findByText(error.message)).toBeTruthy()
+    expect(screen.queryByText('Nothing here yet.')).toBeNull()
+  })
+
+  it('says there is nothing for a kind that has no transcript', async () => {
+    const mock = createMock({ delay: 0, bots: [makeBot('odd', 'idle', 'ready', { kind: 'other' })] })
+    open('/bots/odd', (request: Request) =>
+      new URL(request.url).pathname.endsWith('/transcript')
+        ? Promise.resolve(new Response(JSON.stringify({ error }), { status: 422, headers: { 'Content-Type': 'application/json' } }))
+        : mock.fetch(request),
+    )
     expect(await screen.findByText('Nothing here yet.')).toBeTruthy()
     expect(screen.queryByText(error.message)).toBeNull()
   })
@@ -111,5 +123,24 @@ describe('a key the agent does not take', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Toggle keyboard capture' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Send Enter key' }))
     expect(await screen.findByText(message)).toBeTruthy()
+  })
+})
+
+describe('a send that takes long', () => {
+  it('leaves what was typed meanwhile in the box', async () => {
+    const mock = createMock({ delay: 0 })
+    let answer = () => {}
+    const held = new Promise<void>((ok) => (answer = ok))
+    // As `/new` to Grok, after which zuisd asks which conversation it is in.
+    open('/bots/scout', async (request: Request) => {
+      if (request.url.endsWith('/messages')) await held
+      return mock.fetch(request)
+    })
+    const box = await screen.findByLabelText<HTMLTextAreaElement>('Message')
+    fireEvent.change(box, { target: { value: '/new' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    fireEvent.change(box, { target: { value: '/newand then this' } })
+    answer()
+    await waitFor(() => expect(box.value).toBe('and then this'))
   })
 })

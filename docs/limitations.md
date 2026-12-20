@@ -12,7 +12,7 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **Loopback is the default.** Another address needs `--allow-remote-without-auth`, which gives
   all of the above to the network.
 - **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
-  bot can drive another. Keep Claude Code asking before it acts.
+  bot can drive another. Keep your agents asking before they act.
 
 ## Terminal
 
@@ -59,7 +59,8 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
   `grok --minimal`. A profile without `--minimal` stays `unknown` and takes no messages.
 - **The screen decides the status.** Herdr calls Grok idle while it works, asks for trust or
   waits for a sign-in. A new Grok version may change the words `zuis` looks for, and the bot then
-  shows `unknown`. Nothing is typed at a screen `zuis` does not know.
+  shows `unknown`. `zuis` sends no message to a screen
+  it does not know.
 - **A draft in the composer blocks messages.** Clear it in the terminal first. Ctrl+Z at an empty
   composer brings the last message back as a draft.
 - **`zuis` types `/session-info`** before a stop, and after a `/new` or `/clear` it sent, to learn

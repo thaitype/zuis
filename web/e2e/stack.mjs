@@ -54,6 +54,9 @@ export function createStack() {
   const standIn = path.join(base, 'claude')
   copyFileSync(path.join(import.meta.dirname, 'stand-in.py'), standIn)
   chmodSync(standIn, 0o755)
+  const grok = path.join(base, 'grok')
+  copyFileSync(path.join(import.meta.dirname, 'stand-in-grok.py'), grok)
+  chmodSync(grok, 0o755)
 
   let daemon
   let port = 0
@@ -62,6 +65,7 @@ export function createStack() {
   const stack = {
     base,
     standIn,
+    grok,
     log,
     url: '',
     bots: path.join(base, 'd/zuis/bots'),

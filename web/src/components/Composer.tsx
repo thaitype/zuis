@@ -45,7 +45,12 @@ export function Composer({
     }
     saveHistory(name, text)
     setIndex(null)
-    change('')
+    // A send can take seconds, and what was typed meanwhile stays.
+    setText((now) => {
+      const rest = now.startsWith(text) ? now.slice(text.length) : now
+      saveDraft(name, rest)
+      return rest
+    })
   }
 
   return (

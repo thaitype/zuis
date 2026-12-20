@@ -20,8 +20,16 @@ ZUIS is not affiliated with Anthropic, xAI or Herdr. Each of their tools has its
 - `git`
 - Node 22.12 or newer and pnpm, only for the web UI
 - Herdr (tried with 0.9.5)
-- An agent: Claude Code (tried with 2.1.353), signed in: run `claude` once by hand first.
-- or Grok (tried with 2.0.25), signed in: run `grok login` first.
+- At least one of the programs below, signed in
+
+## Supported programs
+
+| Program | Built-in profile | Tried with | Before the first bot |
+| --- | --- | --- | --- |
+| Claude Code | `claude` | 2.1.353 | run `claude` once by hand |
+| Grok | `grok` | 2.0.25 | run `grok login` |
+
+Grok works in its minimal mode only; see the [limitations](docs/limitations.md#grok).
 
 ## Install
 

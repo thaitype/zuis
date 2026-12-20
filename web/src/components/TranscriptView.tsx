@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '@/api/client'
 import { useApi } from '@/api/context'
+import { errorText } from '@/api/errors'
 import { useTranscriptGap, useTranscriptTail } from '@/api/hooks'
 import type { ToolCall, Turn } from '@/api/types'
 import { Markdown } from '@/components/Markdown'
@@ -75,14 +76,19 @@ function TurnRow({ turn }: { turn: Turn }) {
   )
 }
 
+/** The kinds of agent whose conversations zuisd reads. */
+const WITH_TRANSCRIPT = new Set(['claude-code', 'grok'])
+
 export function TranscriptView({
   name,
+  kind,
   working,
   blocked,
   constrained,
   live,
 }: {
   name: string
+  kind: string
   working: boolean
   blocked: boolean
   constrained: boolean
@@ -134,7 +140,8 @@ export function TranscriptView({
 
   const items = buildDisplayItems(entries(list))
   // A kind of agent that zuisd cannot read has no transcript; that is no fault.
-  const noTranscript = tail.error instanceof ApiError && tail.error.code === 'unsupported'
+  // For the others the same code means a conversation that cannot be read.
+  const noTranscript = !WITH_TRANSCRIPT.has(kind) && tail.error instanceof ApiError && tail.error.code === 'unsupported'
 
   return (
     <div ref={ref} onScroll={onScroll} data-testid="transcript" className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -147,6 +154,11 @@ export function TranscriptView({
           ) : (
             <Group key={item.key} group={item.group} working={working} />
           ),
+        )}
+        {tail.isError && !noTranscript && (
+          <p role="alert" className="text-sm text-status-blocked">
+            {errorText(tail.error)}
+          </p>
         )}
         {working && (
           <div role="status" aria-label="The bot is working" className="flex w-fit gap-1 rounded-2xl bg-raised px-3 py-2">
