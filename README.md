@@ -8,7 +8,9 @@ ZUIS (pronounced "Zeus") is a starter for building your own agent control system
 `zuisd`, runs coding agents as long-lived bots in [Herdr](https://herdr.dev) panes, and the
 `zuis` command drives them. It is not a framework: you fork it and own every line.
 
-Status: 0.1. There is a command line, an HTTP API and a web UI.
+Status: early. There is a command line, an HTTP API and a web UI, and any of them can still change.
+
+ZUIS is not affiliated with Anthropic, xAI or Herdr. Each of their tools has its own terms.
 
 ## Requirements
 
@@ -200,6 +202,7 @@ deletes a home.
 ## More
 
 - [Limitations](docs/limitations.md): what `zuis` does not do, and what has not been tried
+- [Security](SECURITY.md): how to report a problem
 - [Design documents](docs/design/README.md): what zuis keeps true and how each part behaves
 - [HTTP API](api/openapi.json) (OpenAPI), with TypeScript types in [`api/`](api/)
 

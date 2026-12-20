@@ -34,9 +34,7 @@ export const bots = (): BotInfo[] => [
 
 export const profiles = (): ProfileInfo[] => [
   { name: 'claude', kind: 'claude-code', source: 'builtin', description: 'Waits at permission prompts.' },
-  { name: 'claude-yolo', kind: 'claude-code', source: 'builtin', description: 'Skips all permission prompts.' },
   { name: 'codex', kind: 'codex', source: 'builtin', description: 'Waits at approval prompts.' },
-  { name: 'codex-yolo', kind: 'codex', source: 'builtin', description: 'Skips approvals and sandbox.' },
   { name: 'claude-work', kind: 'claude-code', source: 'stored', description: 'Work account.', model: 'sonnet' },
 ]
 

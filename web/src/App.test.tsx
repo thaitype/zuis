@@ -148,7 +148,7 @@ describe('a start that fails', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add bot' }))
     const dialog = screen.getByRole('dialog', { name: 'Add bot' })
     fireEvent.change(within(dialog).getByLabelText(/^Name/), { target: { value: 'fresh' } })
-    await within(dialog).findByRole('option', { name: /claude-yolo/ })
+    await within(dialog).findByRole('option', { name: /claude-work/ })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
     const starting = await screen.findByRole('button', { name: 'Starting…' })
     expect((starting as HTMLButtonElement).disabled).toBe(true)

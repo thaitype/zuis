@@ -1,4 +1,4 @@
-// The acceptance flow of 0.1, through the web UI that zuisd serves, against a
+// The main flows, through the web UI that zuisd serves, against a
 // real Herdr and a stand-in agent. `pnpm --filter web e2e`. SHOTS=<dir> keeps
 // pictures of the steps.
 import assert from 'node:assert/strict'
