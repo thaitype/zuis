@@ -8,6 +8,7 @@ import { RowStatus } from '@/components/RowStatus'
 import { Button } from '@/components/ui/button'
 import { sortBots } from '@/lib/botList'
 import { knownStatus } from '@/lib/botState'
+import { agentLabel } from '@/lib/labels'
 import { readCollapsed, readGrouped, writeCollapsed, writeGrouped } from '@/lib/prefs'
 import { EmptyBots } from '@/components/EmptyBots'
 import { buildItems } from '@/lib/teams'
@@ -30,7 +31,11 @@ function BotRow({ bot, nested = false }: { bot: BotInfo; nested?: boolean }) {
       }
     >
       <Avatar name={bot.name} />
-      <span className="min-w-0 flex-1 truncate">{bot.name}</span>
+      {/* Under the name, which a narrow list would otherwise cut. */}
+      <span className="flex min-w-0 flex-1 flex-col leading-tight">
+        <span className="truncate">{bot.name}</span>
+        <span className="truncate text-[11px] font-normal text-muted-fg">{agentLabel(bot.kind)}</span>
+      </span>
       <RowStatus bot={bot} />
     </NavLink>
   )

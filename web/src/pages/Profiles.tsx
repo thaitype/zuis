@@ -85,6 +85,7 @@ function AddProfile({ onClose }: { onClose: () => void }) {
           Agent
           <select value={draft.kind} onChange={set('kind')} className={FIELD}>
             <option value="claude-code">Claude Code</option>
+            <option value="grok">Grok</option>
           </select>
         </label>
         <label className="flex flex-col gap-1">

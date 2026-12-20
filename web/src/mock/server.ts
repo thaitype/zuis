@@ -56,7 +56,8 @@ export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOption
   const history = (name: string) => {
     let list = turns.get(name)
     if (!list) {
-      list = byName.get(name)?.agent_session ? fixtures.transcript() : []
+      const bot = byName.get(name)
+      list = !bot?.agent_session ? [] : bot.kind === 'grok' ? fixtures.grokTranscript() : fixtures.transcript()
       turns.set(name, list)
     }
     return list
@@ -157,8 +158,9 @@ export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOption
       const { name: wanted, profile } = body as { name: string; profile: string }
       if (!NAME.test(wanted)) throw new Refused(400, 'invalid_request', 'A name is a letter, then letters, digits or hyphens.')
       if (byName.has(wanted)) throw new Refused(409, 'bot_exists', `There is already a bot named ${wanted}.`)
-      if (!profiles.some((p) => p.name === profile)) throw new Refused(400, 'profile_unknown')
-      const bot = fixtures.makeBot(wanted, 'created', 'created', { profile, created_at: new Date().toISOString() })
+      const from = profiles.find((p) => p.name === profile)
+      if (!from) throw new Refused(400, 'profile_unknown')
+      const bot = fixtures.makeBot(wanted, 'created', 'created', { profile, kind: from.kind, created_at: new Date().toISOString() })
       byName.set(wanted, bot)
       return bot
     }
@@ -167,7 +169,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOption
       if (method === 'POST') {
         const added = body as NewProfile
         if (profiles.some((p) => p.name === added.name)) throw new Refused(409, 'profile_exists')
-        if (added.kind !== 'claude-code') throw new Refused(422, 'profile_unknown_kind')
+        if (!['claude-code', 'grok'].includes(added.kind)) throw new Refused(422, 'profile_unknown_kind')
         // The command is kept by zuisd and never sent back.
         const { name: made, kind, description, model } = added
         const info: ProfileInfo = { name: made, kind, description, model, source: 'stored' }

@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ApiError } from '@/api/client'
 import { useApi } from '@/api/context'
 import { useTranscriptGap, useTranscriptTail } from '@/api/hooks'
 import type { ToolCall, Turn } from '@/api/types'
@@ -132,12 +133,14 @@ export function TranscriptView({
   }, [api, name, offset])
 
   const items = buildDisplayItems(entries(list))
+  // A kind of agent that zuisd cannot read has no transcript; that is no fault.
+  const noTranscript = tail.error instanceof ApiError && tail.error.code === 'unsupported'
 
   return (
     <div ref={ref} onScroll={onScroll} data-testid="transcript" className="min-h-0 flex-1 overflow-y-auto p-4">
       <div className={cn('flex flex-col gap-3', constrained && 'mx-auto max-w-[820px]')}>
         {earlier && <p className="text-center text-xs text-muted-fg">Loading earlier…</p>}
-        {tail.isSuccess && items.length === 0 && <p className="text-sm text-muted-fg">Nothing here yet.</p>}
+        {(tail.isSuccess || noTranscript) && items.length === 0 && <p className="text-sm text-muted-fg">Nothing here yet.</p>}
         {items.map((item) =>
           item.kind === 'turn' ? (
             <TurnRow key={item.key} turn={item.turn} />

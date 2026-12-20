@@ -1,0 +1,115 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { createApi, EVERYTHING } from '@/api/client'
+import { ApiContext } from '@/api/context'
+import { makeBot } from '@/mock/fixtures'
+import { createMock } from '@/mock/server'
+import { App } from './App'
+
+beforeEach(() => {
+  localStorage.clear()
+  window.matchMedia = (query: string) =>
+    ({ matches: query.includes('768'), media: query, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+})
+
+function open(path: string, fetch = createMock({ delay: 0 }).fetch) {
+  render(
+    <ApiContext.Provider value={createApi(fetch, 'http://zuis.test', EVERYTHING)}>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={[path]}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </ApiContext.Provider>,
+  )
+}
+
+const row = async (name: string) => (await screen.findAllByTestId('bot-row')).find((r) => r.textContent.startsWith(name, 1))!
+
+/** A mock whose transcript route answers as given. */
+function transcriptAnswers(status: number, body: unknown) {
+  const mock = createMock({ delay: 0 })
+  return (request: Request) =>
+    new URL(request.url).pathname.endsWith('/transcript')
+      ? Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }))
+      : mock.fetch(request)
+}
+
+describe('the kind of a bot', () => {
+  it('is named in its row of the list, and in its details', async () => {
+    open('/bots/scout')
+    await waitFor(async () => expect((await row('scout')).textContent).toContain('Grok'))
+    expect((await row('docs-bot')).textContent).toContain('Claude Code')
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Bot menu' }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Details' }))
+    expect(within(screen.getByRole('dialog')).getByText('grok · Grok')).toBeTruthy()
+  })
+
+  it('follows from the profile picked for a new bot', async () => {
+    open('/bots')
+    fireEvent.click(await screen.findByRole('button', { name: 'Add bot' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add bot' })
+    await within(dialog).findByRole('option', { name: 'grok (Grok)' })
+    fireEvent.change(within(dialog).getByLabelText(/^Profile/), { target: { value: 'grok' } })
+    fireEvent.change(within(dialog).getByPlaceholderText('e.g. reviewer'), { target: { value: 'fresh' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+    await waitFor(async () => expect((await row('fresh')).textContent).toContain('Grok'))
+  })
+
+  it('can be picked for a new profile', async () => {
+    open('/profiles')
+    fireEvent.click(await screen.findByRole('button', { name: /add profile/i }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'grok-plan' } })
+    fireEvent.change(within(dialog).getByLabelText('Agent'), { target: { value: 'grok' } })
+    fireEvent.change(within(dialog).getByLabelText(/^Command/), { target: { value: 'grok --minimal' } })
+    fireEvent.submit(within(dialog).getByLabelText('Name').closest('form')!)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText('grok-plan')).toBeTruthy()
+  })
+})
+
+describe('the transcript of a Grok bot', () => {
+  it('shows what was said and the tools used', async () => {
+    open('/bots/scout')
+    expect(await screen.findByText('List the open items in the notes.')).toBeTruthy()
+    expect(screen.getByText('Two items are open.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /read_file/ })).toBeTruthy()
+  })
+
+  it('shows a turn of a role it does not know as plain text', async () => {
+    const turns = [{ role: 'gap', timestamp: null, text: 'One item could not be read.', tools: [] }]
+    open('/bots/scout', transcriptAnswers(200, { session_id: 's', total: 1, turns }))
+    expect(await screen.findByText('One item could not be read.')).toBeTruthy()
+  })
+
+  it('says there is nothing where there is no transcript, rather than an error', async () => {
+    const error = { code: 'unsupported', message: 'zuis cannot read a transcript of this kind of agent', retry_safe: false }
+    open('/bots/scout', transcriptAnswers(422, { error }))
+    expect(await screen.findByText('Nothing here yet.')).toBeTruthy()
+    expect(screen.queryByText(error.message)).toBeNull()
+  })
+})
+
+describe('a key the agent does not take', () => {
+  it('is told in the words zuisd gave for this kind', async () => {
+    const mock = createMock({ delay: 0, bots: [makeBot('scout', 'idle', 'ready', { kind: 'grok', profile: 'grok' })] })
+    const message = 'scout: Ctrl+Z would undo in Grok'
+    open('/bots/scout', (request: Request) =>
+      request.url.endsWith('/keys')
+        ? Promise.resolve(new Response(JSON.stringify({ error: { code: 'key_not_allowed', message, retry_safe: false } }), { status: 409 }))
+        : mock.fetch(request),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'terminal' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Toggle keyboard capture' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Send Enter key' }))
+    expect(await screen.findByText(message)).toBeTruthy()
+  })
+})

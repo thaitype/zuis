@@ -2,7 +2,7 @@ import type { SessionInfo } from '@/api/types'
 import { shortRelativeTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
-/** The conversation the bot is in, as `claude --resume` takes it. */
+/** The conversation the bot is in, by the id its program takes to resume it. */
 export function SessionId({ id }: { id: string | null | undefined }) {
   if (!id) return null
   return (

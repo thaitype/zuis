@@ -30,12 +30,14 @@ export const bots = (): BotInfo[] => [
   makeBot('docs-bot', 'idle', 'ready', { last_active_at: ago(900) }),
   makeBot('writer', 'idle', 'ready', { last_active_at: ago(3_000) }),
   makeBot('night-watch', 'unknown', 'unknown', { last_active_at: ago(5_000) }),
+  makeBot('scout', 'idle', 'ready', { last_active_at: ago(4_000), kind: 'grok', profile: 'grok' }),
   makeBot('helper', 'created', 'created'),
   makeBot('old-scraper', 'stopped', 'stopped', { last_active_at: ago(90_000) }),
 ]
 
 export const profiles = (): ProfileInfo[] => [
   { name: 'claude', kind: 'claude-code', source: 'builtin', description: 'Waits at permission prompts.' },
+  { name: 'grok', kind: 'grok', source: 'builtin', description: 'Waits at permission prompts.' },
   { name: 'claude-work', kind: 'claude-code', source: 'stored', description: 'Work account.', model: 'sonnet' },
 ]
 
@@ -74,6 +76,16 @@ export function transcript(): Turn[] {
     ),
     turn('event', 240, 'Background task finished'),
     turn('human', 60, 'Read the timeout from the config, please.'),
+  ]
+}
+
+export function grokTranscript(): Turn[] {
+  return [
+    turn('human', 4_200, 'List the open items in the notes.'),
+    turn('agent', 4_100, null, {
+      tools: [{ id: 'g1', name: 'read_file', input: { path: 'notes.md' }, result: '- tidy\n- release', is_task: false, is_error: false }],
+    }),
+    turn('agent', 4_000, 'Two items are open.'),
   ]
 }
 
