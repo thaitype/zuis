@@ -672,7 +672,12 @@ try {
   await menu('Details')
   await see('stand-in-grok · Grok')
   if (shots) await page.shot(`${shots}/grok-details-1280.png`)
-  await page.click('[aria-label=Close]')
+  // Escape closes what the menu opened, and the focus goes back to its button.
+  const inDialog = () => page.js(`!!document.activeElement.closest('[role=dialog]')`)
+  await until(inDialog, 'the focus in the dialog')
+  await page.press('Escape', { keyCode: 27 })
+  await until(() => page.js(`!document.querySelector('[role=dialog]')`), 'Escape to close the details')
+  await until(() => page.js(`document.activeElement.getAttribute('aria-label') === 'Bot menu'`), 'the focus back on the menu')
   await page.click('=terminal')
   if (shots) await page.shot(`${shots}/grok-terminal-1280.png`)
   await page.size(390, 844, true)

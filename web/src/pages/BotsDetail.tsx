@@ -180,7 +180,7 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
       </header>
 
       {view === 'transcript' ? (
-        <TranscriptView name={name} kind={bot.kind} working={status === 'working'} blocked={status === 'blocked'} constrained={!wide} live={live} />
+        <TranscriptView name={name} working={status === 'working'} blocked={status === 'blocked'} constrained={!wide} live={live} />
       ) : running ? (
         <TerminalView key={bot.epoch} name={name} live={live} state={bot.reason} capture={capture} />
       ) : (

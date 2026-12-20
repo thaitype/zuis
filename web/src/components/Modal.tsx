@@ -7,9 +7,21 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null
+    let before = document.activeElement as HTMLElement | null
+    // A menu that opened this gives the focus back to its button once it has
+    // closed. It is taken from there, or Escape would not reach the dialog.
+    const takeBack = (e: FocusEvent) => {
+      const at = e.target as HTMLElement
+      if (at.getAttribute('aria-haspopup') !== 'menu' || ref.current?.contains(at)) return
+      before = at
+      ref.current?.focus()
+    }
+    document.addEventListener('focusin', takeBack)
     if (!ref.current?.contains(document.activeElement)) ref.current?.focus()
-    return () => before?.focus()
+    return () => {
+      document.removeEventListener('focusin', takeBack)
+      before?.focus()
+    }
   }, [])
 
   return createPortal(

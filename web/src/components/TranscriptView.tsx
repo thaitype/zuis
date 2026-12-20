@@ -76,19 +76,14 @@ function TurnRow({ turn }: { turn: Turn }) {
   )
 }
 
-/** The kinds of agent whose conversations zuisd reads. */
-const WITH_TRANSCRIPT = new Set(['claude-code', 'grok'])
-
 export function TranscriptView({
   name,
-  kind,
   working,
   blocked,
   constrained,
   live,
 }: {
   name: string
-  kind: string
   working: boolean
   blocked: boolean
   constrained: boolean
@@ -140,8 +135,7 @@ export function TranscriptView({
 
   const items = buildDisplayItems(entries(list))
   // A kind of agent that zuisd cannot read has no transcript; that is no fault.
-  // For the others the same code means a conversation that cannot be read.
-  const noTranscript = !WITH_TRANSCRIPT.has(kind) && tail.error instanceof ApiError && tail.error.code === 'unsupported'
+  const noTranscript = tail.error instanceof ApiError && tail.error.code === 'unsupported'
 
   return (
     <div ref={ref} onScroll={onScroll} data-testid="transcript" className="min-h-0 flex-1 overflow-y-auto p-4">

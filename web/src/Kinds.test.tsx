@@ -90,23 +90,18 @@ describe('the transcript of a Grok bot', () => {
     expect(await screen.findByText('One item could not be read.')).toBeTruthy()
   })
 
-  const error = { code: 'unsupported', message: 'unsupported Grok session format', retry_safe: false }
+  const answered = (code: string, message: string) => ({ error: { code, message, retry_safe: false } })
 
-  it('says why when the conversation cannot be read, rather than that there is nothing', async () => {
-    open('/bots/scout', transcriptAnswers(422, { error }))
-    expect(await screen.findByText(error.message)).toBeTruthy()
+  it.each(['docs-bot', 'scout'])('says why when the conversation of %s cannot be read', async (name) => {
+    open(`/bots/${name}`, transcriptAnswers(422, answered('transcript_unreadable', 'the session store cannot be read')))
+    expect(await screen.findByText('the session store cannot be read')).toBeTruthy()
     expect(screen.queryByText('Nothing here yet.')).toBeNull()
   })
 
-  it('says there is nothing for a kind that has no transcript', async () => {
-    const mock = createMock({ delay: 0, bots: [makeBot('odd', 'idle', 'ready', { kind: 'other' })] })
-    open('/bots/odd', (request: Request) =>
-      new URL(request.url).pathname.endsWith('/transcript')
-        ? Promise.resolve(new Response(JSON.stringify({ error }), { status: 422, headers: { 'Content-Type': 'application/json' } }))
-        : mock.fetch(request),
-    )
+  it('says there is nothing where zuis reads no transcript of the kind', async () => {
+    open('/bots/scout', transcriptAnswers(422, answered('unsupported', 'no transcript of this kind')))
     expect(await screen.findByText('Nothing here yet.')).toBeTruthy()
-    expect(screen.queryByText(error.message)).toBeNull()
+    expect(screen.queryByText('no transcript of this kind')).toBeNull()
   })
 })
 
@@ -142,5 +137,25 @@ describe('a send that takes long', () => {
     fireEvent.change(box, { target: { value: '/newand then this' } })
     answer()
     await waitFor(() => expect(box.value).toBe('and then this'))
+  })
+})
+
+describe('a dialog opened from a menu', () => {
+  it.each([
+    ['Bot menu', 'Details'],
+    ['More', 'History'],
+  ])('takes the focus, so Escape closes it: %s, %s', async (menu, item) => {
+    open('/bots/docs-bot')
+    const button = await screen.findByRole('button', { name: menu })
+    button.focus()
+    fireEvent.keyDown(button, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+    const dialog = await screen.findByRole('dialog')
+    // The menu gives the focus back to its button a moment after it closes.
+    await new Promise((ok) => setTimeout(ok, 50))
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(button)
   })
 })
