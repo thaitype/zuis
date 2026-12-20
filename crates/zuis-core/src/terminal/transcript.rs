@@ -216,8 +216,6 @@ fn user_record(message: &Value, timestamp: Option<String>, turns: &mut Vec<Turn>
     }
 }
 
-/// The text of a user record: a notification, a command, a command's output or
-/// something a person said.
 fn said(text: &str, timestamp: Option<String>, turns: &mut Vec<Turn>, calls: &Calls) {
     if text.contains("<task-notification>") {
         notification(text, timestamp, turns, calls);
@@ -354,15 +352,12 @@ fn queued_record(record: &Value, turns: &mut Vec<Turn>) {
     }
 }
 
-/// Text that is noise of the agent program and not part of the talk.
 fn is_internal(text: &str) -> bool {
     ["<system-reminder>", "Caveat:", "[Request interrupted"]
         .iter()
         .any(|prefix| text.trim().starts_with(prefix))
 }
 
-/// The text between `<name>` and the next `</name>`. The transcript is not
-/// trusted, so there is no XML parser.
 fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let (_, rest) = text.split_once(&format!("<{name}>"))?;
     let (inner, _) = rest.split_once(&format!("</{name}>"))?;
