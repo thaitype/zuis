@@ -9,6 +9,7 @@ import { BotList } from '@/components/BotList'
 import { ManageTeamsDialog } from '@/components/ManageTeamsDialog'
 import { RESIZE_HANDLE } from '@/lib/panels'
 import { useIsDesktop } from '@/lib/useMediaQuery'
+import { cn } from '@/lib/utils'
 import type { BotsContext } from './botsContext'
 
 /** The list on the left and the bot on the right; on a phone, one of the two. */
@@ -42,7 +43,8 @@ export function BotsLayout() {
         </p>
       )}
       {/* One tree at every width: another one would open the bot's page anew. */}
-      <PanelGroup direction="horizontal" autoSaveId="zuis-bots-h" className="min-h-0 flex-1">
+      {/* Room for the button that shows the list, so that it covers nothing. */}
+      <PanelGroup direction="horizontal" autoSaveId="zuis-bots-h" className={cn('min-h-0 flex-1', desktop && collapsed && 'pl-[18px]')}>
         {(desktop || !open) && (
           <Panel
             id="bots-list"

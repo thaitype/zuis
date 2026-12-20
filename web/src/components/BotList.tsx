@@ -73,7 +73,7 @@ export function BotList({
         <input
           type="search"
           aria-label="Search bots"
-          placeholder="Search bots"
+          placeholder="Search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="h-[34px] min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 text-[13px] placeholder:text-hint-fg"

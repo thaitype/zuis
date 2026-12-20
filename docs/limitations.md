@@ -18,6 +18,11 @@ Code and Herdr described here was measured on Claude Code 2.1.353 and Herdr 0.9.
 - **The web UI resizes a bot's pane to fit its Terminal view,** when the view opens and when its
   size changes. There is no way to turn this off. The CLI cannot resize; the API can
   (`POST /v1/bots/{name}/resize`).
+- **Keyboard capture sends only keys that zuis has a name for.** Ctrl with an arrow, for one, stays
+  with the browser. F1 to F12 go to the bot while the terminal has the focus, so F5 does not
+  reload the page then. Alt is sent with a letter, an arrow, Enter or Backspace; on a Mac, Option
+  with a letter types another character, which is not sent. Escape goes to the bot: to leave the
+  terminal, click elsewhere or turn capture off.
 - **A pane has 40 to 300 columns and 10 to 100 rows.** A view too small for that shows the screen
   scaled down, to 60% at most, and then scrolls. A phone 390 px wide gets about 50 columns and
   does not scroll sideways (tried in a desktop browser at that size).

@@ -108,9 +108,10 @@ export async function openBrowser(profile) {
       await sleep(100)
     },
     /** One key press, as a keyboard gives it. */
-    async press(key, { keyCode = key.toUpperCase().charCodeAt(0), text = key.length === 1 ? key : undefined, ctrl = false } = {}) {
-      const event = { key, windowsVirtualKeyCode: keyCode, modifiers: ctrl ? 2 : 0 }
-      await send('Input.dispatchKeyEvent', { type: text && !ctrl ? 'keyDown' : 'rawKeyDown', ...event, ...(ctrl ? {} : { text }) })
+    async press(key, { keyCode = key.toUpperCase().charCodeAt(0), text = key.length === 1 ? key : undefined, ctrl = false, alt = false, shift = false } = {}) {
+      const event = { key, windowsVirtualKeyCode: keyCode, modifiers: (alt ? 1 : 0) | (ctrl ? 2 : 0) | (shift ? 8 : 0) }
+      const types = text && !ctrl && !alt
+      await send('Input.dispatchKeyEvent', { type: types ? 'keyDown' : 'rawKeyDown', ...event, ...(types ? { text } : {}) })
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
     },
     /** A mouse wheel or a trackpad over a point; up is negative. */

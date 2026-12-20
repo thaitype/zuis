@@ -299,6 +299,14 @@ try {
   await page.press('Enter', { keyCode: 13, text: '\r' })
   await until(() => stack.read('input').endsWith('ab\x7f\r'), 'the four keys as typed')
   if (shots) await page.shot(`${shots}/capture.png`)
+  // A new line, not a send: Alt+Enter as the pane gets it.
+  for (const held of [{ shift: true }, { alt: true }]) {
+    const typed = stack.read('input').length
+    await page.press('Enter', { keyCode: 13, text: '\r', ...held })
+    await until(() => stack.read('input').length > typed, 'the key to arrive')
+    await sleep(500)
+    assert.equal(stack.read('input').slice(typed), '\x1b\r', `Enter with ${Object.keys(held)[0]}`)
+  }
   await page.press('z', { ctrl: true })
   await see('would suspend')
   assert.equal(stack.read('input').includes('\x1a'), false, 'Ctrl+Z was not typed')
@@ -318,13 +326,39 @@ try {
   const hidden = () => until(async () => (await listWidth()) < 1, 'the bot list to be hidden')
   const lineAboveComposer = () => page.js(`getComputedStyle(document.querySelector('[data-testid=composer-dock]')).borderTopWidth`)
   await shown()
+  // Filled in, the box takes the room it takes when empty: its clear button is there either way.
+  const placeholderFits = () =>
+    page.js(`(() => {
+      const box = document.querySelector('input[aria-label="Search bots"]')
+      const set = (v) => Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, v)
+      set(box.placeholder)
+      const fits = box.scrollWidth <= box.clientWidth
+      set('')
+      return fits
+    })()`)
+  for (const [width, height] of [[1280, 800], [900, 800]]) {
+    await page.size(width, height)
+    await sleep(300)
+    console.log('  list:', Math.round(await listWidth()), 'px at', width)
+    assert.ok(await placeholderFits(), `the search hint is cut at ${width}`)
+  }
+  await page.size(1280, 800)
   assert.equal(await lineAboveComposer(), '0px', 'above the composer, under the terminal')
   const [hx, hy] = await page.js(`(() => { const r = document.querySelector('[role=separator]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`)
   await page.drag([hx, hy], [20, hy])
   await hidden()
   if (shots) await page.shot(`${shots}/panel-hidden.png`)
+  const clear = () =>
+    page.js(`(() => {
+      const button = document.querySelector('button[aria-label="Show bot panel"]').getBoundingClientRect()
+      return [...document.querySelectorAll('[data-testid=terminal] .xterm-screen, [data-testid=composer-dock] > *')].every((e) => e.getBoundingClientRect().left >= button.right)
+    })()`)
+  assert.ok(await clear(), 'the button covers the terminal or the composer')
   await page.click('[aria-label="Show bot panel"]')
   await shown()
+  // Back at its smallest width, which the drag went through.
+  console.log('  list after a drag:', Math.round(await listWidth()), 'px')
+  assert.ok(await placeholderFits(), 'the search hint is cut at the smallest width')
   await menu('Hide bot panel')
   await hidden()
   await menu('Show bot panel')
@@ -334,6 +368,15 @@ try {
   if (shots) await page.shot(`${shots}/panel-transcript.png`)
   await page.click('=terminal')
   if (shots) await page.shot(`${shots}/panel-terminal.png`)
+  const bot = await page.js('location.href')
+  await page.size(390, 844, true)
+  await page.goto(new URL('/bots', bot).href)
+  await until(() => page.js(`!!document.querySelector('input[aria-label="Search bots"]')`), 'the list of a phone')
+  assert.ok(await placeholderFits(), 'the search hint is cut on a phone')
+  if (shots) await page.shot(`${shots}/list-phone.png`)
+  await page.size(1280, 800)
+  await page.goto(bot)
+  await isStatus('idle')
 
   await begin('7: a permission form, from the Transcript tab')
   await page.click('=transcript')

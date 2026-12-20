@@ -12,6 +12,10 @@ const NAMED: Record<string, string> = {
   ArrowLeft: 'Left',
   ArrowRight: 'Right',
 }
+/** These have a name only when no other key is held. */
+const BARE = /^(Delete|Insert|Home|End|PageUp|PageDown|F([1-9]|1[0-2]))$/
+/** The named keys that zuis also takes with Alt. */
+const WITH_ALT = new Set(['Enter', 'Backspace', 'Up', 'Down', 'Left', 'Right'])
 
 /** What a key press types into the pane; `null` leaves it to the browser. */
 export function keyFromEvent({ key, ctrlKey, altKey, metaKey, shiftKey }: Pressed): KeyItem | null {
@@ -21,9 +25,21 @@ export function keyFromEvent({ key, ctrlKey, altKey, metaKey, shiftKey }: Presse
     const letter = key.toLowerCase()
     return /^[a-z]$/.test(letter) && letter !== 'v' ? `C-${letter}` : null
   }
-  if (shiftKey && key === 'Tab') return 'BackTab'
-  if (NAMED[key]) return NAMED[key]
-  return !altKey && key.length === 1 ? { text: key } : null
+  const name = NAMED[key] ?? (BARE.test(key) ? key : undefined)
+  if (altKey) {
+    if (name) return WITH_ALT.has(name) ? `M-${name}` : null
+    // Letters only: with Option a Mac composes other characters.
+    return /^[a-z]$/i.test(key) ? `M-${key}` : null
+  }
+  if (shiftKey) {
+    if (key === 'Tab') return 'BackTab'
+    // As in the composer: a new line, which does not send.
+    if (key === 'Enter') return 'M-Enter'
+    // Shift+Insert pastes, and the others have no name with Shift.
+    if (BARE.test(key)) return null
+  }
+  if (name) return name
+  return key.length === 1 ? { text: key } : null
 }
 
 /** A request holds at most this many items, and this much text. */
