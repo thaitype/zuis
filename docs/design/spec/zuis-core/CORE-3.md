@@ -34,6 +34,11 @@ name is always `unknown` while it runs.
 The hint is the engine's own view. It can be stale, which is why the process and the agent name
 are checked first.
 
+A kind may read the screen instead, and then the screen decides, before the agent name and the
+hint. Grok does: Herdr 0.9.5 reports it idle while it works and at the trust and sign-in questions.
+Its screens are `ready` (the composer is empty), `working`, `blocked` (trust, sign-in, permission
+card) and otherwise `unknown`. An `unknown` screen with the hint blocked is `blocked`.
+
 ## Status
 
 The statuses are listed in the order of what needs a person first.

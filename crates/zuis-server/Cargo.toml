@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 zuis-api.workspace = true
 zuis-claude.workspace = true
+zuis-grok.workspace = true
 zuis-core.workspace = true
 zuis-herdr.workspace = true
 zuis-store.workspace = true

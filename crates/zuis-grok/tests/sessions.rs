@@ -1,0 +1,302 @@
+//! A session store built here, in the shapes Grok 2.0.25 writes.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use rusqlite::{Connection, params};
+use sha2::{Digest, Sha256};
+use zuis_core::terminal::{AgentKind, SessionStore, Where};
+use zuis_core::{ErrorCode, TurnRole, Window};
+use zuis_grok::Grok;
+
+const A: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const B: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const C: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+fn number(out: &mut Vec<u8>, mut value: u64) {
+    while value >= 0x80 {
+        out.push(value as u8 | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+enum Field<'a> {
+    Int(u32, u64),
+    Bytes(u32, &'a [u8]),
+}
+
+fn message(fields: &[Field]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for field in fields {
+        match field {
+            Field::Int(n, value) => {
+                number(&mut out, u64::from(*n) << 3);
+                number(&mut out, *value);
+            }
+            Field::Bytes(n, value) => {
+                number(&mut out, u64::from(*n) << 3 | 2);
+                number(&mut out, value.len() as u64);
+                out.extend_from_slice(value);
+            }
+        }
+    }
+    out
+}
+
+use Field::{Bytes, Int};
+
+struct Db(Connection);
+
+impl Db {
+    fn blob(&self, bytes: &[u8]) -> Vec<u8> {
+        let hash = Sha256::digest(bytes);
+        let key = format!("agentKv:blob:{hash:x}");
+        self.0
+            .execute(
+                "INSERT INTO cursorDiskKV VALUES (?1, ?2)",
+                params![key, bytes],
+            )
+            .expect("blob");
+        hash.to_vec()
+    }
+
+    fn manifest(&self, id: &str, root: &[u8]) {
+        let hex: String = root.iter().map(|b| format!("{b:02x}")).collect();
+        let manifest = serde_json::json!({
+            "manifestVersion": 1, "sessionId": id, "latestRootBlobIdHex": hex,
+        });
+        self.0
+            .execute(
+                "INSERT INTO ItemTable VALUES ('agentHost:sessionManifest', ?1)",
+                [manifest.to_string()],
+            )
+            .expect("manifest");
+    }
+}
+
+/// A conversation with a tool call and one compaction, then a turn whose second
+/// tool has no record.
+fn fill(db: &Db, id: &str) {
+    let call = serde_json::json!({ "role": "assistant", "content": [
+        { "type": "tool-call", "toolCallId": "call\n1", "toolName": "Shell",
+          "args": { "command": "false" } },
+    ]});
+    let result = serde_json::json!({ "role": "tool", "content": [
+        { "type": "tool-result", "toolCallId": "call\n1", "toolName": "Shell",
+          "result": "exit: 1\n" },
+    ]});
+    let call = db.blob(call.to_string().as_bytes());
+    let result = db.blob(result.to_string().as_bytes());
+    let text = |kind, value: &str| {
+        let inner = message(&[Bytes(1, value.as_bytes()), Int(2, 1_000)]);
+        db.blob(&message(&[Bytes(kind, &inner)]))
+    };
+    let tool = |id: &str| {
+        let inner = message(&[Bytes(57, id.as_bytes()), Int(59, 2_000), Int(60, 3_000)]);
+        db.blob(&message(&[Bytes(2, &inner)]))
+    };
+    let turn = |prompt: &str, actions: &[Vec<u8>], compacted: bool| {
+        let prompt = db.blob(&message(&[Bytes(1, prompt.as_bytes()), Int(25, 500)]));
+        let mut fields = vec![Bytes(1, &prompt)];
+        fields.extend(actions.iter().map(|a| Bytes(2, a.as_slice())));
+        fields.push(Bytes(17, b""));
+        if compacted {
+            fields.push(Bytes(1001, &[2]));
+        }
+        db.blob(&message(&[Bytes(1, &message(&fields))]))
+    };
+    let first = turn(
+        "run it",
+        &[text(3, "thinking"), tool("call\n1"), text(1, "It failed.")],
+        true,
+    );
+    let second = turn("again", &[tool("call-2")], false);
+    // The compaction left the calls out of the root, and its checkpoint has them.
+    let checkpoint = db.blob(&message(&[
+        Bytes(1, &call),
+        Bytes(1, &result),
+        Bytes(2, b"What was said before."),
+    ]));
+    let root = db.blob(&message(&[
+        Bytes(8, &first),
+        Bytes(8, &second),
+        Bytes(13, &checkpoint),
+        Int(999, 1),
+    ]));
+    db.manifest(id, &root);
+}
+
+struct Bot {
+    dir: tempfile::TempDir,
+    home: PathBuf,
+}
+
+impl Bot {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("dir");
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).expect("home");
+        Self { dir, home }
+    }
+
+    fn config(&self) -> PathBuf {
+        self.dir.path().join("grok")
+    }
+
+    fn folder(&self, id: &str) -> PathBuf {
+        self.config().join("agent-host/sessions").join(id)
+    }
+
+    fn session(&self, id: &str, workspace: &Path, more: serde_json::Value) -> Db {
+        let folder = self.folder(id);
+        std::fs::create_dir_all(&folder).expect("folder");
+        let mut meta = serde_json::json!({
+            "schemaVersion": 1, "sessionId": id, "workspacePaths": [workspace],
+        });
+        let more = more.as_object().cloned().unwrap_or_default();
+        meta.as_object_mut().expect("object").extend(more);
+        std::fs::write(folder.join("meta.json"), meta.to_string()).expect("meta");
+        let db = Connection::open(folder.join("session.sqlite")).expect("db");
+        db.execute_batch(
+            "CREATE TABLE ItemTable (key TEXT UNIQUE, value BLOB);
+             CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);",
+        )
+        .expect("tables");
+        Db(db)
+    }
+
+    /// When `meta.json` was last written, in seconds after 1970.
+    fn written(&self, id: &str, seconds: u64) {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(self.folder(id).join("meta.json"))
+            .expect("meta");
+        file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
+            .expect("time");
+    }
+
+    fn with<T>(&self, read: impl FnOnce(&dyn SessionStore, Where) -> T) -> T {
+        let grok = Grok::new();
+        let config = self.config();
+        let at = Where {
+            config_dir: Some(&config),
+            home: &self.home,
+        };
+        read(grok.sessions().expect("sessions"), at)
+    }
+
+    fn ids(&self) -> Vec<String> {
+        self.with(|s, at| s.list(at).into_iter().map(|s| s.id).collect())
+    }
+}
+
+#[test]
+fn only_the_sessions_of_the_home_are_the_bots() {
+    let bot = Bot::new();
+    bot.session(A, &bot.home, serde_json::json!({ "title": "Mine" }));
+    bot.session(B, bot.dir.path(), serde_json::json!({}));
+    bot.session(C, &bot.home, serde_json::json!({ "isArchived": true }));
+    assert_eq!(bot.ids(), [A]);
+    bot.with(|s, at| {
+        assert_eq!(s.list(at)[0].name, "Mine");
+        assert!(s.exists(at, A));
+        assert!(!s.exists(at, B));
+        assert!(!s.exists(at, "../other"));
+    });
+}
+
+#[test]
+fn a_bad_meta_or_a_link_is_passed_over() {
+    let bot = Bot::new();
+    bot.session(A, &bot.home, serde_json::json!({ "schemaVersion": 2 }));
+    bot.session(B, &bot.home, serde_json::json!({ "sessionId": C }));
+    let other = Bot::new();
+    other.session(C, &bot.home, serde_json::json!({}));
+    std::os::unix::fs::symlink(other.folder(C), bot.folder(C)).expect("link");
+    assert!(bot.ids().is_empty());
+}
+
+#[test]
+fn a_resumed_session_is_the_newest_though_grok_did_not_update_its_time() {
+    let bot = Bot::new();
+    bot.session(
+        A,
+        &bot.home,
+        serde_json::json!({ "updatedAtMs": 1_000_000 }),
+    );
+    // New, nothing said: no time of its own.
+    bot.session(B, &bot.home, serde_json::json!({}));
+    bot.written(A, 1_000);
+    bot.written(B, 2_000);
+    assert_eq!(bot.ids(), [B, A]);
+    bot.written(A, 3_000);
+    assert_eq!(bot.ids(), [A, B]);
+    bot.with(|s, at| {
+        assert_eq!(s.current(at, None, Some(B)).as_deref(), Some(A));
+        // Continue goes where zuis knows the bot was, if that is saved.
+        assert_eq!(s.resumable(at, None, Some(B)).as_deref(), Some(B));
+        assert_eq!(s.resumable(at, None, Some(C)).as_deref(), Some(A));
+        // Not yet written by Grok: nothing else takes its place.
+        assert_eq!(s.current(at, None, Some(C)), None);
+    });
+}
+
+fn turns(bot: &Bot) -> Result<zuis_core::Transcript, zuis_core::CoreError> {
+    bot.with(|s, at| s.transcript(at, A, Window::default()))
+}
+
+#[test]
+fn the_transcript_is_the_graph_of_the_store() {
+    let bot = Bot::new();
+    fill(&bot.session(A, &bot.home, serde_json::json!({})), A);
+    let read = turns(&bot).expect("read");
+    let shown: Vec<_> = read
+        .turns
+        .iter()
+        .map(|t| (t.role, t.text.as_deref().unwrap_or("-")))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (TurnRole::Human, "run it"),
+            (TurnRole::Agent, "-"),
+            (TurnRole::Agent, "It failed."),
+            (TurnRole::CompactSummary, "What was said before."),
+            (TurnRole::Human, "again"),
+            // In its place, so the gap shows.
+            (TurnRole::Agent, "⚠ zuis could not read one item here"),
+        ]
+    );
+    let tool = &read.turns[1].tools[0];
+    assert_eq!((tool.name.as_str(), tool.is_error), ("Shell", true));
+    assert_eq!(tool.result.as_deref(), Some("exit: 1\n"));
+    assert_eq!(tool.input["command"], "false");
+    assert_eq!(read.turns[1].thinking.as_deref(), Some("thinking"));
+    assert_eq!(read.total, 6);
+}
+
+#[test]
+fn a_damaged_blob_is_a_gap() {
+    let bot = Bot::new();
+    let db = bot.session(A, &bot.home, serde_json::json!({}));
+    fill(&db, A);
+    db.0.execute(
+        "UPDATE cursorDiskKV SET value = x'00' WHERE CAST(value AS TEXT) LIKE '%run it%'",
+        [],
+    )
+    .expect("damage");
+    let read = turns(&bot).expect("read");
+    assert_eq!(read.turns[0].role, TurnRole::Agent);
+    assert_eq!(read.total, 6);
+}
+
+#[test]
+fn a_store_of_another_session_is_refused() {
+    let bot = Bot::new();
+    fill(&bot.session(A, &bot.home, serde_json::json!({})), B);
+    assert_eq!(
+        turns(&bot).expect_err("refused").code,
+        ErrorCode::Unsupported
+    );
+}

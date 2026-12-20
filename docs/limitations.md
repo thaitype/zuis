@@ -1,7 +1,8 @@
 # Limitations
 
 What `zuis` does not do, what to watch out for, and what nobody has tried yet. Behaviour of Claude
-Code and Herdr described here was measured on Claude Code 2.1.353 and Herdr 0.9.5, on Linux.
+Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.0.25 and Herdr
+0.9.5, on Linux.
 
 ## Security
 
@@ -51,6 +52,25 @@ Code and Herdr described here was measured on Claude Code 2.1.353 and Herdr 0.9.
 - **The conversation is followed through a `SessionStart` hook.** With hooks turned off, only
   `/clear` is followed, through a record Claude Code does not document.
 - **The transcript format is internal to Claude Code.** A new version may change what is shown.
+
+## Grok
+
+- **Only the minimal mode is supported.** `zuis` reads Grok's screen, and knows the screens of
+  `grok --minimal`. A profile without `--minimal` stays `unknown` and takes no messages.
+- **The screen decides the status.** Herdr calls Grok idle while it works, asks for trust or
+  waits for a sign-in. A new Grok version may change the words `zuis` looks for, and the bot then
+  shows `unknown`. Nothing is typed at a screen `zuis` does not know.
+- **A draft in the composer blocks messages.** Clear it in the terminal first. Ctrl+Z at an empty
+  composer brings the last message back as a draft.
+- **`zuis` types `/session-info`** before a stop, and after a `/new` or `/clear` it sent, to learn
+  which conversation the bot is in. It shows in the terminal.
+- **A `/new` or `/resume` typed in the terminal** is followed through Grok's session files, by
+  which was written last. Another Grok run in the same folder can be taken for the bot's.
+- **The transcript format is internal to Grok.** A new version may change what is shown, or the
+  transcript is refused.
+- **The transcript of a bot with a permission card** can miss the step that waits.
+- **`zuis` does not stop Grok from updating itself.** Grok's own setting applies.
+- **A narrow terminal** has not been tried with real Grok.
 
 ## Status and live view
 

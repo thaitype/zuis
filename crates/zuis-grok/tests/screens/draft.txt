@@ -1,0 +1,6 @@
+PONG
+Worked for 5.2s
+minimal · /help
+❯ half a sentence
+  and another line
+Grok 4.7 (high) · auto-review · 16k / 256k (6%) · ctrl+o transcript

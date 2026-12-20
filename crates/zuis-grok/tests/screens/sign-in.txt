@@ -1,0 +1,11 @@
+              Grok Build
+                v2.0.25
+
+        Choose a sign-in method
+
+          ▶ Sign in with Grok Build
+            For work accounts
+
+            Sign in with Grok
+
+    Select ↑/↓ | Continue Enter | Quit Ctrl+q

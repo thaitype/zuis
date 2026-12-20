@@ -1,0 +1,12 @@
+Session 11111111-1111-4111-8111-111111111111, use /resume to switch between sessions
+  Shell version: 2.0.25 [unified]
+  Auth method: OAuth
+  Session ID: 22222222-2222-4222-8222-222222222222
+  Working directory: /work/demo
+  Model: Grok 4.7 · 256k · High
+  API Backend: agent-host
+  Turn: 0
+  Context: 0 / 256000 tokens (0%)
+minimal · /help
+❯
+Grok 4.7 (high) · auto-review · 16k / 256k (6%) · ctrl+o transcript

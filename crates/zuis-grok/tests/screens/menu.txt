@@ -1,0 +1,5 @@
+minimal · /help
+❯ /quit
+────────────────────────────────────────
+❯ /quit Quit the application
+ ↑/↓ navigate · enter confirm · esc cancel

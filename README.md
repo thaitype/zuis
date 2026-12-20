@@ -20,7 +20,8 @@ ZUIS is not affiliated with Anthropic, xAI or Herdr. Each of their tools has its
 - `git`
 - Node 22.12 or newer and pnpm, only for the web UI
 - Herdr (tried with 0.9.5)
-- Claude Code (tried with 2.1.353), signed in: run `claude` once by hand first.
+- An agent: Claude Code (tried with 2.1.353), signed in: run `claude` once by hand first.
+- or Grok (tried with 2.0.25), signed in: run `grok login` first.
 
 ## Install
 
@@ -68,6 +69,7 @@ Run these in a second terminal. A bot is made from a profile:
 $ zuis profiles
 NAME    KIND         SOURCE   MODEL  DESCRIPTION
 claude  claude-code  builtin  -      Claude Code
+grok    grok         builtin  -      Grok
 
 $ zuis create a --profile claude
 created a (profile claude)
@@ -165,7 +167,7 @@ description = "Claude Code, work account"
 ```
 
 A profile takes `kind` and `command`, and optionally `description`, `model` and
-`permission_mode`. One named `claude` replaces the built-in one. `zuisd` reads the file
+`permission_mode`. One named `claude` or `grok` replaces the built-in one. `zuisd` reads the file
 once, so restart it after a change. A Claude Code command cannot have `--settings`: `zuisd`
 passes its own, to be told when the agent moves to another conversation.
 
@@ -179,6 +181,7 @@ $ curl -s -H 'content-type: application/json' -d '{"name":"haiku","kind":"claude
 $ zuis profiles
 NAME    KIND         SOURCE   MODEL  DESCRIPTION
 claude  claude-code  builtin  -      Claude Code
+grok    grok         builtin  -      Grok
 haiku   claude-code  stored   haiku
 work    claude-code  config   haiku  Claude Code, work account
 

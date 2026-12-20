@@ -15,8 +15,9 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, BotName, Caller, Command, CommandOutput, Context, Core, CoreError, ErrorCode,
-    Input, Key, PaneSize, ProfileName, ProfileSpec, ScreenRequest, StartMode, StatusReason,
+    Input, Key, PaneSize, ProfileName, ProfileSpec, ScreenRequest, StartMode, StatusReason, Window,
 };
+use zuis_grok::Grok;
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 use zuis_server::home::HomeDirs;
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
@@ -63,6 +64,7 @@ impl Sandbox {
         let herdr = common::Herdr::new();
         let base = herdr.base().to_owned();
         let stand_in = herdr.stand_in();
+        let grok = herdr.grok_stand_in();
 
         let config = HerdrConfig::session(&herdr.session, &base.join("c"), base.join("herdr.log"))
             .with_program(herdr.program.clone())
@@ -70,7 +72,8 @@ impl Sandbox {
         let engine = Arc::new(HerdrEngine::new(config));
 
         let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new(base.join("state/sessions")))])
-            .with(Arc::new(Cat));
+            .with(Arc::new(Cat))
+            .with(Arc::new(Grok::new()));
         let mut profiles = builtin_profiles(&kinds).expect("builtins");
         for (name, kind, command) in [
             ("cat", "cat", "cat".to_owned()),
@@ -78,6 +81,11 @@ impl Sandbox {
                 "stand-in",
                 "claude-code",
                 stand_in.to_str().expect("utf8").to_owned(),
+            ),
+            (
+                "stand-in-grok",
+                "grok",
+                grok.to_str().expect("utf8").to_owned(),
             ),
         ] {
             let spec = ProfileSpec {
@@ -423,4 +431,80 @@ async fn t16_a_recognised_agent_goes_from_start_to_resume() {
     assert_eq!(runs[0][3], runs[1][3]);
 
     s.stop_and_remove("b", &label).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a real Herdr"]
+async fn t16_a_grok_goes_from_trust_to_continue() {
+    let s = Sandbox::new().await;
+    let label = s.create("g", "stand-in-grok").await;
+    // Herdr calls the question idle; the screen says what it is.
+    assert_eq!(
+        s.start("g", StartMode::Fresh).await,
+        (StatusReason::Blocked, 1)
+    );
+    assert_eq!(refused(s.send("g", "never").await), ErrorCode::BotBlocked);
+    assert!(!has(&read(&s.path("grok-input")), "never"));
+    s.keys("g", &[Key::Enter]).await.expect("a person answers");
+    s.wait_for("g", StatusReason::Ready).await;
+
+    s.send("g", "hello").await.expect("send");
+    s.wait_for("g", StatusReason::Working).await;
+    assert_eq!(
+        refused(s.send("g", "too soon").await),
+        ErrorCode::BotWorking
+    );
+    s.wait_for("g", StatusReason::Ready).await;
+    let transcript = s
+        .run(Command::GetTranscript {
+            bot: name("g"),
+            window: Window::default(),
+        })
+        .await;
+    let Ok(CommandOutput::Transcript(transcript)) = transcript else {
+        panic!("transcript: {transcript:?}");
+    };
+    let said: Vec<_> = transcript
+        .turns
+        .iter()
+        .filter_map(|t| t.text.as_deref())
+        .collect();
+    assert_eq!(said, ["hello", "heard: hello"]);
+    let first = transcript.session_id.expect("session");
+
+    // Another conversation, asked for through zuis, is followed.
+    s.send("g", "/new").await.expect("new");
+    s.wait_for("g", StatusReason::Ready).await;
+    let second = session(&s, "g").await;
+    assert_ne!(second, first);
+    s.send("g", "again").await.expect("send");
+    s.wait_for("g", StatusReason::Ready).await;
+
+    let stopped = s.run(Command::StopBot { bot: name("g") }).await;
+    assert!(matches!(
+        stopped,
+        Ok(CommandOutput::Stopped { detail: None, .. })
+    ));
+    let input = read(&s.path("grok-input"));
+    assert!(has(&input, "/session-info\r"), "asked which conversation");
+    assert!(has(&input, "/quit\r"), "asked to leave");
+    assert_eq!(
+        s.start("g", StartMode::Continue).await,
+        (StatusReason::Ready, 2)
+    );
+    let argv = String::from_utf8(read(&s.path("grok-argv"))).expect("utf8");
+    let runs: Vec<&str> = argv.lines().collect();
+    assert_eq!(runs, [format!("-s {first}"), format!("-r {second}")]);
+
+    s.stop_and_remove("g", &label).await;
+}
+
+async fn session(s: &Sandbox, bot: &str) -> String {
+    let Ok(CommandOutput::Bot(view)) = s.run(Command::GetBot { bot: name(bot) }).await else {
+        panic!("no bot");
+    };
+    let AgentBinding::Terminal(terminal) = view.binding.agent else {
+        panic!("not a terminal bot");
+    };
+    terminal.agent_session.expect("session")
 }

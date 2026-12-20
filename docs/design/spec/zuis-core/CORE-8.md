@@ -14,8 +14,14 @@ name stored in the bot's record and knows no program itself; `zuisd` builds the 
 | Kind | Crate | Process | Instruction file | Sessions | Model and permission mode |
 | --- | --- | --- | --- | --- | --- |
 | `claude-code` | `zuis-claude` | `claude` | `CLAUDE.md` | yes | yes, permission mode defaults to `manual` |
+| `grok` | `zuis-grok` | `grok` | `AGENTS.md` | yes | yes, no default permission mode |
 
-The behaviour of `manual` is not measured. The built-in profile is `claude`.
+The behaviour of `manual` is not measured. The built-in profiles are `claude` (`claude`) and
+`grok` (`grok --minimal --no-memory`).
+
+A start of `grok` passes `-s <uuid>` for a new conversation and `-r <uuid>` to resume one, never
+`-c`, and sets `GROK_PROMPT_SUGGESTIONS=false`. `GROK_HOME` follows the rule of the config
+directory (`CORE-6`). A profile command with a flag that chooses the conversation is refused.
 
 Every start of `claude-code` sets `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, over what a profile says.
 With the agent view, one Left key in an empty prompt moves the conversation to a background

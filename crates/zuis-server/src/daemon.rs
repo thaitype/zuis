@@ -12,6 +12,7 @@ use tokio::sync::oneshot;
 use zuis_claude::ClaudeCode;
 use zuis_core::terminal::{Host, KindTable, TerminalAgent, TerminalEngine};
 use zuis_core::{Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
+use zuis_grok::Grok;
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 
 use crate::config::{ConfigError, load_profiles};
@@ -89,7 +90,10 @@ impl Dirs {
 
 /// The kinds of agent this zuisd knows.
 fn kinds(state: &Path) -> KindTable {
-    KindTable::new(vec![Arc::new(ClaudeCode::new(state.join("sessions")))])
+    KindTable::new(vec![
+        Arc::new(ClaudeCode::new(state.join("sessions"))),
+        Arc::new(Grok::new()),
+    ])
 }
 
 #[derive(Debug, thiserror::Error)]

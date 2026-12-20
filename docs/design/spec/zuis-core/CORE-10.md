@@ -5,8 +5,8 @@ follows: [PRN-4]
 ---
 
 A kind that saves conversations gives zuis a `SessionStore`; for a kind without one, reading a
-transcript or the sessions is `unsupported`. The rest of this page is about `claude-code`, in
-`zuis-claude`.
+transcript or the sessions is `unsupported`. The first part of this page is about `claude-code`,
+in `zuis-claude`; Grok is at the end.
 
 ## The hook
 
@@ -45,3 +45,21 @@ change with any version.
 The list holds the newest 100 conversations saved for the bot's home. `name` is the first thing a
 person typed in one, commands left out, cut to 80 characters; it is looked for in the first
 256 KiB of the file and can be empty. `last_activity` is when the file was last written.
+
+## Grok
+
+Grok keeps a folder per conversation under `agent-host/sessions/<id>/` in its config directory. A
+conversation is the bot's when `meta.json` is a regular file under 64 KiB with `schemaVersion` 1,
+its `sessionId` is the folder's name and its one workspace path is the bot's home. A link is
+passed over.
+
+A kind whose screen alone tells the conversation is asked: `zuis` types `/session-info` at a ready
+Grok before a stop, and after a `/new` or `/clear` it sent, and reads the id off the screen. When
+it cannot ask or gets no answer, and while a started bot is read, the newest conversation of the
+home is taken: by the later of `updatedAtMs` and the time `meta.json` was written, since a resume
+changes only the latter. Once stopped, the stored id stands. Continue resumes the stored id if
+Grok saved it, else the newest.
+
+The transcript is read from `session.sqlite`, read-only and in one transaction. The manifest must
+have version 1 and the same session id, else the answer is `unsupported`. A blob counts only if
+its SHA-256 is its key. What cannot be read leaves a mark in its place.

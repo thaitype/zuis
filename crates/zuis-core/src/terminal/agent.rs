@@ -15,7 +15,7 @@ use super::{
     Where, clean_text, command_line, only_a_shell,
 };
 use crate::Timestamp;
-use crate::binding::{AgentBinding, Binding};
+use crate::binding::{AgentBinding, Binding, Lifecycle};
 use crate::command::{PaneSize, ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
 use crate::key::Input;
@@ -36,6 +36,8 @@ pub struct Timing {
     pub exit: Duration,
     /// A start has failed if only a shell is there for this long.
     pub shell_grace: Duration,
+    /// For an agent to answer which conversation it is in.
+    pub answer: Duration,
 }
 
 impl Default for Timing {
@@ -45,6 +47,7 @@ impl Default for Timing {
             start: Duration::from_secs(30),
             exit: Duration::from_secs(20),
             shell_grace: Duration::from_secs(5),
+            answer: Duration::from_secs(5),
         }
     }
 }
@@ -216,8 +219,13 @@ impl TerminalAgent {
             let Ok(screen) = engine.peek(&found.session, &request).await else {
                 return StatusReason::Unknown;
             };
-            if let Some(reason) = kind.screen_reason(&screen.text) {
-                return reason;
+            match kind.screen_reason(&screen.text) {
+                // The engine saw a question that the screen does not show.
+                Some(StatusReason::Unknown) if found.hint == StateHint::Blocked => {
+                    return StatusReason::Blocked;
+                }
+                Some(reason) => return reason,
+                None => {}
             }
         }
         let expected = kind.engine_agent();
@@ -535,7 +543,12 @@ impl AgentProvider for TerminalAgent {
 
     fn follow(&self, binding: &Binding) -> Option<AgentBinding> {
         let (terminal, _) = self.terminal(binding).ok()?;
-        let store = self.store(binding)?;
+        let kind = self.kind_of(binding)?;
+        // What such a program last answered stands once it is stopped.
+        if kind.session_query().is_some() && binding.lifecycle != Lifecycle::Started {
+            return None;
+        }
+        let store = kind.sessions()?;
         let log = store.hook_log().and_then(|h| h.read(&terminal.label.0));
         let at = Where {
             config_dir: config_path(terminal),
@@ -559,6 +572,55 @@ impl AgentProvider for TerminalAgent {
         let id = terminal.agent_session.as_ref()?;
         let (_, at) = self.store(binding)?.stamp(at, id)?;
         Some(at.into())
+    }
+
+    async fn ask_session(&self, binding: &Binding, sent: Option<&str>) -> Option<AgentBinding> {
+        let kind = self.kind_of(binding)?;
+        let query = kind.session_query()?;
+        if sent.is_some_and(|message| !query.starts_conversation(message)) {
+            return None;
+        }
+        let (terminal, engine) = self.terminal(binding).ok()?;
+        let ready = async || {
+            let found = self.pane(engine, &terminal.label).await.ok()?;
+            let reason = self
+                .assess(engine, Some(kind), &terminal.expect_process, &found)
+                .await;
+            (reason == StatusReason::Ready).then_some(found)
+        };
+        let began = Instant::now();
+        // A new conversation takes a moment. Before a stop there is no waiting:
+        // what cannot be asked now is found in the files.
+        let found = loop {
+            if sent.is_some() {
+                sleep(self.timing.poll).await;
+            }
+            match ready().await {
+                Some(found) => break found,
+                None if sent.is_some() && began.elapsed() < self.timing.answer => {}
+                None => return None,
+            }
+        };
+        engine.submit(&found.session, query.command()).await.ok()?;
+        let began = Instant::now();
+        while began.elapsed() < self.timing.answer {
+            sleep(self.timing.poll).await;
+            let request = ScreenRequest::text(STATUS_LINES);
+            let Ok(screen) = engine.peek(&found.session, &request).await else {
+                continue;
+            };
+            let answer = query.answer(&screen.text).filter(|id| {
+                // After a new conversation was asked for, the old id is an old answer.
+                sent.is_none() || terminal.agent_session.as_ref() != Some(id)
+            });
+            if let Some(id) = answer {
+                return Some(AgentBinding::Terminal(TerminalBinding {
+                    agent_session: Some(id),
+                    ..terminal.clone()
+                }));
+            }
+        }
+        None
     }
 
     fn forget(&self, binding: &Binding) {

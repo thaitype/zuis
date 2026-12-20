@@ -146,6 +146,20 @@ pub trait AgentKind: Send + Sync {
     fn sessions(&self) -> Option<&dyn SessionStore> {
         None
     }
+    fn session_query(&self) -> Option<&dyn SessionQuery> {
+        None
+    }
+}
+
+/// For a program whose screen alone tells which conversation it is in, after
+/// the person or zuis turned it to another one.
+pub trait SessionQuery: Send + Sync {
+    /// Typed at a ready agent to make it say which.
+    fn command(&self) -> &'static str;
+    /// The id, if the screen ends with the answer.
+    fn answer(&self, screen: &str) -> Option<String>;
+    /// Whether sending this message starts another conversation.
+    fn starts_conversation(&self, message: &str) -> bool;
 }
 
 /// The kinds zuisd knows.

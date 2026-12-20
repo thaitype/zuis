@@ -1,0 +1,5 @@
+❯ Reply with one word.
+
+⠸ Waiting for response… 1.1s                                1.1s
+❯
+Grok 4.7 (high) · auto-review · 16k / 256k (6%) · ctrl+o transcript

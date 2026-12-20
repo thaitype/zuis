@@ -75,6 +75,12 @@ pub trait AgentProvider: Send + Sync {
     fn follow(&self, _binding: &Binding) -> Option<AgentBinding> {
         None
     }
+    /// The record to keep once a running agent was asked which conversation it
+    /// is in. `sent` is the message just delivered; without one the bot is about
+    /// to be stopped.
+    async fn ask_session(&self, _binding: &Binding, _sent: Option<&str>) -> Option<AgentBinding> {
+        None
+    }
     /// The bot is gone: whatever was kept for it can go.
     fn forget(&self, _binding: &Binding) {}
     async fn transcript(

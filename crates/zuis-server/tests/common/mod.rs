@@ -98,6 +98,98 @@ with open(here + "/input", "ab", buffering=0) as log:
                 heard(line.strip())
 "#;
 
+/// A program that calls itself `grok`: the screens of its minimal mode, the
+/// trust question on the first run, and a session store.
+const GROK_STAND_IN: &str = r#"#!/usr/bin/env python3
+import ctypes, hashlib, json, os, sqlite3, sys, time, tty, uuid
+ctypes.CDLL(None).prctl(15, b"grok", 0, 0, 0)
+here = os.path.dirname(os.path.abspath(__file__))
+args = sys.argv[1:]
+with open(here + "/grok-argv", "a") as f:
+    f.write(" ".join(args) + "\n")
+tty.setraw(0)
+def value(flag):
+    return args[args.index(flag) + 1] if flag in args else None
+session = value("-s") or value("-r")
+config = os.environ.get("GROK_HOME") or os.path.expanduser("~/.grok")
+said = []
+def show(*rows):
+    os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(rows)).encode())
+def ready(*above):
+    show(*above, "minimal \u00b7 /help", "\u276f", "stand-in \u00b7 ctrl+o transcript")
+def field(number, value):
+    def varint(n):
+        out = bytearray()
+        while n >= 128:
+            out.append(n & 127 | 128)
+            n >>= 7
+        return bytes(out) + bytes([n])
+    return varint(number << 3 | 2) + varint(len(value)) + value
+def save():
+    folder = config + "/agent-host/sessions/" + session
+    os.makedirs(folder, exist_ok=True)
+    db = sqlite3.connect(folder + "/session.sqlite")
+    db.execute("CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+    db.execute("CREATE TABLE IF NOT EXISTS cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+    def blob(data):
+        key = hashlib.sha256(data)
+        db.execute("INSERT INTO cursorDiskKV VALUES (?, ?)", ("agentKv:blob:" + key.hexdigest(), data))
+        return key.digest()
+    turns = b""
+    for line in said:
+        prompt = blob(field(1, line.encode()))
+        answer = blob(field(1, field(1, ("heard: " + line).encode())))
+        turn = field(1, prompt) + field(2, answer) + field(17, b"")
+        turns += field(8, blob(field(1, turn)))
+    root = blob(turns)
+    manifest = {"manifestVersion": 1, "sessionId": session, "latestRootBlobIdHex": root.hex()}
+    db.execute("INSERT INTO ItemTable VALUES ('agentHost:sessionManifest', ?)", (json.dumps(manifest),))
+    db.commit()
+    db.close()
+    meta = {"schemaVersion": 1, "sessionId": session, "workspacePaths": [os.getcwd()],
+            "updatedAtMs": int(time.time() * 1000)}
+    with open(folder + "/meta.json", "w") as f:
+        json.dump(meta, f)
+log = open(here + "/grok-input", "ab", buffering=0)
+def read():
+    data = os.read(0, 65536)
+    if not data:
+        sys.exit(0)
+    log.write(data)
+    return data
+trusted = config + "/trusted"
+if not os.path.exists(trusted):
+    show("Do you trust the contents of this directory?", os.getcwd(), "",
+         "y Yes, proceed", "n No, quit")
+    while b"\r" not in read():
+        pass
+    os.makedirs(config, exist_ok=True)
+    open(trusted, "w").close()
+save()
+ready()
+typed = b""
+while True:
+    *lines, typed = (typed + read()).split(b"\r")
+    for line in lines:
+        line = line.decode(errors="replace").strip()
+        if line == "/quit":
+            sys.exit(0)
+        elif line == "/session-info":
+            ready("  Shell version: 2.0.25 [unified]", "  Session ID: " + session,
+                  "  Context: 0 / 256000 tokens (0%)")
+        elif line == "/new":
+            session = str(uuid.uuid4())
+            said.clear()
+            save()
+            ready("Session " + session + ", use /resume to switch between sessions")
+        elif line:
+            show("\u276f " + line, "", "\u2838 Waiting for response\u2026 1.1s", "\u276f", "stand-in")
+            time.sleep(2)
+            said.append(line)
+            save()
+            ready("\u276f " + line, "heard: " + line)
+"#;
+
 fn find_herdr() -> PathBuf {
     if let Some(path) = std::env::var_os("HERDR_BIN") {
         let path = PathBuf::from(path);
@@ -179,6 +271,15 @@ impl Herdr {
     pub fn stand_in(&self) -> PathBuf {
         let path = self.base().join("claude");
         fs::write(&path, STAND_IN).expect("stand-in");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("mode");
+        path
+    }
+
+    /// Writes the stand-in Grok, which notes what it is given in `grok-argv`
+    /// and `grok-input`.
+    pub fn grok_stand_in(&self) -> PathBuf {
+        let path = self.base().join("grok");
+        fs::write(&path, GROK_STAND_IN).expect("stand-in");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("mode");
         path
     }

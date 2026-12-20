@@ -18,7 +18,7 @@ use crate::name::{BotName, ProfileName};
 use crate::profile::ProfileSpec;
 use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
 use crate::registry::{BotRegistry, HomeMaker, ProfileStore};
-use crate::status::{SendResult, StatusReason};
+use crate::status::{SendOutcome, SendResult, StatusReason};
 
 pub const DEFAULT_MAX_MESSAGE: usize = 32 * 1024;
 /// Engines drop much larger requests without an answer.
@@ -171,6 +171,17 @@ impl Core {
             return Ok(binding);
         }
         if let Some(agent) = self.provider(&binding)?.follow(&binding) {
+            binding.agent = agent;
+            self.registry.save(&binding)?;
+        }
+        Ok(binding)
+    }
+
+    /// Keeps what a running agent answers about its conversation. The caller
+    /// holds the bot's lock.
+    async fn asked(&self, mut binding: Binding, sent: Option<&str>) -> Result<Binding, CoreError> {
+        let provider = self.provider(&binding)?;
+        if let Some(agent) = provider.ask_session(&binding, sent).await {
             binding.agent = agent;
             self.registry.save(&binding)?;
         }
@@ -363,6 +374,9 @@ impl Core {
     async fn stop(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
         let _guard = self.lock(&bot).await?;
         let mut binding = self.refresh(self.record(&bot)?)?;
+        if binding.lifecycle == Lifecycle::Started {
+            binding = self.asked(binding, None).await?;
+        }
         // Also for a bot that is stopped or was never started: a failed start
         // or close can leave its pane behind.
         let detail = self.close(&binding).await?;
@@ -438,6 +452,10 @@ impl Core {
     async fn deliver(&self, binding: &Binding, text: &str) -> Result<SendResult, CoreError> {
         let delivery = self.provider(binding)?.send(binding, text).await?;
         let at = crate::Timestamp::now_utc();
+        let binding = match delivery.outcome {
+            SendOutcome::Delivered => self.asked(binding.clone(), Some(text)).await?,
+            _ => binding.clone(),
+        };
         self.touch(binding.clone(), at);
         Ok(SendResult {
             bot: binding.bot.clone(),

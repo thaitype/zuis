@@ -60,7 +60,8 @@ The record keeps the directory and whether the variable was set. Continue and re
 kept one, so a conversation is looked for where it was written. A fresh start chooses again.
 ## Stop
 
-If the agent is ready or working, zuis types its exit command and waits up to 20 seconds. Then it
+Before that, a started bot of a kind whose screen tells its conversation is asked which one it is in
+(`CORE-10`). If the agent is ready or working, zuis types its exit command and waits up to 20 seconds. Then it
 closes the pane. A blocked or unknown agent gets nothing typed. If the pane cannot be closed, the
 stop still succeeds and says so in `detail`.
 
