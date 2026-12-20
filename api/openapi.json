@@ -605,6 +605,16 @@
               }
             }
           },
+          "422": {
+            "description": "`unsupported`: zuis reads no transcript of this kind of agent. `transcript_unreadable`: the agent's session store cannot be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "default": {
             "description": "",
             "content": {

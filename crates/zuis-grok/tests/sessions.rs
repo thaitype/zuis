@@ -297,6 +297,25 @@ fn a_store_of_another_session_is_refused() {
     fill(&bot.session(A, &bot.home, serde_json::json!({})), B);
     assert_eq!(
         turns(&bot).expect_err("refused").code,
-        ErrorCode::Unsupported
+        ErrorCode::TranscriptUnreadable
     );
+}
+
+#[test]
+fn a_store_that_cannot_be_read_says_so_and_a_missing_one_has_no_turns() {
+    let bot = Bot::new();
+    bot.session(B, &bot.home, serde_json::json!({}));
+    // Not saved yet.
+    assert_eq!(turns(&bot).expect("nothing").total, 0);
+    bot.session(A, &bot.home, serde_json::json!({ "schemaVersion": 2 }));
+    let code = |bot| turns(bot).expect_err("unreadable").code;
+    assert_eq!(code(&bot), ErrorCode::TranscriptUnreadable);
+    std::fs::write(bot.folder(A).join("meta.json"), "{").expect("meta");
+    assert_eq!(code(&bot), ErrorCode::TranscriptUnreadable);
+
+    // A database that is not one.
+    let other = Bot::new();
+    other.session(A, &other.home, serde_json::json!({}));
+    std::fs::write(other.folder(A).join("session.sqlite"), "not a database").expect("db");
+    assert_eq!(code(&other), ErrorCode::TranscriptUnreadable);
 }

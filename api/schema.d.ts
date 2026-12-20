@@ -969,6 +969,15 @@ export interface operations {
                     "application/json": components["schemas"]["Transcript"];
                 };
             };
+            /** @description `unsupported`: zuis reads no transcript of this kind of agent. `transcript_unreadable`: the agent's session store cannot be read. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             default: {
                 headers: {
                     [name: string]: unknown;

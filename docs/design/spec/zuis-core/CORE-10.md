@@ -34,7 +34,8 @@ Code writes no file until something is said, and cannot resume a conversation wi
 
 The whole file of the current session is read and then cut to a window. With `limit` it is that
 many turns before the `offset` newest; with `since` all turns from that index, unless it is past
-the end; `total` counts all of them. Without a file the transcript is empty.
+the end; `total` counts all of them. Without a file the transcript is empty; a file that is there and cannot be read is
+`transcript_unreadable`.
 
 A turn is `human`, `agent`, `event` or `compact_summary`. Records of subagents, lines that are not
 JSON and records of an unknown type are passed over. The format is internal to Claude Code and can
@@ -61,5 +62,6 @@ changes only the latter. Once stopped, the stored id stands. Continue resumes th
 Grok saved it, else the newest.
 
 The transcript is read from `session.sqlite`, read-only and in one transaction. The manifest must
-have version 1 and the same session id, else the answer is `unsupported`. A blob counts only if
+have version 1 and the same session id, else the answer is `transcript_unreadable`, as it is
+for a `meta.json` of an unknown shape or a database that cannot be opened. A blob counts only if
 its SHA-256 is its key. What cannot be read leaves a mark in its place.

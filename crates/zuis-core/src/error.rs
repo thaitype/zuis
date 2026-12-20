@@ -25,6 +25,7 @@ pub enum ErrorCode {
     ProfileReadOnly,
     ProfileInUse,
     Unsupported,
+    TranscriptUnreadable,
     BotBusy,
     EngineFailed,
     EngineUnavailable,
@@ -63,6 +64,7 @@ impl ErrorCode {
             Self::ProfileReadOnly => "profile_read_only",
             Self::ProfileInUse => "profile_in_use",
             Self::Unsupported => "unsupported",
+            Self::TranscriptUnreadable => "transcript_unreadable",
             Self::BotBusy => "bot_busy",
             Self::EngineFailed => "engine_failed",
             Self::EngineUnavailable => "engine_unavailable",
@@ -92,6 +94,7 @@ impl ErrorCode {
                 | Self::EngineUnavailable
                 | Self::BotNotReady
                 | Self::BotWorking
+                | Self::TranscriptUnreadable
         )
     }
 }

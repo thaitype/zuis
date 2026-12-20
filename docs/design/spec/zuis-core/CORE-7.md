@@ -12,7 +12,7 @@ succeed.
 
 | Code | `retry_safe` |
 | --- | --- |
-| `bot_not_found`, `profile_not_found`, `bot_not_started`, `bot_missing`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `bot_busy`, `engine_failed`, `engine_unavailable` | true |
+| `bot_not_found`, `profile_not_found`, `bot_not_started`, `bot_missing`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `bot_busy`, `engine_failed`, `engine_unavailable`, `transcript_unreadable` | true |
 | `invalid_request`, `invalid_key`, `key_not_allowed`, `bot_exists`, `home_not_empty`, `bot_running`, `bot_ambiguous`, `stale_epoch`, `stale_rev`, `message_too_large`, `profile_unknown`, `profile_unknown_kind`, `profile_exists`, `profile_read_only`, `profile_in_use`, `unsupported`, `no_session`, `session_not_found`, `start_failed`, `continue_failed`, `start_timeout`, `internal` | false |
 
 One case overrides the table: keys that may have arrived are `engine_failed` with `retry_safe`

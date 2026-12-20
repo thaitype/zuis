@@ -75,6 +75,29 @@ fn stamp(directory: &Path) -> Option<Stamp> {
         .reduce(|(size, at), (len, modified)| (size + len, at.max(modified)))
 }
 
+/// The session's `meta.json` if it is of the shape zuis knows.
+fn known_meta(path: &Path, id: Uuid) -> Option<Meta> {
+    let file = path.symlink_metadata().ok()?;
+    if !file.is_file() || file.len() > META_MAX {
+        return None;
+    }
+    let meta: Meta = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    (meta.schema_version == 1 && Uuid::try_parse(&meta.session_id).ok() == Some(id)).then_some(meta)
+}
+
+/// The session is there, and what says whose it is cannot be read, or its
+/// database is gone.
+fn broken(root: &Path, id: &str) -> bool {
+    let Ok(id) = Uuid::try_parse(id) else {
+        return false;
+    };
+    let directory = root.join(id.to_string());
+    let meta = directory.join("meta.json");
+    // Grok writes `meta.json` a moment after it makes the folder.
+    meta.symlink_metadata().is_ok()
+        && (known_meta(&meta, id).is_none() || !directory.join("session.sqlite").is_file())
+}
+
 impl Store {
     /// `id` under `root`, if it is a conversation of `home`. A link, and a
     /// session that fails a check, is passed over.
@@ -89,10 +112,7 @@ impl Store {
         if !file.is_file() || file.len() > META_MAX || !database.is_file() {
             return None;
         }
-        let meta: Option<Meta> = serde_json::from_slice(&std::fs::read(&path).ok()?).ok();
-        let Some(meta) = meta.filter(|meta| {
-            meta.schema_version == 1 && Uuid::try_parse(&meta.session_id).ok() == Some(id)
-        }) else {
+        let Some(meta) = known_meta(&path, id) else {
             let mut warned = self.warned.lock().unwrap_or_else(PoisonError::into_inner);
             if warned.insert(id) {
                 tracing::warn!("Grok session {id}: meta.json is not of a known shape");
@@ -180,7 +200,11 @@ impl SessionStore for Store {
 
     fn transcript(&self, at: Where, id: &str, window: Window) -> Result<Transcript, CoreError> {
         let Some(session) = self.find(at, id) else {
-            return Ok(Transcript::default());
+            // Nothing saved yet is not a fault; a store of an unknown shape is.
+            return match root(at) {
+                Some(root) if broken(&root, id) => Err(transcript::unreadable()),
+                _ => Ok(Transcript::default()),
+            };
         };
         let before = stamp(&session.directory);
         let cache = || self.read.lock().unwrap_or_else(PoisonError::into_inner);

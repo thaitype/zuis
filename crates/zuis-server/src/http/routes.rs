@@ -536,7 +536,11 @@ fn turn(t: zuis_core::Turn) -> Turn {
 
 #[utoipa::path(get, path = "/v1/bots/{name}/transcript",
     params(("name" = String, Path), TranscriptQuery), responses(
-    (status = 200, body = Transcript), (status = "default", body = ErrorEnvelope)))]
+    (status = 200, body = Transcript),
+    (status = 422, body = ErrorEnvelope, description =
+        "`unsupported`: zuis reads no transcript of this kind of agent. \
+         `transcript_unreadable`: the agent's session store cannot be read."),
+    (status = "default", body = ErrorEnvelope)))]
 async fn transcript(
     State(app): Shared,
     Name(bot): Name,

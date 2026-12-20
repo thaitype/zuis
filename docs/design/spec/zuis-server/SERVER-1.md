@@ -35,7 +35,7 @@ follows: [PRN-6, PRN-8]
 | 409 | `bot_exists`, `profile_exists`, `profile_read_only`, `profile_in_use`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `stale_rev`, `key_not_allowed`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found` |
 | 413 | `message_too_large` |
 | 415 | `unsupported_media_type` |
-| 422 | `profile_unknown`, `profile_unknown_kind`, `unsupported` |
+| 422 | `profile_unknown`, `profile_unknown_kind`, `unsupported`, `transcript_unreadable` |
 | 429 | `bot_busy` |
 | 500 | `internal` |
 | 502 | `engine_failed`, `start_failed`, `continue_failed` |

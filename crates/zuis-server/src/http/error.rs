@@ -28,7 +28,7 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
         | C::BotNotReady
         | C::BotWorking => StatusCode::CONFLICT,
         C::MessageTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-        C::ProfileUnknown | C::ProfileUnknownKind | C::Unsupported => {
+        C::ProfileUnknown | C::ProfileUnknownKind | C::Unsupported | C::TranscriptUnreadable => {
             StatusCode::UNPROCESSABLE_ENTITY
         }
         C::BotBusy => StatusCode::TOO_MANY_REQUESTS,

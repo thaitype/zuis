@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use zuis_core::terminal::{HookLog, SessionStore, Where};
-use zuis_core::{CoreError, SessionSummary, Transcript, Window};
+use zuis_core::{CoreError, ErrorCode, SessionSummary, Transcript, Window};
 
 use crate::files::SessionFiles;
 use crate::transcript::{cleared_from, first_prompt, parse_transcript, reported_ids, session_uuid};
@@ -77,12 +77,21 @@ impl SessionStore for Store {
             .collect()
     }
 
-    /// A conversation that cannot be read has no turns.
+    /// A conversation not saved yet has no turns.
     fn transcript(&self, at: Where, id: &str, window: Window) -> Result<Transcript, CoreError> {
-        let raw = at
-            .config_dir
-            .and_then(|dir| self.files.read(dir, at.home, id))
-            .unwrap_or_default();
+        let raw = match at.config_dir {
+            Some(dir) => match self.files.read(dir, at.home, id) {
+                Some(raw) => raw,
+                None if self.files.present(dir, at.home, id) => {
+                    return Err(CoreError::new(
+                        ErrorCode::TranscriptUnreadable,
+                        "Claude Code's session file cannot be read",
+                    ));
+                }
+                None => String::new(),
+            },
+            None => String::new(),
+        };
         Ok(parse_transcript(&raw).window(window))
     }
 

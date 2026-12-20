@@ -17,6 +17,10 @@ pub trait SessionFiles: Send + Sync {
     fn read(&self, _config_dir: &Path, _home: &Path, _id: &str) -> Option<String> {
         None
     }
+    /// Whether something is where the transcript would be, readable or not.
+    fn present(&self, _config_dir: &Path, _home: &Path, _id: &str) -> bool {
+        false
+    }
     /// The size of a transcript and when it last changed.
     fn stamp(&self, _config_dir: &Path, _home: &Path, _id: &str) -> Option<(u64, SystemTime)> {
         None
@@ -100,6 +104,13 @@ impl SessionFiles for ClaudeSessions {
 
     fn read(&self, config_dir: &Path, home: &Path, id: &str) -> Option<String> {
         text(open(&transcript(config_dir, home, id)?)?)
+    }
+
+    fn present(&self, config_dir: &Path, home: &Path, id: &str) -> bool {
+        // An error other than "not there" means there is something zuis cannot reach.
+        transcript(config_dir, home, id).is_some_and(|file| {
+            !matches!(file.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
+        })
     }
 
     fn stamp(&self, config_dir: &Path, home: &Path, id: &str) -> Option<(u64, SystemTime)> {

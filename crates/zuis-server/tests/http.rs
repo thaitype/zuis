@@ -190,6 +190,7 @@ fn t10_every_code_has_its_status() {
         (C::ProfileUnknown, 422),
         (C::ProfileUnknownKind, 422),
         (C::Unsupported, 422),
+        (C::TranscriptUnreadable, 422),
         (C::BotBusy, 429),
         (C::EngineFailed, 502),
         (C::StartFailed, 502),

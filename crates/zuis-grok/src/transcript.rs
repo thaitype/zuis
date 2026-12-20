@@ -28,8 +28,11 @@ pub(crate) struct Read {
     pub(crate) complete: bool,
 }
 
-fn unreadable() -> CoreError {
-    CoreError::new(ErrorCode::Unsupported, "unsupported Grok session format")
+pub(crate) fn unreadable() -> CoreError {
+    CoreError::new(
+        ErrorCode::TranscriptUnreadable,
+        "unsupported Grok session format",
+    )
 }
 
 fn database(error: rusqlite::Error) -> CoreError {
