@@ -12,7 +12,9 @@ export function makeBot(name: string, status: BotStatus, reason: StatusReason, e
     reason,
     profile: 'claude',
     home: `~/zuis/bots/${name}`,
-    agent: { kind: 'claude-code', engine: 'herdr', label: `zuis-${name}` },
+    provider: 'terminal',
+    kind: 'claude-code',
+    agent: { engine: 'herdr', label: `zuis-${name}` },
     epoch: status === 'created' ? 0 : 1,
     created_at: ago(86_400),
     last_active_at: status === 'created' ? null : ago(600),
@@ -34,7 +36,6 @@ export const bots = (): BotInfo[] => [
 
 export const profiles = (): ProfileInfo[] => [
   { name: 'claude', kind: 'claude-code', source: 'builtin', description: 'Waits at permission prompts.' },
-  { name: 'codex', kind: 'codex', source: 'builtin', description: 'Waits at approval prompts.' },
   { name: 'claude-work', kind: 'claude-code', source: 'stored', description: 'Work account.', model: 'sonnet' },
 ]
 

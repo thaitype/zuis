@@ -1703,6 +1703,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "zuis-claude"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+ "time",
+ "uuid",
+ "zuis-core",
+]
+
+[[package]]
 name = "zuis-cli"
 version = "0.1.0"
 dependencies = [
@@ -1714,6 +1725,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "zuis-api",
+ "zuis-claude",
  "zuis-core",
  "zuis-server",
 ]
@@ -1723,7 +1735,6 @@ name = "zuis-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "regex",
  "serde",
  "serde_json",
  "shlex 1.3.0",
@@ -1731,6 +1742,7 @@ dependencies = [
  "time",
  "tokio",
  "uuid",
+ "zuis-claude",
 ]
 
 [[package]]
@@ -1766,6 +1778,7 @@ dependencies = [
  "toml",
  "utoipa",
  "zuis-api",
+ "zuis-claude",
  "zuis-core",
  "zuis-herdr",
  "zuis-store",

@@ -43,7 +43,7 @@ fn answer_once(status: &str, body: &str) -> (Client, thread::JoinHandle<String>)
 #[tokio::test]
 async fn t17_values_from_a_newer_server_do_not_fail() {
     let bot = r#"{"items":[{"name":"a","profile":"p","home":"/srv/a","epoch":1,
-        "agent":{"kind":"sdk","url":"x"},"status":"sleeping","reason":"dreaming","created_at":"2026-01-01T00:00:00Z","last_active_at":null,"machine":"m",
+        "provider":"sdk","kind":"later","agent":{"url":"x"},"status":"sleeping","reason":"dreaming","created_at":"2026-01-01T00:00:00Z","last_active_at":null,"machine":"m",
         "new_field":true}],"next":null}"#;
     let (client, _server) = answer_once("200 OK", bot);
     let list = client.bots(None, None, None).await.expect("list");
@@ -51,7 +51,10 @@ async fn t17_values_from_a_newer_server_do_not_fail() {
     assert_eq!(list.items[0].status.as_str(), "sleeping");
     assert_eq!(list.items[0].reason, StatusReason::Other("dreaming".into()));
     assert_eq!(list.items[0].status.rank(), BotStatus::Unknown.rank());
-    assert_eq!(list.items[0].agent.kind, "sdk");
+    assert_eq!(
+        (list.items[0].provider.as_str(), list.items[0].kind.as_str()),
+        ("sdk", "later")
+    );
 
     let sent = r#"{"bot":"a","outcome":"queued","bytes":2,"removed_chars":0,
         "at":"2026-01-01T00:00:00Z","detail":null}"#;

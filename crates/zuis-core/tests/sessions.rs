@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use support::*;
-use zuis_core::terminal::{
-    Host, KindTable, SessionFiles, StateHint, TerminalAgent, builtin_profiles,
-};
+use zuis_claude::SessionFiles;
+use zuis_core::terminal::{Host, StateHint, TerminalAgent, builtin_profiles};
 use zuis_core::{
     AgentBinding, Command, CommandOutput, Core, ErrorCode, ProfileName, SessionSummary, StartMode,
     Timestamp, Transcript, Window,
@@ -99,12 +98,11 @@ struct Setup {
 async fn setup() -> Setup {
     let mut w = world();
     let files = Arc::new(Files::default());
-    let kinds = KindTable::default();
+    let kinds = kinds_with(files.clone());
     let profiles = builtin_profiles(&kinds).expect("profiles");
     let agent = TerminalAgent::new(vec![w.engine.clone()], kinds).with_host(Host {
         user_home: "/srv/u".into(),
-        config_dir: None,
-        sessions: files.clone(),
+        env: Vec::new(),
     });
     w.core = Core::new(
         w.registry.clone(),
@@ -328,7 +326,7 @@ async fn the_transcript_and_the_sessions_are_the_bots() {
 #[tokio::test(start_paused = true)]
 async fn another_kind_of_agent_has_no_transcript() {
     let s = setup().await;
-    s.w.create("c", "codex").await.expect("create");
+    s.w.create("c", "other").await.expect("create");
     let bot = name("c");
     for command in [
         Command::GetTranscript {
@@ -368,12 +366,12 @@ async fn a_profile_with_settings_of_its_own_is_refused() {
             ..ProfileSpec::default()
         };
         let name = ProfileName::new("p").expect("name");
-        resolve_profile(&name, spec, &KindTable::default(), Path::new("/srv/u"))
+        resolve_profile(&name, spec, &kinds(), Path::new("/srv/u"))
     };
     for command in ["claude --settings x.json", "claude --settings={}"] {
         let failed = resolve("claude-code", command).expect_err("refused");
         assert!(failed.reason.contains("--settings"), "{}", failed.reason);
     }
     resolve("claude-code", "claude --setting-sources project").expect("another flag");
-    resolve("codex", "codex --settings x").expect("not its flag");
+    resolve("other", "other --settings x").expect("not its flag");
 }

@@ -790,10 +790,7 @@
     "schemas": {
       "AgentInfo": {
         "type": "object",
-        "description": "How the bot's agent is held. `kind` is `terminal` for now; other kinds may\ncome with other fields.",
-        "required": [
-          "kind"
-        ],
+        "description": "How the bot's agent is held. These are the fields of the `terminal`\nprovider; others may come with other fields.",
         "properties": {
           "engine": {
             "type": [
@@ -806,9 +803,6 @@
               "string",
               "null"
             ]
-          },
-          "kind": {
-            "type": "string"
           },
           "label": {
             "type": [
@@ -851,6 +845,8 @@
           "name",
           "profile",
           "home",
+          "provider",
+          "kind",
           "agent",
           "status",
           "reason",
@@ -889,6 +885,10 @@
           "home": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "description": "The agent program, such as `claude-code`."
+          },
           "last_active_at": {
             "type": [
               "string",
@@ -916,6 +916,10 @@
           },
           "profile": {
             "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "description": "How the bot runs: `terminal`."
           },
           "reason": {
             "$ref": "#/components/schemas/StatusReason",

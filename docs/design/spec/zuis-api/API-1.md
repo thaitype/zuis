@@ -14,6 +14,9 @@ Answers may carry new fields. Request bodies refuse unknown fields.
 A profile is created from the fields of a `config.toml` profile and a `name`. No answer holds its
 command, errors included. `source` is `builtin`, `config` or `stored`, open like the values above.
 
+A bot carries `provider`, how it runs (`terminal`), and `kind`, the agent program (`claude-code`),
+both open like the values above. `agent` has the details of the provider.
+
 A bot also carries `last_active_at` (RFC 3339, or `null`; `CORE-2`) and `machine`, the host name
 zuisd runs on, which is the same for every bot.
 

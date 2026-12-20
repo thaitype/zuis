@@ -249,13 +249,12 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
-         * @description How the bot's agent is held. `kind` is `terminal` for now; other kinds may
-         *     come with other fields.
+         * @description How the bot's agent is held. These are the fields of the `terminal`
+         *     provider; others may come with other fields.
          */
         AgentInfo: {
             engine?: string | null;
             expect_process?: string | null;
-            kind: string;
             label?: string | null;
         };
         ApiError: {
@@ -283,6 +282,8 @@ export interface components {
             /** Format: int32 */
             epoch: number;
             home: string;
+            /** @description The agent program, such as `claude-code`. */
+            kind: string;
             /**
              * @description RFC 3339: the newest of the last start, message or keys through zuisd and
              *     the agent's last write to its conversation. `null` if there was none.
@@ -293,6 +294,8 @@ export interface components {
             name: string;
             not_sent?: null | components["schemas"]["ApiError"];
             profile: string;
+            /** @description How the bot runs: `terminal`. */
+            provider: string;
             /** @description The detail behind `status`. */
             reason: components["schemas"]["StatusReason"];
             sent?: null | components["schemas"]["SendResult"];

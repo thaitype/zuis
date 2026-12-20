@@ -15,7 +15,7 @@ The core has two layers.
 | Shared (`Core`) | bots, profiles, locks, limits, epochs | checks the request, picks the provider |
 | Provider (`AgentProvider`) | where an agent runs | start, stop, send, reason, peek |
 
-A provider is picked by the kind of the bot's binding. A provider with key control also offers
+A provider is picked by the provider of the bot's binding. A provider with key control also offers
 `TerminalControl`; without it, a key request fails with `unsupported`.
 
 `TerminalAgent` is the one provider today. It is the only caller of `TerminalEngine`.

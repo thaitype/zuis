@@ -4,18 +4,18 @@ status: active
 follows: [PRN-7]
 ---
 
-A kind describes one agent program: the expected process, the instruction file, the agent name
-the engine reports, and the flags for session, model, permission mode and exit.
+A kind is one agent program: an implementation of `AgentKind` in a crate of its own. It gives the
+expected process, the instruction file, the agent name the engine reports, the config directory
+variable, the rules for a profile, the command and environment of a start, the exit command, the
+keys that are refused and, if it has them, the saved conversations (`CORE-10`). It may also ask for
+the screen to be read where the engine's hint is not enough. `TerminalAgent` picks the kind by the
+name stored in the bot's record and knows no program itself; `zuisd` builds the list of kinds.
 
-| Kind | Process | Instruction file | Sessions | Model and permission mode |
-| --- | --- | --- | --- | --- |
-| `claude-code` | `claude` | `CLAUDE.md` | yes | yes, permission mode defaults to `manual` |
-| `codex` | `codex` | `AGENTS.md` | no | no |
+| Kind | Crate | Process | Instruction file | Sessions | Model and permission mode |
+| --- | --- | --- | --- | --- | --- |
+| `claude-code` | `zuis-claude` | `claude` | `CLAUDE.md` | yes | yes, permission mode defaults to `manual` |
 
-The `codex` values are not measured with a real agent. A wrong process or agent name only makes
-zuis refuse to write. The behaviour of `manual` is not measured either.
-
-The built-in profiles are `claude` and `codex`.
+The behaviour of `manual` is not measured. The built-in profile is `claude`.
 
 Every start of `claude-code` sets `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`, over what a profile says.
 With the agent view, one Left key in an empty prompt moves the conversation to a background

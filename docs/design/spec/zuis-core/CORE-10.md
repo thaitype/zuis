@@ -4,8 +4,9 @@ status: active
 follows: [PRN-4]
 ---
 
-This holds for `claude-code`. For another kind, reading a transcript or the sessions is
-`unsupported`.
+A kind that saves conversations gives zuis a `SessionStore`; for a kind without one, reading a
+transcript or the sessions is `unsupported`. The rest of this page is about `claude-code`, in
+`zuis-claude`.
 
 ## The hook
 

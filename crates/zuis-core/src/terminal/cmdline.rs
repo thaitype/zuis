@@ -1,6 +1,7 @@
 use crate::error::{CoreError, ErrorCode};
 
-pub(crate) fn quote(word: &str) -> String {
+/// One word of a shell command, so that none of it is read as syntax.
+pub fn quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', r"'\''"))
 }
 

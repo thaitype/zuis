@@ -10,11 +10,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use zuis_claude::{ClaudeCode, SessionFiles};
 use zuis_core::Teams;
 use zuis_core::terminal::{
-    BotLabel, EngineError, EngineInfo, EngineKind, Found, Host, KindTable, SessionFiles,
-    SessionRef, SessionSpec, StateHint, TerminalAgent, TerminalEngine, builtin_profiles,
-    resolve_profile,
+    AgentKind, BotLabel, BuiltinProfile, Conversation, EngineError, EngineInfo, EngineKind, Found,
+    Host, KindTable, Launch, LaunchInput, SessionRef, SessionSpec, StateHint, TerminalAgent,
+    TerminalEngine, builtin_profiles, resolve_profile,
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, BotView, Caller, Command, CommandOutput, Context,
@@ -289,7 +290,7 @@ impl ProfileStore for MemoryProfiles {
     }
 
     fn create(&self, name: &ProfileName, spec: ProfileSpec) -> Result<ProfileInfo, CoreError> {
-        let kinds = KindTable::default();
+        let kinds = kinds();
         let profile = resolve_profile(name, spec, &kinds, Path::new("/")).expect("profile");
         let mut stored = self.stored.lock().expect("profiles");
         stored.insert(name.clone(), profile);
@@ -326,12 +327,11 @@ pub fn world() -> World {
     let engine = Arc::new(FakeEngine::default());
     let registry = Arc::new(MemoryRegistry::default());
     let homes = Arc::new(MemoryHomes::default());
-    let kinds = KindTable::default();
+    let kinds = kinds();
     let profiles = builtin_profiles(&kinds).expect("profiles");
     let agent = TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
         user_home: "/".into(),
-        config_dir: None,
-        sessions: Arc::new(AllSaved),
+        env: Vec::new(),
     });
     let core = Core::new(
         registry.clone(),
@@ -417,4 +417,63 @@ impl World {
 
 pub fn code(result: Result<CommandOutput, CoreError>) -> ErrorCode {
     result.expect_err("an error").code
+}
+
+/// A second kind of agent: no sessions, no flags, no config directory.
+pub struct Other;
+
+impl AgentKind for Other {
+    fn name(&self) -> &'static str {
+        "other"
+    }
+
+    fn process(&self) -> &'static str {
+        "other"
+    }
+
+    fn engine_agent(&self) -> Option<&'static str> {
+        Some("other")
+    }
+
+    fn instruction_file(&self) -> &'static str {
+        "AGENTS.md"
+    }
+
+    fn builtin_profile(&self) -> Option<BuiltinProfile> {
+        Some(BuiltinProfile {
+            name: "other",
+            command: "other",
+            description: "Other",
+        })
+    }
+
+    fn launch(&self, input: &LaunchInput) -> Result<Launch, CoreError> {
+        if !matches!(input.conversation, Conversation::New(_)) {
+            return Err(CoreError::new(ErrorCode::Unsupported, "no sessions"));
+        }
+        Ok(Launch {
+            argv: input.profile.argv.clone(),
+            env: input.profile.env.clone(),
+            session: None,
+        })
+    }
+}
+
+/// Claude Code over `files`, and [`Other`].
+pub fn kinds_with(files: Arc<dyn SessionFiles>) -> KindTable {
+    KindTable::new(vec![
+        Arc::new(ClaudeCode::with_files(files)),
+        Arc::new(Other),
+    ])
+}
+
+/// zuisd's own environment, with or without a config directory variable.
+pub fn env(config_dir: Option<String>) -> Vec<(String, String)> {
+    let var = |dir| ("CLAUDE_CONFIG_DIR".to_owned(), dir);
+    config_dir.into_iter().map(var).collect()
+}
+
+/// For a test that does not look at saved conversations.
+pub fn kinds() -> KindTable {
+    kinds_with(Arc::new(AllSaved))
 }

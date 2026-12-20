@@ -56,7 +56,7 @@ pub struct Turn {
 }
 
 impl Turn {
-    pub(crate) fn new(role: TurnRole, timestamp: Option<String>, text: Option<String>) -> Self {
+    pub fn new(role: TurnRole, timestamp: Option<String>, text: Option<String>) -> Self {
         Self {
             role,
             timestamp,

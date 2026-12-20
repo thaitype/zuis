@@ -152,13 +152,11 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
     };
     let agent = match &binding.agent {
         AgentBinding::Terminal(t) => AgentInfo {
-            kind: binding.agent.kind().into(),
             engine: Some(t.engine.0.into()),
             label: Some(t.label.0.clone()),
             expect_process: Some(t.expect_process.clone()),
         },
-        other => AgentInfo {
-            kind: other.kind().into(),
+        _ => AgentInfo {
             engine: None,
             label: None,
             expect_process: None,
@@ -168,6 +166,8 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         name: binding.bot.to_string(),
         profile: binding.profile.to_string(),
         home: binding.home.to_string_lossy().into_owned(),
+        provider: binding.agent.provider().into(),
+        kind: binding.kind.0,
         agent,
         status: zuis_api::BotStatus::from_wire(view.reason.status().as_str()),
         reason: zuis_api::StatusReason::from_wire(view.reason.as_str()),

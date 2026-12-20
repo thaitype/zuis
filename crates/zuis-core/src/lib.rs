@@ -24,7 +24,7 @@ pub use command::{
 pub use error::{CoreError, ErrorCode};
 pub use key::{Input, Key};
 pub use name::{BotName, ProfileName, SessionId};
-pub use profile::{AgentKind, Profile, ProfileInfo, ProfileSet, ProfileSource, ProfileSpec};
+pub use profile::{KindName, Profile, ProfileInfo, ProfileSet, ProfileSource, ProfileSpec};
 pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl};
 pub use registry::{BotRegistry, HomeMaker, ProfileStore};
 pub use status::{BotStatus, Delivery, SendOutcome, SendResult, StatusReason};

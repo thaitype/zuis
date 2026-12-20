@@ -19,6 +19,7 @@ name = "zuis"
 path = "src/main.rs"
 
 [dev-dependencies]
+zuis-claude.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 tempfile.workspace = true

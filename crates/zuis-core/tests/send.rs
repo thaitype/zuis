@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use support::*;
 use zuis_core::terminal::Found;
-use zuis_core::terminal::{EngineError, KindTable, StateHint, builtin_profiles};
+use zuis_core::terminal::{EngineError, StateHint, builtin_profiles};
 use zuis_core::{
     AgentProvider, Binding, BotName, Command, CommandOutput, Core, CoreError, Delivery, ErrorCode,
     Input, Key, NewAgent, PaneSize, Profile, ScreenRequest, ScreenText, SendOutcome, StartMode,
@@ -19,7 +19,7 @@ struct PlainProvider;
 
 #[async_trait]
 impl AgentProvider for PlainProvider {
-    fn agent_kind(&self) -> &'static str {
+    fn provider_kind(&self) -> &'static str {
         "terminal"
     }
     fn bind(&self, _bot: &BotName, _profile: &Profile) -> Option<NewAgent> {
@@ -66,7 +66,7 @@ async fn t1_the_shared_layer_only_needs_a_provider() {
     assert!(w.engine.calls().is_empty());
 
     w.started("a").await;
-    let profiles = builtin_profiles(&KindTable::default()).expect("profiles");
+    let profiles = builtin_profiles(&kinds()).expect("profiles");
     let core = Core::new(
         w.registry.clone(),
         w.homes.clone(),
@@ -249,7 +249,7 @@ async fn t9_create_makes_a_record_and_touches_no_engine() {
         assert!(random.len() == 8 && random.chars().all(|c| c.is_ascii_hexdigit()));
         assert!(labels.insert(random.to_owned()), "repeated {random}");
     }
-    w.create("x", "codex").await.expect("codex");
+    w.create("x", "other").await.expect("other");
     let made = w.homes.0.lock().expect("homes").clone();
     assert_eq!(made[0].1, "CLAUDE.md");
     assert_eq!(made[1000].1, "AGENTS.md");
@@ -388,13 +388,13 @@ async fn t19_ctrl_z_is_refused_for_claude_code_only() {
     );
     w.keys("a", &[Key::Ctrl('y')], None).await.expect("C-y");
 
-    w.create("x", "codex").await.expect("codex");
+    w.create("x", "other").await.expect("other");
     let mut binding = w.record("x");
     binding.lifecycle = zuis_core::Lifecycle::Started;
     zuis_core::BotRegistry::save(&*w.registry, &binding).expect("save");
     w.engine.set(vec![Found {
-        foreground: vec!["codex".into()],
-        agent: Some("codex".into()),
+        foreground: vec!["other".into()],
+        agent: Some("other".into()),
         ..agent(StateHint::Idle)
     }]);
     w.keys("x", &[Key::Ctrl('z')], None)

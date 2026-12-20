@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use crate::name::{BotName, ProfileName};
+use crate::profile::KindName;
 use crate::terminal::TerminalBinding;
 
 /// What the user asked for last. The live state is [`crate::BotStatus`] (CORE-2).
@@ -11,7 +12,7 @@ pub enum Lifecycle {
     Stopped,
 }
 
-/// The data one kind of agent needs to find its bot again.
+/// The data one provider needs to find its bot again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AgentBinding {
@@ -19,7 +20,7 @@ pub enum AgentBinding {
 }
 
 impl AgentBinding {
-    pub fn kind(&self) -> &'static str {
+    pub fn provider(&self) -> &'static str {
         match self {
             Self::Terminal(_) => "terminal",
         }
@@ -32,6 +33,8 @@ pub struct Binding {
     pub bot: BotName,
     pub profile: ProfileName,
     pub home: PathBuf,
+    /// The kind of agent the bot was made with.
+    pub kind: KindName,
     pub agent: AgentBinding,
     pub lifecycle: Lifecycle,
     /// Goes up by one on every successful start.

@@ -1,8 +1,5 @@
 /** Words for people. The API's values stay as they are; unknown ones are shown raw. */
-const AGENTS = new Map([
-  ['claude-code', 'Claude Code'],
-  ['codex', 'Codex'],
-])
+const AGENTS = new Map([['claude-code', 'Claude Code']])
 const SOURCES = new Map([['builtin', 'built-in']])
 
 export const agentLabel = (kind: string): string => AGENTS.get(kind) ?? kind

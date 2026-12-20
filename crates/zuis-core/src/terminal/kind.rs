@@ -1,37 +1,15 @@
+//! One agent program in a terminal. Everything that is true of one program and
+//! not of the others is behind [`AgentKind`], which has a crate per program.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use crate::error::CoreError;
 use crate::key::Key;
-
-/// The flags that pick a conversation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SessionFlags {
-    pub fresh: &'static str,
-    pub resume: &'static str,
-}
-
-/// What differs between agent programs in a terminal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KindSpec {
-    pub kind: &'static str,
-    pub expect_process: &'static str,
-    pub instruction_file: &'static str,
-    /// The agent name the engine reports. Without one, readiness is unknown.
-    pub engine_agent: Option<&'static str>,
-    pub session: Option<SessionFlags>,
-    pub model_flag: Option<&'static str>,
-    pub permission_flag: Option<&'static str>,
-    /// Used when a profile sets no permission mode.
-    pub default_permission_mode: Option<&'static str>,
-    /// Where the agent keeps its settings and conversations.
-    pub config_dir: Option<ConfigDirVar>,
-    /// Takes settings as JSON, through which zuis asks to be told of every
-    /// conversation the agent turns to. Its transcripts are Claude Code's.
-    pub settings_flag: Option<&'static str>,
-    /// Typed to ask the agent to exit.
-    pub exit_text: Option<&'static str>,
-    /// Set for every start, over what a profile says.
-    pub fixed_env: &'static [(&'static str, &'static str)],
-    /// Keys that would leave the bot unusable.
-    pub refused_keys: &'static [Key],
-}
+use crate::profile::Profile;
+use crate::status::StatusReason;
+use crate::transcript::{SessionSummary, Transcript, Window};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConfigDirVar {
@@ -41,72 +19,154 @@ pub struct ConfigDirVar {
     pub default: &'static str,
 }
 
-const CLAUDE_CODE: KindSpec = KindSpec {
-    kind: "claude-code",
-    expect_process: "claude",
-    instruction_file: "CLAUDE.md",
-    engine_agent: Some("claude"),
-    session: Some(SessionFlags {
-        fresh: "--session-id",
-        resume: "--resume",
-    }),
-    model_flag: Some("--model"),
-    permission_flag: Some("--permission-mode"),
-    // Listed by `claude --help` 2.1.353. Its behaviour is not measured.
-    default_permission_mode: Some("manual"),
-    config_dir: Some(ConfigDirVar {
-        var: "CLAUDE_CONFIG_DIR",
-        default: ".claude",
-    }),
-    settings_flag: Some("--settings"),
-    exit_text: Some("/exit"),
-    // One Left key opens the agent view and moves the conversation to the
-    // background, where stop and remove do not reach it (measured on 2.1.353).
-    fixed_env: &[("CLAUDE_CODE_DISABLE_AGENT_VIEW", "1")],
-    // Ctrl+Z suspends Claude Code, and nothing typed later brings it back.
-    refused_keys: &[Key::Ctrl('z')],
-};
+/// What a profile of this kind may set, and may not put in its command.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProfileRules {
+    pub model_flag: Option<&'static str>,
+    pub permission_flag: Option<&'static str>,
+    /// Used when a profile sets no permission mode.
+    pub default_permission_mode: Option<&'static str>,
+    /// Flags zuis passes itself.
+    pub reserved_flags: &'static [&'static str],
+}
 
-/// Not measured with a real agent. A wrong process or agent name only makes
-/// zuis refuse to write.
-const CODEX: KindSpec = KindSpec {
-    kind: "codex",
-    expect_process: "codex",
-    instruction_file: "AGENTS.md",
-    engine_agent: Some("codex"),
-    session: None,
-    model_flag: None,
-    permission_flag: None,
-    default_permission_mode: None,
-    config_dir: None,
-    settings_flag: None,
-    exit_text: None,
-    fixed_env: &[],
-    refused_keys: &[],
-};
+/// The profile that exists without a config file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltinProfile {
+    pub name: &'static str,
+    pub command: &'static str,
+    pub description: &'static str,
+}
 
-#[derive(Debug, Clone)]
-pub struct KindTable(Vec<KindSpec>);
+/// A key that would leave the bot unusable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefusedKey {
+    pub key: Key,
+    /// Said to whoever sent it.
+    pub why: &'static str,
+}
 
-impl Default for KindTable {
-    fn default() -> Self {
-        Self(vec![CLAUDE_CODE, CODEX])
+/// Which conversation a start is for. Ids are UUIDs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Conversation<'a> {
+    /// A new one, under the id zuis picked (PRN-4).
+    New(&'a str),
+    Resume(&'a str),
+    /// The one zuis started, when there is no id of it.
+    Continue,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct LaunchInput<'a> {
+    pub profile: &'a Profile,
+    pub conversation: Conversation<'a>,
+    /// Names the bot's hook log.
+    pub label: &'a str,
+}
+
+/// What to run for one start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub argv: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// The conversation it is, if the program can be told which.
+    pub session: Option<String>,
+}
+
+/// Where a program keeps what it saves about one bot.
+#[derive(Debug, Clone, Copy)]
+pub struct Where<'a> {
+    /// Unknown before the first start, and for a program without one.
+    pub config_dir: Option<&'a Path>,
+    pub home: &'a Path,
+}
+
+/// The log a program's hook appends to, to tell zuis which conversation it is in.
+pub trait HookLog: Send + Sync {
+    fn path(&self, label: &str) -> Option<PathBuf>;
+    /// Empties the log before an agent is started.
+    fn clear(&self, label: &str) -> std::io::Result<()>;
+    fn read(&self, label: &str) -> Option<String>;
+    fn remove(&self, label: &str);
+}
+
+/// The conversations a program has saved. The calls read files, so they block.
+pub trait SessionStore: Send + Sync {
+    fn exists(&self, at: Where, id: &str) -> bool;
+    /// The newest first, without `is_active`, which the caller knows.
+    fn list(&self, at: Where) -> Vec<SessionSummary>;
+    fn transcript(&self, at: Where, id: &str, window: Window) -> Result<Transcript, CoreError>;
+    /// The size of a conversation and when it last changed.
+    fn stamp(&self, at: Where, id: &str) -> Option<(u64, SystemTime)>;
+    /// The id the agent is in now: from the hook log, else from the files.
+    fn current(&self, at: Where, log: Option<&str>, stored: Option<&str>) -> Option<String>;
+    /// The id `continue` resumes: the newest one of this run that was saved.
+    fn resumable(&self, at: Where, log: Option<&str>, stored: Option<&str>) -> Option<String>;
+    /// `None` for a program zuis gives no hook.
+    fn hook_log(&self) -> Option<&dyn HookLog> {
+        None
     }
 }
 
+pub trait AgentKind: Send + Sync {
+    /// What a profile's `kind` says.
+    fn name(&self) -> &'static str;
+    /// The foreground process that proves the agent is there.
+    fn process(&self) -> &'static str;
+    /// The agent name the engine reports. Without one, readiness is unknown.
+    fn engine_agent(&self) -> Option<&'static str>;
+    fn instruction_file(&self) -> &'static str;
+    fn config_dir(&self) -> Option<ConfigDirVar> {
+        None
+    }
+    fn profile_rules(&self) -> ProfileRules {
+        ProfileRules::default()
+    }
+    fn builtin_profile(&self) -> Option<BuiltinProfile> {
+        None
+    }
+    fn launch(&self, input: &LaunchInput) -> Result<Launch, CoreError>;
+    /// Whether the engine's hint is not enough, so the screen is read too.
+    fn reads_screen(&self) -> bool {
+        false
+    }
+    /// What the screen says, asked only if [`AgentKind::reads_screen`]. `None`
+    /// keeps the engine's hint.
+    fn screen_reason(&self, _screen: &str) -> Option<StatusReason> {
+        None
+    }
+    /// Typed to ask the agent to exit.
+    fn exit_text(&self) -> Option<&'static str> {
+        None
+    }
+    fn refused_keys(&self) -> &'static [RefusedKey] {
+        &[]
+    }
+    /// `None`: no transcript and no list of sessions.
+    fn sessions(&self) -> Option<&dyn SessionStore> {
+        None
+    }
+}
+
+/// The kinds zuisd knows.
+#[derive(Clone, Default)]
+pub struct KindTable(Vec<Arc<dyn AgentKind>>);
+
 impl KindTable {
-    pub fn get(&self, kind: &str) -> Option<&KindSpec> {
-        self.0.iter().find(|k| k.kind == kind)
+    pub fn new(kinds: Vec<Arc<dyn AgentKind>>) -> Self {
+        Self(kinds)
     }
 
-    /// The kind a stored bot came from, told by the process it expects.
-    pub fn by_process(&self, process: &str) -> Option<&KindSpec> {
-        self.0.iter().find(|k| k.expect_process == process)
+    pub fn get(&self, kind: &str) -> Option<&Arc<dyn AgentKind>> {
+        self.0.iter().find(|k| k.name() == kind)
     }
 
-    /// Adds a kind, for tests that run a stand-in program.
-    pub fn with(mut self, spec: KindSpec) -> Self {
-        self.0.insert(0, spec);
+    pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn AgentKind>> {
+        self.0.iter()
+    }
+
+    pub fn with(mut self, kind: Arc<dyn AgentKind>) -> Self {
+        self.0.push(kind);
         self
     }
 }

@@ -2,20 +2,20 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 use std::time::Duration;
 
-use zuis_core::terminal::SessionFiles;
+use zuis_claude::{ClaudeCode, ClaudeSessions, SessionFiles, slug};
 use zuis_core::terminal::{
     BotLabel, ConfigDir, EngineKind, KindTable, TerminalBinding, builtin_profiles, resolve_profile,
 };
 use zuis_core::{
-    AgentBinding, Binding, BotName, BotRegistry, ErrorCode, HomeMaker, Lifecycle, ProfileName,
-    ProfileSource, ProfileSpec, ProfileStore, Team, Teams, Timestamp,
+    AgentBinding, Binding, BotName, BotRegistry, ErrorCode, HomeMaker, KindName, Lifecycle,
+    ProfileName, ProfileSource, ProfileSpec, ProfileStore, Team, Teams, Timestamp,
 };
 use zuis_server::config::load_profiles;
 use zuis_server::home::HomeDirs;
 use zuis_server::registry::{ProfileBase, RegistryError, SqliteRegistry};
-use zuis_server::session::{ClaudeSessions, slug};
 use zuis_store::{Db, Row, SqliteDb, Stmt};
 
 const ENGINES: &[EngineKind] = &[EngineKind("herdr")];
@@ -29,6 +29,7 @@ fn binding(bot: &str) -> Binding {
         bot: name(bot),
         profile: ProfileName::new("claude").expect("profile"),
         home: "/srv/bots/x".into(),
+        kind: KindName("claude-code".into()),
         agent: AgentBinding::Terminal(TerminalBinding {
             engine: ENGINES[0],
             label: BotLabel(format!("zuis-{bot}-0a1b2c3d")),
@@ -81,8 +82,12 @@ fn t9_home_is_a_fresh_repository() {
     );
 }
 
+fn kinds() -> KindTable {
+    KindTable::new(vec![Arc::new(ClaudeCode::new("/srv/zuis/sessions".into()))])
+}
+
 fn base() -> ProfileBase {
-    let kinds = KindTable::default();
+    let kinds = kinds();
     ProfileBase {
         fixed: builtin_profiles(&kinds).expect("profiles"),
         kinds,
@@ -132,7 +137,7 @@ async fn t9_state_holds_no_pane_id() {
     let found = database(tmp.path()).query(columns).await.expect("columns");
     assert_eq!(
         found[0].text("n").expect("names"),
-        "name,profile,home,agent_kind,engine,label,expect_process,agent_session,\
+        "name,profile,home,provider,kind,engine,label,expect_process,agent_session,\
          config_dir,config_dir_explicit,lifecycle,epoch,created_at,last_active_at"
     );
 }
@@ -242,8 +247,8 @@ async fn a_database_that_cannot_be_used_stops_the_start() {
 fn t21_config_file_profiles() {
     let tmp = tempfile::tempdir().expect("tmp");
     let path = tmp.path().join("config.toml");
-    let load = || load_profiles(&path, &KindTable::default(), Path::new("/srv/user"));
-    assert_eq!(load().expect("no file").list().len(), 2);
+    let load = || load_profiles(&path, &kinds(), Path::new("/srv/user"));
+    assert_eq!(load().expect("no file").list().len(), 1);
 
     fs::write(
         &path,
@@ -256,13 +261,13 @@ fn t21_config_file_profiles() {
     let replaced = set.get(&claude).expect("claude");
     assert_eq!(replaced.source, ProfileSource::Config);
     assert_eq!(replaced.env, [("X".to_owned(), "/srv/user/w".to_owned())]);
-    assert_eq!(set.list().len(), 3);
+    assert_eq!(set.list().len(), 2);
 
     for bad in [
         "[profiles.a]\nkind = \"claude-code\"\n",
         "[profiles.a]\ncommand = \"claude\"\n",
         "[profiles.a]\nkind = \"nope\"\ncommand = \"x\"\n",
-        "[profiles.a]\nkind = \"codex\"\ncommand = \"x\"\ntypo = 1\n",
+        "[profiles.a]\nkind = \"claude-code\"\ncommand = \"x\"\ntypo = 1\n",
     ] {
         fs::write(&path, bad).expect("write");
         let error = load().expect_err(bad).to_string();
@@ -387,7 +392,7 @@ async fn a_stored_profile_comes_back_as_it_was_written() {
 
     ProfileStore::remove(&store, &profile_name("mine")).expect("remove");
     drop(store);
-    assert_eq!(names(&open(tmp.path()).await).len(), 2, "the built-ins");
+    assert_eq!(names(&open(tmp.path()).await).len(), 1, "the built-in");
 }
 
 #[tokio::test]
@@ -404,7 +409,6 @@ async fn built_in_and_config_profiles_cannot_be_removed_or_taken() {
         names(&store),
         [
             ("claude".into(), ProfileSource::Builtin),
-            ("codex".into(), ProfileSource::Builtin),
             ("work".into(), ProfileSource::Config),
         ]
     );
@@ -481,7 +485,7 @@ async fn a_profile_that_config_toml_would_refuse_is_not_stored() {
         assert_eq!(failed.code, code, "{}", failed.message);
         assert!(!failed.message.contains(secret), "{}", failed.message);
     }
-    assert_eq!(names(&store).len(), 2);
+    assert_eq!(names(&store).len(), 1);
     let count = Stmt::new("SELECT count(*) AS n FROM profiles");
     let rows = database(tmp.path()).query(count).await.expect("rows");
     assert_eq!(rows[0].int("n").expect("n"), 0);

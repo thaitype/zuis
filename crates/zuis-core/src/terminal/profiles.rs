@@ -3,7 +3,7 @@ use std::path::Path;
 use super::cmdline::is_env_key;
 use super::kind::KindTable;
 use crate::name::ProfileName;
-use crate::profile::{AgentKind, Profile, ProfileSet, ProfileSource, ProfileSpec};
+use crate::profile::{KindName, Profile, ProfileSet, ProfileSource, ProfileSpec};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("profile {profile}: {reason}")]
@@ -30,6 +30,7 @@ pub fn resolve_profile(
     let kind = kinds
         .get(&spec.kind)
         .ok_or_else(|| fail(format!("unknown kind {:?}", spec.kind)))?;
+    let rules = kind.profile_rules();
 
     let has_control = |s: &str| s.chars().any(char::is_control);
     if has_control(&spec.command)
@@ -63,7 +64,7 @@ pub fn resolve_profile(
         return Err(fail("command has no program".into()));
     }
 
-    if let Some(var) = kind.config_dir.map(|c| c.var) {
+    if let Some(var) = kind.config_dir().map(|c| c.var) {
         // zuis writes this variable itself, so it must know the value.
         if argv
             .iter()
@@ -79,14 +80,14 @@ pub fn resolve_profile(
         argv.iter()
             .any(|a| a == flag || a.strip_prefix(flag).is_some_and(|r| r.starts_with('=')))
     };
-    // Claude Code keeps only the last one (measured on 2.1.353), and zuis's
-    // would replace the profile's or be replaced by it.
-    if let Some(flag) = kind.settings_flag.filter(|flag| has_flag(flag)) {
+    // A program may keep only the last one, and zuis's would replace the
+    // profile's or be replaced by it.
+    if let Some(flag) = rules.reserved_flags.iter().find(|flag| has_flag(flag)) {
         return Err(fail(format!(
             "zuis passes {flag} itself; put these settings in a settings file of the agent"
         )));
     }
-    match kind.model_flag {
+    match rules.model_flag {
         Some(flag) if spec.model.is_some() && has_flag(flag) => {
             return Err(fail(format!("{flag} is both in command and set as model")));
         }
@@ -95,7 +96,7 @@ pub fn resolve_profile(
         }
         _ => {}
     }
-    match kind.permission_flag {
+    match rules.permission_flag {
         Some(flag) if has_flag(flag) => {
             return Err(fail(format!("set permission_mode, not {flag} in command")));
         }
@@ -112,8 +113,8 @@ pub fn resolve_profile(
         name: name.clone(),
         permission_mode: spec
             .permission_mode
-            .or_else(|| kind.default_permission_mode.map(str::to_owned)),
-        kind: AgentKind(spec.kind),
+            .or_else(|| rules.default_permission_mode.map(str::to_owned)),
+        kind: KindName(spec.kind),
         env,
         argv,
         description: spec.description,
@@ -126,18 +127,18 @@ pub fn resolve_profile(
 /// The profiles that exist without a config file.
 pub fn builtin_profiles(kinds: &KindTable) -> Result<ProfileSet, ProfileError> {
     let mut set = ProfileSet::default();
-    for (name, kind, command, description) in [
-        ("claude", "claude-code", "claude", "Claude Code"),
-        ("codex", "codex", "codex", "Codex"),
-    ] {
+    for kind in kinds.iter() {
+        let Some(builtin) = kind.builtin_profile() else {
+            continue;
+        };
         let spec = ProfileSpec {
-            kind: kind.to_owned(),
-            command: command.to_owned(),
-            description: Some(description.to_owned()),
+            kind: kind.name().to_owned(),
+            command: builtin.command.to_owned(),
+            description: Some(builtin.description.to_owned()),
             ..ProfileSpec::default()
         };
-        let name = ProfileName::new(name).map_err(|e| ProfileError {
-            profile: name.to_owned(),
+        let name = ProfileName::new(builtin.name).map_err(|e| ProfileError {
+            profile: builtin.name.to_owned(),
             reason: e.message,
         })?;
         let mut profile = resolve_profile(&name, spec, kinds, Path::new("/"))?;

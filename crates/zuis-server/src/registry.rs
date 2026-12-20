@@ -14,9 +14,9 @@ use zuis_core::terminal::{
     BotLabel, ConfigDir, EngineKind, KindTable, TerminalBinding, resolve_profile,
 };
 use zuis_core::{
-    AgentBinding, Binding, BotName, BotRegistry, CoreError, ErrorCode, Lifecycle, Profile,
-    ProfileInfo, ProfileName, ProfileSet, ProfileSource, ProfileSpec, ProfileStore, Team, Teams,
-    Timestamp,
+    AgentBinding, Binding, BotName, BotRegistry, CoreError, ErrorCode, KindName, Lifecycle,
+    Profile, ProfileInfo, ProfileName, ProfileSet, ProfileSource, ProfileSpec, ProfileStore, Team,
+    Teams, Timestamp,
 };
 use zuis_store::{Db, DbError, Row, SqliteDb, Stmt};
 
@@ -41,11 +41,12 @@ pub enum RegistryError {
 /// An upsert, not `INSERT OR REPLACE`: replacing deletes the row first, and
 /// with it what refers to the bot.
 const SAVE: &str = "\
-INSERT INTO bots (name, profile, home, agent_kind, engine, label, expect_process,
+INSERT INTO bots (name, profile, home, provider, kind, engine, label, expect_process,
   agent_session, config_dir, config_dir_explicit, lifecycle, epoch, created_at, last_active_at)
-VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (name) DO UPDATE SET
-  profile = excluded.profile, home = excluded.home, agent_kind = excluded.agent_kind,
+  profile = excluded.profile, home = excluded.home, provider = excluded.provider,
+  kind = excluded.kind,
   engine = excluded.engine, label = excluded.label,
   expect_process = excluded.expect_process, agent_session = excluded.agent_session,
   config_dir = excluded.config_dir, config_dir_explicit = excluded.config_dir_explicit,
@@ -54,7 +55,10 @@ ON CONFLICT (name) DO UPDATE SET
 
 fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
     let AgentBinding::Terminal(t) = &binding.agent else {
-        return Err(format!("cannot store agent kind {}", binding.agent.kind()));
+        return Err(format!(
+            "cannot store provider {}",
+            binding.agent.provider()
+        ));
     };
     let home = binding.home.to_str().ok_or("the home is not UTF-8")?;
     let lifecycle = match binding.lifecycle {
@@ -75,6 +79,7 @@ fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
         .bind(binding.bot.to_string())
         .bind(binding.profile.to_string())
         .bind(home)
+        .bind(binding.kind.0.as_str())
         .bind(t.engine.0)
         .bind(t.label.0.as_str())
         .bind(t.expect_process.as_str())
@@ -110,6 +115,7 @@ fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
         bot: BotName::new(text("name")?).map_err(|e| e.message)?,
         profile: ProfileName::new(text("profile")?).map_err(|e| e.message)?,
         home: text("home")?.into(),
+        kind: KindName(text("kind")?.to_owned()),
         agent: AgentBinding::Terminal(TerminalBinding {
             engine,
             label: BotLabel(text("label")?.to_owned()),

@@ -13,6 +13,7 @@ use zuis_api::{
     Client, ClientError, CreateBot, KeyItem, KeyText, ProfileSource, ResizePane, SendKeys,
     SendOutcome, StartBot, StatusReason,
 };
+use zuis_claude::{ClaudeCode, slug};
 use zuis_core::terminal::{
     EngineKind, Host, KindTable, StateHint, TerminalAgent, builtin_profiles,
 };
@@ -20,7 +21,6 @@ use zuis_core::{Core, ErrorCode};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, Ui, router, status_of};
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
-use zuis_server::session::{ClaudeSessions, slug};
 use zuis_store::{Db, SqliteDb, Stmt};
 
 struct Server {
@@ -44,7 +44,7 @@ async fn serve_ui(files: Option<&[(&str, &str)]>) -> Server {
 /// Claude Code's conversations are looked for under `dir`/config.
 async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Server {
     let engine = Arc::new(FakeEngine::default());
-    let kinds = KindTable::default();
+    let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new(dir.path().join("logs")))]);
     let profiles = builtin_profiles(&kinds).expect("profiles");
     let base_profiles = ProfileBase {
         fixed: profiles,
@@ -69,10 +69,10 @@ async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Ser
         vec![Arc::new(
             TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
                 user_home: dir.path().to_owned(),
-                config_dir: Some(dir.path().join("config").to_str().expect("utf8").into()),
-                sessions: Arc::new(ClaudeSessions {
-                    logs: dir.path().join("logs"),
-                }),
+                env: vec![(
+                    "CLAUDE_CONFIG_DIR".into(),
+                    dir.path().join("config").to_str().expect("utf8").into(),
+                )],
             }),
         )],
     );
@@ -319,6 +319,9 @@ async fn t10_a_bot_from_create_to_remove() {
     assert_eq!(created["status"], "created");
     assert_eq!(created["reason"], "created");
     assert_eq!(created["agent"]["expect_process"], "claude");
+    assert_eq!(created["provider"], "terminal");
+    assert_eq!(created["kind"], "claude-code");
+    assert!(created["agent"].get("kind").is_none());
     assert!(created["agent"].get("agent_session").is_none());
     // Said, as null, before anything happened.
     assert!(created["last_active_at"].is_null() && created.get("last_active_at").is_some());
@@ -478,8 +481,6 @@ async fn t21_profiles_never_show_a_command() {
         body,
         json!({ "items": [
             { "name": "claude", "kind": "claude-code", "description": "Claude Code",
-              "model": null, "source": "builtin" },
-            { "name": "codex", "kind": "codex", "description": "Codex",
               "model": null, "source": "builtin" },
         ]})
     );
@@ -642,7 +643,7 @@ async fn profiles_are_made_and_removed_over_http() {
     );
     s.client.remove("a", false).await.expect("rm");
     s.client.remove_profile("mine").await.expect("removed");
-    assert_eq!(s.client.profiles().await.expect("list").items.len(), 2);
+    assert_eq!(s.client.profiles().await.expect("list").items.len(), 1);
 }
 
 /// The UI is served next to the API and takes none of its paths.

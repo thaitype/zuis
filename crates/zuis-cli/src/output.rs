@@ -67,11 +67,15 @@ pub fn bots(bots: &[BotInfo]) -> String {
                 word(b.status.as_str()),
                 word(reason(b).unwrap_or("-")),
                 word(&b.profile),
+                word(&b.kind),
                 word(&b.home),
             ]
         })
         .collect();
-    table(&["NAME", "STATUS", "REASON", "PROFILE", "HOME"], &rows)
+    table(
+        &["NAME", "STATUS", "REASON", "PROFILE", "KIND", "HOME"],
+        &rows,
+    )
 }
 
 /// The reason, if it says more than the status does.

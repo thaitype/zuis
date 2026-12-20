@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use support::*;
-use zuis_core::terminal::{KindTable, TerminalAgent, builtin_profiles};
+use zuis_core::terminal::{TerminalAgent, builtin_profiles};
 use zuis_core::{
     BotName, Command, Core, CoreError, HomeMaker, ProfileName, ProfileSpec, ProfileStore,
 };
@@ -33,7 +33,7 @@ impl HomeMaker for SlowHomes {
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn a_profile_is_not_removed_while_a_bot_is_made_from_it() {
     let w = world();
-    let kinds = KindTable::default();
+    let kinds = kinds();
     let profiles = Arc::new(MemoryProfiles::new(
         builtin_profiles(&kinds).expect("profiles"),
     ));

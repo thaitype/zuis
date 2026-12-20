@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use support::*;
-use zuis_core::terminal::{
-    Host, KindTable, SessionFiles, StateHint, TerminalAgent, builtin_profiles, resolve_profile,
-};
+use zuis_claude::SessionFiles;
+use zuis_core::terminal::{Host, StateHint, TerminalAgent, builtin_profiles, resolve_profile};
 use zuis_core::{
     AgentBinding, Command, CommandOutput, Core, CoreError, ErrorCode, ProfileName, ProfileSpec,
     SessionId, StartMode, StatusReason,
@@ -40,7 +39,7 @@ fn host(inherited: Option<&str>) -> (World, Arc<Files>) {
     let mut w = world();
     let files = Arc::new(Files::default());
     *files.there.lock().expect("lock") = "/srv/u/.claude".into();
-    let kinds = KindTable::default();
+    let kinds = kinds_with(files.clone());
     let mut profiles = builtin_profiles(&kinds).expect("profiles");
     let spec = ProfileSpec {
         kind: "claude-code".into(),
@@ -51,8 +50,7 @@ fn host(inherited: Option<&str>) -> (World, Arc<Files>) {
     profiles.insert(resolve_profile(&work, spec, &kinds, Path::new("/srv/u")).expect("profile"));
     let agent = TerminalAgent::new(vec![w.engine.clone()], kinds).with_host(Host {
         user_home: "/srv/u".into(),
-        config_dir: inherited.map(str::to_owned),
-        sessions: files.clone(),
+        env: env(inherited.map(str::to_owned)),
     });
     w.core = Core::new(
         w.registry.clone(),
@@ -178,7 +176,7 @@ async fn a_chosen_session_is_resumed_and_kept() {
 async fn a_session_that_is_not_the_bots_is_refused() {
     let (w, _files) = host(None);
     w.create("a", "claude").await.expect("create");
-    w.create("c", "codex").await.expect("create");
+    w.create("c", "other").await.expect("create");
     let before = w.record("a");
     w.engine.forget();
     let other = "9dc77da0-289e-421d-b311-fc099deca07c";
@@ -211,7 +209,7 @@ fn no_agent_view() -> (String, String) {
 
 #[tokio::test(start_paused = true)]
 async fn claude_code_always_starts_without_the_agent_view() {
-    let kinds = KindTable::default();
+    let kinds = kinds();
     let mut profiles = builtin_profiles(&kinds).expect("profiles");
     let spec = ProfileSpec {
         kind: "claude-code".into(),
@@ -228,12 +226,12 @@ async fn claude_code_always_starts_without_the_agent_view() {
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(provider)],
     );
-    for (bot, profile) in [("a", "claude"), ("b", "on"), ("c", "codex")] {
+    for (bot, profile) in [("a", "claude"), ("b", "on"), ("c", "other")] {
         w.create(bot, profile).await.expect("create");
         let mut up = agent(StateHint::Idle);
-        if profile == "codex" {
-            up.foreground = vec!["codex".into()];
-            up.agent = Some("codex".into());
+        if profile == "other" {
+            up.foreground = vec!["other".into()];
+            up.agent = Some("other".into());
         }
         w.engine.play([vec![], vec![up]]);
         start(&w, bot, StartMode::Fresh, None).await.expect("start");
@@ -242,7 +240,7 @@ async fn claude_code_always_starts_without_the_agent_view() {
             .iter()
             .filter(|(k, _)| *k == no_agent_view().0)
             .collect();
-        if profile == "codex" {
+        if profile == "other" {
             assert!(view.is_empty(), "{env:?}");
         } else {
             assert_eq!(view, [&no_agent_view()], "{profile}: {env:?}");
@@ -290,12 +288,11 @@ async fn a_conversation_is_looked_for_where_it_was_written() {
     files.any.store(true, std::sync::atomic::Ordering::Relaxed);
 
     // zuisd comes back with another variable.
-    let kinds = KindTable::default();
+    let kinds = kinds_with(files.clone());
     let profiles = builtin_profiles(&kinds).expect("profiles");
     let provider = TerminalAgent::new(vec![w.engine.clone()], kinds).with_host(Host {
         user_home: "/srv/u".into(),
-        config_dir: Some("/srv/second".into()),
-        sessions: files.clone(),
+        env: env(Some("/srv/second".into())),
     });
     w.core = Core::new(
         w.registry.clone(),
@@ -332,6 +329,6 @@ fn the_variable_inside_the_command_is_refused() {
         ..ProfileSpec::default()
     };
     let name = ProfileName::new("p").expect("name");
-    let failed = resolve_profile(&name, spec, &KindTable::default(), Path::new("/srv/u"));
+    let failed = resolve_profile(&name, spec, &kinds(), Path::new("/srv/u"));
     assert!(failed.is_err_and(|e| e.reason.contains("before the program")));
 }

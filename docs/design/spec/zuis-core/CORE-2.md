@@ -6,8 +6,9 @@ follows: [PRN-10]
 
 A bot name and a profile name match `[a-z][a-z0-9-]{0,31}`.
 
-A record holds the name, the profile name, the home, the agent binding, the lifecycle, the epoch,
-the creation time and when the bot was last active through zuis.
+A record holds the name, the profile name, the home, the provider (`terminal`), the kind of agent
+(`claude-code`), the agent binding, the lifecycle, the epoch, the creation time and when the bot
+was last active through zuis. The kind is the one of the profile the bot was made with.
 
 That time is set by a start that reaches its agent or times out, by a message that goes to the
 agent, and by keys. A refused message does not set it. A bot is shown with `last_active_at`: the

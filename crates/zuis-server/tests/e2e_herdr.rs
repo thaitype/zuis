@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use zuis_claude::ClaudeCode;
 use zuis_core::terminal::{
-    BotLabel, Found, Host, KindSpec, KindTable, TerminalAgent, TerminalEngine, builtin_profiles,
-    resolve_profile,
+    AgentKind, BotLabel, Found, Host, KindTable, Launch, LaunchInput, TerminalAgent,
+    TerminalEngine, builtin_profiles, resolve_profile,
 };
 use zuis_core::{
     AgentBinding, BotName, Caller, Command, CommandOutput, Context, Core, CoreError, ErrorCode,
@@ -19,26 +20,37 @@ use zuis_core::{
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 use zuis_server::home::HomeDirs;
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
-use zuis_server::session::ClaudeSessions;
 
 mod common;
 
 /// Runs `cat`, which no engine takes for an agent.
-const CAT: KindSpec = KindSpec {
-    kind: "cat",
-    expect_process: "cat",
-    instruction_file: "AGENTS.md",
-    engine_agent: None,
-    session: None,
-    model_flag: None,
-    permission_flag: None,
-    default_permission_mode: None,
-    config_dir: None,
-    settings_flag: None,
-    exit_text: None,
-    fixed_env: &[],
-    refused_keys: &[],
-};
+struct Cat;
+
+impl AgentKind for Cat {
+    fn name(&self) -> &'static str {
+        "cat"
+    }
+
+    fn process(&self) -> &'static str {
+        "cat"
+    }
+
+    fn engine_agent(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn instruction_file(&self) -> &'static str {
+        "AGENTS.md"
+    }
+
+    fn launch(&self, input: &LaunchInput) -> Result<Launch, CoreError> {
+        Ok(Launch {
+            argv: input.profile.argv.clone(),
+            env: input.profile.env.clone(),
+            session: None,
+        })
+    }
+}
 
 struct Sandbox {
     herdr: common::Herdr,
@@ -57,7 +69,8 @@ impl Sandbox {
             .with_env(herdr.env.clone());
         let engine = Arc::new(HerdrEngine::new(config));
 
-        let kinds = KindTable::default().with(CAT);
+        let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new(base.join("state/sessions")))])
+            .with(Arc::new(Cat));
         let mut profiles = builtin_profiles(&kinds).expect("builtins");
         for (name, kind, command) in [
             ("cat", "cat", "cat".to_owned()),
@@ -95,10 +108,7 @@ impl Sandbox {
                 TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
                     // The HOME of the Herdr server, and so of the agents.
                     user_home: base.join("h"),
-                    config_dir: None,
-                    sessions: Arc::new(ClaudeSessions {
-                        logs: base.join("state/sessions"),
-                    }),
+                    env: Vec::new(),
                 }),
             )],
         );

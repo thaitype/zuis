@@ -20,8 +20,7 @@ ZUIS is not affiliated with Anthropic, xAI or Herdr. Each of their tools has its
 - `git`
 - Node 22.12 or newer and pnpm, only for the web UI
 - Herdr (tried with 0.9.5)
-- Claude Code (tried with 2.1.353), signed in: run `claude` once by hand first. Codex has a
-  built-in profile, but it has not been tried with a real agent.
+- Claude Code (tried with 2.1.353), signed in: run `claude` once by hand first.
 
 ## Install
 
@@ -69,7 +68,6 @@ Run these in a second terminal. A bot is made from a profile:
 $ zuis profiles
 NAME    KIND         SOURCE   MODEL  DESCRIPTION
 claude  claude-code  builtin  -      Claude Code
-codex   codex        builtin  -      Codex
 
 $ zuis create a --profile claude
 created a (profile claude)
@@ -99,8 +97,8 @@ Answer it with keys, then send the message:
 $ zuis keys a Down Enter
 
 $ zuis ls
-NAME  STATUS  REASON  PROFILE  HOME
-a     idle    ready   claude   ~/.local/share/zuis/bots/a
+NAME  STATUS  REASON  PROFILE  KIND         HOME
+a     idle    ready   claude   claude-code  ~/.local/share/zuis/bots/a
 
 $ zuis send a "What is 2 + 2? Answer with the number only."
 delivered (43 bytes)
@@ -167,7 +165,7 @@ description = "Claude Code, work account"
 ```
 
 A profile takes `kind` and `command`, and optionally `description`, `model` and
-`permission_mode`. One named `claude` or `codex` replaces the built-in one. `zuisd` reads the file
+`permission_mode`. One named `claude` replaces the built-in one. `zuisd` reads the file
 once, so restart it after a change. A Claude Code command cannot have `--settings`: `zuisd`
 passes its own, to be told when the agent moves to another conversation.
 
@@ -181,7 +179,6 @@ $ curl -s -H 'content-type: application/json' -d '{"name":"haiku","kind":"claude
 $ zuis profiles
 NAME    KIND         SOURCE   MODEL  DESCRIPTION
 claude  claude-code  builtin  -      Claude Code
-codex   codex        builtin  -      Codex
 haiku   claude-code  stored   haiku
 work    claude-code  config   haiku  Claude Code, work account
 

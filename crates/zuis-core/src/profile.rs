@@ -4,7 +4,7 @@ use crate::name::ProfileName;
 
 /// An open string such as `claude-code`. The shared layer does not read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentKind(pub String);
+pub struct KindName(pub String);
 
 /// Where a profile comes from. Only a stored one can be removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +30,7 @@ pub struct ProfileSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
     pub name: ProfileName,
-    pub kind: AgentKind,
+    pub kind: KindName,
     /// Leading `KEY=VALUE` words of the command.
     pub env: Vec<(String, String)>,
     /// The rest of the command.
@@ -46,7 +46,7 @@ pub struct Profile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileInfo {
     pub name: ProfileName,
-    pub kind: AgentKind,
+    pub kind: KindName,
     pub description: Option<String>,
     pub model: Option<String>,
     pub source: ProfileSource,

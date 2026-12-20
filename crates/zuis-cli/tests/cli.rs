@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use support::{FakeEngine, agent, stale_idle};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use zuis_claude::ClaudeCode;
 use zuis_core::Core;
 use zuis_core::terminal::{
     EngineError, EngineKind, KindTable, StateHint, TerminalAgent, builtin_profiles,
@@ -30,7 +31,7 @@ struct Server {
 async fn serve() -> Server {
     let dir = tempfile::tempdir().expect("dir");
     let engine = Arc::new(FakeEngine::default());
-    let kinds = KindTable::default();
+    let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new(dir.path().join("logs")))]);
     let profiles = builtin_profiles(&kinds).expect("profiles");
     let base_profiles = ProfileBase {
         fixed: profiles,
@@ -130,7 +131,7 @@ async fn t14_a_bot_from_create_to_remove() {
 
     let profiles = s.ok(&["profiles"]).await;
     assert!(
-        profiles.lines().any(|l| l.starts_with("codex ")),
+        profiles.lines().any(|l| l.starts_with("claude ")),
         "{profiles}"
     );
 }
@@ -284,7 +285,7 @@ fn named(name: &str, status: &str, reason: &str, home: &str) -> String {
     json!({
         "name": name, "profile": "p", "home": home, "epoch": 3,
         "status": status, "reason": reason,
-        "agent": { "kind": "sdk" }, "created_at": "2026-01-01T00:00:00Z", "last_active_at": null, "machine": "m", "later": 1
+        "provider": "sdk", "kind": "later", "agent": {}, "created_at": "2026-01-01T00:00:00Z", "last_active_at": null, "machine": "m", "later": 1
     })
     .to_string()
 }
@@ -336,7 +337,10 @@ async fn t27_ls_sorts_by_status_and_shows_a_reason_that_says_more() {
         .lines()
         .map(|l| l.split_whitespace().collect())
         .collect();
-    assert_eq!(rows[0], ["NAME", "STATUS", "REASON", "PROFILE", "HOME"]);
+    assert_eq!(
+        rows[0],
+        ["NAME", "STATUS", "REASON", "PROFILE", "KIND", "HOME"]
+    );
     let shown: Vec<_> = rows[1..].iter().map(|r| (r[0], r[1], r[2])).collect();
     assert_eq!(
         shown,

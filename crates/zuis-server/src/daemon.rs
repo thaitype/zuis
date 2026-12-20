@@ -3,12 +3,13 @@
 use std::ffi::OsString;
 use std::io;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use zuis_claude::ClaudeCode;
 use zuis_core::terminal::{Host, KindTable, TerminalAgent, TerminalEngine};
 use zuis_core::{Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
@@ -17,7 +18,6 @@ use crate::config::{ConfigError, load_profiles};
 use crate::home::HomeDirs;
 use crate::http::{App, HostRule, Ui, router};
 use crate::registry::{ProfileBase, RegistryError, SqliteRegistry};
-use crate::session::ClaudeSessions;
 
 /// Longer than the longest command, a start.
 const DRAIN: Duration = Duration::from_secs(35);
@@ -58,8 +58,8 @@ pub struct Dirs {
     pub state: PathBuf,
     /// The homes of bots.
     pub bots: PathBuf,
-    /// `CLAUDE_CONFIG_DIR` of zuisd itself, which its bots get too.
-    pub claude_config_dir: Option<String>,
+    /// The config directory variables of zuisd itself, which its bots get too.
+    pub config_dirs: Vec<(String, String)>,
 }
 
 impl Dirs {
@@ -69,14 +69,27 @@ impl Dirs {
         let user_home = absolute("HOME").ok_or(StartError::NoHome)?;
         let base =
             |name, fallback: &str| absolute(name).unwrap_or_else(|| user_home.join(fallback));
+        let state = base("XDG_STATE_HOME", ".local/state").join("zuis");
+        let config_dirs = kinds(&state)
+            .iter()
+            .filter_map(|kind| {
+                let name = kind.config_dir()?.var;
+                Some((name.to_owned(), var(name)?.into_string().ok()?))
+            })
+            .collect();
         Ok(Self {
             config_home: base("XDG_CONFIG_HOME", ".config"),
-            state: base("XDG_STATE_HOME", ".local/state").join("zuis"),
+            state,
             bots: base("XDG_DATA_HOME", ".local/share").join("zuis/bots"),
-            claude_config_dir: var("CLAUDE_CONFIG_DIR").and_then(|v| v.into_string().ok()),
+            config_dirs,
             user_home,
         })
     }
+}
+
+/// The kinds of agent this zuisd knows.
+fn kinds(state: &Path) -> KindTable {
+    KindTable::new(vec![Arc::new(ClaudeCode::new(state.join("sessions")))])
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -148,7 +161,7 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         None => Ui::BuiltIn,
     };
     let herdr = herdr_config(options, dirs)?;
-    let kinds = KindTable::default();
+    let kinds = kinds(&dirs.state);
     let profiles = load_profiles(
         &dirs.config_home.join("zuis/config.toml"),
         &kinds,
@@ -183,10 +196,7 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         vec![Arc::new(
             TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
                 user_home: dirs.user_home.clone(),
-                config_dir: dirs.claude_config_dir.clone(),
-                sessions: Arc::new(ClaudeSessions {
-                    logs: dirs.state.join("sessions"),
-                }),
+                env: dirs.config_dirs.clone(),
             }),
         )],
     )

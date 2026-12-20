@@ -1,6 +1,6 @@
 //! Reading a transcript, and taking a window of it.
 
-use zuis_core::terminal::parse_transcript;
+use zuis_claude::parse_transcript;
 use zuis_core::{Transcript, TurnRole, Window};
 
 const RAW: &str = include_str!("fixtures/transcript.jsonl");

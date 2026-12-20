@@ -1,4 +1,4 @@
-import { useHealth, useProfiles } from '@/api/hooks'
+import { useHealth } from '@/api/hooks'
 import type { BotInfo } from '@/api/types'
 import { Modal } from '@/components/Modal'
 import { agentLabel } from '@/lib/labels'
@@ -6,12 +6,11 @@ import { dateTime } from '@/lib/time'
 
 export function BotDetailsModal({ bot, onClose }: { bot: BotInfo; onClose: () => void }) {
   const health = useHealth().data
-  const kind = useProfiles().data?.find((p) => p.name === bot.profile)?.kind ?? bot.agent.kind
   const engine = health?.engines.find((e) => e.kind === bot.agent.engine)
   const rows: [string, string][] = [
     ['Status', bot.status],
     ['Reason', bot.reason],
-    ['Profile', `${bot.profile} · ${agentLabel(kind)}`],
+    ['Profile', `${bot.profile} · ${agentLabel(bot.kind)}`],
     ['Home', bot.home],
     ['Created', dateTime(bot.created_at)],
     ['Last active', bot.last_active_at ? dateTime(bot.last_active_at) : '-'],

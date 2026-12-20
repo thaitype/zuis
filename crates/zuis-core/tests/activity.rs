@@ -8,9 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use support::*;
-use zuis_core::terminal::{
-    Host, KindTable, SessionFiles, StateHint, TerminalAgent, builtin_profiles,
-};
+use zuis_claude::SessionFiles;
+use zuis_core::terminal::{Host, StateHint, TerminalAgent, builtin_profiles};
 use zuis_core::{Command, CommandOutput, Core, Key, StartMode, Timestamp};
 
 /// The conversation was written when the test says.
@@ -29,12 +28,11 @@ impl SessionFiles for Written {
 fn host() -> (World, Arc<Written>) {
     let mut w = world();
     let files = Arc::new(Written::default());
-    let kinds = KindTable::default();
+    let kinds = kinds_with(files.clone());
     let profiles = builtin_profiles(&kinds).expect("profiles");
     let agent = TerminalAgent::new(vec![w.engine.clone()], kinds).with_host(Host {
         user_home: "/".into(),
-        config_dir: None,
-        sessions: files.clone(),
+        env: Vec::new(),
     });
     w.core = Core::new(
         w.registry.clone(),

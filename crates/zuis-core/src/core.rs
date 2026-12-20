@@ -145,8 +145,8 @@ impl Core {
     fn provider(&self, binding: &Binding) -> Result<&Arc<dyn AgentProvider>, CoreError> {
         self.providers
             .iter()
-            .find(|p| p.agent_kind() == binding.agent.kind())
-            .ok_or_else(|| unsupported(binding.agent.kind()))
+            .find(|p| p.provider_kind() == binding.agent.provider())
+            .ok_or_else(|| unsupported(binding.agent.provider()))
     }
 
     fn bot_lock(&self, bot: &BotName) -> Arc<tokio::sync::Mutex<()>> {
@@ -255,6 +255,7 @@ impl Core {
         let binding = Binding {
             bot,
             profile: profile.name.clone(),
+            kind: profile.kind.clone(),
             home,
             agent: new.agent,
             lifecycle: Lifecycle::Created,

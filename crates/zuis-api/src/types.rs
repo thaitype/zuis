@@ -171,11 +171,10 @@ pub struct ProfileList {
     pub items: Vec<ProfileInfo>,
 }
 
-/// How the bot's agent is held. `kind` is `terminal` for now; other kinds may
-/// come with other fields.
+/// How the bot's agent is held. These are the fields of the `terminal`
+/// provider; others may come with other fields.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AgentInfo {
-    pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -189,6 +188,10 @@ pub struct BotInfo {
     pub name: String,
     pub profile: String,
     pub home: String,
+    /// How the bot runs: `terminal`.
+    pub provider: String,
+    /// The agent program, such as `claude-code`.
+    pub kind: String,
     pub agent: AgentInfo,
     pub status: BotStatus,
     /// The detail behind `status`.

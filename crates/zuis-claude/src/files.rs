@@ -8,7 +8,40 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use zuis_core::Timestamp;
-use zuis_core::terminal::SessionFiles;
+
+/// The conversations an agent has saved, and the log its `SessionStart` hook
+/// writes for zuis. Ids given to it are UUIDs.
+pub trait SessionFiles: Send + Sync {
+    fn exists(&self, config_dir: &Path, home: &Path, id: &str) -> bool;
+    /// The whole transcript.
+    fn read(&self, _config_dir: &Path, _home: &Path, _id: &str) -> Option<String> {
+        None
+    }
+    /// The size of a transcript and when it last changed.
+    fn stamp(&self, _config_dir: &Path, _home: &Path, _id: &str) -> Option<(u64, SystemTime)> {
+        None
+    }
+    /// The start of a transcript.
+    fn head(&self, _config_dir: &Path, _home: &Path, _id: &str) -> Option<String> {
+        None
+    }
+    /// The conversations saved for a home, and when each was last written.
+    fn list(&self, _config_dir: &Path, _home: &Path) -> Vec<(String, Timestamp)> {
+        Vec::new()
+    }
+    /// Where the hook of a bot's agent appends what it is told.
+    fn log_path(&self, _label: &str) -> Option<PathBuf> {
+        None
+    }
+    /// Empties the log before an agent is started.
+    fn clear_log(&self, _label: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn log(&self, _label: &str) -> Option<String> {
+        None
+    }
+    fn remove_log(&self, _label: &str) {}
+}
 
 /// Longer slugs are cut and get a hash of Claude Code's own, which is not
 /// copied here. Measured on 2.1.353.

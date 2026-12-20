@@ -45,8 +45,8 @@ pub struct Started {
 
 #[async_trait]
 pub trait AgentProvider: Send + Sync {
-    /// Matches [`AgentBinding::kind`] of the bots it drives.
-    fn agent_kind(&self) -> &'static str;
+    /// Matches [`AgentBinding::provider`] of the bots it drives.
+    fn provider_kind(&self) -> &'static str;
     /// `None` if this provider does not run the profile's kind.
     fn bind(&self, bot: &BotName, profile: &Profile) -> Option<NewAgent>;
     /// An error means nothing about the bot's record should change.

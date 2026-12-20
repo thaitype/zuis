@@ -70,7 +70,6 @@ Code and Herdr described here was measured on Claude Code 2.1.353 and Herdr 0.9.
 
 ## Not tried
 
-- **Codex.** The kind exists, but it has not been measured with a real agent.
 - **A message that starts with `&`.** It may create a cloud session on your account. Do not send
   one.
 - **A project `env` setting that overrides the agent-view variable.**

@@ -218,7 +218,7 @@ async fn t24_only_its_own_session_is_resumed() {
     let failed = start(&w, "a", StartMode::Continue).await;
     assert_eq!(code(failed), ErrorCode::ContinueFailed);
 
-    w.create("c", "codex").await.expect("codex");
+    w.create("c", "other").await.expect("other");
     let unsupported = start(&w, "c", StartMode::Continue).await;
     assert_eq!(code(unsupported), ErrorCode::Unsupported);
 }

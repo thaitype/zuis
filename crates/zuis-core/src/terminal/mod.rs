@@ -6,18 +6,19 @@ mod engine;
 mod kind;
 mod profiles;
 mod text;
-mod transcript;
 
-pub use agent::{Host, SessionFiles, TerminalAgent, Timing};
-pub use cmdline::command_line;
+pub use agent::{Host, TerminalAgent, Timing};
+pub use cmdline::{command_line, quote};
 pub use engine::{
     EngineError, EngineInfo, Found, SessionRef, SessionSpec, StateHint, TerminalEngine,
     only_a_shell,
 };
-pub use kind::{ConfigDirVar, KindSpec, KindTable, SessionFlags};
+pub use kind::{
+    AgentKind, BuiltinProfile, ConfigDirVar, Conversation, HookLog, KindTable, Launch, LaunchInput,
+    ProfileRules, RefusedKey, SessionStore, Where,
+};
 pub use profiles::{ProfileError, builtin_profiles, resolve_profile};
 pub use text::{Cleaned, clean_text};
-pub use transcript::parse_transcript;
 
 /// The name of a terminal engine, such as `herdr`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

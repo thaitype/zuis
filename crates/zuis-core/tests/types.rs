@@ -1,7 +1,10 @@
+mod support;
+
 use std::path::Path;
 use std::process::Command;
 
-use zuis_core::terminal::{KindTable, builtin_profiles, clean_text, command_line, resolve_profile};
+use support::kinds;
+use zuis_core::terminal::{builtin_profiles, clean_text, command_line, resolve_profile};
 use zuis_core::{
     BotName, BotStatus, ErrorCode, Key, ProfileName, ProfileSpec, SendOutcome, StatusReason,
 };
@@ -16,8 +19,7 @@ fn spec(kind: &str, command: &str) -> ProfileSpec {
 
 fn resolve(spec: ProfileSpec) -> Result<zuis_core::Profile, String> {
     let name = ProfileName::new("p").expect("name");
-    resolve_profile(&name, spec, &KindTable::default(), Path::new("/srv/user"))
-        .map_err(|e| e.to_string())
+    resolve_profile(&name, spec, &kinds(), Path::new("/srv/user")).map_err(|e| e.to_string())
 }
 
 #[test]
@@ -60,9 +62,9 @@ fn t27_every_reason_has_its_status() {
 
 #[test]
 fn t21_builtins_and_profile_checks() {
-    let set = builtin_profiles(&KindTable::default()).expect("builtins");
+    let set = builtin_profiles(&kinds()).expect("builtins");
     let names: Vec<_> = set.list().iter().map(|p| p.name.to_string()).collect();
-    assert_eq!(names, ["claude", "codex"]);
+    assert_eq!(names, ["claude", "other"]);
 
     let unknown = resolve(spec("mystery", "x")).expect_err("unknown kind");
     assert!(unknown.contains("profile p") && unknown.contains("mystery"));
@@ -74,10 +76,10 @@ fn t21_builtins_and_profile_checks() {
     let mut twice = spec("claude-code", "claude --model opus");
     twice.model = Some("sonnet".into());
     assert!(resolve(twice).is_err());
-    let mut unsupported = spec("codex", "codex");
+    let mut unsupported = spec("other", "other");
     unsupported.permission_mode = Some("manual".into());
     assert!(resolve(unsupported).is_err());
-    let mut model = spec("codex", "codex");
+    let mut model = spec("other", "other");
     model.model = Some("m".into());
     assert!(resolve(model).is_err());
 

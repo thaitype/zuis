@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::transcript::{ToolCall, Transcript, Turn, TurnRole, Usage};
+use zuis_core::{ToolCall, Transcript, Turn, TurnRole, Usage};
 
 /// Where a tool call is: its turn, and its place in the turn.
 type Calls = HashMap<String, (usize, usize)>;

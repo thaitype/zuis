@@ -167,7 +167,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOption
       if (method === 'POST') {
         const added = body as NewProfile
         if (profiles.some((p) => p.name === added.name)) throw new Refused(409, 'profile_exists')
-        if (!['claude-code', 'codex'].includes(added.kind)) throw new Refused(422, 'profile_unknown_kind')
+        if (added.kind !== 'claude-code') throw new Refused(422, 'profile_unknown_kind')
         // The command is kept by zuisd and never sent back.
         const { name: made, kind, description, model } = added
         const info: ProfileInfo = { name: made, kind, description, model, source: 'stored' }
