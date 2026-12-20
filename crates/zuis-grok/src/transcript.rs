@@ -49,7 +49,7 @@ fn warn_once(what: String) {
     static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
     let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
     if !said.contains(&what) {
-        tracing::warn!("Grok session: {what}");
+        eprintln!("zuisd: Grok session: {what}");
         said.insert(what);
     }
 }

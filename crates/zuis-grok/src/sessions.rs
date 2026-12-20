@@ -115,7 +115,7 @@ impl Store {
         let Some(meta) = known_meta(&path, id) else {
             let mut warned = self.warned.lock().unwrap_or_else(PoisonError::into_inner);
             if warned.insert(id) {
-                tracing::warn!("Grok session {id}: meta.json is not of a known shape");
+                eprintln!("zuisd: Grok session {id}: meta.json is not of a known shape");
             }
             return None;
         };

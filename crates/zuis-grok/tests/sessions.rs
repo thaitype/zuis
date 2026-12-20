@@ -319,3 +319,42 @@ fn a_store_that_cannot_be_read_says_so_and_a_missing_one_has_no_turns() {
     std::fs::write(other.folder(A).join("session.sqlite"), "not a database").expect("db");
     assert_eq!(code(&other), ErrorCode::TranscriptUnreadable);
 }
+
+/// Set for the run of the test below whose standard error is read.
+const CHILD: &str = "ZUIS_TEST_WARNINGS";
+
+// In a process of its own, because the test harness keeps what a test prints.
+#[test]
+fn what_cannot_be_read_is_said_once_on_standard_error() {
+    if std::env::var_os(CHILD).is_some() {
+        let bot = Bot::new();
+        fill(&bot.session(A, &bot.home, serde_json::json!({})), A);
+        bot.session(B, &bot.home, serde_json::json!({ "schemaVersion": 2 }));
+        let grok = Grok::new();
+        let config = bot.config();
+        let at = Where {
+            config_dir: Some(&config),
+            home: &bot.home,
+        };
+        let store = grok.sessions().expect("sessions");
+        for _ in 0..2 {
+            store.list(at);
+            store.transcript(at, A, Window::default()).expect("read");
+        }
+        return;
+    }
+    let name = "what_cannot_be_read_is_said_once_on_standard_error";
+    let run = std::process::Command::new(std::env::current_exe().expect("this test"))
+        .args([name, "--exact", "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .expect("run");
+    assert!(run.status.success(), "{run:?}");
+    let said = String::from_utf8(run.stderr).expect("utf8");
+    for line in [
+        format!("zuisd: Grok session {B}: meta.json is not of a known shape"),
+        "zuisd: Grok session: unknown field 999 in the root".to_owned(),
+    ] {
+        assert_eq!(said.matches(&line).count(), 1, "{said}");
+    }
+}
