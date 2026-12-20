@@ -87,6 +87,7 @@ impl Core {
             Command::RemoveBot { bot, force } => self.remove(bot, force).await,
             Command::SendMessage { bot, text } => self.send(bot, &text).await,
             Command::SendKeys { bot, keys, epoch } => self.send_keys(bot, &keys, epoch).await,
+            Command::Interrupt { bot } => self.interrupt(bot).await,
             Command::ResizeBot { bot, size } => self.resize(bot, size).await,
             Command::PeekBot { bot, screen } => self.peek(bot, screen).await,
             Command::GetBot { bot } => {
@@ -423,6 +424,18 @@ impl Core {
         self.registry.remove(&bot)?;
         self.provider(&binding)?.forget(&binding);
         Ok(CommandOutput::Removed)
+    }
+
+    async fn interrupt(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
+        self.started(&bot)?;
+        let _guard = self.lock(&bot).await?;
+        let binding = self.started(&bot)?;
+        let control = self
+            .provider(&binding)?
+            .control()
+            .ok_or_else(|| unsupported("an interrupt"))?;
+        control.interrupt(&binding).await?;
+        Ok(CommandOutput::KeysSent)
     }
 
     // The order of the checks: CORE-4.

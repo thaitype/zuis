@@ -43,6 +43,10 @@ pub enum Command {
         keys: Vec<Input>,
         epoch: Option<u32>,
     },
+    /// Ends the turn under way; answered with `KeysSent`.
+    Interrupt {
+        bot: BotName,
+    },
     ResizeBot {
         bot: BotName,
         size: PaneSize,

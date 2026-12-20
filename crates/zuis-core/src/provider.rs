@@ -117,6 +117,9 @@ pub trait TerminalControl: Send + Sync {
         keys: &[Input],
         epoch: u32,
     ) -> Result<(), CoreError>;
+    /// Ends the turn under way, with the key of the bot's kind. Nothing is typed
+    /// at an agent that is ready. The core holds the bot's lock.
+    async fn interrupt(&self, binding: &Binding) -> Result<(), CoreError>;
     /// The size of what the agent draws on. The core holds the bot's lock.
     async fn resize(&self, binding: &Binding, size: PaneSize) -> Result<(), CoreError>;
 }

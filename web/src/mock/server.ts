@@ -116,6 +116,11 @@ export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOption
         if (bot.status === 'working' && keys.includes('Escape')) set(bot, 'idle', 'ready')
         return undefined
       }
+      case 'POST interrupt': {
+        if (!running) throw new Refused(409, 'bot_not_running')
+        if (bot.status === 'working') set(bot, 'idle', 'ready')
+        return undefined
+      }
       case 'POST resize': {
         if (!running) throw new Refused(409, 'bot_not_running')
         sizes.set(name, body as { cols: number; rows: number })

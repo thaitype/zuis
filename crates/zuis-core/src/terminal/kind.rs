@@ -139,6 +139,10 @@ pub trait AgentKind: Send + Sync {
     fn exit_text(&self) -> Option<&'static str> {
         None
     }
+    /// The key that ends the turn under way and leaves the program running.
+    fn interrupt_key(&self) -> Key {
+        Key::Escape
+    }
     fn refused_keys(&self) -> &'static [RefusedKey] {
         &[]
     }

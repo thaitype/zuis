@@ -2,7 +2,7 @@ use zuis_core::terminal::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, Launch, LaunchInput, ProfileRules,
     SessionQuery, SessionStore,
 };
-use zuis_core::{CoreError, StatusReason};
+use zuis_core::{CoreError, Key, StatusReason};
 
 use crate::screen;
 use crate::sessions::Store;
@@ -113,6 +113,11 @@ impl AgentKind for Grok {
 
     fn exit_text(&self) -> Option<&'static str> {
         Some("/quit")
+    }
+
+    // Grok takes no notice of Escape during a turn.
+    fn interrupt_key(&self) -> Key {
+        Key::Ctrl('c')
     }
 
     fn sessions(&self) -> Option<&dyn SessionStore> {

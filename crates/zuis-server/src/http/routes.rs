@@ -437,6 +437,17 @@ async fn keys(
     }
 }
 
+/// Ends the turn under way with the key of the bot's kind of agent. A ready
+/// agent is given nothing.
+#[utoipa::path(post, path = "/v1/bots/{name}/interrupt", params(("name" = String, Path)), responses(
+    (status = 204), (status = "default", body = ErrorEnvelope)))]
+async fn interrupt(State(app): Shared, Name(bot): Name) -> Result<StatusCode, Failure> {
+    match app.execute(Command::Interrupt { bot }).await? {
+        CommandOutput::KeysSent => Ok(StatusCode::NO_CONTENT),
+        other => Err(unexpected(other)),
+    }
+}
+
 #[utoipa::path(post, path = "/v1/bots/{name}/resize", params(("name" = String, Path)),
     request_body = ResizePane, responses(
     (status = 204), (status = "default", body = ErrorEnvelope)))]
@@ -655,6 +666,7 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
         keys,
         resize,
         screen,
+        interrupt,
         transcript,
         sessions,
         get_teams,
@@ -714,6 +726,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bots/{name}/stop", routing::post(stop))
         .route("/v1/bots/{name}/messages", routing::post(send))
         .route("/v1/bots/{name}/keys", routing::post(keys))
+        .route("/v1/bots/{name}/interrupt", routing::post(interrupt))
         .route("/v1/bots/{name}/resize", routing::post(resize))
         .route("/v1/bots/{name}/screen", routing::get(screen))
         .route("/v1/bots/{name}/events", routing::get(events))

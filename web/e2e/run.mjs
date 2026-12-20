@@ -627,6 +627,13 @@ try {
   await isStatus('idle', 20_000)
   await transcriptHas('heard: work')
 
+  await begin('grok: Interrupt ends a long turn')
+  await say('long work')
+  await isStatus('working')
+  await page.click('[aria-label=Interrupt]')
+  await isStatus('idle', 15_000)
+  assert.ok(stack.read('grok-input').includes('\x03'), 'Ctrl+C at the pane')
+
   await begin('grok: a permission card blocks it')
   await say('ask permission')
   await isStatus('blocked')

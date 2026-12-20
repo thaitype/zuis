@@ -41,6 +41,7 @@ fn t11_every_route_is_in_the_document() {
             "get /v1/profiles",
             "get /v1/teams",
             "post /v1/bots",
+            "post /v1/bots/{name}/interrupt",
             "post /v1/bots/{name}/keys",
             "post /v1/bots/{name}/messages",
             "post /v1/bots/{name}/resize",

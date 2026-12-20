@@ -399,7 +399,7 @@ async fn t19_ctrl_z_is_refused_for_claude_code_only() {
     }]);
     w.keys("x", &[Key::Ctrl('z')], None)
         .await
-        .expect("codex takes it");
+        .expect("the other kind takes it");
     assert_eq!(w.engine.writes(), ["keys", "keys"]);
 }
 

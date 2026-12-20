@@ -221,6 +221,38 @@
         }
       }
     },
+    "/v1/bots/{name}/interrupt": {
+      "post": {
+        "tags": [],
+        "summary": "Ends the turn under way with the key of the bot's kind of agent. A ready\nagent is given nothing.",
+        "operationId": "interrupt",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/bots/{name}/keys": {
       "post": {
         "tags": [],

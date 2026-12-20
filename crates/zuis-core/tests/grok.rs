@@ -140,3 +140,14 @@ async fn a_message_that_starts_a_conversation_is_followed_by_the_question() {
     assert_eq!(w.engine.script().submitted, ["/new", "/session-info"]);
     assert_eq!(stored(&w).await.as_deref(), Some(ID));
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupt_types_the_kinds_key_and_nothing_at_a_ready_agent() {
+    let w = setup().await;
+    let interrupt = || w.run(Command::Interrupt { bot: name("a") });
+    interrupt().await.expect("nothing to end");
+    assert!(w.engine.writes().is_empty(), "{:?}", w.engine.writes());
+    w.engine.script().screen = Some(WORKING.into());
+    interrupt().await.expect("interrupt");
+    assert_eq!(w.engine.writes(), ["keys"]);
+}

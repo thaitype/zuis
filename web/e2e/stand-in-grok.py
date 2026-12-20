@@ -4,7 +4,7 @@ keeps its conversations as Grok does.
 
 It asks to trust the folder once, and answers what it is told. A message
 `ask permission` opens a permission card, `work` keeps it busy for a few
-seconds, `/new` begins another conversation, `spoil` leaves a session store that
+seconds and `long work` until Ctrl+C, `/new` begins another conversation, `spoil` leaves a session store that
 cannot be read, and `/quit` ends it. What it is given is noted in `grok-argv`
 and `grok-input` next to itself.
 """
@@ -13,6 +13,7 @@ import ctypes
 import hashlib
 import json
 import os
+import select
 import sqlite3
 import sys
 import time
@@ -110,6 +111,15 @@ def read():
     return data
 
 
+def cancelled(seconds):
+    """Waits out a turn. Ctrl+C ends it; Escape does nothing, as with Grok."""
+    end = time.time() + seconds
+    while (left := end - time.time()) > 0:
+        if select.select([0], [], [], left)[0] and b"\x03" in read():
+            return True
+    return False
+
+
 trusted = config + "/trusted"
 if not os.path.exists(trusted):
     show("Do you trust the contents of this directory?", os.getcwd(), "", "y Yes, proceed", "n No, quit")
@@ -149,6 +159,8 @@ while True:
             ready("spoiled")
         elif line:
             show("❯ " + line, "", "⠸ Waiting for response… 1.1s", "❯", "stand-in")
-            time.sleep(6 if line == "work" else 2)
-            save(said() + [line])
-            ready("❯ " + line, "heard: " + line)
+            if cancelled({"work": 6, "long work": 60}.get(line, 2)):
+                ready("❯ " + line, "Turn cancelled by user")
+            else:
+                save(said() + [line])
+                ready("❯ " + line, "heard: " + line)

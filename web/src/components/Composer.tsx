@@ -20,7 +20,7 @@ export function Composer({
   blocker: string | null
   sending: boolean
   onSend: (text: string) => Promise<unknown>
-  /** Set while the bot works: the button then presses Escape. */
+  /** Set while the bot works: the button then ends the turn. */
   onInterrupt?: () => void
 }) {
   const [text, setText] = useState(() => loadDraft(name))
@@ -112,7 +112,7 @@ export function Composer({
             </DropdownMenuContent>
           </DropdownMenu>
           {onInterrupt && text === '' ? (
-            <Button variant="danger" size="icon" aria-label="Interrupt" title="Press Escape" className="rounded-full" onClick={onInterrupt}>
+            <Button variant="danger" size="icon" aria-label="Interrupt" title="Interrupt" className="rounded-full" onClick={onInterrupt}>
               <Square className="h-4 w-4" />
             </Button>
           ) : (

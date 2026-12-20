@@ -789,6 +789,25 @@ impl AgentProvider for TerminalAgent {
 
 #[async_trait]
 impl TerminalControl for TerminalAgent {
+    async fn interrupt(&self, binding: &Binding) -> Result<(), CoreError> {
+        let (terminal, engine) = self.terminal(binding)?;
+        let found = self.running_pane(engine, terminal).await?;
+        let kind = self
+            .kind_of(binding)
+            .ok_or_else(|| unsupported("an interrupt of this kind of agent"))?;
+        let reason = self
+            .assess(engine, Some(kind), &terminal.expect_process, &found)
+            .await;
+        // The turn has ended. Grok quits on a second Ctrl+C at its composer.
+        if reason == StatusReason::Ready {
+            return Ok(());
+        }
+        engine
+            .send_keys(&found.session, &[Input::Key(kind.interrupt_key())])
+            .await
+            .map_err(engine_error)
+    }
+
     async fn resize(&self, binding: &Binding, size: PaneSize) -> Result<(), CoreError> {
         let (terminal, engine) = self.terminal(binding)?;
         let found = self.running_pane(engine, terminal).await?;

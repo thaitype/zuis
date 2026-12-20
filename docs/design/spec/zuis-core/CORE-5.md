@@ -44,3 +44,10 @@ Three things to know:
   (measured on 2.1.353). The transcript is not affected.
 - A `herdr` window attached to the session decides the size: a resize does not last.
 - The last resize wins, also between two browsers.
+
+## Interrupt
+
+An interrupt types the one key the bot's kind names for ending a turn: `Escape` for Claude Code,
+`C-c` for Grok, which takes no notice of Escape then (measured on 2.0.25). A ready agent is given
+nothing, because Grok quits on a second Ctrl+C at its composer. A bot whose agent is not running
+is refused (`bot_not_running`). It takes no epoch.

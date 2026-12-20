@@ -79,6 +79,7 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
   })
   const send = useAction((api, text: string) => api.send(name, text))
   const keys = useAction((api, key: string) => api.keys(name, [key], bot.epoch))
+  const interrupt = useAction((api) => api.interrupt(name))
 
   // Only where the pane that gets the keys is in sight, and there is a real keyboard.
   const captureOn = useKeyCapture()
@@ -226,7 +227,7 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
               blocker={sendBlocker(bot)}
               sending={send.isPending}
               onSend={(text) => send.mutateAsync(text, failed)}
-              onInterrupt={status === 'working' ? () => keys.mutate('Escape', failed) : undefined}
+              onInterrupt={status === 'working' ? () => interrupt.mutate(undefined, failed) : undefined}
             />
           </>
         ) : (
