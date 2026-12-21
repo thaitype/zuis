@@ -28,3 +28,6 @@ createRoot(document.getElementById('root')!).render(
     </ApiContext.Provider>
   </StrictMode>,
 )
+
+const proofUnused = 1
+var proofVar = 2
