@@ -10,6 +10,7 @@ export function TopBar() {
       <Link to="/bots" className="flex items-center gap-2 text-xl leading-none font-extrabold tracking-[-0.03em]">
         <img src="/favicon.svg" alt="" className="h-[26px] w-[26px]" />
         zuis
+        <span className="text-xs font-normal tracking-normal text-muted-fg">{__ZUIS_VERSION__}</span>
       </Link>
       <div className="flex items-center gap-1">
         <Button asChild variant="ghost" size="icon">
