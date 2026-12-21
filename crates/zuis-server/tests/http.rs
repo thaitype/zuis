@@ -326,8 +326,14 @@ async fn t10_a_bot_from_create_to_remove() {
     assert!(created["agent"].get("agent_session").is_none());
     // Said, as null, before anything happened.
     assert!(created["last_active_at"].is_null() && created.get("last_active_at").is_some());
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").expect("host name");
-    assert_eq!(created["machine"], host.trim());
+    // `hostname` is on Linux and macOS alike.
+    let host = std::process::Command::new("hostname")
+        .output()
+        .expect("hostname");
+    assert_eq!(
+        created["machine"],
+        String::from_utf8_lossy(&host.stdout).trim()
+    );
 
     s.start("a").await;
     let bot = s.client.bot("a").await.expect("get");

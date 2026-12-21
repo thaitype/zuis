@@ -1,0 +1,18 @@
+# Licence and source rules for the Rust dependencies. Checked by CI:
+#   cargo deny --workspace check licenses bans sources
+[licenses]
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0"]
+unused-allowed-license = "allow"
+# Public domain is allowed for SQLite only. It needs no entry: libsqlite3-sys,
+# which carries the SQLite source, declares MIT.
+# Workspace crates are not published, but their licence is still checked.
+private = { ignore = false }
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

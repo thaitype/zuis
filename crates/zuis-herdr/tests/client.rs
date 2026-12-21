@@ -521,7 +521,7 @@ fn noting_program(dir: &std::path::Path) -> (PathBuf, PathBuf) {
     let program = dir.join("noting-herdr");
     let notes = dir.join("notes");
     let script = format!(
-        "#!/bin/sh\nread -r _ _ _ _ _ sid _ < /proc/$$/stat\necho \"$* mark=$MARK leader=$((sid == $$))\" >> {}\n",
+        "#!/bin/sh\nif [ -r /proc/$$/stat ]; then read -r _ _ _ _ _ sid _ < /proc/$$/stat; else sid=$(ps -o pgid= -p $$ | tr -d ' '); fi\necho \"$* mark=$MARK leader=$((sid == $$))\" >> {}\n",
         notes.display()
     );
     std::fs::write(&program, script).expect("script");
