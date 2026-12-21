@@ -14,13 +14,15 @@ ZUIS is not affiliated with Anthropic, xAI or Herdr. Each of their tools has its
 
 ## Requirements
 
-- Linux (the only system it has been tried on)
-- Rust 1.98 or newer
+- Linux (tried with real agents) or macOS (CI builds it and passes the tests there; not tried with real agents)
+- Rust, from [rustup](https://rustup.rs): `rust-toolchain.toml` pins 1.98.0 and rustup installs it
 - A C compiler (SQLite is built from source)
 - `git`
 - Node 22.12 or newer and pnpm, only for the web UI
-- Herdr (tried with 0.9.5)
+- Herdr 0.9.5 (the version it was tried with)
 - At least one of the programs below, signed in
+
+Windows is not supported.
 
 ## Supported programs
 
@@ -31,15 +33,24 @@ ZUIS is not affiliated with Anthropic, xAI or Herdr. Each of their tools has its
 
 Grok works in its minimal mode only; see the [limitations](docs/limitations.md#grok).
 
-## Install
+## Build from source
 
-From a clone of this repository:
+There are no prebuilt binaries yet. Build from a clone of this repository (check out a tag such as
+`v0.4.0` for a release):
 
 ```sh
 pnpm install && pnpm --filter web build   # the web UI; leave it out for none
 cargo install --locked --path crates/zuis-server
 cargo install --locked --path crates/zuis-cli
 ```
+
+`cargo install` puts `zuisd` and `zuis` in `~/.cargo/bin`, which `rustup` puts on your `PATH`. To
+build in the repository instead, run `cargo build --release`: the binaries are then
+`target/release/zuisd` and `target/release/zuis`. Build the web UI first either way, because
+`zuisd` takes `web/dist` in when it is compiled.
+
+`zuis --version` and `zuisd --version` print the version; so do `/v1/health` and the top bar of the
+web UI. Releases are described in [docs/releasing.md](docs/releasing.md).
 
 ## Start the daemon
 

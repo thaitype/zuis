@@ -15,7 +15,8 @@ everywhere else, and `scripts/check-version.sh` (run by CI) fails when anything 
 
    It needs a clean tree and a version greater than the current one. It sets the workspace version,
    the versions of the `zuis-*` crates in `[workspace.dependencies]`, `Cargo.lock` (through
-   `cargo`) and `web/package.json`, and turns `[Unreleased]` into `[X.Y.Z]` with today's date.
+   `cargo`), `api/openapi.json` and `web/package.json`, turns `[Unreleased]` into `[X.Y.Z]` with
+   today's date, and adds its link at the bottom.
    Commit the result.
 2. Open a pull request into `main` and wait for green checks.
 3. Merge it **without squashing** (a merge commit or a fast-forward), so the commit that is tagged
