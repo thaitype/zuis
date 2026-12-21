@@ -7,6 +7,10 @@ the HTTP API or the web UI.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
+The first tagged release.
+
 ### Added
 
 - The web UI, served by `zuisd` itself. A bot list with its status, a transcript, a live
@@ -38,3 +42,4 @@ the HTTP API or the web UI.
 - Interrupt sends the key of the bot's own kind.
 
 [Unreleased]: https://github.com/thaitype/zuis/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/thaitype/zuis/tree/v0.4.0
