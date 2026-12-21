@@ -33,3 +33,11 @@ pub use time::OffsetDateTime as Timestamp;
 pub use transcript::{
     SessionSummary, ToolCall, Transcript, TranscriptStamp, Turn, TurnRole, Usage, Window,
 };
+
+#[cfg(test)]
+mod proof {
+    #[test]
+    fn fails() {
+        assert_eq!(1 + 1, 3);
+    }
+}
