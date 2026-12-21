@@ -33,3 +33,5 @@ pub use time::OffsetDateTime as Timestamp;
 pub use transcript::{
     SessionSummary, ToolCall, Transcript, TranscriptStamp, Turn, TurnRole, Usage, Window,
 };
+
+fn   badly_formatted ( ) {  }
