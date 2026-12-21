@@ -33,3 +33,8 @@ pub use time::OffsetDateTime as Timestamp;
 pub use transcript::{
     SessionSummary, ToolCall, Transcript, TranscriptStamp, Turn, TurnRole, Usage, Window,
 };
+
+#[allow(dead_code)]
+pub fn proof() -> i32 {
+    return 1;
+}
