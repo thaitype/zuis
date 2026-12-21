@@ -7,7 +7,7 @@ the HTTP API or the web UI.
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-21
+## [0.3.9] - 2026-12-21
 
 The first tagged release.
 
