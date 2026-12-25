@@ -1,0 +1,57 @@
+---
+title: Getting a token
+status: draft
+follows: [PRN-11]
+---
+
+`zuis` is a machine client of zuisd (`SERVER-5`). Before a command it gets a token, and it sends
+the token as `Authorization: Bearer` on every request of that command.
+
+## Which client
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `ZUIS_CLIENT_ID` | the client id | from the client file |
+| `ZUIS_CLIENT_SECRET_FILE` | a file holding the secret | — |
+| `ZUIS_CLIENT_SECRET` | the secret itself; `zuis` warns when it is used | — |
+| `ZUIS_CLIENT_ISSUER` | where the client gets its token: `zuisd` or `oidc` | `zuisd` |
+
+With `ZUIS_CLIENT_ID` set, `zuis` uses that client, and its secret from `ZUIS_CLIENT_SECRET_FILE`
+or `ZUIS_CLIENT_SECRET`. Both set, or neither, is exit 2. Without `ZUIS_CLIENT_ID`, it reads the
+client file that zuisd wrote (`SERVER-3`), which is always the client `local` of zuisd's own
+issuer. `ZUIS_CLIENT_ISSUER` is read only with `ZUIS_CLIENT_ID`. Any other value is exit 2.
+
+## Getting it
+
+`zuis` reads `GET /v1/auth/status`, which says whether auth is on and gives the token URL of
+zuisd and, with OIDC on, the IdP's token URL and zuis's audience.
+
+- Auth off: `zuis` sends no token.
+- `zuisd`: `POST /v1/auth/token` at zuisd.
+- `oidc`: the IdP's token URL, with `audience` set to zuis's audience.
+
+The token is kept in memory for one run and never written to disk.
+
+## No fallback
+
+A client that cannot get a token is an error, also when its issuer does not answer. `zuis` never
+tries the client `local`, or the other issuer, by itself. For a client set by `ZUIS_CLIENT_*`
+the message names the client and the issuer, and says how to use the client file instead: unset
+`ZUIS_CLIENT_ID`, `ZUIS_CLIENT_SECRET` and `ZUIS_CLIENT_SECRET_FILE`.
+
+A refused credential, at the token URL or later with 401, exits 1 and names the client id and
+where its secret came from. An issuer that does not answer exits 3.
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `auth status` | whether auth is on, which ways, and which client this is |
+| `auth setup-code` | asks zuisd for a new setup code and prints it |
+| `auth password` | changes the instance password |
+| `auth sign-out-all` | ends every browser session |
+| `auth log [-n <rows>]` | prints the audit log, newest first |
+| `client add <name>` | makes a client and prints its id and secret once |
+| `client ls` | lists clients, without secrets |
+| `client disable <name>`, `client enable <name>` | turns a client off or on |
+| `client rotate <name>` | gives a client a new secret, printed once; its old tokens stop working |
