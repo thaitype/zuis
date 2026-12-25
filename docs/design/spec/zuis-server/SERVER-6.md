@@ -86,9 +86,10 @@ and a reader that keeps passing `after` misses none.
 
 Readers:
 
-- The web UI has a page `/logs` across bots, with a bot filter. It is opened from the account
-  menu, and from a bot page filtered to that bot. It reads `before=latest`, then polls with `after`
-  every 10 seconds, and shows the newest entry first.
+- The web UI has a page `/logs` across bots, with the filters `bot`, `from_bot` and "Bot messages
+  only" (`sender=bot`). It is opened from the account menu, and from a bot page filtered to that
+  bot. It reads `before=latest`, then polls with `after` every 10 seconds, and shows the newest
+  entry first.
 - `zuis logs` (`CLI-1`) reads the same way, and polls every 500 ms with `--follow`.
 - On 409 both start again from `before=latest` with the new epoch.
 

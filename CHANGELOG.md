@@ -17,7 +17,8 @@ the HTTP API or the web UI.
   `GET /v1/logs` reads it by cursor (`after`, `before`, `before=latest`, `limit` up to 1000), with
   the filters `bot`, `from_bot`, `sender=bot`, `state`, `ref`, `q`, `since` and `until`, and an
   `epoch` that a new database changes (409 `logs_reset`). The web UI gets a page `/logs`, from the
-  account menu or filtered from a bot page, newest first, and
+  account menu or filtered from a bot page, newest first, with the filters bot, from bot and "Bot
+  messages only", and
   `zuis logs [--bot <name>] [--from-bot <name>] [--sender bot] [-n <rows>] [--follow] [--json]`
   prints them. Nothing is deleted;
   `ZUIS_LOGS_WARN_SIZE` (default `1G`, `0` off) logs a warning for each new message while

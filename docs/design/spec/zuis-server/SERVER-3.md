@@ -31,8 +31,10 @@ itself at start, before it reads `config.toml` or takes its lock. The move code 
   the old file.
 - A file that is both in the old place and in the new one stops zuisd, naming both paths. Nothing
   is overwritten.
-- The hook logs are not moved, since they are emptied at each start.
+- The old hook logs (`sessions/*.jsonl` in the old state directory) are removed, not moved, since
+  they are emptied at each start; so the old folder can be emptied.
 - It prints one line for each file moved, and removes an old `zuis` folder that is left empty.
+  Anything else left in one keeps the folder, and zuisd names it.
 - Bot homes are never moved, also those under `$XDG_DATA_HOME/zuis/bots`.
 
 The move reads `XDG_CONFIG_HOME` and `XDG_STATE_HOME` by the rules of 0.5 (a relative one is
