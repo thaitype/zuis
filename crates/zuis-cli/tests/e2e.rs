@@ -48,7 +48,7 @@ fn listening<'a>(herdr: &Herdr, line: &'a str) -> &'a str {
         .trim()
         .strip_prefix("zuisd listening on ")
         .expect("url");
-    let config = herdr.base().join("c");
+    let config = herdr.base().join("h/.zuis");
     CONFIGS.lock().expect("lock").push((url.to_owned(), config));
     url
 }
@@ -63,13 +63,13 @@ fn config_of(url: &str) -> PathBuf {
 /// client file and gets a token (CLI-3).
 async fn zuis(url: &str, args: &[&str], input: &str) -> Ran {
     let config = config_of(url);
-    let env = [("XDG_CONFIG_HOME", config.to_str().expect("utf8"))];
+    let env = [("ZUIS_HOME", config.to_str().expect("utf8"))];
     zuis_env(url, args, input, &env).await
 }
 
 /// An API client that has a token, as `zuis` gets it.
 async fn api(url: &str) -> zuis_api::Client {
-    let text = fs::read_to_string(config_of(url).join("zuis/client")).expect("client file");
+    let text = fs::read_to_string(config_of(url).join("node/state/client")).expect("client file");
     let value = |key: &str| {
         let prefix = format!("{key}=");
         let found = text.lines().find_map(|l| l.strip_prefix(&prefix));
@@ -109,8 +109,8 @@ async fn t16_a_bot_through_the_cli() {
     let zuisd = build_zuisd();
     let herdr = Herdr::new();
     let stand_in = herdr.stand_in();
-    let config = herdr.base().join("c/zuis");
-    fs::create_dir(&config).expect("dir");
+    let config = herdr.base().join("h/.zuis/node/config");
+    fs::create_dir_all(&config).expect("dir");
     fs::write(
         config.join("config.toml"),
         format!(
@@ -172,8 +172,8 @@ async fn t16_a_first_message_and_a_chosen_session() {
     let zuisd = build_zuisd();
     let herdr = Herdr::new();
     let stand_in = herdr.stand_in();
-    let config = herdr.base().join("c/zuis");
-    fs::create_dir(&config).expect("dir");
+    let config = herdr.base().join("h/.zuis/node/config");
+    fs::create_dir_all(&config).expect("dir");
     fs::write(
         config.join("config.toml"),
         format!(
@@ -322,8 +322,8 @@ async fn t20_the_transcript_follows_clear() {
     let zuisd = build_zuisd();
     let herdr = Herdr::new();
     let stand_in = herdr.stand_in();
-    let config = herdr.base().join("c/zuis");
-    fs::create_dir(&config).expect("dir");
+    let config = herdr.base().join("h/.zuis/node/config");
+    fs::create_dir_all(&config).expect("dir");
     fs::write(
         config.join("config.toml"),
         format!(
@@ -418,8 +418,8 @@ async fn t20_the_transcript_follows_clear() {
 /// `zuisd` with the stand-in as the profile `stand-in`.
 fn serve(herdr: &Herdr) -> (Daemon, String) {
     let stand_in = herdr.stand_in();
-    let config = herdr.base().join("c/zuis");
-    fs::create_dir(&config).expect("dir");
+    let config = herdr.base().join("h/.zuis/node/config");
+    fs::create_dir_all(&config).expect("dir");
     fs::write(
         config.join("config.toml"),
         format!(

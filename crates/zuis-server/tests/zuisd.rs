@@ -91,7 +91,7 @@ fn stopped(mut zuisd: Zuisd) -> String {
 
 /// A token of the client `local`, from the client file zuisd wrote.
 async fn bearer(url: &str, dir: &tempfile::TempDir) -> String {
-    let file = fs::read_to_string(dir.path().join(".config/zuis/client")).expect("client file");
+    let file = fs::read_to_string(dir.path().join(".zuis/node/state/client")).expect("client file");
     let value = |key: &str| {
         let prefix = format!("{key}=");
         file.lines()
@@ -170,8 +170,8 @@ fn t10_a_bad_auth_variable_stops_the_start_before_anything_is_made() {
         let error = refused_with(&dir, &["--listen", "127.0.0.1:0"], &[(name, value)]);
         assert!(error.contains(name), "{error}");
     }
-    assert!(!dir.path().join(".local/state/zuis").exists());
-    assert!(!dir.path().join(".config/zuis/client").exists());
+    assert!(!dir.path().join(".zuis/node/state").exists());
+    assert!(!dir.path().join(".zuis/node/state/client").exists());
 }
 
 #[tokio::test]
@@ -201,7 +201,7 @@ async fn t12_it_serves_keeps_state_and_leaves_cleanly() {
         home: None,
     };
     let created = client.create(&bot).await.expect("create");
-    let home = dir.path().join(".local/share/zuis/bots/a");
+    let home = dir.path().join(".zuis/node/bots/a");
     assert_eq!(PathBuf::from(&created.home), home);
     assert!(home.join("CLAUDE.md").is_file());
 
@@ -221,7 +221,7 @@ async fn t12_it_serves_keeps_state_and_leaves_cleanly() {
 #[test]
 fn t21_a_bad_config_stops_the_start() {
     let dir = tempfile::tempdir().expect("dir");
-    let config = dir.path().join(".config/zuis");
+    let config = dir.path().join(".zuis/node/config");
     fs::create_dir_all(&config).expect("dir");
     fs::write(
         config.join("config.toml"),
@@ -233,11 +233,11 @@ fn t21_a_bad_config_stops_the_start() {
         error.contains("config.toml") && error.contains("mine"),
         "{error}"
     );
-    assert!(!dir.path().join(".local/state/zuis/zuis.db").exists());
+    assert!(!dir.path().join(".zuis/node/state/zuis.db").exists());
 }
 
 #[test]
-fn t21_the_directories_follow_xdg() {
+fn t21_the_directories_are_under_zuis_home() {
     let env = |pairs: &[(&str, &str)]| {
         let pairs: Vec<(String, OsString)> = pairs
             .iter()
@@ -250,20 +250,39 @@ fn t21_the_directories_follow_xdg() {
                 .map(|(_, v)| v.clone())
         })
     };
-    let plain = env(&[("HOME", "/srv/u"), ("XDG_STATE_HOME", "relative")]).expect("dirs");
-    assert_eq!(plain.config_home, PathBuf::from("/srv/u/.config"));
-    assert_eq!(plain.state, PathBuf::from("/srv/u/.local/state/zuis"));
-    assert_eq!(plain.bots, PathBuf::from("/srv/u/.local/share/zuis/bots"));
-    let set = env(&[
+    // XDG_STATE_HOME and XDG_DATA_HOME no longer place anything of 0.6.
+    let plain = env(&[
         ("HOME", "/srv/u"),
-        ("XDG_CONFIG_HOME", "/c"),
         ("XDG_STATE_HOME", "/s"),
         ("XDG_DATA_HOME", "/d"),
     ])
     .expect("dirs");
+    assert_eq!(plain.config, PathBuf::from("/srv/u/.zuis/node/config"));
+    assert_eq!(plain.state, PathBuf::from("/srv/u/.zuis/node/state"));
+    assert_eq!(plain.bots, PathBuf::from("/srv/u/.zuis/node/bots"));
+    // The socket of Herdr stays under XDG_CONFIG_HOME (HERDR-3).
+    assert_eq!(plain.config_home, PathBuf::from("/srv/u/.config"));
+    let set = env(&[
+        ("HOME", "/srv/u"),
+        ("ZUIS_HOME", "/z"),
+        ("XDG_CONFIG_HOME", "/c"),
+    ])
+    .expect("dirs");
+    assert_eq!(set.state, PathBuf::from("/z/node/state"));
+    assert_eq!(set.bots, PathBuf::from("/z/node/bots"));
     assert_eq!(set.config_home, PathBuf::from("/c"));
-    assert_eq!(set.state, PathBuf::from("/s/zuis"));
-    assert_eq!(set.bots, PathBuf::from("/d/zuis/bots"));
+    // Where 0.5 kept them, by its rules: a relative path is ignored.
+    let old = env(&[("HOME", "/srv/u"), ("XDG_STATE_HOME", "relative")]).expect("dirs");
+    assert_eq!(old.old.old_config, PathBuf::from("/srv/u/.config/zuis"));
+    assert_eq!(old.old.old_state, PathBuf::from("/srv/u/.local/state/zuis"));
+    let old = env(&[
+        ("HOME", "/srv/u"),
+        ("XDG_CONFIG_HOME", "/c"),
+        ("XDG_STATE_HOME", "/s"),
+    ])
+    .expect("dirs");
+    assert_eq!(old.old.old_config, PathBuf::from("/c/zuis"));
+    assert_eq!(old.old.old_state, PathBuf::from("/s/zuis"));
     assert!(env(&[]).is_err());
 }
 
@@ -317,13 +336,13 @@ fn mode(path: &std::path::Path) -> u32 {
 }
 
 fn client_file(dir: &tempfile::TempDir) -> PathBuf {
-    dir.path().join(".config/zuis/client")
+    dir.path().join(".zuis/node/state/client")
 }
 
 #[tokio::test]
 async fn t31_the_first_start_makes_the_key_and_the_client_file_and_later_starts_keep_them() {
     let dir = tempfile::tempdir().expect("dir");
-    let key = dir.path().join(".local/state/zuis/token-key");
+    let key = dir.path().join(".zuis/node/state/token-key");
     let mut child = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
     let url = started(&mut child).expect("start");
     assert_eq!(fs::read(&key).expect("key").len(), 32);
@@ -402,7 +421,7 @@ async fn t31_a_lost_client_file_rotates_local_at_start() {
 #[test]
 fn t31_a_client_file_that_is_a_link_is_refused_and_not_written_through() {
     let dir = tempfile::tempdir().expect("dir");
-    let config = dir.path().join(".config/zuis");
+    let config = dir.path().join(".zuis/node/state");
     fs::create_dir_all(&config).expect("dir");
     let target = dir.path().join("target");
     fs::write(&target, "keep").expect("target");
@@ -416,9 +435,9 @@ fn t31_a_client_file_that_is_a_link_is_refused_and_not_written_through() {
 }
 
 #[test]
-fn t31_an_open_config_directory_of_ours_is_tightened_and_said_once() {
+fn t31_an_open_state_directory_of_ours_is_tightened_and_said_once() {
     let dir = tempfile::tempdir().expect("dir");
-    let config = dir.path().join(".config/zuis");
+    let config = dir.path().join(".zuis/node/state");
     fs::create_dir_all(&config).expect("dir");
     fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).expect("chmod");
     let mut child = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
@@ -489,7 +508,7 @@ async fn t31_with_auth_off_every_route_is_open_and_writes_are_audited_with_via_n
         .expect("answer");
     assert_eq!(answer.status(), 401);
     stop(child);
-    let db = zuis_store::SqliteDb::open(&dir.path().join(".local/state/zuis/zuis.db")).expect("db");
+    let db = zuis_store::SqliteDb::open(&dir.path().join(".zuis/node/state/zuis.db")).expect("db");
     let rows = zuis_store::auth::audit_newest(&db, 10).await.expect("log");
     let line = |r: &zuis_store::auth::Audit| {
         format!(
@@ -520,14 +539,16 @@ async fn t31_a_home_over_the_secrets_is_refused_and_an_older_bot_with_one_is_war
         profile: "claude".into(),
         home: Some(path.to_string_lossy().into_owned()),
     };
+    // The directories are made at the first start of a zuisd that had none.
+    fs::create_dir_all(dir.path().join(".zuis/node/config")).expect("dir");
     let refused = [
         dir.path().to_owned(),
-        dir.path().join(".config"),
-        dir.path().join(".config/zuis"),
-        dir.path().join(".config/zuis/inside"),
-        dir.path().join(".local/state/zuis"),
-        dir.path().join(".local/state/zuis/sessions"),
-        dir.path().join(".local/state"),
+        dir.path().join(".zuis"),
+        dir.path().join(".zuis/node"),
+        dir.path().join(".zuis/node/config"),
+        dir.path().join(".zuis/node/config/inside"),
+        dir.path().join(".zuis/node/state"),
+        dir.path().join(".zuis/node/state/sessions"),
         PathBuf::from("/"),
     ];
     for path in refused {
@@ -543,12 +564,15 @@ async fn t31_a_home_over_the_secrets_is_refused_and_an_older_bot_with_one_is_war
         );
     }
     assert!(
-        !dir.path().join(".config/zuis/inside").exists(),
+        !dir.path().join(".zuis/node/config/inside").exists(),
         "nothing was written"
     );
     // A link into the config directory is no way round it.
-    std::os::unix::fs::symlink(dir.path().join(".config/zuis"), dir.path().join("sneaky"))
-        .expect("link");
+    std::os::unix::fs::symlink(
+        dir.path().join(".zuis/node/config"),
+        dir.path().join("sneaky"),
+    )
+    .expect("link");
     let failed = client.create(&home(dir.path().join("sneaky"))).await;
     assert!(
         matches!(failed, Err(zuis_api::ClientError::Api { status: 409, .. })),
@@ -559,11 +583,11 @@ async fn t31_a_home_over_the_secrets_is_refused_and_an_older_bot_with_one_is_war
     stop(child);
 
     // A bot of an older zuis with such a home is kept, and said so at each start.
-    let db = zuis_store::SqliteDb::open(&dir.path().join(".local/state/zuis/zuis.db")).expect("db");
+    let db = zuis_store::SqliteDb::open(&dir.path().join(".zuis/node/state/zuis.db")).expect("db");
     use zuis_store::Db;
     let move_home = zuis_store::Stmt::new("UPDATE bots SET home = ? WHERE name = 'x'").bind(
         dir.path()
-            .join(".config/zuis")
+            .join(".zuis/node/config")
             .to_string_lossy()
             .into_owned(),
     );
@@ -578,7 +602,7 @@ async fn t31_a_home_over_the_secrets_is_refused_and_an_older_bot_with_one_is_war
         assert_eq!(client.bot("x").await.expect("kept").name, "x");
         let said = stopped(again);
         assert!(
-            said.contains("bot x") && said.contains(".config/zuis"),
+            said.contains("bot x") && said.contains(".zuis/node/config"),
             "{said}"
         );
     }
@@ -831,4 +855,164 @@ fn t55_oidc_refuses_a_bad_start_naming_the_variable() {
     assert!(refused_with(&dir, &args, &env).contains("ZUIS_AUTH_OIDC_AUDIENCE"));
     // The local ways off without OIDC.
     assert!(refused_with(&dir, &args, &[("ZUIS_AUTH_LOCAL", "false")]).contains("ZUIS_AUTH_LOCAL"));
+}
+
+// ---- ZUIS_HOME and the files of 0.5 (SERVER-3) ----
+
+/// Puts what a started zuisd of 0.6 keeps where 0.5 kept it, so that the next
+/// start finds a 0.5 install.
+fn as_0_5(dir: &tempfile::TempDir) {
+    let root = dir.path();
+    let (state, config) = (root.join(".local/state/zuis"), root.join(".config/zuis"));
+    fs::create_dir_all(&state).expect("dir");
+    fs::create_dir_all(&config).expect("dir");
+    let new = root.join(".zuis/node/state");
+    for entry in fs::read_dir(&new).expect("state") {
+        let name = entry.expect("entry").file_name();
+        let name = name.to_string_lossy().into_owned();
+        match name.as_str() {
+            "client" => fs::rename(new.join(&name), config.join(&name)).expect("move"),
+            "sessions" => {}
+            _ => fs::rename(new.join(&name), state.join(&name)).expect("move"),
+        }
+    }
+    fs::remove_dir_all(root.join(".zuis")).expect("remove");
+}
+
+#[tokio::test]
+async fn t22_a_start_moves_the_files_of_0_5_and_keeps_the_bots_and_the_key() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut first = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut first).expect("start");
+    let client = Client::new(&url)
+        .expect("client")
+        .with_bearer(bearer(&url, &dir).await);
+    let bot = CreateBot {
+        name: "a".into(),
+        profile: "claude".into(),
+        home: None,
+    };
+    client.create(&bot).await.expect("create");
+    stop(first);
+    let key = fs::read(dir.path().join(".zuis/node/state/token-key")).expect("key");
+    let client_file = fs::read(dir.path().join(".zuis/node/state/client")).expect("client");
+    as_0_5(&dir);
+    // A bot home of 0.5, in the data directory, is not a thing to move.
+    let kept = dir.path().join(".local/share/zuis/bots/old/CLAUDE.md");
+    fs::create_dir_all(kept.parent().expect("dir")).expect("dir");
+    fs::write(&kept, "old home").expect("home");
+    fs::create_dir_all(dir.path().join(".config/zuis")).expect("dir");
+    fs::write(dir.path().join(".config/zuis/config.toml"), "").expect("config");
+
+    let mut again = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut again).expect("start again");
+    let client = Client::new(&url)
+        .expect("client")
+        .with_bearer(bearer(&url, &dir).await);
+    assert_eq!(client.bot("a").await.expect("kept").name, "a");
+    let said = stopped(again);
+    let new = dir.path().join(".zuis/node");
+    assert_eq!(fs::read(new.join("state/token-key")).expect("key"), key);
+    assert_eq!(
+        fs::read(new.join("state/client")).expect("client"),
+        client_file
+    );
+    assert!(new.join("config/config.toml").is_file());
+    assert!(
+        !dir.path().join(".local/state/zuis").exists(),
+        "old state folder removed"
+    );
+    assert!(
+        !dir.path().join(".config/zuis").exists(),
+        "old config folder removed"
+    );
+    assert_eq!(
+        fs::read_to_string(&kept).expect("home"),
+        "old home",
+        "bot homes stay"
+    );
+    assert!(
+        said.contains("moved") && said.contains("token-key"),
+        "{said}"
+    );
+}
+
+#[test]
+fn t22_a_running_0_5_zuisd_stops_the_start_and_nothing_is_moved() {
+    let dir = tempfile::tempdir().expect("dir");
+    let state = dir.path().join(".local/state/zuis");
+    fs::create_dir_all(&state).expect("dir");
+    fs::write(state.join("token-key"), [7u8; 32]).expect("key");
+    let lock = fs::File::create(state.join("zuisd.lock")).expect("lock");
+    lock.try_lock().expect("held, as a zuisd of 0.5 holds it");
+    let error = refused(&dir, &["--listen", "127.0.0.1:0"]);
+    assert!(
+        error.contains("0.5") && error.contains("zuisd.lock"),
+        "{error}"
+    );
+    assert!(state.join("token-key").exists());
+    assert!(!dir.path().join(".zuis").exists(), "nothing was made");
+}
+
+#[test]
+fn t22_both_places_stop_the_start_naming_both_paths() {
+    let dir = tempfile::tempdir().expect("dir");
+    let old = dir.path().join(".config/zuis/config.toml");
+    let new = dir.path().join(".zuis/node/config/config.toml");
+    for path in [&old, &new] {
+        fs::create_dir_all(path.parent().expect("dir")).expect("dir");
+        fs::write(path, "").expect("file");
+    }
+    let error = refused(&dir, &["--listen", "127.0.0.1:0"]);
+    assert!(
+        error.contains(&old.display().to_string()) && error.contains(&new.display().to_string()),
+        "{error}"
+    );
+}
+
+#[test]
+fn t21_a_relative_zuis_home_stops_the_start_naming_the_variable() {
+    let dir = tempfile::tempdir().expect("dir");
+    let error = refused_with(
+        &dir,
+        &["--listen", "127.0.0.1:0"],
+        &[("ZUIS_HOME", "relative/dir")],
+    );
+    assert!(
+        error.contains("ZUIS_HOME") && error.contains("absolute"),
+        "{error}"
+    );
+    assert!(!dir.path().join("relative").exists() && !dir.path().join(".zuis").exists());
+}
+
+#[tokio::test]
+async fn t21_zuis_home_places_everything_and_moves_nothing_of_the_default() {
+    let dir = tempfile::tempdir().expect("dir");
+    let elsewhere = dir.path().join("elsewhere");
+    let env = [("ZUIS_HOME", elsewhere.to_str().expect("utf8"))];
+    let mut child = zuisd_with(&dir, &["--listen", "127.0.0.1:0"], &env);
+    started(&mut child).expect("start");
+    stop(child);
+    for file in [
+        "node/state/zuis.db",
+        "node/state/token-key",
+        "node/state/client",
+        "node/state/zuisd.lock",
+    ] {
+        assert!(elsewhere.join(file).exists(), "{file}");
+    }
+    assert!(!dir.path().join(".zuis").exists());
+}
+
+#[test]
+fn t21_a_bad_logs_warn_size_stops_the_start_naming_the_variable() {
+    let dir = tempfile::tempdir().expect("dir");
+    for bad in ["lots", "-1", "1.5G", "10T", ""] {
+        let error = refused_with(
+            &dir,
+            &["--listen", "127.0.0.1:0"],
+            &[("ZUIS_LOGS_WARN_SIZE", bad)],
+        );
+        assert!(error.contains("ZUIS_LOGS_WARN_SIZE"), "{bad:?}: {error}");
+    }
 }

@@ -25,8 +25,8 @@ use zuis_server::registry::{ProfileBase, SqliteRegistry};
 
 struct Server {
     dir: tempfile::TempDir,
-    /// `$XDG_CONFIG_HOME` of the CLI: the client file is in it.
-    config: std::path::PathBuf,
+    /// `ZUIS_HOME` of both: the client file is in `node/state`.
+    home: std::path::PathBuf,
     engine: Arc<FakeEngine>,
     url: String,
 }
@@ -52,7 +52,7 @@ async fn serve_with(auth_on: bool) -> Server {
     };
     let registry = Arc::new(
         SqliteRegistry::open(
-            &dir.path().join("state"),
+            &dir.path().join("zuis-home/node/state"),
             &[EngineKind("fake")],
             base_profiles,
         )
@@ -69,12 +69,12 @@ async fn serve_with(auth_on: bool) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let address = listener.local_addr().expect("address");
     let hosts = HostRule::new(address.ip(), address.port(), false);
-    let config = dir.path().join("config");
+    let home = dir.path().join("zuis-home");
     let auth = if auth_on {
-        let local = start_local(&db, &dir.path().join("state"), &config)
+        let local = start_local(&db, &home.join("node/state"))
             .await
             .expect("local");
-        Auth::on(local.key, db).with_config_home(config.clone())
+        Auth::on(local.key, db).with_state(home.join("node/state"))
     } else {
         Auth::off(db)
     };
@@ -82,7 +82,7 @@ async fn serve_with(auth_on: bool) -> Server {
     tokio::spawn(async move { axum::serve(listener, routes).await });
     Server {
         dir,
-        config,
+        home,
         engine,
         url: format!("http://{address}"),
     }
@@ -95,8 +95,8 @@ impl Server {
 
     /// With more variables than the config home.
     async fn with(&self, args: &[&str], env: &[(&str, &str)]) -> Ran {
-        let config = self.config.to_str().expect("utf8");
-        let mut all = vec![("XDG_CONFIG_HOME", config)];
+        let home = self.home.to_str().expect("utf8");
+        let mut all = vec![("ZUIS_HOME", home)];
         all.extend_from_slice(env);
         zuis_env(&self.url, args, "", &all).await
     }
@@ -556,7 +556,7 @@ async fn a_lost_answer_to_a_start_with_a_message_is_exit_4() {
 // ---- CLI-3: which client, and getting a token ----
 
 fn client_file(s: &Server) -> (String, String) {
-    let text = std::fs::read_to_string(s.config.join("zuis/client")).expect("client file");
+    let text = std::fs::read_to_string(s.home.join("node/state/client")).expect("client file");
     let value = |key: &str| {
         text.lines()
             .find_map(|l| l.strip_prefix(&format!("{key}=")))
@@ -578,13 +578,18 @@ async fn add(s: &Server, name: &str) -> String {
 #[tokio::test]
 async fn t21_with_auth_on_the_client_file_is_used_and_no_token_is_written() {
     let s = serve_auth().await;
+    let mut before: Vec<String> = walk(&s.home);
+    before.retain(|f| !f.contains("zuis.db"));
+    before.sort();
     assert_eq!(s.ok(&["ls"]).await.lines().count(), 1);
     s.ok(&["create", "a", "--profile", "claude"]).await;
     assert_eq!(s.ok(&["ls"]).await.lines().count(), 2);
     // Only zuisd's own files: the CLI keeps its token in memory.
-    let mut files: Vec<String> = walk(&s.config);
+    let mut files: Vec<String> = walk(&s.home);
+    files.retain(|f| !f.contains("zuis.db"));
     files.sort();
-    assert_eq!(files, ["zuis/client"]);
+    assert!(files.contains(&"node/state/client".to_owned()), "{files:?}");
+    assert_eq!(files, before, "the CLI wrote nothing");
 }
 
 fn walk(dir: &std::path::Path) -> Vec<String> {
@@ -612,7 +617,7 @@ async fn t21_without_a_client_file_or_client_id_it_is_exit_2() {
         &s.url,
         &["ls"],
         "",
-        &[("XDG_CONFIG_HOME", nowhere.to_str().expect("utf8"))],
+        &[("ZUIS_HOME", nowhere.to_str().expect("utf8"))],
     )
     .await;
     assert_eq!(missing.code, 2, "{}", missing.err);
@@ -968,8 +973,8 @@ const PASSWORD: &str = "a long enough password";
 
 impl Server {
     async fn with_input(&self, args: &[&str], input: &str) -> Ran {
-        let config = self.config.to_str().expect("utf8");
-        zuis_env(&self.url, args, input, &[("XDG_CONFIG_HOME", config)]).await
+        let home = self.home.to_str().expect("utf8");
+        zuis_env(&self.url, args, input, &[("ZUIS_HOME", home)]).await
     }
 
     /// The setup code that `zuis auth setup-code` prints.
@@ -1124,4 +1129,71 @@ async fn t43_the_log_is_printed_newest_first() {
     let bad = s.run(&["auth", "log", "-n", "0"]).await;
     assert_eq!(bad.code, 1, "{}", bad.err);
     assert!(bad.err.contains("invalid_request"), "{}", bad.err);
+}
+
+// ---- CLI-3: ZUIS_HOME ----
+
+#[tokio::test]
+async fn t21_a_relative_zuis_home_is_exit_2_naming_the_variable() {
+    let s = serve_auth().await;
+    let ran = zuis_env(
+        &s.url,
+        &["ls"],
+        "",
+        &[("HOME", "/nonexistent"), ("ZUIS_HOME", "relative")],
+    )
+    .await;
+    assert_eq!(ran.code, 2, "{}", ran.err);
+    assert!(
+        ran.err.contains("ZUIS_HOME") && ran.err.contains("absolute"),
+        "{}",
+        ran.err
+    );
+}
+
+#[tokio::test]
+async fn t21_without_zuis_home_the_client_file_is_under_home_dot_zuis() {
+    let s = serve_auth().await;
+    let user = s.dir.path().join("user");
+    let file = user.join(".zuis/node/state/client");
+    std::fs::create_dir_all(file.parent().expect("dir")).expect("dir");
+    std::fs::copy(s.home.join("node/state/client"), &file).expect("copy");
+    let home = user.to_str().expect("utf8");
+    let ran = zuis_env(&s.url, &["ls"], "", &[("HOME", home)]).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    // The variable of 0.5 places nothing now.
+    let other = [
+        ("HOME", s.dir.path().to_str().expect("utf8")),
+        ("XDG_CONFIG_HOME", home),
+    ];
+    let ran = zuis_env(&s.url, &["ls"], "", &other).await;
+    assert_eq!(ran.code, 2, "{}", ran.err);
+}
+
+#[tokio::test]
+async fn t21_when_only_the_file_of_0_5_is_there_the_message_says_to_start_zuisd_0_6() {
+    let s = serve_auth().await;
+    let user = s.dir.path().join("user");
+    let old = user.join(".config/zuis/client");
+    std::fs::create_dir_all(old.parent().expect("dir")).expect("dir");
+    std::fs::copy(s.home.join("node/state/client"), &old).expect("copy");
+    let home = user.to_str().expect("utf8");
+    let ran = zuis_env(&s.url, &["ls"], "", &[("HOME", home)]).await;
+    assert_eq!(ran.code, 2, "{}", ran.err);
+    assert!(
+        ran.err.contains("start zuisd 0.6") && ran.err.contains(&old.display().to_string()),
+        "{}",
+        ran.err
+    );
+    assert!(
+        ran.err
+            .contains(&user.join(".zuis/node/state/client").display().to_string()),
+        "says where it looked: {}",
+        ran.err
+    );
+    // With neither file there, no such hint.
+    std::fs::remove_file(&old).expect("remove");
+    let ran = zuis_env(&s.url, &["ls"], "", &[("HOME", home)]).await;
+    assert_eq!(ran.code, 2, "{}", ran.err);
+    assert!(!ran.err.contains("start zuisd 0.6"), "{}", ran.err);
 }

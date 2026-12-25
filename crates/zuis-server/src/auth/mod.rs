@@ -104,8 +104,9 @@ pub struct Auth {
     db: Arc<SqliteDb>,
     on: Option<On>,
     oidc: Option<Arc<oidc::Oidc>>,
-    /// Where the client file is kept, so that rotating `local` can write it.
-    config_home: Option<PathBuf>,
+    /// The state directory, where the client file is kept, so that rotating
+    /// `local` can write it.
+    state: Option<PathBuf>,
 }
 
 impl Auth {
@@ -115,7 +116,7 @@ impl Auth {
             db,
             on: None,
             oidc: None,
-            config_home: None,
+            state: None,
         }
     }
 
@@ -123,7 +124,7 @@ impl Auth {
         Self {
             db,
             oidc: None,
-            config_home: None,
+            state: None,
             on: Some(On {
                 key,
                 clients: Mutex::default(),
@@ -137,8 +138,8 @@ impl Auth {
     }
 
     /// Rotating `local` through the API then writes the client file there.
-    pub fn with_config_home(mut self, config_home: PathBuf) -> Self {
-        self.config_home = Some(config_home);
+    pub fn with_state(mut self, state: PathBuf) -> Self {
+        self.state = Some(state);
         self
     }
 
@@ -344,11 +345,7 @@ pub struct Local {
 /// the client file (SERVER-5). A new `local` gets a secret and the file. When
 /// the file is gone and `local` exists, `local` is rotated, since its secret
 /// was only ever in that file.
-pub async fn start_local(
-    db: &SqliteDb,
-    state: &Path,
-    config_home: &Path,
-) -> Result<Local, RegistryError> {
+pub async fn start_local(db: &SqliteDb, state: &Path) -> Result<Local, RegistryError> {
     let failed = |reason: String| RegistryError::Invalid {
         path: state.to_owned(),
         reason,
@@ -361,7 +358,7 @@ pub async fn start_local(
         .await
         .map_err(|e| failed(e.to_string()))?
         .is_some();
-    let file = files::client_file_exists(config_home).map_err(|e| failed(e.to_string()))?;
+    let file = files::client_file_exists(state).map_err(|e| failed(e.to_string()))?;
     let new_secret = match (exists, file) {
         (false, _) => {
             let secret = secret()?;
@@ -381,7 +378,7 @@ pub async fn start_local(
         (true, true) => None,
     };
     if let Some(secret) = new_secret {
-        let said = files::write_client_file(config_home, LOCAL_CLIENT, &secret)
+        let said = files::write_client_file(state, LOCAL_CLIENT, &secret)
             .map_err(|e| failed(e.to_string()))?;
         notes.extend(said);
     }

@@ -26,8 +26,8 @@ impl Drop for Daemon {
 async fn t16_a_bot_over_http() {
     let herdr = common::Herdr::new();
     let stand_in = herdr.stand_in();
-    let config = herdr.base().join("c/zuis");
-    fs::create_dir(&config).expect("dir");
+    let config = herdr.base().join("h/.zuis/node/config");
+    fs::create_dir_all(&config).expect("dir");
     fs::write(
         config.join("config.toml"),
         format!(
@@ -61,7 +61,8 @@ async fn t16_a_bot_over_http() {
         .strip_prefix("zuisd listening on ")
         .expect("url");
     let token = {
-        let file = fs::read_to_string(herdr.base().join("c/zuis/client")).expect("client");
+        let file =
+            fs::read_to_string(herdr.base().join("h/.zuis/node/state/client")).expect("client");
         let part = |key: &str| {
             let prefix = format!("{key}=");
             file.lines()

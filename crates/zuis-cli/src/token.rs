@@ -35,6 +35,8 @@ pub struct Identity {
     /// `None` when the name is in the client file, which is read later.
     name: Option<String>,
     source: Source,
+    /// Where 0.5 kept the client file: said when only that one is there.
+    old_file: Option<PathBuf>,
     /// Set by `ZUIS_CLIENT_ID`, not taken from the client file.
     chosen: bool,
     /// Where the token comes from (`ZUIS_CLIENT_ISSUER`).
@@ -66,7 +68,8 @@ pub fn identity(env: Env) -> Result<Identity, Problem> {
     let Some(name) = variable(env, "ZUIS_CLIENT_ID") else {
         return Ok(Identity {
             name: None,
-            source: Source::ClientFile(client_file(env)),
+            source: Source::ClientFile(client_file(env)?),
+            old_file: old_client_file(env),
             chosen: false,
             issuer: Issuer::Zuisd,
         });
@@ -101,13 +104,31 @@ pub fn identity(env: Env) -> Result<Identity, Problem> {
     Ok(Identity {
         name: Some(name),
         source,
+        old_file: None,
         chosen: true,
         issuer,
     })
 }
 
-/// `$XDG_CONFIG_HOME/zuis/client`, by default under `~/.config`.
-fn client_file(env: Env) -> Option<PathBuf> {
+/// `$ZUIS_HOME/node/state/client`, by default under `~/.zuis`. A relative
+/// `ZUIS_HOME` is exit 2.
+fn client_file(env: Env) -> Result<Option<PathBuf>, Problem> {
+    let home = match (variable(env, "ZUIS_HOME"), variable(env, "HOME")) {
+        (Some(home), _) if home.starts_with('/') => PathBuf::from(home),
+        (Some(home), _) => {
+            return Err(Problem::Usage(format!(
+                "ZUIS_HOME is {home}: it must be an absolute path"
+            )));
+        }
+        (_, Some(home)) if home.starts_with('/') => PathBuf::from(home).join(".zuis"),
+        _ => return Ok(None),
+    };
+    Ok(Some(home.join("node/state/client")))
+}
+
+/// `$XDG_CONFIG_HOME/zuis/client`, by default under `~/.config`: where 0.5
+/// kept it.
+fn old_client_file(env: Env) -> Option<PathBuf> {
     let config = match (variable(env, "XDG_CONFIG_HOME"), variable(env, "HOME")) {
         (Some(config), _) if config.starts_with('/') => PathBuf::from(config),
         (_, Some(home)) if home.starts_with('/') => PathBuf::from(home).join(".config"),
@@ -188,6 +209,18 @@ impl Identity {
             )),
             Source::ClientFile(Some(path)) => {
                 let text = fs::read_to_string(path).map_err(|e| {
+                    if let Some(old) = self
+                        .old_file
+                        .as_ref()
+                        .filter(|old| e.kind() == std::io::ErrorKind::NotFound && old.is_file())
+                    {
+                        return Problem::Usage(format!(
+                            "there is no client file at {}, but the one of 0.5 is at {}: start \
+                             zuisd 0.6 once, which moves it",
+                            path.display(),
+                            old.display()
+                        ));
+                    }
                     Problem::Usage(format!(
                         "cannot read the client file {}: {e}; run zuis on the machine of zuisd, \
                          or set ZUIS_CLIENT_ID and ZUIS_CLIENT_SECRET_FILE",
@@ -281,13 +314,22 @@ mod tests {
         let found = identity(&env(&[("HOME", "/h")])).expect("identity");
         assert_eq!(
             found.source,
-            Source::ClientFile(Some(PathBuf::from("/h/.config/zuis/client")))
+            Source::ClientFile(Some(PathBuf::from("/h/.zuis/node/state/client")))
         );
+        // XDG_CONFIG_HOME no longer places it (it is where 0.5 kept it).
         let found = identity(&env(&[("HOME", "/h"), ("XDG_CONFIG_HOME", "/x")])).expect("identity");
         assert_eq!(
             found.source,
-            Source::ClientFile(Some(PathBuf::from("/x/zuis/client")))
+            Source::ClientFile(Some(PathBuf::from("/h/.zuis/node/state/client")))
         );
+        let found = identity(&env(&[("HOME", "/h"), ("ZUIS_HOME", "/z")])).expect("identity");
+        assert_eq!(
+            found.source,
+            Source::ClientFile(Some(PathBuf::from("/z/node/state/client")))
+        );
+        // A relative ZUIS_HOME is exit 2, naming the variable.
+        let said = usage(&[("HOME", "/h"), ("ZUIS_HOME", "rel")]);
+        assert!(said.contains("ZUIS_HOME"), "{said}");
         // The issuer is read only with a client id.
         assert!(identity(&env(&[("HOME", "/h"), ("ZUIS_CLIENT_ISSUER", "nonsense")])).is_ok());
         for pairs in [&[][..], &[("HOME", "relative")][..]] {
@@ -367,7 +409,7 @@ mod tests {
         assert!(set.unset_hint().is_some());
         let file = identity(&env(&[("HOME", "/h")])).expect("identity");
         assert!(file.unset_hint().is_none());
-        assert!(file.describe().contains("/h/.config/zuis/client"));
+        assert!(file.describe().contains("/h/.zuis/node/state/client"));
     }
 
     /// A provider that answers one request: `(status line, body)`. It hands back

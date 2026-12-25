@@ -66,15 +66,15 @@ pub fn signing_key(state: &Path) -> Result<Vec<u8>, FileError> {
     }
 }
 
-/// Where the client file is, under the config home.
-pub fn client_file(config_home: &Path) -> PathBuf {
-    config_home.join("zuis/client")
+/// Where the client file is: `client` in the state directory.
+pub fn client_file(state: &Path) -> PathBuf {
+    state.join("client")
 }
 
 /// Whether the client file is there. A link counts as there: it is refused
 /// when written.
-pub fn client_file_exists(config_home: &Path) -> Result<bool, FileError> {
-    let path = client_file(config_home);
+pub fn client_file_exists(state: &Path) -> Result<bool, FileError> {
+    let path = client_file(state);
     match fs::symlink_metadata(&path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -125,13 +125,9 @@ fn private_dir(dir: &Path, said: &mut Vec<String>) -> Result<(), FileError> {
 
 /// Writes the client file: a temporary file made with `O_EXCL` and mode 0600,
 /// then a rename. Returns what to tell the user. Refuses a file that is a link.
-pub fn write_client_file(
-    config_home: &Path,
-    id: &str,
-    secret: &str,
-) -> Result<Vec<String>, FileError> {
-    let path = client_file(config_home);
-    let dir = path.parent().unwrap_or(config_home);
+pub fn write_client_file(state: &Path, id: &str, secret: &str) -> Result<Vec<String>, FileError> {
+    let path = client_file(state);
+    let dir = path.parent().unwrap_or(state);
     let mut said = Vec::new();
     private_dir(dir, &mut said)?;
     if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -244,48 +240,42 @@ mod tests {
     #[test]
     fn a_directory_of_ours_that_is_open_is_tightened_and_said_once() {
         let home = tempfile::tempdir().unwrap();
-        let dir = home.path().join("zuis");
+        let dir = home.path().join("state");
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-        let said = write_client_file(home.path(), "local", "s").unwrap();
+        let said = write_client_file(&dir, "local", "s").unwrap();
         assert_eq!(said.len(), 1);
         assert!(
             said[0].contains("755") && said[0].contains("700"),
             "{said:?}"
         );
         assert_eq!(mode(&dir), 0o700);
-        assert!(
-            write_client_file(home.path(), "local", "s")
-                .unwrap()
-                .is_empty()
-        );
+        assert!(write_client_file(&dir, "local", "s").unwrap().is_empty());
     }
 
     #[test]
     fn a_link_is_refused_as_the_file_and_as_the_directory() {
         let home = tempfile::tempdir().unwrap();
-        let dir = home.path().join("zuis");
+        let dir = home.path().join("state");
         fs::create_dir(&dir).unwrap();
         let target = home.path().join("target");
         fs::write(&target, "keep").unwrap();
         symlink(&target, dir.join("client")).unwrap();
-        let e = write_client_file(home.path(), "local", "s").unwrap_err();
+        let e = write_client_file(&dir, "local", "s").unwrap_err();
         assert!(e.0.contains("is a link"), "{e}");
         assert_eq!(
             fs::read_to_string(&target).unwrap(),
             "keep",
             "nothing written through it"
         );
-        assert!(
-            client_file_exists(home.path()).unwrap(),
-            "a link counts as there"
-        );
+        assert!(client_file_exists(&dir).unwrap(), "a link counts as there");
 
         let other = tempfile::tempdir().unwrap();
         let real = other.path().join("real");
         fs::create_dir(&real).unwrap();
-        symlink(&real, other.path().join("zuis")).unwrap();
-        let e = write_client_file(other.path(), "local", "s").unwrap_err();
+        let linked = other.path().join("state");
+        symlink(&real, &linked).unwrap();
+        let e = write_client_file(&linked, "local", "s").unwrap_err();
         assert!(e.0.contains("is a link"), "{e}");
         assert!(fs::read_dir(&real).unwrap().next().is_none());
     }

@@ -103,7 +103,7 @@ impl Auth {
         self.forget(name);
         // The file holds the secret of `local` and nothing else does: it is
         // written again, by the same rules as at start. Disabling leaves it.
-        if let (LOCAL_CLIENT, Some(home)) = (name, &self.config_home) {
+        if let (LOCAL_CLIENT, Some(home)) = (name, &self.state) {
             let notes = files::write_client_file(home, name, &secret).map_err(|e| {
                 internal(
                     "local has a new secret that was not saved to the client file: rotate it again",

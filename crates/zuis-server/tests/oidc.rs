@@ -401,10 +401,7 @@ async fn serve(issuer_url: &str, options: Options) -> Zuis {
             .await
             .expect("state"),
     );
-    let config_home = root.join("xdg-config");
-    let local = start_local(&registry.db(), &state, &config_home)
-        .await
-        .expect("local");
+    let local = start_local(&registry.db(), &state).await.expect("local");
     let claims = jwt::Claims::new("local", 1, now(), "test".into());
     let local_token = jwt::sign(&local.key, &claims);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -429,7 +426,7 @@ async fn serve(issuer_url: &str, options: Options) -> Zuis {
     }
     let db = registry.db();
     let auth = Auth::on(local.key, registry.db())
-        .with_config_home(config_home)
+        .with_state(state.clone())
         .with_local(options.local)
         .with_oidc(Arc::new(Oidc::new(Arc::clone(&idp))));
     let core = Core::new(

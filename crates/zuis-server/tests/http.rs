@@ -63,14 +63,13 @@ async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Ser
         .await
         .expect("state"),
     );
-    let config_home = dir.path().join("xdg-config");
-    let local = start_local(&registry.db(), &dir.path().join("state"), &config_home)
+    let local = start_local(&registry.db(), &dir.path().join("state"))
         .await
         .expect("the client local");
     // Signed here, not asked for, so that no try of the attempts limit is used.
     let claims = zuis_server::auth::jwt::Claims::new("local", 1, now(), "test".into());
     let token = zuis_server::auth::jwt::sign(&local.key, &claims);
-    let auth = Auth::on(local.key, registry.db()).with_config_home(config_home.clone());
+    let auth = Auth::on(local.key, registry.db()).with_state(dir.path().join("state"));
     let core = Core::new(
         registry.clone(),
         Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
@@ -943,7 +942,7 @@ impl Server {
     }
 
     fn secret(&self) -> String {
-        let file = std::fs::read_to_string(self.dir.path().join("xdg-config/zuis/client"));
+        let file = std::fs::read_to_string(self.dir.path().join("state/client"));
         let file = file.expect("client file");
         let line = file.lines().find(|l| l.starts_with("client_secret="));
         line.expect("secret")["client_secret=".len()..].to_owned()
@@ -1707,7 +1706,7 @@ async fn t32_local_is_not_disabled_while_it_is_the_only_way_in() {
 async fn t32_rotating_local_writes_the_client_file_again_and_disabling_leaves_it() {
     use std::os::unix::fs::PermissionsExt;
     let s = serve().await;
-    let file = s.dir.path().join("xdg-config/zuis/client");
+    let file = s.dir.path().join("state/client");
     let before = std::fs::read_to_string(&file).expect("file");
     s.clients(Method::POST, "/v1/auth/clients", r#"{"name":"ci"}"#)
         .await;
@@ -1735,11 +1734,17 @@ async fn t32_rotating_local_writes_the_client_file_again_and_disabling_leaves_it
         "the file's secret works"
     );
     let dir = file.parent().unwrap();
-    assert_eq!(
-        std::fs::read_dir(dir).unwrap().count(),
-        1,
-        "no temporary file is left"
-    );
+    let temporary = std::fs::read_dir(dir)
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp")
+        })
+        .count();
+    assert_eq!(temporary, 0, "no temporary file is left");
 
     // The rotation ended the token of the test, so it asks for a new one.
     let (_, got) = s.token_of("local", secret).await;
