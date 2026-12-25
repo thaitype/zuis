@@ -346,7 +346,7 @@ mod tests {
             json!({"sub": "x"}),
         );
         let parsed = split(&token).unwrap();
-        assert_eq!(parsed.check(&[one_key.key.clone()]), Ok(()));
+        assert_eq!(parsed.check(std::slice::from_ref(&one_key.key)), Ok(()));
         // The same kid, another key.
         assert_eq!(parsed.check(&[other.key]), Err(Unsigned::Bad));
     }
@@ -381,7 +381,7 @@ mod tests {
         ] {
             let token = sign(&e.pair, json!({"alg": alg, "kid": "a"}), json!({}));
             assert_eq!(
-                split(&token).unwrap().check(&[e.key.clone()]),
+                split(&token).unwrap().check(std::slice::from_ref(&e.key)),
                 Err(Unsigned::Bad),
                 "{alg}"
             );
@@ -390,7 +390,7 @@ mod tests {
         // check a token that says RS256, nor an RSA key one that says ES256.
         let as_rs = sign(&e.pair, json!({"alg": "RS256", "kid": "a"}), json!({}));
         assert_eq!(
-            split(&as_rs).unwrap().check(&[e.key.clone()]),
+            split(&as_rs).unwrap().check(std::slice::from_ref(&e.key)),
             Err(Unsigned::UnknownKey)
         );
         let rs = split(RS_TOKEN).unwrap();

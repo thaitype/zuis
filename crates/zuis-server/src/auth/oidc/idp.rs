@@ -328,6 +328,39 @@ impl Default for Pacing {
     }
 }
 
+/// Keeps the keys fresh: every few minutes, and again with a longer wait each
+/// time a fetch fails. `answered` says whether the fetch at start worked.
+pub async fn keep_fresh(idp: std::sync::Arc<Idp>, answered: bool, pacing: Pacing) {
+    let (ok_wait, first_wait) = (pacing.ok, pacing.first);
+    let mut wait = first_wait;
+    let mut warned = !answered;
+    tokio::time::sleep(if answered { ok_wait } else { wait }).await;
+    loop {
+        match idp.refresh().await {
+            Ok(()) => {
+                if warned {
+                    eprintln!("zuisd: the identity provider answers again");
+                    warned = false;
+                }
+                wait = first_wait;
+                tokio::time::sleep(ok_wait).await;
+            }
+            Err(e) => {
+                idp.down();
+                if !warned {
+                    eprintln!(
+                        "zuisd: warning: the identity provider does not answer ({e}); \
+                         the local ways work, and zuisd tries again"
+                    );
+                    warned = true;
+                }
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(ok_wait);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,39 +431,6 @@ mod tests {
                 discovery_of(&d, "https://idp.example").is_err(),
                 "no {name}"
             );
-        }
-    }
-}
-
-/// Keeps the keys fresh: every few minutes, and again with a longer wait each
-/// time a fetch fails. `answered` says whether the fetch at start worked.
-pub async fn keep_fresh(idp: std::sync::Arc<Idp>, answered: bool, pacing: Pacing) {
-    let (ok_wait, first_wait) = (pacing.ok, pacing.first);
-    let mut wait = first_wait;
-    let mut warned = !answered;
-    tokio::time::sleep(if answered { ok_wait } else { wait }).await;
-    loop {
-        match idp.refresh().await {
-            Ok(()) => {
-                if warned {
-                    eprintln!("zuisd: the identity provider answers again");
-                    warned = false;
-                }
-                wait = first_wait;
-                tokio::time::sleep(ok_wait).await;
-            }
-            Err(e) => {
-                idp.down();
-                if !warned {
-                    eprintln!(
-                        "zuisd: warning: the identity provider does not answer ({e}); \
-                         the local ways work, and zuisd tries again"
-                    );
-                    warned = true;
-                }
-                tokio::time::sleep(wait).await;
-                wait = (wait * 2).min(ok_wait);
-            }
         }
     }
 }

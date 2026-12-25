@@ -710,7 +710,7 @@ async fn t21_a_client_that_was_turned_off_is_refused_with_exit_1() {
 #[tokio::test]
 async fn t21_variables_that_do_not_make_one_client_are_exit_2() {
     let s = serve_auth().await;
-    let cases: [(&[(&str, &str)], &str); 5] = [
+    let cases: [(&[(&str, &str)], &str); 4] = [
         (&[("ZUIS_CLIENT_ID", "ci")], "neither"),
         (
             &[
@@ -748,7 +748,7 @@ async fn t21_variables_that_do_not_make_one_client_are_exit_2() {
 
 #[tokio::test]
 async fn t44_the_issuer_oidc_needs_a_provider_that_zuisd_knows() {
-    let s = serve().await;
+    let s = serve_auth().await;
     // This zuisd has no OIDC: there is no token URL of a provider to go to.
     let ran = s
         .with(
