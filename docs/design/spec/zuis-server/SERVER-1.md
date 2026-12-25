@@ -33,15 +33,7 @@ follows: [PRN-6, PRN-11]
 | `POST /v1/auth/login` | sign in with the password | 200 |
 | `GET /v1/auth/oidc/start` | begin an OIDC login | 302 |
 | `GET /v1/auth/oidc/callback` | end an OIDC login | 302 |
-| `GET /v1/auth/session` | the session and its CSRF value | 200 |
-| `POST /v1/auth/logout` | end this session | 204 |
-| `POST /v1/auth/sign-out-all` | end every session | 204 |
-| `POST /v1/auth/password` | change the password | 204 |
-| `POST /v1/auth/setup-code` | print a new setup code | 204 |
-| `GET /v1/auth/clients` | list machine clients | 200 |
-| `POST /v1/auth/clients` | make a client; the secret is in this answer only | 201 |
-| `POST /v1/auth/clients/{id}/disable`, `.../enable`, `.../rotate` | change a client; rotate answers the new secret | 200 |
-| `GET /v1/auth/log` | the audit log, newest first, with `after` and `limit` | 200 |
+| the other `/v1/auth/` routes | session, logout, password, setup code, clients and log: `SERVER-5` | |
 
 | Status | Codes |
 | --- | --- |

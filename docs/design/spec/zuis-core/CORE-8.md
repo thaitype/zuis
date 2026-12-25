@@ -51,7 +51,7 @@ sets it anywhere else in the command is refused, because zuis writes this variab
 | `stored` | made through `zuisd`, kept in its database (`SERVER-2`) | yes |
 
 A stored profile has the fields of a `config.toml` one and passes the same checks, when it is made
-and again at each start of `zuisd`. It is kept as written; `~/` is expanded when it is used.
+and again at each start of `zuisd`, where one that fails stops `zuisd`, naming it (`SERVER-2`). It is kept as written; `~/` is expanded when it is used.
 
 A name a built-in or config profile has cannot be created (`profile_exists`). If `config.toml`
 gains a stored name, the config profile is the one listed and used; the stored one stays unseen,

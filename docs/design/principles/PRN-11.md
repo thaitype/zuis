@@ -22,8 +22,7 @@ exception: being local proves nothing about who is calling.
   never switches to another by itself.
 - `ZUIS_AUTH=false` turns auth off. zuisd accepts it only when it listens on a loopback address,
   refuses to start otherwise, and warns at every start while auth is off.
-- zuisd does not hand its secrets to bots: they are not in a bot's environment, and their paths
-  are not told to a bot (`SERVER-5`, `HERDR-3`, `SERVER-4`).
+- zuisd does not hand its secrets to bots (`SERVER-5`).
 
 ## Where it stops
 

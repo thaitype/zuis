@@ -47,7 +47,7 @@ where its secret came from. An issuer that does not answer exits 3.
 | Command | Does |
 | --- | --- |
 | `auth status` | whether auth is on, which ways, and which client this is |
-| `auth setup-code` | asks zuisd for a new setup code and prints it |
+| `auth setup-code` | gets a new setup code from zuisd and prints it |
 | `auth password` | changes the instance password |
 | `auth sign-out-all` | ends every browser session |
 | `auth log [-n <rows>]` | prints the audit log, newest first |

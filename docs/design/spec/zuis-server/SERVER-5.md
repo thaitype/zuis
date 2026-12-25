@@ -4,9 +4,8 @@ status: draft
 follows: [PRN-11]
 ---
 
-Auth lives in one module of zuis-server. It answers one question for each request: is the caller
-authenticated, and by which way. Handlers check nothing else, and every authenticated caller has
-the same rights (`PRN-11`).
+For each request zuisd asks one question: is the caller authenticated, and by which way.
+Handlers check nothing else, and every authenticated caller has the same rights (`PRN-11`).
 
 ## Callers
 
@@ -34,7 +33,8 @@ and at most 1024 bytes. While none is set, zuisd prints a setup code to standard
 8 characters of Crockford base32, kept in memory as a hash. A code works once, ends after 30
 minutes or a restart, and is void after 5 wrong tries, when a new one is printed.
 `POST /v1/auth/setup` takes a code and a password, sets the password and signs the browser in. A
-new code (`POST /v1/auth/setup-code`) sets a new password the same way. Until a password is set,
+new code from `POST /v1/auth/setup-code`, which answers 200 with the code, sets a new password
+the same way. Until a password is set,
 a browser gets 401 `setup_needed`.
 
 **Machine clients.** A client has an id, a name, a secret and a `generation`. zuisd stores the
@@ -69,10 +69,9 @@ older keys.
 
 **Login.** zuisd does the login itself, and the browser never holds a token.
 
-- `GET /v1/auth/oidc/start?return=<path>` redirects to the authorization endpoint with
-  `response_type=code`, `scope=openid`, a random `state` and `nonce`, PKCE `S256`,
-  `audience=$ZUIS_AUTH_OIDC_AUDIENCE` and `redirect_uri=$ZUIS_PUBLIC_URL/v1/auth/oidc/callback`.
-  The login is kept in memory for 10 minutes and bound to the browser by a `__Host-zuis_oidc`
+- `GET /v1/auth/oidc/start?return=<path>` begins an authorization code login with PKCE `S256`,
+  `state`, `nonce` and the `audience` parameter. The `redirect_uri` is `ZUIS_PUBLIC_URL` with
+  `/v1/auth/oidc/callback`. The login is kept in memory for 10 minutes and bound to the browser by a `__Host-zuis_oidc`
   cookie that holds a hash of `state`.
 - `GET /v1/auth/oidc/callback` checks that `state` matches the login and the cookie and is used
   once, exchanges the code with the verifier and the client secret, and checks the ID token: the

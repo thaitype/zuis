@@ -24,7 +24,7 @@ default `http://127.0.0.1:7420`.
 | 0 | done |
 | 1 | zuisd refused |
 | 2 | bad arguments, address or bot name |
-| 3 | zuisd not reached, or its answer was lost on a command that types nothing |
+| 3 | zuisd or the token issuer not reached (`CLI-3`), or zuisd's answer was lost on a command that types nothing |
 | 4 | a message or keys may or may not have arrived |
 
 A start with a message exits 0 if it was delivered, 4 if it may or may not have arrived, and 1
