@@ -27,13 +27,9 @@ transaction has committed, so a write that fails leaves both as they were.
 
 ## The schema
 
-The schema is the numbered files in `zuis-store/schema/`: `0001_init.sql` and
-`0002_auth.sql`. Each runs once, in order, and the database records the name and hash of each.
-A file that has been released is never edited: a change is a new file, so the data of an older
-zuisd is kept. A database with a file whose hash differs, with a file this zuisd does not have,
-holding other tables, or not a database at all stops zuisd with the path. A row that cannot be
-read, or a stored profile that no longer passes its checks, does the same. It is never read as
-an empty list.
+An upgrade keeps the data of an older zuisd. A database that zuisd cannot read stops zuisd with
+the path: one made by a newer zuisd, one holding other tables, one that is not a database, or one
+with a row that cannot be read. It is never read as an empty list.
 
 `zuisd.lock` in the same directory is locked while zuisd runs, so two daemons cannot share the
 records.
