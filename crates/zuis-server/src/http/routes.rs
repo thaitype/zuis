@@ -206,8 +206,16 @@ async fn one_bot(app: &App, command: Command) -> Answer<BotInfo> {
     }
 }
 
-#[utoipa::path(get, path = "/v1/health", responses((status = 200, body = Health)))]
-async fn health(State(app): Shared) -> Json<Health> {
+/// Public: it says only that zuisd serves.
+#[utoipa::path(get, path = "/v1/health", responses((status = 200, body = Alive)))]
+async fn health() -> Json<Alive> {
+    Json(Alive {
+        status: "ok".into(),
+    })
+}
+
+#[utoipa::path(get, path = "/v1/health/engines", responses((status = 200, body = Health)))]
+async fn health_engines(State(app): Shared) -> Json<Health> {
     let mut engines = Vec::new();
     for engine in &app.engines {
         let version = engine.check().await.ok().map(|info| info.version);
@@ -663,6 +671,7 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
     info(title = "zuisd", description = "Run and talk to agent bots."),
     paths(
         health,
+        health_engines,
         super::token::status,
         super::token::token,
         super::clients::list_clients,
@@ -742,6 +751,7 @@ async fn elsewhere(State(app): State<Arc<App>>, method: Method, uri: Uri) -> Res
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/v1/health", routing::get(health))
+        .route("/v1/health/engines", routing::get(health_engines))
         .route("/v1/teams", routing::get(get_teams).put(put_teams))
         .route("/v1/bots/{name}/transcript", routing::get(transcript))
         .route("/v1/bots/{name}/sessions", routing::get(sessions))

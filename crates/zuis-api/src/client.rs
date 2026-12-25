@@ -364,8 +364,14 @@ impl Client {
         Call::new(self.request(Method::POST, &["v1", "auth", "clients", name, "rotate"]))
     }
 
-    pub fn health(&self) -> Call<Health> {
+    /// `GET /v1/health`: needs no credential.
+    pub fn alive(&self) -> Call<Alive> {
         Call::new(self.request(Method::GET, &["v1", "health"]))
+    }
+
+    /// `GET /v1/health/engines`: the version and each engine.
+    pub fn health(&self) -> Call<Health> {
+        Call::new(self.request(Method::GET, &["v1", "health", "engines"]))
     }
 
     pub fn profiles(&self) -> Call<ProfileList> {

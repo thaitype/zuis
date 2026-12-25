@@ -435,7 +435,7 @@ async fn serve(issuer_url: &str, options: Options) -> Zuis {
         registry,
         vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
     );
-    let hosts = HostRule::new(address.ip(), address.port(), false);
+    let hosts = HostRule::any();
     let app =
         Arc::new(App::new(core, vec![engine], hosts, auth).with_public_url(Some(url.clone())));
     let routes = router(Arc::clone(&app));

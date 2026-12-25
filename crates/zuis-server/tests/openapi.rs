@@ -44,6 +44,7 @@ fn t11_every_route_is_in_the_document() {
             "get /v1/bots/{name}/sessions",
             "get /v1/bots/{name}/transcript",
             "get /v1/health",
+            "get /v1/health/engines",
             "get /v1/profiles",
             "get /v1/teams",
             "post /v1/auth/clients",

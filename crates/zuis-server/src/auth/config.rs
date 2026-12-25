@@ -47,13 +47,11 @@ fn refuse<T>(variable: &str, reason: impl Into<String>) -> Result<T, ConfigError
     })
 }
 
-/// Where zuisd's public address is: the part that `Host` and redirects use.
+/// Where zuisd's public address is: the base of redirects, and an `Origin` that
+/// counts as zuisd's own. It plays no part in the `Host` rule (SERVER-1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicUrl {
     pub text: String,
-    /// What a `Host` header holds for this address: the host, and the port only
-    /// when the URL names one that is not the scheme's own.
-    pub authority: String,
 }
 
 /// Where the secret of the OIDC client is: a file, or, with a warning, a variable.
@@ -172,17 +170,11 @@ fn public_url(value: &str, insecure: bool) -> Result<PublicUrl, ConfigError> {
     if p.scheme == "http" && !insecure {
         return bad("must be https (ZUIS_AUTH_ALLOW_INSECURE_HTTP=true allows http)");
     }
-    let own = if p.scheme == "https" { 443 } else { 80 };
-    let host = p.host.to_ascii_lowercase();
-    let authority = match p.port {
-        Some(port) if port != own => format!("{host}:{port}"),
-        _ => host,
-    };
     let text = match p.port {
         Some(port) => format!("{}://{}:{port}", p.scheme, p.host.to_ascii_lowercase()),
         None => format!("{}://{}", p.scheme, p.host.to_ascii_lowercase()),
     };
-    Ok(PublicUrl { text, authority })
+    Ok(PublicUrl { text })
 }
 
 /// What the variables say, and what to tell the user about them.
@@ -551,19 +543,12 @@ mod tests {
         let parsed = run(&[("ZUIS_PUBLIC_URL", "https://Zuis.Example.com")], OPEN).unwrap();
         let url = parsed.config.public_url.unwrap();
         assert_eq!(url.text, "https://zuis.example.com");
-        assert_eq!(url.authority, "zuis.example.com");
         let url = run(&[("ZUIS_PUBLIC_URL", "https://z.example.com:8443/")], OPEN)
             .unwrap()
             .config
             .public_url
             .unwrap();
-        assert_eq!(url.authority, "z.example.com:8443");
-        let url = run(&[("ZUIS_PUBLIC_URL", "https://z.example.com:443")], OPEN)
-            .unwrap()
-            .config
-            .public_url
-            .unwrap();
-        assert_eq!(url.authority, "z.example.com");
+        assert_eq!(url.text, "https://z.example.com:8443");
         for bad in [
             "https://z.example.com/zuis",
             "https://z.example.com?x=1",

@@ -1257,7 +1257,26 @@
     "/v1/health": {
       "get": {
         "tags": [],
+        "summary": "Public: it says only that zuisd serves.",
         "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Alive"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/health/engines": {
+      "get": {
+        "tags": [],
+        "operationId": "health_engines",
         "responses": {
           "200": {
             "description": "",
@@ -1445,6 +1464,18 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "Alive": {
+        "type": "object",
+        "description": "What `GET /v1/health` says, to anyone.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
           }
         }
       },
@@ -1936,6 +1967,7 @@
       },
       "Health": {
         "type": "object",
+        "description": "What `GET /v1/health/engines` says: the version and each engine.",
         "required": [
           "version",
           "engines"

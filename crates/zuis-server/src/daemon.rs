@@ -360,10 +360,12 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         )],
     )
     .with_max_message(options.max_message);
-    let remote = !address.ip().is_loopback();
     let public = options.auth.public_url.as_ref();
-    let hosts = HostRule::new(address.ip(), address.port(), remote)
-        .with_public(public.map(|p| p.authority.clone()));
+    let hosts = if options.auth.enabled {
+        HostRule::any()
+    } else {
+        HostRule::loopback(address.port())
+    };
     Ok(Daemon {
         address,
         drain: DRAIN,

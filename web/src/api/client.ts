@@ -58,7 +58,7 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
 
   return {
     served,
-    health: () => unwrap<Health>(client.GET('/v1/health')),
+    health: () => unwrap<Health>(client.GET('/v1/health/engines')),
     /** Who this browser is. Refused with `setup_needed` or `unauthenticated` when nobody. */
     authStatus: () => unwrap<AuthStatus>(client.GET('/v1/auth/status')),
     session: async () => taking(await unwrap<AuthSession>(client.GET('/v1/auth/session'))),

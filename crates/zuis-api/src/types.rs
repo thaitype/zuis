@@ -276,6 +276,13 @@ pub struct AuditList {
     pub items: Vec<AuditRow>,
 }
 
+/// What `GET /v1/health` says, to anyone.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Alive {
+    pub status: String,
+}
+
+/// What `GET /v1/health/engines` says: the version and each engine.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Health {
     pub version: String,

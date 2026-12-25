@@ -68,7 +68,7 @@ async fn serve_with(auth_on: bool) -> Server {
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let address = listener.local_addr().expect("address");
-    let hosts = HostRule::new(address.ip(), address.port(), false);
+    let hosts = HostRule::any();
     let home = dir.path().join("zuis-home");
     let auth = if auth_on {
         let local = start_local(&db, &home.join("node/state"))

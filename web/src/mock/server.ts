@@ -212,7 +212,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: Mock
       const ways = auth ? [...(auth.local === false ? [] : ['token', 'password']), ...(auth.oidc ? ['oidc'] : [])] : []
       return { auth: !!auth, ways, token_url: null, oidc: null }
     }
-    const open = root === 'auth' && (name === 'login' || name === 'setup')
+    const open = (root === 'auth' && (name === 'login' || name === 'setup')) || (root === 'health' && name === undefined)
     if (auth && !open && !(root === 'auth' && name === 'session') && !signedIn) {
       throw password === undefined
         ? new Refused(401, 'setup_needed', 'No password is set: use the setup code.')
@@ -221,6 +221,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: Mock
     // A write with a session needs the value that the session gave.
     if (auth && !open && method !== 'GET' && csrf !== MOCK_CSRF) throw new Refused(403, 'csrf_failed', 'Send X-Zuis-CSRF.')
     if (root === 'auth') return authRoute(method, name, body)
+    if (root === 'health' && name === undefined) return { status: 'ok' }
     if (root === 'health') {
       return { version: '0.2.0', engines: [{ kind: 'herdr', available: true, engine_version: '0.9.5' }] }
     }

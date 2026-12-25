@@ -463,7 +463,24 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Public: it says only that zuisd serves. */
         get: operations["health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/health/engines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["health_engines"];
         put?: never;
         post?: never;
         delete?: never;
@@ -532,6 +549,10 @@ export interface components {
             engine?: string | null;
             expect_process?: string | null;
             label?: string | null;
+        };
+        /** @description What `GET /v1/health` says, to anyone. */
+        Alive: {
+            status: string;
         };
         ApiError: {
             code: string;
@@ -699,6 +720,7 @@ export interface components {
          * @enum {string}
          */
         EventChannel: "terminal" | "transcript";
+        /** @description What `GET /v1/health/engines` says: the version and each engine. */
         Health: {
             engines: components["schemas"]["EngineHealth"][];
             version: string;
@@ -1904,6 +1926,25 @@ export interface operations {
         };
     };
     health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Alive"];
+                };
+            };
+        };
+    };
+    health_engines: {
         parameters: {
             query?: never;
             header?: never;

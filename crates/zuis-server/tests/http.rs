@@ -46,6 +46,15 @@ async fn serve_ui(files: Option<&[(&str, &str)]>) -> Server {
 
 /// Claude Code's conversations are looked for under `dir`/config.
 async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Server {
+    serve_with(dir, files, None).await
+}
+
+/// `public` is `ZUIS_PUBLIC_URL`.
+async fn serve_with(
+    dir: tempfile::TempDir,
+    files: Option<&[(&str, &str)]>,
+    public: Option<&str>,
+) -> Server {
     let engine = Arc::new(FakeEngine::default());
     let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new(dir.path().join("logs")))]);
     let profiles = builtin_profiles(&kinds).expect("profiles");
@@ -88,8 +97,9 @@ async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Ser
         .await
         .expect("bind");
     let address = listener.local_addr().expect("address");
-    let hosts = HostRule::new(address.ip(), address.port(), false);
-    let mut app = App::new(core, vec![engine.clone()], hosts, auth);
+    let hosts = HostRule::any();
+    let mut app = App::new(core, vec![engine.clone()], hosts, auth)
+        .with_public_url(public.map(str::to_owned));
     if let Some(files) = files {
         let ui = dir.path().join("ui");
         for (name, text) in files {
@@ -228,31 +238,113 @@ fn t10_every_code_has_its_status() {
 }
 
 #[tokio::test]
-async fn t10_only_local_host_names_are_served() {
+async fn t10_with_auth_on_every_host_is_served_and_the_credential_decides() {
     let s = serve().await;
     let port = s.url.rsplit(':').next().expect("port").to_owned();
-    for (host, served) in [
-        (format!("127.0.0.1:{port}"), true),
-        (format!("localhost:{port}"), true),
-        (format!("[::1]:{port}"), true),
-        (format!("evil.example:{port}"), false),
-        (format!("127.0.0.1.evil.example:{port}"), false),
-        (format!("192.168.1.5:{port}"), false),
-        ("127.0.0.1:1".to_owned(), false),
-        ("127.0.0.1".to_owned(), false),
+    for host in [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        format!("evil.example:{port}"),
+        format!("127.0.0.1.evil.example:{port}"),
+        format!("192.168.1.5:{port}"),
+        "127.0.0.1:1".to_owned(),
+        "127.0.0.1".to_owned(),
+        "zuis.example.com".to_owned(),
     ] {
+        // Public, and with no credential.
         let (status, body, _) = s
-            .raw(Method::GET, "/v1/health", &[("host", &host)], "")
+            .raw(Method::GET, "/v1/health", &[("host", &host), ANON], "")
             .await;
-        assert_eq!(status == StatusCode::OK, served, "{host}");
-        if !served {
-            assert_eq!(body["error"]["code"], "forbidden_host");
-        }
+        assert_eq!(status, StatusCode::OK, "{host}");
+        assert_eq!(body, json!({"status": "ok"}), "{host}");
+        // Not public: no credential is 401 (never forbidden_host), a token is 200.
+        let (status, body, _) = s
+            .raw(Method::GET, "/v1/bots", &[("host", &host), ANON], "")
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{host}");
+        assert_ne!(body["error"]["code"], "forbidden_host", "{host}");
+        let bearer = format!("Bearer {}", s.token);
+        let (status, _, _) = s
+            .raw(
+                Method::GET,
+                "/v1/health/engines",
+                &[("host", &host), ("authorization", &bearer)],
+                "",
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{host}");
     }
-    let remote = HostRule::new([0, 0, 0, 0].into(), 7420, true);
-    assert!(remote.allows("192.168.1.5:7420") && remote.allows("[fe80::1]:7420"));
-    assert!(remote.allows("localhost:7420"));
-    assert!(!remote.allows("box.example:7420") && !remote.allows("192.168.1.5:80"));
+}
+
+#[test]
+fn t10_the_host_rule_with_auth_off_is_loopback_on_the_served_port() {
+    let off = HostRule::loopback(7420);
+    for (host, served) in [
+        ("localhost:7420", true),
+        ("LOCALHOST:7420", true),
+        ("127.0.0.1:7420", true),
+        ("127.0.0.2:7420", true),
+        ("[::1]:7420", true),
+        ("localhost:7421", false),
+        ("localhost", false),
+        ("127.0.0.1:80", false),
+        ("evil.example:7420", false),
+        ("127.0.0.1.evil.example:7420", false),
+        ("192.168.1.5:7420", false),
+        ("0.0.0.0:7420", false),
+        ("[fe80::1]:7420", false),
+        ("", false),
+    ] {
+        assert_eq!(off.allows(host), served, "{host:?}");
+    }
+    // The default port of http is the served one.
+    assert!(HostRule::loopback(80).allows("localhost"));
+    let on = HostRule::any();
+    for host in ["evil.example", "192.168.1.5:7420", "localhost:1", ""] {
+        assert!(on.allows(host), "{host:?}");
+    }
+}
+
+#[tokio::test]
+async fn t10_public_health_says_ok_and_nothing_else_to_anyone() {
+    let s = serve().await;
+    for headers in [
+        vec![ANON],
+        vec![ANON, ("authorization", "Bearer nope")],
+        vec![("authorization", "Bearer nope")],
+    ] {
+        let (status, body, answer) = s.raw(Method::GET, "/v1/health", &headers, "").await;
+        assert_eq!(status, StatusCode::OK, "{headers:?}");
+        assert_eq!(body, json!({"status": "ok"}), "exactly this, no version");
+        assert!(answer.get("www-authenticate").is_none());
+    }
+    // The route is no write route, and answers nothing to others.
+    let (status, _, _) = s.raw(Method::POST, "/v1/health", &[ANON, JSON], "{}").await;
+    assert_ne!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn t10_the_engines_need_a_credential_and_say_the_version_and_each_engine() {
+    let s = serve().await;
+    let (status, body, _) = s.raw(Method::GET, "/v1/health/engines", &[ANON], "").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(
+        body.get("version").is_none() && body.get("engines").is_none(),
+        "{body}"
+    );
+    let (status, _, _) = s
+        .raw(
+            Method::GET,
+            "/v1/health/engines",
+            &[("authorization", "Bearer nope")],
+            "",
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let health = s.client.health().await.expect("health");
+    assert_eq!(health.version, env!("CARGO_PKG_VERSION"));
+    assert!(health.engines[0].available);
+    assert_eq!(s.client.alive().await.expect("alive").status, "ok");
 }
 
 #[tokio::test]
@@ -729,7 +821,8 @@ async fn t20_the_web_ui_from_a_directory() {
         .send()
         .await
         .expect("foreign");
-    assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
+    // With auth on every Host is served; the page holds nothing a name could steal.
+    assert_eq!(foreign.status(), StatusCode::OK);
 
     // A client would tidy the dots away, so the request is written by hand.
     let mut socket = tokio::net::TcpStream::connect(address)
@@ -995,7 +1088,7 @@ async fn t30_every_route_needs_a_credential_except_the_public_ones() {
     let s = serve_ui(Some(&files)).await;
     s.create("a").await;
     let guarded = [
-        (Method::GET, "/v1/health"),
+        (Method::GET, "/v1/health/engines"),
         (Method::GET, "/v1/profiles"),
         (Method::POST, "/v1/profiles"),
         (Method::DELETE, "/v1/profiles/p"),
@@ -1043,7 +1136,13 @@ async fn t30_every_route_needs_a_credential_except_the_public_ones() {
         assert_eq!(body["error"]["code"], "unauthenticated", "{method} {path}");
     }
     // The public ones answer without a credential.
-    for path in ["/openapi.json", "/v1/auth/status", "/", "/bots/a"] {
+    for path in [
+        "/openapi.json",
+        "/v1/health",
+        "/v1/auth/status",
+        "/",
+        "/bots/a",
+    ] {
         let (status, _, _) = s.raw(Method::GET, path, &[ANON], "").await;
         assert_eq!(status, StatusCode::OK, "{path}");
     }
@@ -2042,6 +2141,39 @@ async fn t40_a_session_reads_and_a_write_needs_the_csrf_value_and_an_own_origin(
     // A token needs neither.
     let (status, _, _) = s.raw(Method::DELETE, "/v1/bots/a", &[], "").await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn t40_a_write_with_a_session_accepts_the_origin_of_the_public_url_and_no_other() {
+    let s = serve_with(
+        tempfile::tempdir().expect("dir"),
+        None,
+        Some("https://zuis.example.com"),
+    )
+    .await;
+    let who = s.sign_up().await;
+    let make = |name: &str| json!({"name": name, "profile": "claude"}).to_string();
+    let write = |origin: &'static str, name: &'static str| {
+        let headers = vec![
+            ANON,
+            JSON,
+            ("cookie", who.cookie.as_str()),
+            ("origin", origin),
+            ("x-zuis-csrf", who.csrf.as_str()),
+        ];
+        let body = make(name);
+        let s = &s;
+        async move { s.raw(Method::POST, "/v1/bots", &headers, &body).await }
+    };
+    // The page of the public address writes, though the request names the
+    // address zuisd listens on: a proxy in front is the common case.
+    let (status, body, _) = write("https://zuis.example.com", "a").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body, _) = write("https://evil.example", "b").await;
+    assert_eq!((status.as_u16(), code(&body)), (403, Some("csrf_failed")));
+    // The scheme counts: the same host over http is not the public address.
+    let (status, body, _) = write("http://zuis.example.com", "c").await;
+    assert_eq!((status.as_u16(), code(&body)), (403, Some("csrf_failed")));
 }
 
 #[tokio::test]

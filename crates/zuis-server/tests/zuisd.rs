@@ -447,30 +447,76 @@ fn t31_an_open_state_directory_of_ours_is_tightened_and_said_once() {
     assert_eq!(mode(&config), 0o700);
 }
 
+/// A request with this `Host` header and no other credential.
+async fn status_for(url: &str, path: &str, host: &str) -> (u16, serde_json::Value) {
+    let answer = zuis_api::tls::client()
+        .get(format!("{url}{path}"))
+        .header("host", host)
+        .send()
+        .await
+        .expect("answer");
+    let status = answer.status().as_u16();
+    (status, answer.json().await.unwrap_or_default())
+}
+
 #[tokio::test]
-async fn t31_the_public_url_host_is_served_and_named_in_the_token_url() {
+async fn t31_with_auth_on_the_public_url_plays_no_part_in_the_host_and_names_the_token_url() {
     let dir = tempfile::tempdir().expect("dir");
     let env = [("ZUIS_PUBLIC_URL", "https://zuis.example.com")];
     let mut child = zuisd_with(&dir, &["--listen", "127.0.0.1:0"], &env);
     let url = started(&mut child).expect("start");
-    let get = |host: &'static str| {
-        zuis_api::tls::client()
-            .get(format!("{url}/v1/auth/status"))
-            .header("host", host)
-            .send()
-    };
-    let answer = get("zuis.example.com").await.expect("answer");
-    assert_eq!(answer.status(), 200);
-    let body: serde_json::Value = answer.json().await.expect("json");
+    let (status, body) = status_for(&url, "/v1/auth/status", "zuis.example.com").await;
+    assert_eq!(status, 200);
     assert_eq!(body["token_url"], "https://zuis.example.com/v1/auth/token");
-    assert_eq!(
-        get("other.example.com").await.expect("answer").status(),
-        403
-    );
-    assert_eq!(
-        get("zuis.example.com:7420").await.expect("answer").status(),
-        403
-    );
+    // Every Host is served; the credential decides.
+    for host in ["other.example.com", "zuis.example.com:7420", "127.0.0.1:1"] {
+        assert_eq!(
+            status_for(&url, "/v1/auth/status", host).await.0,
+            200,
+            "{host}"
+        );
+        assert_eq!(status_for(&url, "/v1/health", host).await.0, 200, "{host}");
+        let (status, body) = status_for(&url, "/v1/bots", host).await;
+        assert_eq!(status, 401, "{host}");
+        assert_ne!(body["error"]["code"], "forbidden_host", "{host}");
+    }
+    stop(child);
+}
+
+#[tokio::test]
+async fn t31_with_auth_off_only_loopback_names_on_the_served_port_are_served() {
+    let dir = tempfile::tempdir().expect("dir");
+    // The public URL does not open the Host rule either.
+    let env = [
+        ("ZUIS_AUTH", "false"),
+        ("ZUIS_PUBLIC_URL", "https://zuis.example.com"),
+    ];
+    let mut child = zuisd_with(&dir, &["--listen", "127.0.0.1:0"], &env);
+    let url = started(&mut child).expect("start");
+    let port = url.rsplit(':').next().expect("port").to_owned();
+    for path in ["/v1/health", "/v1/bots", "/v1/health/engines"] {
+        for (host, served) in [
+            (format!("127.0.0.1:{port}"), true),
+            (format!("localhost:{port}"), true),
+            (format!("[::1]:{port}"), true),
+            ("zuis.example.com".to_owned(), false),
+            (format!("zuis.example.com:{port}"), false),
+            (format!("evil.example:{port}"), false),
+            (format!("192.168.1.5:{port}"), false),
+            (
+                format!("localhost:{}", port.parse::<u16>().expect("port") ^ 1),
+                false,
+            ),
+            ("127.0.0.1".to_owned(), false),
+        ] {
+            let (status, body) = status_for(&url, path, &host).await;
+            assert_eq!(status == 200, served, "{path} {host}: {status}");
+            if !served {
+                assert_eq!(status, 403, "{path} {host}");
+                assert_eq!(body["error"]["code"], "forbidden_host", "{path} {host}");
+            }
+        }
+    }
     stop(child);
 }
 
