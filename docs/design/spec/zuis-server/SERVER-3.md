@@ -48,8 +48,9 @@ value, an OIDC variable without the issuer or the issuer without the others, a
 `ZUIS_PUBLIC_URL` with a path or query or without `https` unless the insecure opt-in is set,
 `ZUIS_AUTH_LOCAL=false` without OIDC, `ZUIS_AUTH=false` with an address that is not loopback, or
 an unknown `ZUIS_AUTH_*` name. It warns at start while auth is off, with the insecure opt-in,
-with a secret in a plain variable, and for an address that is not loopback with neither
-`ZUIS_PUBLIC_URL` nor the opt-in. An IdP that does not answer does not stop it.
+with a secret in a plain variable, for an address that is not loopback with neither
+`ZUIS_PUBLIC_URL` nor the opt-in, and for each bot made before 0.5 whose home is not allowed
+(`SERVER-4`), naming it. An IdP that does not answer does not stop it.
 
 zuisd reads its own config directory variable of each kind once (`CORE-6`, `CORE-8`).
 
