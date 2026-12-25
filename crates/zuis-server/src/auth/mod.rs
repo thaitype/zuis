@@ -1,6 +1,7 @@
 //! Who may call zuisd (PRN-11, SERVER-5): zuisd's own tokens for machine
 //! clients. The password, sessions and OIDC are not here yet.
 
+pub mod clients;
 pub mod config;
 pub mod crypto;
 pub mod files;
@@ -8,7 +9,7 @@ pub mod jwt;
 pub mod limit;
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -24,6 +25,8 @@ use limit::Attempts;
 pub const LOCAL_CLIENT: &str = "local";
 /// `via` of a caller that came in with a token of zuisd.
 pub const VIA_LOCAL: &str = "client-local";
+/// `via` of a write made while auth is off.
+pub const VIA_NONE: &str = "none";
 /// How long a client is read from memory before the database is asked again.
 const CLIENT_CACHE: Duration = Duration::from_secs(1);
 
@@ -61,31 +64,46 @@ pub enum TokenRefusal {
 
 struct On {
     key: Vec<u8>,
-    db: Arc<SqliteDb>,
     clients: Mutex<HashMap<String, (Instant, Option<Client>)>>,
     attempts: Mutex<Attempts>,
 }
 
 /// The auth of one zuisd: off, or on with its key and database.
 pub struct Auth {
+    /// The database is here also while auth is off: clients and the audit log
+    /// are kept either way.
+    db: Arc<SqliteDb>,
     on: Option<On>,
+    /// Where the client file is kept, so that rotating `local` can write it.
+    config_home: Option<PathBuf>,
 }
 
 impl Auth {
     /// `ZUIS_AUTH=false`: every route is open and no credential is read.
-    pub fn off() -> Self {
-        Self { on: None }
+    pub fn off(db: Arc<SqliteDb>) -> Self {
+        Self {
+            db,
+            on: None,
+            config_home: None,
+        }
     }
 
     pub fn on(key: Vec<u8>, db: Arc<SqliteDb>) -> Self {
         Self {
+            db,
+            config_home: None,
             on: Some(On {
                 key,
-                db,
                 clients: Mutex::default(),
                 attempts: Mutex::default(),
             }),
         }
+    }
+
+    /// Rotating `local` through the API then writes the client file there.
+    pub fn with_config_home(mut self, config_home: PathBuf) -> Self {
+        self.config_home = Some(config_home);
+        self
     }
 
     pub fn enabled(&self) -> bool {
@@ -107,7 +125,7 @@ impl Auth {
         {
             return Ok(client.clone());
         }
-        let client = store::client(&*on.db, id)
+        let client = store::client(&*self.db, id)
             .await
             .map_err(|e| internal("cannot read the client", e))?;
         let mut cache = lock(&on.clients);
@@ -144,7 +162,7 @@ impl Auth {
         }
         Ok(Caller::Client {
             via: VIA_LOCAL.into(),
-            actor: client.id,
+            actor: client.name,
         })
     }
 
@@ -157,7 +175,7 @@ impl Auth {
         lock(&on.attempts)
             .take(id, now)
             .map_err(TokenRefusal::TooMany)?;
-        let found = store::client_with_secret(&*on.db, id, secret)
+        let found = store::client_with_secret(&*self.db, id, secret)
             .await
             .map_err(|e| TokenRefusal::Failed(internal("cannot read the client", e)))?;
         let Some(client) = found else {
@@ -170,7 +188,7 @@ impl Auth {
         }
         let jti = crypto::random_text(16)
             .map_err(|e| TokenRefusal::Failed(internal("no random bytes", e)))?;
-        let claims = jwt::Claims::new(&client.id, client.generation, unix_now(), jti);
+        let claims = jwt::Claims::new(&client.name, client.generation, unix_now(), jti);
         Ok(Token {
             value: jwt::sign(&on.key, &claims),
             expires_in: jwt::LIFETIME,
@@ -180,9 +198,7 @@ impl Auth {
     /// Adds a row to the audit log. A row that cannot be written is said on
     /// standard error: the request has been answered by then.
     pub async fn audit(&self, entry: &store::Audit) {
-        if let Some(on) = &self.on
-            && let Err(e) = store::audit_append(&*on.db, entry).await
-        {
+        if let Err(e) = store::audit_append(&*self.db, entry).await {
             eprintln!("zuisd: cannot write the audit log: {e}");
         }
     }
@@ -220,7 +236,7 @@ pub async fn start_local(
     let new_secret = match (exists, file) {
         (false, _) => {
             let secret = secret()?;
-            store::add_client(db, LOCAL_CLIENT, LOCAL_CLIENT, &secret, now)
+            store::add_client(db, LOCAL_CLIENT, &secret, now)
                 .await
                 .map_err(|e| failed(e.to_string()))?;
             Some(secret)

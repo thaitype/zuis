@@ -10,6 +10,194 @@
     "version": "0.4.0"
   },
   "paths": {
+    "/v1/auth/clients": {
+      "get": {
+        "tags": [
+          "super::clients"
+        ],
+        "operationId": "list_clients",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "super::clients"
+        ],
+        "operationId": "add_client",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateClient"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientWithSecret"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/clients/{name}/disable": {
+      "post": {
+        "tags": [
+          "super::clients"
+        ],
+        "operationId": "disable_client",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/clients/{name}/enable": {
+      "post": {
+        "tags": [
+          "super::clients"
+        ],
+        "operationId": "enable_client",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/clients/{name}/rotate": {
+      "post": {
+        "tags": [
+          "super::clients"
+        ],
+        "operationId": "rotate_client",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientWithSecret"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/status": {
       "get": {
         "tags": [
@@ -1115,6 +1303,68 @@
           "stopped"
         ]
       },
+      "ClientInfo": {
+        "type": "object",
+        "description": "A machine client, without its secret.",
+        "required": [
+          "name",
+          "generation",
+          "disabled",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "disabled": {
+            "type": "boolean",
+            "description": "A client is turned off, never deleted."
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Added to at each rotation; a token of an older generation ends.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "What the user called it: 1 to 32 characters of `[a-z][a-z0-9-]*`. It is\nthe client's id too."
+          }
+        }
+      },
+      "ClientList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientInfo"
+            }
+          }
+        }
+      },
+      "ClientWithSecret": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ClientInfo"
+          },
+          {
+            "type": "object",
+            "required": [
+              "secret"
+            ],
+            "properties": {
+              "secret": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "A client made or rotated, with its secret. The secret is shown this once."
+      },
       "CreateBot": {
         "type": "object",
         "required": [
@@ -1133,6 +1383,18 @@
             "type": "string"
           },
           "profile": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateClient": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
             "type": "string"
           }
         },

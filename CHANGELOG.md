@@ -12,6 +12,22 @@ the HTTP API or the web UI.
 - The database gets a second schema file for authentication: the instance password, machine
   clients, web sessions and an audit log. A 0.4 database upgrades and keeps its bots, profiles and
   teams; a database that `zuisd` cannot read stops it, naming the file.
+- Every call to `zuisd` needs a token, except the web UI's files, `/openapi.json` and a few routes
+  that hand out credentials. `zuisd` makes a client `local` at its first start and writes its name
+  and secret to `~/.config/zuis/client`; `POST /v1/auth/token` is the OAuth client credentials
+  grant. Machine clients are made, disabled, enabled and rotated by name under `/v1/auth/clients`.
+  Writes and token requests go to an audit log. `ZUIS_AUTH=false` turns auth off on a loopback
+  address.
+- `ZUIS_PUBLIC_URL` and the other `ZUIS_AUTH_*` variables, read once at start.
+
+### Changed
+
+- `--allow-remote-without-auth` is gone: a non-loopback address is allowed, with a warning when
+  there is no `ZUIS_PUBLIC_URL`.
+- A bot's home may not be the user's home directory or hold or lie inside the config or state
+  directory of `zuisd` (`home_not_allowed`). Bots made before keep their homes, and `zuisd` warns.
+- No `herdr` process that `zuisd` starts gets the `HERDR_`, `ZUIS_AUTH_` or `ZUIS_CLIENT_`
+  variables.
 
 ## [0.4.0] - 2026-12-21
 

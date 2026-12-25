@@ -12,7 +12,7 @@ use zuis_core::Caller;
 use zuis_store::auth::Audit;
 
 use super::App;
-use crate::auth::{VIA_LOCAL, unix_now};
+use crate::auth::{VIA_LOCAL, VIA_NONE, unix_now};
 
 /// What a handler tells the log beyond the request line.
 #[derive(Default)]
@@ -42,11 +42,13 @@ pub(super) fn note_actor(client: &str) {
     note(|n| n.actor = Some(client.to_owned()));
 }
 
-/// The bot or profile a route names: `/v1/bots/<x>/...` and `/v1/profiles/<x>`.
+/// The bot, profile or client a route names: `/v1/bots/<x>/...`,
+/// `/v1/profiles/<x>` and `/v1/auth/clients/<x>/...`.
 fn target(path: &str) -> Option<String> {
     let mut parts = path.trim_start_matches('/').split('/');
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some("v1"), Some("bots" | "profiles"), Some(name)) => Some(name.to_owned()),
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some("v1"), Some("bots" | "profiles"), Some(name), _)
+        | (Some("v1"), Some("auth"), Some("clients"), Some(name)) => Some(name.to_owned()),
         _ => None,
     }
 }
@@ -56,7 +58,7 @@ pub(super) async fn audit(State(app): State<Arc<App>>, request: Request, next: N
         *request.method(),
         Method::POST | Method::PUT | Method::DELETE
     );
-    if !writes || !app.auth.enabled() {
+    if !writes {
         return next.run(request).await;
     }
     let method = request.method().clone();
@@ -79,6 +81,8 @@ pub(super) async fn audit(State(app): State<Arc<App>>, request: Request, next: N
         let note = shared.lock().unwrap_or_else(PoisonError::into_inner);
         let (via, actor) = match caller {
             Some(Caller::Client { via, actor }) => (via, Some(actor)),
+            // Auth is off: nobody proved anything.
+            _ if !app.auth.enabled() => (VIA_NONE.to_owned(), None),
             _ => (VIA_LOCAL.to_owned(), note.actor.clone()),
         };
         let outcome = if response.status().is_success() {
@@ -112,5 +116,7 @@ mod tests {
         assert_eq!(target("/v1/bots"), None);
         assert_eq!(target("/v1/teams"), None);
         assert_eq!(target("/v1/auth/token"), None);
+        assert_eq!(target("/v1/auth/clients"), None);
+        assert_eq!(target("/v1/auth/clients/ci/rotate").as_deref(), Some("ci"));
     }
 }

@@ -42,6 +42,11 @@ pub enum ErrorCode {
     InvalidClient,
     /// Too many tries of a secret (SERVER-5).
     TooManyAttempts,
+    /// A client of that name is there already.
+    ClientExists,
+    ClientNotFound,
+    /// The client is the last one that lets anyone in.
+    ClientInUse,
     /// The home of a bot would hold, or lie inside, what zuisd keeps secret.
     HomeNotAllowed,
     Internal,
@@ -87,6 +92,9 @@ impl ErrorCode {
             Self::InvalidClient => "invalid_client",
             Self::TooManyAttempts => "too_many_attempts",
             Self::HomeNotAllowed => "home_not_allowed",
+            Self::ClientExists => "client_exists",
+            Self::ClientNotFound => "client_not_found",
+            Self::ClientInUse => "client_in_use",
             Self::Internal => "internal",
         }
     }

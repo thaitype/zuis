@@ -70,7 +70,7 @@ async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Ser
     // Signed here, not asked for, so that no try of the attempts limit is used.
     let claims = zuis_server::auth::jwt::Claims::new("local", 1, now(), "test".into());
     let token = zuis_server::auth::jwt::sign(&local.key, &claims);
-    let auth = Auth::on(local.key, registry.db());
+    let auth = Auth::on(local.key, registry.db()).with_config_home(config_home.clone());
     let core = Core::new(
         registry.clone(),
         Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
@@ -1015,6 +1015,11 @@ async fn t30_every_route_needs_a_credential_except_the_public_ones() {
         // Not a route, and not for anonymous callers to learn so.
         (Method::GET, "/v1/nothing"),
         (Method::GET, "/v1/auth/log"),
+        (Method::GET, "/v1/auth/clients"),
+        (Method::POST, "/v1/auth/clients"),
+        (Method::POST, "/v1/auth/clients/ci/disable"),
+        (Method::POST, "/v1/auth/clients/ci/enable"),
+        (Method::POST, "/v1/auth/clients/ci/rotate"),
     ];
     for (method, path) in guarded {
         let headers = [ANON, JSON];
@@ -1455,4 +1460,331 @@ async fn t30_the_events_socket_needs_a_token_and_ends_with_it() {
     })
     .await;
     assert!(closed.is_ok(), "the socket stayed open");
+}
+
+// ---- machine clients (SERVER-5) ----
+
+impl Server {
+    async fn clients(&self, method: Method, path: &str, body: &str) -> (StatusCode, Value) {
+        let (status, body, _) = self.raw(method, path, &[JSON], body).await;
+        (status, body)
+    }
+
+    async fn token_of(&self, name: &str, secret: &str) -> (StatusCode, Value) {
+        let form = format!("grant_type=client_credentials&client_id={name}&client_secret={secret}");
+        let (status, body, _) = self.token_request(&[], &form).await;
+        (status, body)
+    }
+}
+
+fn code(body: &Value) -> Option<&str> {
+    body["error"]["code"].as_str()
+}
+
+#[tokio::test]
+async fn t32_a_client_is_made_listed_and_its_secret_is_shown_once() {
+    let s = serve().await;
+    let (status, body) = s
+        .clients(Method::POST, "/v1/auth/clients", r#"{"name":"ci-1"}"#)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        (
+            body["name"].as_str(),
+            body["generation"].as_i64(),
+            body["disabled"].as_bool()
+        ),
+        (Some("ci-1"), Some(1), Some(false))
+    );
+    let secret = body["secret"].as_str().expect("secret").to_owned();
+    assert!(secret.len() >= 40);
+    assert!(
+        body["created_at"]
+            .as_str()
+            .is_some_and(|t| t.ends_with('Z'))
+    );
+
+    let (status, got) = s.token_of("ci-1", &secret).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let bearer = got["access_token"].as_str().expect("token");
+    assert_eq!(
+        s.status_with(bearer).await.0,
+        StatusCode::OK,
+        "the new client is let in"
+    );
+
+    let (status, list) = s.clients(Method::GET, "/v1/auth/clients", "").await;
+    assert_eq!(status, StatusCode::OK);
+    let mut names: Vec<_> = list["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["ci-1", "local"]);
+    assert!(
+        !list.to_string().contains(&secret),
+        "a list never holds a secret"
+    );
+    assert!(
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c.get("secret").is_none())
+    );
+}
+
+#[tokio::test]
+async fn t32_a_bad_or_taken_name_is_refused() {
+    let s = serve().await;
+    let long = "a".repeat(33);
+    for name in ["", "CI", "1a", "-a", "a b", "a_b", "é", long.as_str()] {
+        let body = json!({ "name": name }).to_string();
+        let (status, got) = s.clients(Method::POST, "/v1/auth/clients", &body).await;
+        assert_eq!(
+            (status.as_u16(), code(&got)),
+            (400, Some("invalid_request")),
+            "{name:?}"
+        );
+    }
+    for body in ["{}", r#"{"name":"a","id":"b"}"#, "[]", "x"] {
+        let (status, got) = s.clients(Method::POST, "/v1/auth/clients", body).await;
+        assert_eq!(
+            (status.as_u16(), code(&got)),
+            (400, Some("invalid_request")),
+            "{body}"
+        );
+    }
+    let (status, _) = s
+        .clients(Method::POST, "/v1/auth/clients", r#"{"name":"b"}"#)
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    for taken in ["b", "local"] {
+        let body = json!({ "name": taken }).to_string();
+        let (status, got) = s.clients(Method::POST, "/v1/auth/clients", &body).await;
+        assert_eq!(
+            (status.as_u16(), code(&got)),
+            (409, Some("client_exists")),
+            "{taken}"
+        );
+    }
+    assert_eq!(
+        s.clients(Method::GET, "/v1/auth/clients", "").await.1["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn t32_disabling_and_rotating_take_effect_at_once() {
+    let s = serve().await;
+    let (_, made) = s
+        .clients(Method::POST, "/v1/auth/clients", r#"{"name":"ci"}"#)
+        .await;
+    let secret = made["secret"].as_str().unwrap().to_owned();
+    let (_, got) = s.token_of("ci", &secret).await;
+    let first = got["access_token"].as_str().unwrap().to_owned();
+    assert_eq!(s.status_with(&first).await.0, StatusCode::OK);
+
+    let (status, off) = s
+        .clients(Method::POST, "/v1/auth/clients/ci/disable", "{}")
+        .await;
+    assert_eq!(
+        (status, off["disabled"].as_bool()),
+        (StatusCode::OK, Some(true))
+    );
+    // No wait: this zuisd forgot what it knew of the client.
+    assert_eq!(s.status_with(&first).await.0, StatusCode::UNAUTHORIZED);
+    let (status, refused) = s.token_of("ci", &secret).await;
+    assert_eq!(
+        (status.as_u16(), code(&refused)),
+        (401, Some("invalid_client"))
+    );
+    let (status, on) = s
+        .clients(Method::POST, "/v1/auth/clients/ci/enable", "{}")
+        .await;
+    assert_eq!(
+        (status, on["disabled"].as_bool()),
+        (StatusCode::OK, Some(false))
+    );
+    assert_eq!(
+        s.status_with(&first).await.0,
+        StatusCode::OK,
+        "the same token holds again"
+    );
+
+    let (status, rotated) = s
+        .clients(Method::POST, "/v1/auth/clients/ci/rotate", "{}")
+        .await;
+    assert_eq!(
+        (status, rotated["generation"].as_i64()),
+        (StatusCode::OK, Some(2))
+    );
+    let new_secret = rotated["secret"].as_str().unwrap().to_owned();
+    assert_ne!(new_secret, secret);
+    assert_eq!(
+        s.status_with(&first).await.0,
+        StatusCode::UNAUTHORIZED,
+        "its old tokens ended"
+    );
+    // The refused try above held `ci` up for a second.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(
+        s.token_of("ci", &secret).await.0,
+        StatusCode::UNAUTHORIZED,
+        "the old secret"
+    );
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (status, got) = s.token_of("ci", &new_secret).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        s.status_with(got["access_token"].as_str().unwrap()).await.0,
+        StatusCode::OK
+    );
+
+    for action in ["disable", "enable", "rotate"] {
+        let path = format!("/v1/auth/clients/nobody/{action}");
+        let (status, body) = s.clients(Method::POST, &path, "{}").await;
+        assert_eq!(
+            (status.as_u16(), code(&body)),
+            (404, Some("client_not_found")),
+            "{action}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn t32_local_is_not_disabled_while_it_is_the_only_way_in() {
+    let s = serve().await;
+    let (status, body) = s
+        .clients(Method::POST, "/v1/auth/clients/local/disable", "{}")
+        .await;
+    assert_eq!((status.as_u16(), code(&body)), (409, Some("client_in_use")));
+    assert_eq!(
+        s.status_with(&s.token).await.0,
+        StatusCode::OK,
+        "still let in"
+    );
+    // Another client that is off does not count.
+    s.clients(Method::POST, "/v1/auth/clients", r#"{"name":"ci"}"#)
+        .await;
+    s.clients(Method::POST, "/v1/auth/clients/ci/disable", "{}")
+        .await;
+    let (status, _) = s
+        .clients(Method::POST, "/v1/auth/clients/local/disable", "{}")
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    s.clients(Method::POST, "/v1/auth/clients/ci/enable", "{}")
+        .await;
+    let (status, body) = s
+        .clients(Method::POST, "/v1/auth/clients/local/disable", "{}")
+        .await;
+    assert_eq!(
+        (status, body["disabled"].as_bool()),
+        (StatusCode::OK, Some(true))
+    );
+    assert_eq!(s.status_with(&s.token).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn t32_rotating_local_writes_the_client_file_again_and_disabling_leaves_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = serve().await;
+    let file = s.dir.path().join("xdg-config/zuis/client");
+    let before = std::fs::read_to_string(&file).expect("file");
+    s.clients(Method::POST, "/v1/auth/clients", r#"{"name":"ci"}"#)
+        .await;
+    // Rotating another client does not touch it.
+    s.clients(Method::POST, "/v1/auth/clients/ci/rotate", "{}")
+        .await;
+    assert_eq!(std::fs::read_to_string(&file).expect("file"), before);
+
+    let (status, body) = s
+        .clients(Method::POST, "/v1/auth/clients/local/rotate", "{}")
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let secret = body["secret"].as_str().unwrap();
+    let after = std::fs::read_to_string(&file).expect("file");
+    assert_eq!(after, format!("client_id=local\nclient_secret={secret}\n"));
+    assert_ne!(after, before);
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(s.secret(), secret);
+    assert_eq!(
+        s.token_of("local", secret).await.0,
+        StatusCode::OK,
+        "the file's secret works"
+    );
+    let dir = file.parent().unwrap();
+    assert_eq!(
+        std::fs::read_dir(dir).unwrap().count(),
+        1,
+        "no temporary file is left"
+    );
+
+    // The rotation ended the token of the test, so it asks for a new one.
+    let (_, got) = s.token_of("local", secret).await;
+    let bearer = format!("Bearer {}", got["access_token"].as_str().unwrap());
+    let headers = [JSON, ("authorization", bearer.as_str())];
+    let as_local = |path: &'static str| s.raw(Method::POST, path, &headers, "{}");
+    let (status, _, _) = as_local("/v1/auth/clients/ci/enable").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = as_local("/v1/auth/clients/local/disable").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("file"),
+        after,
+        "disabling leaves the file"
+    );
+}
+
+#[tokio::test]
+async fn t32_client_changes_are_audited_by_name_and_never_with_a_secret() {
+    let s = serve().await;
+    let (_, made) = s
+        .clients(Method::POST, "/v1/auth/clients", r#"{"name":"ci"}"#)
+        .await;
+    let (_, rotated) = s
+        .clients(Method::POST, "/v1/auth/clients/ci/rotate", "{}")
+        .await;
+    s.clients(Method::POST, "/v1/auth/clients/ci/disable", "{}")
+        .await;
+    s.clients(Method::POST, "/v1/auth/clients/nobody/enable", "{}")
+        .await;
+    s.clients(Method::GET, "/v1/auth/clients", "").await;
+    let rows = zuis_store::auth::audit_newest(&s.store(), 100)
+        .await
+        .expect("log");
+    let got: Vec<String> = rows
+        .iter()
+        .rev()
+        .map(|r| {
+            format!(
+                "{} {:?} {} {}",
+                r.action,
+                r.target.as_deref().unwrap_or("-"),
+                r.actor.as_deref().unwrap_or("-"),
+                r.outcome
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            r#"POST /v1/auth/clients "-" local ok"#,
+            r#"POST /v1/auth/clients/{name}/rotate "ci" local ok"#,
+            r#"POST /v1/auth/clients/{name}/disable "ci" local ok"#,
+            r#"POST /v1/auth/clients/{name}/enable "nobody" local failed:404"#,
+        ]
+    );
+    let all = format!("{rows:?}");
+    for secret in [&made["secret"], &rotated["secret"]] {
+        assert!(!all.contains(secret.as_str().unwrap()));
+    }
 }

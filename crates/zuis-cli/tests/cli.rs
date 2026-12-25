@@ -48,6 +48,7 @@ async fn serve() -> Server {
         .await
         .expect("state"),
     );
+    let db = registry.db();
     let core = Core::new(
         registry.clone(),
         Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
@@ -61,7 +62,7 @@ async fn serve() -> Server {
         core,
         vec![engine.clone()],
         hosts,
-        Auth::off(),
+        Auth::off(db),
     )));
     tokio::spawn(async move { axum::serve(listener, routes).await });
     Server {

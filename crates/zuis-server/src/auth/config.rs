@@ -461,7 +461,7 @@ mod tests {
             "z.example.com",
             "ftp://z",
             "https://",
-            "https://u@z.example.com",
+            "https://u@zuis",
             "http://z.example.com",
         ] {
             let e = refused(&[("ZUIS_PUBLIC_URL", bad)], OPEN);

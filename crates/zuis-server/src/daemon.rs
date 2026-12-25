@@ -198,8 +198,9 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     let auth = if options.auth.enabled {
         Auth::on(local.key, registry.db())
     } else {
-        Auth::off()
-    };
+        Auth::off(registry.db())
+    }
+    .with_config_home(dirs.config_home.clone());
 
     let engine = Arc::new(HerdrEngine::new(herdr));
     match engine.check().await {

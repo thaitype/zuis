@@ -28,7 +28,7 @@ type Shared = State<Arc<App>>;
 type Answer<T> = Result<Json<T>, Failure>;
 
 /// A JSON body, with failures in the same shape as every other error.
-struct Body<T>(T);
+pub(super) struct Body<T>(pub(super) T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
     type Rejection = Failure;
@@ -665,6 +665,11 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
         health,
         super::token::status,
         super::token::token,
+        super::clients::list_clients,
+        super::clients::add_client,
+        super::clients::disable_client,
+        super::clients::enable_client,
+        super::clients::rotate_client,
         profiles,
         create_profile,
         remove_profile,
@@ -745,6 +750,22 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/openapi.json", routing::get(document))
         .route("/v1/auth/status", routing::get(super::token::status))
         .route("/v1/auth/token", routing::post(super::token::token))
+        .route(
+            "/v1/auth/clients",
+            routing::get(super::clients::list_clients).post(super::clients::add_client),
+        )
+        .route(
+            "/v1/auth/clients/{name}/disable",
+            routing::post(super::clients::disable_client),
+        )
+        .route(
+            "/v1/auth/clients/{name}/enable",
+            routing::post(super::clients::enable_client),
+        )
+        .route(
+            "/v1/auth/clients/{name}/rotate",
+            routing::post(super::clients::rotate_client),
+        )
         .fallback(elsewhere)
         .method_not_allowed_fallback(no_method)
         .layer(middleware::from_fn_with_state(

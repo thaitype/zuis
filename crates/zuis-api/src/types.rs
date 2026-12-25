@@ -159,6 +159,38 @@ pub struct TokenResponse {
     pub expires_in: u64,
 }
 
+/// A machine client, without its secret.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ClientInfo {
+    /// What the user called it: 1 to 32 characters of `[a-z][a-z0-9-]*`. It is
+    /// the client's id too.
+    pub name: String,
+    /// Added to at each rotation; a token of an older generation ends.
+    pub generation: u32,
+    /// A client is turned off, never deleted.
+    pub disabled: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ClientList {
+    pub items: Vec<ClientInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateClient {
+    pub name: String,
+}
+
+/// A client made or rotated, with its secret. The secret is shown this once.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ClientWithSecret {
+    #[serde(flatten)]
+    pub client: ClientInfo,
+    pub secret: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Health {
     pub version: String,

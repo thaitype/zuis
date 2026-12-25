@@ -29,20 +29,25 @@ follows: [PRN-6, PRN-11]
 | `GET /openapi.json` | the API document | 200 |
 | `GET /v1/auth/status` | whether auth is on, which ways, the token URLs and audience | 200 |
 | `POST /v1/auth/token` | the client credentials grant, form-encoded | 200 |
+| `GET /v1/auth/clients` | list the machine clients, without secrets | 200 |
+| `POST /v1/auth/clients` | make a client, `{name}`; the answer holds its secret once | 201 |
+| `POST /v1/auth/clients/{name}/disable` | turn a client off | 200 |
+| `POST /v1/auth/clients/{name}/enable` | turn a client on | 200 |
+| `POST /v1/auth/clients/{name}/rotate` | give a client a new secret, shown once | 200 |
 | `POST /v1/auth/setup` | set the password with a setup code, and sign in | 200 |
 | `POST /v1/auth/login` | sign in with the password | 200 |
 | `GET /v1/auth/oidc/start` | begin an OIDC login | 302 |
 | `GET /v1/auth/oidc/callback` | end an OIDC login | 302 |
-| the other `/v1/auth/` routes | session, logout, password, setup code, clients and log: `SERVER-5` | |
+| the other `/v1/auth/` routes | session, logout, password, setup code and log: `SERVER-5` | |
 
 | Status | Codes |
 | --- | --- |
 | 400 | `invalid_request`, `invalid_key`, `setup_code_invalid` |
 | 401 | `unauthenticated`, `setup_needed`, `invalid_client` |
 | 403 | `forbidden_host`, `forbidden_origin`, `csrf_failed` |
-| 404 | `bot_not_found`, `profile_not_found`, `not_found` |
+| 404 | `bot_not_found`, `profile_not_found`, `client_not_found`, `not_found` |
 | 405 | `method_not_allowed` |
-| 409 | `setup_done`, `home_not_allowed`, `bot_exists`, `profile_exists`, `profile_read_only`, `profile_in_use`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `stale_rev`, `key_not_allowed`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found` |
+| 409 | `setup_done`, `home_not_allowed`, `client_exists`, `client_in_use`, `bot_exists`, `profile_exists`, `profile_read_only`, `profile_in_use`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `stale_rev`, `key_not_allowed`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found` |
 | 413 | `message_too_large` |
 | 415 | `unsupported_media_type` |
 | 422 | `profile_unknown`, `profile_unknown_kind`, `unsupported`, `transcript_unreadable` |

@@ -2,6 +2,7 @@
 //! into JSON; every rule about bots lives in the core.
 
 mod audit;
+mod clients;
 mod error;
 mod events;
 mod guard;

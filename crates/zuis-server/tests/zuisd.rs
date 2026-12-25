@@ -456,7 +456,7 @@ async fn t31_the_public_url_host_is_served_and_named_in_the_token_url() {
 }
 
 #[tokio::test]
-async fn t31_with_auth_off_every_route_is_open_and_nothing_is_audited() {
+async fn t31_with_auth_off_every_route_is_open_and_writes_are_audited_with_via_none() {
     let dir = tempfile::tempdir().expect("dir");
     let mut child = zuisd_with(
         &dir,
@@ -490,11 +490,20 @@ async fn t31_with_auth_off_every_route_is_open_and_nothing_is_audited() {
     assert_eq!(answer.status(), 401);
     stop(child);
     let db = zuis_store::SqliteDb::open(&dir.path().join(".local/state/zuis/zuis.db")).expect("db");
-    assert!(
-        zuis_store::auth::audit_newest(&db, 10)
-            .await
-            .expect("log")
-            .is_empty()
+    let rows = zuis_store::auth::audit_newest(&db, 10).await.expect("log");
+    let line = |r: &zuis_store::auth::Audit| {
+        format!(
+            "{} {:?} {} {:?} {}",
+            r.via, r.actor, r.action, r.target, r.outcome
+        )
+    };
+    let got: Vec<_> = rows.iter().rev().map(line).collect();
+    assert_eq!(
+        got,
+        [
+            "none None POST /v1/bots None ok",
+            "none None POST /v1/auth/token None failed:401",
+        ]
     );
 }
 

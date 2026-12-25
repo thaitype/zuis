@@ -42,6 +42,11 @@ unique, and it is 1 to 32 characters of `[a-z][a-z0-9-]*`. zuisd stores the
 sha256 of the secret and shows the secret once, when it is made or rotated. Rotating adds 1 to
 `generation`. A client is disabled, never deleted. The client `local` can be disabled only while
 another client is enabled or OIDC is on.
+Clients are made, listed, disabled, enabled and rotated by name through `/v1/auth/clients`
+(`SERVER-1`); a name that is taken is `client_exists`, one that is not known `client_not_found`, and
+disabling `local` when it is the only way in is `client_in_use`. Disabling and rotating take
+effect at once. Rotating `local` writes the client file again, by the same rules as at start;
+disabling it leaves the file.
 
 At its first start zuisd makes the client `local` and writes its name and secret to the client
 file (`SERVER-3`) as two lines, `client_id=local` and `client_secret=<secret>`. When the file is
@@ -135,6 +140,7 @@ has no code that changes or removes a row. `GET /v1/auth/log` reads them, newest
 With `ZUIS_AUTH=false` every route is open, as before auth, and no credential is read. zuisd
 refuses this unless it listens on a loopback address, and warns at every start, naming the other
 `ZUIS_AUTH_*` values it ignores. `GET /v1/auth/status` says that auth is off.
+Writes are still audited, with `via` `none` and no actor.
 
 ## Secrets kept from bots
 

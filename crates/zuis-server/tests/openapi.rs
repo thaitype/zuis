@@ -31,6 +31,7 @@ fn t11_every_route_is_in_the_document() {
         [
             "delete /v1/bots/{name}",
             "delete /v1/profiles/{name}",
+            "get /v1/auth/clients",
             "get /v1/auth/status",
             "get /v1/bots",
             "get /v1/bots/{name}",
@@ -41,6 +42,10 @@ fn t11_every_route_is_in_the_document() {
             "get /v1/health",
             "get /v1/profiles",
             "get /v1/teams",
+            "post /v1/auth/clients",
+            "post /v1/auth/clients/{name}/disable",
+            "post /v1/auth/clients/{name}/enable",
+            "post /v1/auth/clients/{name}/rotate",
             "post /v1/auth/token",
             "post /v1/bots",
             "post /v1/bots/{name}/interrupt",
@@ -80,4 +85,26 @@ fn t11_query_parameters_are_optional_and_in_the_query() {
             "after", "force", "format", "limit", "limit", "lines", "offset", "q", "since", "source"
         ]
     );
+}
+
+/// Generated clients and `schema.d.ts` name each operation by this id, so two
+/// routes with one id break them.
+#[test]
+fn t11_every_operation_has_an_id_of_its_own() {
+    let document: Value = serde_json::from_str(&openapi()).expect("json");
+    let mut ids = Vec::new();
+    for operations in document["paths"].as_object().expect("paths").values() {
+        for operation in operations.as_object().expect("operations").values() {
+            ids.push(
+                operation["operationId"]
+                    .as_str()
+                    .expect("operationId")
+                    .to_owned(),
+            );
+        }
+    }
+    let total = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), total, "an operation id is used twice");
 }
