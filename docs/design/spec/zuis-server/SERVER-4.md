@@ -14,6 +14,8 @@ resolved paths. A bot made before 0.5 with such a home is kept, and zuisd warns 
 naming it.
 
 zuisd runs `git init` there, then writes the instruction file of the kind, which tells the agent
-its name and that messages come through zuis, and a `.gitignore` for `.env` and `*.log`.
+its name, that messages come through zuis, and that a message that starts with
+`<sender>NAME</sender>` comes from the bot `NAME`, to be answered with `zuis send NAME "..."`
+(`CORE-4`), and a `.gitignore` for `.env` and `*.log`.
 
 zuis makes no commit and never deletes a home.

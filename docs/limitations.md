@@ -34,13 +34,15 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **`ZUIS_AUTH_LOCAL=false` leaves no way in but the provider.** If the provider is down and has
   never been reached from this state directory, nobody gets in until it is back; start `zuisd`
   once without the variable to get in with the password or a local token.
-- **Messages are kept as the bot got them.** The send log holds the text of every message in
-  `zuis.db`, a secret pasted into one included; nothing is masked. A bot can read `zuis.db`.
+- **Messages are kept as they were sent, after cleaning.** The send log holds the text of every
+  message in `zuis.db`, a secret pasted into one included; nothing is masked. A bot can read `zuis.db`.
 - **With auth on, any `Host` is accepted.** The credential decides. The `Host` check that stops DNS
   rebinding runs only with `ZUIS_AUTH=false`.
 - **The sending bot is a label.** `from_bot` is a label: zuisd puts the bot's name in the bot's
   environment, the CLI sends it, and zuisd records it as given. It is not proof of who sent the
   message.
+- **Bots made before 0.6 do not know the sender tag.** Their instruction file was written when
+  they were made, so it does not say what `<sender>NAME</sender>` means.
 - **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
   bot can drive another. Keep your agents asking before they act.
 

@@ -14,7 +14,9 @@ the HTTP API or the web UI.
   or `failed`) and an optional `ref` (`--ref` on `zuis send` and `zuis start`), which only ties
   messages together. `from_bot` names the bot that sent a message: every bot is started with
   `ZUIS_BOT=<name>`, which `zuis send` and `zuis start` send. It is a label, not proof of who sent
-  it. Keys, resizes and interrupts are not kept. `GET /v1/logs` reads it by cursor (`after`,
+  it. A message with `from_bot` reaches the bot as `<sender>NAME</sender>`, a newline, then the
+  text, with any `<sender>` tag in the text escaped; the log keeps the text without the tag, and
+  the instruction file of a new bot says how to answer. Keys, resizes and interrupts are not kept. `GET /v1/logs` reads it by cursor (`after`,
   `before`, `before=latest`, `limit` up to 1000), with the filters `bot`, `from_bot`, `sender`
   (one or more of `person`, `program` and `bot`), `state`, `ref`, `q`, `since` and `until`, and an
   `epoch` that a new database changes (409 `logs_reset`). The web UI gets a page `/logs`, from the

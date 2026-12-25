@@ -25,7 +25,7 @@ logged, and the delivery goes on as if it had not been tried.
 | `via`, `actor` | the sender, as in `audit_log` (`SERVER-5`) |
 | `from_bot` | the bot name the sender gave, or none |
 | `bot` | the bot's name |
-| `text` | the text after cleaning (`CORE-4`), which is what the bot is given |
+| `text` | the text after cleaning (`CORE-4`), without the sender tag |
 | `state` | what became of it |
 | `error` | the error code of a `failed` message, else none |
 | `ref` | the sender's `ref`, or none |
