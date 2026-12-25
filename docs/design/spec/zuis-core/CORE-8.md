@@ -28,11 +28,15 @@ With the agent view, one Left key in an empty prompt moves the conversation to a
 process that stop and remove do not reach, and the next message starts another conversation there
 (measured on 2.1.353). A command that unsets the variable itself, with `env`, is not stopped.
 
+Every start of every kind sets `ZUIS_BOT=<bot name>` as a leading `KEY=VALUE` word, so that the
+CLI run by the agent names the bot it runs in (`SERVER-6`). A profile command that sets `ZUIS_BOT`
+is refused.
+
 A command is split into words as a POSIX shell quotes them, but no shell runs it, so nothing is
 expanded. Leading `KEY=VALUE` words are the environment. A value that starts with `~/` gets the
 user's home. A profile is refused if it has a control character, no program, an unknown kind, a
 model or permission mode its kind cannot take, a model both in the command and in `model`, the
-permission flag in the command, or, for `claude-code`, `--settings` in the command. zuis passes
+permission flag in the command, `ZUIS_BOT` in the command, or, for `claude-code`, `--settings` in the command. zuis passes
 `--settings` itself (`CORE-10`), and Claude Code keeps only the last one (measured on 2.1.353).
 
 A start types one line into a shell: the environment, then every argument in single quotes.

@@ -38,8 +38,9 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
   `zuis.db`, a secret pasted into one included; nothing is masked. A bot can read `zuis.db`.
 - **With auth on, any `Host` is accepted.** The credential decides. The `Host` check that stops DNS
   rebinding runs only with `ZUIS_AUTH=false`.
-- **The send log cannot tell which bot sent a message.** It has a `from_bot` column, but a bot
-  has no way yet to prove who it is, so 0.6 leaves it empty and `sender=bot` finds nothing.
+- **The sending bot is a label.** `from_bot` is a label: zuisd puts the bot's name in the bot's
+  environment, the CLI sends it, and zuisd records it as given. It is not proof of who sent the
+  message.
 - **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
   bot can drive another. Keep your agents asking before they act.
 

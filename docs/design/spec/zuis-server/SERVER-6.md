@@ -23,7 +23,7 @@ logged, and the delivery goes on as if it had not been tried.
 | `id` | `AUTOINCREMENT`, never reused; there may be gaps |
 | `ts` | the time in UTC, RFC 3339 with 9 decimals, such as `2026-12-25T10:00:00.000000000Z` |
 | `via`, `actor` | the sender, as in `audit_log` (`SERVER-5`) |
-| `from_bot` | the name of the bot that sent it, or none |
+| `from_bot` | the bot name the sender gave, or none |
 | `bot` | the bot's name |
 | `text` | the text after cleaning (`CORE-4`), which is what the bot is given |
 | `state` | what became of it |
@@ -44,8 +44,21 @@ once.
 `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$`, else the request is `invalid_request`. It only ties
 messages together: it grants nothing and is not checked against anything.
 
-`from_bot` is in the table from the start, but 0.6 always writes none: a bot has no way yet to
-prove who it is. That way is designed later, with the inbox and events.
+`from_bot` is a label: zuisd puts the bot's name in the bot's environment, the CLI sends it, and
+zuisd records it as given. It is not proof of who sent the message. A later version may add a
+verified sender, which replaces the label when it is set.
+
+Every start puts `ZUIS_BOT=<bot name>` in the bot's environment (`CORE-8`). `from_bot` is
+optional on a send and on a start's message. It matches the pattern of a bot name (`CORE-2`), else
+the request is `invalid_request`, and it is not checked against the bots there are.
+
+A row has one kind of sender:
+
+| Kind | Rows |
+| --- | --- |
+| `bot` | `from_bot` is set |
+| `person` | no `from_bot`, and `via` is `web-password`, `web-oidc` or `none` (auth off) |
+| `program` | no `from_bot`, and `via` is `client-local` or `client-oidc` |
 
 The table has a random UUID epoch in a table of one row, `logs_epoch`, made by the same schema
 file. A new database, or one upgraded from 0.5, gets a new epoch. The epoch tells a reader that the
@@ -68,7 +81,7 @@ the size, zuisd logs one warning line per insert, with the size and the limit. N
 | `limit` | 1 to 1000, 50 by default |
 | `epoch` | the epoch the reader holds; a wrong one is 409 `logs_reset` |
 | `bot`, `from_bot`, `state`, `ref` | that value exactly |
-| `sender` | `bot`: only rows whose `from_bot` is set; any other value is `invalid_request` |
+| `sender` | one or more kinds of sender, `person`, `program` and `bot`, joined by commas; a row of any of them matches; an empty or unknown kind is `invalid_request` |
 | `q` | a part of the text; ASCII letters match in either case |
 | `since`, `until` | RFC 3339 times; `since` is included, `until` is not |
 
@@ -86,8 +99,9 @@ and a reader that keeps passing `after` misses none.
 
 Readers:
 
-- The web UI has a page `/logs` across bots, with the filters `bot`, `from_bot` and "Bot messages
-  only" (`sender=bot`). It is opened from the account menu, and from a bot page filtered to that
+- The web UI has a page `/logs` across bots, with the filters `bot`, `from_bot`, the kinds of
+  sender, and "Bot messages only" (`sender=person,bot`). A switch folds or hides the messages from
+  bot to bot among the rows it has loaded; the server has no filter for it. It is opened from the account menu, and from a bot page filtered to that
   bot. It reads `before=latest`, then polls with `after` every 10 seconds, and shows the newest
   entry first.
 - `zuis logs` (`CLI-1`) reads the same way, and polls every 500 ms with `--follow`.

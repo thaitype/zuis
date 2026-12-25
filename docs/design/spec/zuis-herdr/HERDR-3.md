@@ -10,7 +10,7 @@ only for a session given by name (`--herdr-session`). A server that answers slow
 
 The server is `herdr --session <name> server`, in its own OS session, with `/` as directory, no
 input, and its output appended to a log file. It outlives zuisd. It gets the environment of zuisd
-without the `HERDR_`, `ZUIS_AUTH_` and `ZUIS_CLIENT_` variables, and its panes inherit that. The
+without `ZUIS_BOT` and the `HERDR_`, `ZUIS_AUTH_` and `ZUIS_CLIENT_` variables, and its panes inherit that. The
 same holds for every other `herdr` process zuis runs, and for an environment the caller
 gives, so no auth secret reaches a bot (`SERVER-5`). A server that was already running keeps
 the environment it was started with. zuis waits up to 5 seconds for it to

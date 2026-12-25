@@ -12,17 +12,17 @@ the HTTP API or the web UI.
 - The send log. Every message sent to a bot, also with a start, is kept in `zuis.db` with the time,
   the sender (as in the audit log), the bot, the text, what became of it (`delivered`, `uncertain`
   or `failed`) and an optional `ref` (`--ref` on `zuis send` and `zuis start`), which only ties
-  messages together. A `from_bot` column will name a bot that sent a message; 0.6 always leaves
-  it empty, since a bot cannot yet prove who it is. Keys, resizes and interrupts are not kept.
-  `GET /v1/logs` reads it by cursor (`after`, `before`, `before=latest`, `limit` up to 1000), with
-  the filters `bot`, `from_bot`, `sender=bot`, `state`, `ref`, `q`, `since` and `until`, and an
+  messages together. `from_bot` names the bot that sent a message: every bot is started with
+  `ZUIS_BOT=<name>`, which `zuis send` and `zuis start` send. It is a label, not proof of who sent
+  it. Keys, resizes and interrupts are not kept. `GET /v1/logs` reads it by cursor (`after`,
+  `before`, `before=latest`, `limit` up to 1000), with the filters `bot`, `from_bot`, `sender`
+  (one or more of `person`, `program` and `bot`), `state`, `ref`, `q`, `since` and `until`, and an
   `epoch` that a new database changes (409 `logs_reset`). The web UI gets a page `/logs`, from the
-  account menu or filtered from a bot page, newest first, with the filters bot, from bot and "Bot
-  messages only", and
-  `zuis logs [--bot <name>] [--from-bot <name>] [--sender bot] [-n <rows>] [--follow] [--json]`
-  prints them. Nothing is deleted;
-  `ZUIS_LOGS_WARN_SIZE` (default `1G`, `0` off) logs a warning for each new message while
-  `zuis.db` is bigger.
+  account menu or filtered from a bot page, newest first, with the same filters, "Bot messages
+  only", and a switch that folds or hides messages from bot to bot.
+  `zuis logs [--bot <name>] [--from-bot <name>] [--sender <kinds>] [-n <rows>] [--follow] [--json]`
+  prints them. Nothing is deleted; `ZUIS_LOGS_WARN_SIZE` (default `1G`, `0` off) logs a warning for
+  each new message while `zuis.db` is bigger.
 - `GET /v1/health` answers `{"status": "ok"}` without a credential, to tell that zuisd is up.
 
 ### Changed
@@ -33,6 +33,8 @@ the HTTP API or the web UI.
   files of 0.5 from `$XDG_CONFIG_HOME/zuis` and `$XDG_STATE_HOME/zuis` by itself, and stops,
   naming both paths, if a file is in both places. Bot homes are not moved. `zuis` reads the client
   file there too. A relative `ZUIS_HOME` stops zuisd.
+- A profile command that sets `ZUIS_BOT` is refused, and Herdr does not get `ZUIS_BOT` from
+  `zuisd`.
 - The version and the engines moved to `GET /v1/health/engines`, which needs a credential.
 - The `Host` header is checked only with `ZUIS_AUTH=false`, where it must be `localhost` or a
   loopback address. With auth on every `Host` is accepted, and `ZUIS_PUBLIC_URL` no longer joins
