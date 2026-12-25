@@ -2365,3 +2365,35 @@ async fn t40_the_events_socket_takes_the_cookie_with_an_origin_and_ends_with_the
     .await;
     assert!(closed.is_ok(), "the socket stayed open");
 }
+
+#[tokio::test]
+async fn t40_an_open_events_socket_does_not_count_as_use_of_the_session() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let s = serve().await;
+    s.create("a").await;
+    let who = s.sign_up().await;
+    let cookie = who.cookie.split('=').nth(1).expect("value").to_owned();
+    let db = s.store();
+    let url = format!("{}/v1/bots/a/events", s.url.replace("http", "ws"));
+    let mut request = url.into_client_request().expect("request");
+    request
+        .headers_mut()
+        .insert("cookie", who.cookie.parse().expect("cookie"));
+    request
+        .headers_mut()
+        .insert("origin", s.url.parse().expect("origin"));
+    let (_socket, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .expect("open");
+    // The upgrade itself is a request. What follows is only the socket's looks.
+    let long_ago = now() - 3600;
+    zuis_store::auth::touch_session(&db, &cookie, long_ago)
+        .await
+        .expect("touch");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let row = zuis_store::auth::session(&db, &cookie)
+        .await
+        .expect("read")
+        .expect("still there");
+    assert_eq!(row.last_used_at, long_ago);
+}
