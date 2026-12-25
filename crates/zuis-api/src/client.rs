@@ -11,6 +11,23 @@ use crate::types::*;
 /// A start waits up to 30 s for the agent and a stop up to 20 s.
 const TIMEOUT: Duration = Duration::from_secs(90);
 
+const TOKEN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// `application/x-www-form-urlencoded` escaping of one value.
+fn form_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'*' => {
+                out.push(char::from(byte));
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     #[error("invalid server URL: {0}")]
@@ -115,11 +132,19 @@ impl Client {
         self
     }
 
+    /// Building the URL would drop `.` and `..` and reach another route. Say so
+    /// before anything is sent.
+    pub fn check_name(name: &str) -> Result<(), ClientError> {
+        if matches!(name, "." | "..") {
+            return Err(ClientError::Name(name.to_owned()));
+        }
+        Ok(())
+    }
+
     /// Each segment is escaped, so a name cannot change the route.
     fn request(&self, method: Method, segments: &[&str]) -> Result<RequestBuilder, ClientError> {
-        // Building the URL would drop these and reach another route.
-        if let Some(dots) = segments.iter().find(|s| matches!(**s, "." | "..")) {
-            return Err(ClientError::Name((*dots).to_owned()));
+        for segment in segments {
+            Self::check_name(segment)?;
         }
         let mut url = self.base.clone();
         if let Ok(mut path) = url.path_segments_mut() {
@@ -135,6 +160,43 @@ impl Client {
         } else {
             Ok(request)
         }
+    }
+
+    /// The OAuth client credentials grant at `token_url`: a token for the
+    /// client `name`. The secret goes in HTTP Basic auth. Nothing is kept.
+    pub async fn fetch_token(
+        token_url: &str,
+        name: &str,
+        secret: &str,
+    ) -> Result<String, ClientError> {
+        let url = Url::parse(token_url).map_err(|e| ClientError::Url(e.to_string()))?;
+        if url.scheme() != "http" || url.host_str().is_none() {
+            return Err(ClientError::Url(format!(
+                "{token_url}: this build speaks http only"
+            )));
+        }
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(TOKEN_TIMEOUT)
+            .build()
+            .map_err(|e| ClientError::Url(e.to_string()))?;
+        // RFC 6749 2.3.1: both are form-encoded before they are joined.
+        let request = http
+            .post(url)
+            .basic_auth(form_encode(name), Some(form_encode(secret)))
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body("grant_type=client_credentials");
+        let body = Self::answer(request)
+            .await?
+            .text()
+            .await
+            .map_err(transport)?;
+        let token: TokenResponse =
+            serde_json::from_str(&body).map_err(|e| ClientError::Lost(e.to_string()))?;
+        Ok(token.access_token)
     }
 
     async fn answer(request: RequestBuilder) -> Result<Response, ClientError> {
@@ -181,6 +243,34 @@ impl Client {
     pub fn put_teams(&self, teams: &TeamsDoc) -> Call<TeamsDoc> {
         let request = self.request(Method::PUT, &["v1", "teams"]);
         Call::new(request.map(|r| r.json(teams)))
+    }
+
+    /// How to authenticate: whether auth is on, and where to get a token.
+    pub fn auth_status(&self) -> Call<AuthStatus> {
+        Call::new(self.request(Method::GET, &["v1", "auth", "status"]))
+    }
+
+    pub fn clients(&self) -> Call<ClientList> {
+        Call::new(self.request(Method::GET, &["v1", "auth", "clients"]))
+    }
+
+    /// Makes a client. Its secret is in the answer and nowhere else, once.
+    pub fn add_client(&self, client: &CreateClient) -> Call<ClientWithSecret> {
+        let request = self.request(Method::POST, &["v1", "auth", "clients"]);
+        Call::new(request.map(|r| r.json(client)))
+    }
+
+    pub fn disable_client(&self, name: &str) -> Call<ClientInfo> {
+        Call::new(self.request(Method::POST, &["v1", "auth", "clients", name, "disable"]))
+    }
+
+    pub fn enable_client(&self, name: &str) -> Call<ClientInfo> {
+        Call::new(self.request(Method::POST, &["v1", "auth", "clients", name, "enable"]))
+    }
+
+    /// A new secret, shown once; the client's old tokens end.
+    pub fn rotate_client(&self, name: &str) -> Call<ClientWithSecret> {
+        Call::new(self.request(Method::POST, &["v1", "auth", "clients", name, "rotate"]))
     }
 
     pub fn health(&self) -> Call<Health> {
@@ -267,5 +357,58 @@ impl Client {
     pub fn screen(&self, name: &str, lines: u16) -> Call<Screen> {
         let request = self.request(Method::GET, &["v1", "bots", name, "screen"]);
         Call::new(request.map(|r| r.query(&[("lines", lines)])))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::form_encode;
+
+    #[test]
+    fn t22_a_name_and_secret_are_form_encoded_before_basic_auth() {
+        assert_eq!(form_encode("ci-1.a_b*"), "ci-1.a_b*");
+        assert_eq!(form_encode("a b"), "a+b");
+        assert_eq!(form_encode("a:b%c+d/é"), "a%3Ab%25c%2Bd%2F%C3%A9");
+    }
+
+    /// The secret is not echoed back by a stub that reads the request.
+    #[tokio::test]
+    async fn t22_the_token_request_is_basic_auth_with_the_grant_in_the_form() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!(
+            "http://{}/v1/auth/token",
+            listener.local_addr().expect("address")
+        );
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut request = vec![0; 4096];
+            let n = stream.read(&mut request).await.expect("read");
+            let body = r#"{"access_token":"tok","token_type":"Bearer","expires_in":900}"#;
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(answer.as_bytes()).await.expect("write");
+            String::from_utf8_lossy(&request[..n]).into_owned()
+        });
+        let token = super::Client::fetch_token(&url, "a b", "x:y")
+            .await
+            .expect("token");
+        assert_eq!(token, "tok");
+        let request = server.await.expect("join");
+        assert!(request.starts_with("POST /v1/auth/token "), "{request}");
+        // base64 of `a+b:x%3Ay`: name and secret are form-encoded, then joined.
+        assert!(request.contains("Basic YStiOnglM0F5"), "{request}");
+        assert!(
+            request.contains("application/x-www-form-urlencoded"),
+            "{request}"
+        );
+        assert!(
+            request.ends_with("grant_type=client_credentials"),
+            "{request}"
+        );
     }
 }
