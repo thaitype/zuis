@@ -37,6 +37,8 @@ export interface MockAuth {
   oidc?: boolean
   /** `false`: no password, as with ZUIS_AUTH_LOCAL=false. */
   local?: boolean
+  /** Already signed in (as by the provider), with or without a password. */
+  signedIn?: boolean
 }
 
 export interface MockOptions {
@@ -51,7 +53,7 @@ export const MOCK_CSRF = 'mock-csrf-value'
 
 export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: MockOptions = {}) {
   let password = auth?.password
-  let signedIn = false
+  let signedIn = auth?.signedIn ?? false
   const byName = new Map(bots.map((bot) => [bot.name, bot]))
   const turns = new Map<string, Turn[]>()
   const sizes = new Map<string, { cols: number; rows: number }>()
@@ -164,10 +166,10 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: Mock
   }
 
   function authRoute(method: string, action: string, body: unknown): unknown {
-    const session = { via: 'web-password', actor: null, csrf: MOCK_CSRF }
+    const session = { via: 'web-password', actor: null, csrf: MOCK_CSRF, password_set: password !== undefined }
     switch (`${method} ${action}`) {
       case 'GET session':
-        if (!auth) return { via: 'none', actor: null, csrf: null }
+        if (!auth) return { via: 'none', actor: null, csrf: null, password_set: null }
         if (signedIn) return session
         throw password === undefined && auth.local !== false
           ? new Refused(401, 'setup_needed', 'No password is set: use the setup code.')
@@ -185,6 +187,16 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: Mock
         password = wanted
         signedIn = true
         return session
+      }
+      case 'POST password': {
+        const { current, new: wanted } = body as { current?: string; new: string }
+        if (wanted.length < 12) throw new Refused(400, 'invalid_request', 'The password is at least 12 characters.')
+        if (password !== undefined) {
+          if (current === undefined) throw new Refused(400, 'invalid_request', 'The current password is needed.')
+          if (current !== password) throw new Refused(400, 'invalid_request', 'The current password is wrong.')
+        }
+        password = wanted
+        return undefined
       }
       case 'POST logout':
         signedIn = false

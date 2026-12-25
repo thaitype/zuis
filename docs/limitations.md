@@ -24,6 +24,10 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
   5 minutes. Only RS256 and ES256 JWTs are read; an opaque token is refused. The access token of
   the provider must carry the audience in `ZUIS_AUTH_OIDC_AUDIENCE`, which must not be the client
   id.
+- **The first password can be set by a browser that signed in through the provider.** With OIDC and
+  the password both on and no password set, whoever the provider lets in can set the password in
+  Settings, without the setup code, and so gets the password way for everyone. Turn the password
+  off (`ZUIS_AUTH_LOCAL=false`) if the provider should be the only way in.
 - **OIDC: only one provider,** set at start; changing it needs a restart. With it down at start,
   `zuisd` starts, tokens are checked with the keys it saved in `oidc-jwks.json`, and a browser
   login answers 503 until the provider is back. A failed login shows a plain error, not a page.

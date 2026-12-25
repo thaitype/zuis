@@ -386,7 +386,10 @@ async fn auth(client: &Client, action: AuthAction, json: bool) -> Result<(), Fai
                 .new_one(new_file.as_deref())
                 .map_err(Failure::Usage)?;
             client
-                .change_password(&PasswordChange { current, new })
+                .change_password(&PasswordChange {
+                    current: Some(current),
+                    new,
+                })
                 .await?;
             if !json {
                 print("password changed; every browser session ended");

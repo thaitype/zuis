@@ -211,8 +211,10 @@ pub struct LoginRequest {
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PasswordChange {
-    /// The password there is.
-    pub current: String,
+    /// The password there is. Left out only by a signed-in browser while no
+    /// password is set: it then sets the first one without a setup code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
     /// The one to set: 12 characters to 1024 bytes.
     pub new: String,
 }
@@ -239,6 +241,10 @@ pub struct AuthSession {
     /// For a session of a browser: the value to send in `X-Zuis-CSRF` with each
     /// write. `null` for a request that came in with a token, or with no auth.
     pub csrf: Option<String>,
+    /// For a session of a browser, while the password way is on: whether a
+    /// password is set. `null` otherwise.
+    #[serde(default)]
+    pub password_set: Option<bool>,
 }
 
 /// A new setup code (`POST /v1/auth/setup-code`).

@@ -1559,6 +1559,13 @@
             ],
             "description": "For a session of a browser: the value to send in `X-Zuis-CSRF` with each\nwrite. `null` for a request that came in with a token, or with no auth."
           },
+          "password_set": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "For a session of a browser, while the password way is on: whether a\npassword is set. `null` otherwise."
+          },
           "via": {
             "type": "string",
             "description": "`web-password`, `client-local`, ..., or `none` while auth is off."
@@ -2003,13 +2010,15 @@
         "type": "object",
         "description": "`POST /v1/auth/password`.",
         "required": [
-          "current",
           "new"
         ],
         "properties": {
           "current": {
-            "type": "string",
-            "description": "The password there is."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The password there is. Left out only by a signed-in browser while no\npassword is set: it then sets the first one without a setup code."
           },
           "new": {
             "type": "string",

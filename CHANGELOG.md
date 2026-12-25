@@ -39,6 +39,10 @@ the HTTP API or the web UI.
   kept in `oidc-jwks.json` in the state directory, so that tokens still check while the provider is
   down. `zuisd` and `zuis` now speak https (rustls, with the system's root certificates).
 
+- With OIDC on and no password set, the web UI's first page is "Sign in with SSO", with a small
+  link to the setup form. A browser that is signed in may set the first password in Settings (the key
+  button in the top bar) without a setup code; `POST /v1/auth/password` takes no `current` for that,
+  and only from a session, not a token. `GET /v1/auth/session` tells whether a password is set.
 - `pnpm --filter web e2e:oidc` runs the single sign-on flow in a browser against Hydra in docker,
   and `pnpm --filter web dev:oidc` starts that provider to try it by hand.
 

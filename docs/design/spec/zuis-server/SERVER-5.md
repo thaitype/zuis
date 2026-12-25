@@ -54,14 +54,25 @@ a setup with no code in play is 409 `setup_done`.
 A new code from `POST /v1/auth/setup-code`, which needs a credential and answers 200 with the code,
 sets a new password the same way. A successful setup ends every session that was made before it.
 Until a password is set, a browser gets 401 `setup_needed`; a browser is a request with no
-`Authorization` header. The web UI then shows the page that sets the password; with OIDC on it
-shows "Sign in with SSO" there as well (the same link as the login page), because `setup_needed`
-only says that no password is set, not that the browser cannot come in.
+`Authorization` header. The web UI then shows the page that sets the password. With OIDC on, that
+page shows "Sign in with SSO" first (the same link as the login page) and only a small "Set a
+password instead" link, which reveals the setup form: `setup_needed` only says that no password is
+set, not that the browser cannot come in, and with a provider the provider is the way in. Without
+OIDC the page is the setup form alone.
 
 `POST /v1/auth/login` takes the password and starts a session; a wrong one is 401
-`unauthenticated`. `POST /v1/auth/password` takes `current` and `new`, and needs the current
-password even from a caller with a token. It ends every session but the one that made it; a token
-has none, so it ends them all.
+`unauthenticated`. `POST /v1/auth/password` takes `current` and `new`. While a password is set it
+needs `current`, even from a caller with a token (a missing one is 400, a wrong one too). It ends
+every session but the one that made it; a token has none, so it ends them all.
+
+While **no password is set**, a signed-in browser (a session, `web-password` cannot exist then, so
+`web-oidc`, with its CSRF value and own `Origin` as for any write) may set the first password with
+`new` alone: no `current` and no setup code. Any setup code in play ends, and every other session
+ends. A bearer token may not: it gets 400 and must use a setup code. The write is audited like
+any other (`POST /v1/auth/password`, with the session's `via` and actor). `GET /v1/auth/session`
+tells such a session whether a password is set (`password_set`; `null` for a token, and while the
+local ways are off), which is what the web UI's Settings page reads to show "Set a password" (no
+current-password field) or "Change the password".
 
 **Machine clients.** A client has a name, a secret and a `generation`. The name is its id: the user chooses it, it is
 unique, and it is 1 to 32 characters of `[a-z][a-z0-9-]*`. zuisd stores the

@@ -92,6 +92,7 @@ fn signed_in(app: &App, session: NewSession) -> Result<Response, Failure> {
         via: VIA_PASSWORD.into(),
         actor: None,
         csrf: Some(session.csrf),
+        password_set: Some(true),
     };
     let mut response = Json(info).into_response();
     response.headers_mut().insert(header::SET_COOKIE, cookie);
@@ -195,8 +196,29 @@ pub(super) async fn change_password(
 ) -> Result<StatusCode, Failure> {
     must_be_local(&app)?;
     let keep = identity.session.as_ref().map(|s| s.cookie.as_str());
+    if !app.auth.password_is_set().await? {
+        // The first password: a signed-in browser may set it without a setup
+        // code. A token has no session and has to ask for a code.
+        let Some(keep) = keep else {
+            return Err(Failure::invalid("no password is set: use a setup code"));
+        };
+        app.auth
+            .set_first_password(&body.new, keep)
+            .await
+            .map_err(|refusal| match refusal {
+                // Someone else set one a moment ago: the current one is needed now.
+                TryRefusal::Wrong => {
+                    Failure::invalid("the password is set: the current one is needed")
+                }
+                other => refused(other),
+            })?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    let Some(current) = body.current.as_deref() else {
+        return Err(Failure::invalid("the current password is needed"));
+    };
     app.auth
-        .change_password(&body.current, &body.new, keep, Instant::now())
+        .change_password(current, &body.new, keep, Instant::now())
         .await
         .map_err(|refusal| match refusal {
             // The caller is in; what is missing is a password to change.
@@ -218,16 +240,25 @@ pub(super) async fn setup_code(State(app): State<Arc<App>>) -> Result<Json<Setup
 
 #[utoipa::path(get, path = "/v1/auth/session", responses(
     (status = 200, body = AuthSession), (status = "default", body = ErrorEnvelope)))]
-pub(super) async fn get_session(Extension(identity): Extension<Identity>) -> Json<AuthSession> {
+pub(super) async fn get_session(
+    State(app): State<Arc<App>>,
+    Extension(identity): Extension<Identity>,
+) -> Result<Json<AuthSession>, Failure> {
+    let password_set = if identity.session.is_some() && app.auth.local() {
+        Some(app.auth.password_is_set().await?)
+    } else {
+        None
+    };
     let (via, actor) = match identity.caller {
         Caller::Client { via, actor } => (via, actor),
         Caller::Local => (VIA_NONE.to_owned(), None),
     };
-    Json(AuthSession {
+    Ok(Json(AuthSession {
         via,
         actor,
         csrf: identity.session.map(|s| s.csrf),
-    })
+        password_set,
+    }))
 }
 
 #[derive(serde::Deserialize, utoipa::IntoParams)]

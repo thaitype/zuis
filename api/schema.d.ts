@@ -574,6 +574,11 @@ export interface components {
              *     write. `null` for a request that came in with a token, or with no auth.
              */
             csrf?: string | null;
+            /**
+             * @description For a session of a browser, while the password way is on: whether a
+             *     password is set. `null` otherwise.
+             */
+            password_set?: boolean | null;
             /** @description `web-password`, `client-local`, ..., or `none` while auth is off. */
             via: string;
         };
@@ -728,8 +733,11 @@ export interface components {
         };
         /** @description `POST /v1/auth/password`. */
         PasswordChange: {
-            /** @description The password there is. */
-            current: string;
+            /**
+             * @description The password there is. Left out only by a signed-in browser while no
+             *     password is set: it then sets the first one without a setup code.
+             */
+            current?: string | null;
             /** @description The one to set: 12 characters to 1024 bytes. */
             new: string;
         };

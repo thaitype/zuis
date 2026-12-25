@@ -66,6 +66,10 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
       taking(await unwrap<AuthSession>(client.POST('/v1/auth/login', { body: { password } }))),
     setup: async (code: string, password: string) =>
       taking(await unwrap<AuthSession>(client.POST('/v1/auth/setup', { body: { code, password } }))),
+    /** The first password (no `current`, a signed-in browser), or a new one. */
+    setPassword: async (next: string, current?: string) => {
+      await unwrap<void>(client.POST('/v1/auth/password', { body: { new: next, ...(current ? { current } : {}) } }))
+    },
     logout: async () => {
       await unwrap<void>(client.POST('/v1/auth/logout', { body: undefined }))
       csrf = null

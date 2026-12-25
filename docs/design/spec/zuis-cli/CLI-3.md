@@ -56,7 +56,7 @@ sends its name and secret in HTTP Basic auth, form-encoded, with `grant_type=cli
 | --- | --- |
 | `auth status` | whether auth is on, which ways, and which client this is |
 | `auth setup-code` | gets a new setup code from zuisd and prints it |
-| `auth password` | changes the instance password. The current and the new one are read from `--current-file` and `--new-file`, or else one line each from standard input, with the echo off on a terminal, where the new one is asked twice. Standard input that ends too soon is exit 2 |
+| `auth password` | changes the instance password (a token cannot set the first one: use `auth setup-code`, or the browser's Settings). The current and the new one are read from `--current-file` and `--new-file`, or else one line each from standard input, with the echo off on a terminal, where the new one is asked twice. Standard input that ends too soon is exit 2 |
 | `auth sign-out-all` | ends every browser session |
 | `auth log [-n <rows>]` | prints the audit log, newest first |
 | `client add <name>` | makes a client and prints its name and secret once |

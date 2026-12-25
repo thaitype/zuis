@@ -18,6 +18,9 @@ export function Setup() {
   const [again, setAgain] = useState('')
   const [shown, setShown] = useState(false)
   const { sso, href } = useWays()
+  // With a provider the form is behind a link: the provider is the way in.
+  const [form, setForm] = useState(false)
+  const showForm = !sso || form
   const setup = useMutation({
     mutationFn: () => api.setup(code.trim(), password),
     onSuccess: (session) => {
@@ -31,23 +34,26 @@ export function Setup() {
 
   return (
     <AuthPage
-      title="Set a password"
+      title={showForm ? 'Set a password' : 'Sign in'}
       intro={
+        showForm && (
         <>
           zuisd has no password yet. Enter the setup code that it printed to its standard error when it started, or get
           a new one with <code>zuis auth setup-code</code>.
         </>
+        )
       }
       onSubmit={() => !problem && setup.mutate()}
       error={problem ?? (setup.error ? errorText(setup.error) : undefined)}
     >
-      {/* With a provider the first person in need not set a password at all. */}
-      {sso && (
-        <>
-          <SsoButton href={href} />
-          <p className="text-center text-xs text-muted-fg">or set a password with the setup code</p>
-        </>
+      {sso && <SsoButton href={href} />}
+      {sso && !form && (
+        <button type="button" className="text-center text-xs text-muted-fg underline" onClick={() => setForm(true)}>
+          Set a password instead
+        </button>
       )}
+      {showForm && (
+        <>
       <label className="flex flex-col gap-1 text-sm">
         Setup code
         <input
@@ -90,6 +96,8 @@ export function Setup() {
       <Button type="submit" disabled={!code.trim() || !password || !!problem || setup.isPending}>
         Set the password and sign in
       </Button>
+        </>
+      )}
     </AuthPage>
   )
 }

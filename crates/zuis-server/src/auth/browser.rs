@@ -323,6 +323,36 @@ impl Auth {
         Ok(())
     }
 
+    /// `POST /v1/auth/password` from a signed-in browser while no password is
+    /// set: the first password, without a setup code. The code, if one is in
+    /// play, ends. Every session but `keep`, the one that made it, ends.
+    pub async fn set_first_password(
+        &self,
+        new_password: &str,
+        keep: &str,
+    ) -> Result<(), TryRefusal> {
+        let on = self.turned_on().map_err(TryRefusal::Failed)?;
+        password::check(new_password)
+            .map_err(|m| TryRefusal::Failed(CoreError::new(ErrorCode::InvalidRequest, m)))?;
+        if self.password_is_set().await.map_err(TryRefusal::Failed)? {
+            return Err(TryRefusal::Wrong);
+        }
+        let typed = new_password.to_owned();
+        let hash = tokio::task::spawn_blocking(move || password::hash(&typed))
+            .await
+            .map_err(|e| failed("the password hash failed", e))?
+            .map_err(|e| failed("cannot hash the password", e))?;
+        store::set_password(&*self.db, &hash, unix_now())
+            .await
+            .map_err(|e| failed("cannot set the password", e))?;
+        lock(&on.setup).drop_code();
+        store::end_sessions_except(&*self.db, Some(keep))
+            .await
+            .map_err(|e| failed("cannot end the sessions", e))?;
+        self.forget_sessions();
+        Ok(())
+    }
+
     /// `POST /v1/auth/logout`.
     pub async fn end_session(&self, cookie: &str) -> Result<(), CoreError> {
         store::end_session(&*self.db, cookie)

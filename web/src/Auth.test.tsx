@@ -150,25 +150,68 @@ describe('signing in', () => {
     expect(screen.queryByLabelText('Password')).toBeNull()
   })
 
-  it('offers the single sign-on on the setup page too, while no password is set', async () => {
+  it('offers only the single sign-on while no password is set, and the setup form behind a link', async () => {
     open({ oidc: true, code: 'ABCD2345' }, '/bots/docs-bot')
-    expect(await screen.findByRole('heading', { name: 'Set a password' })).toBeTruthy()
     const link = await screen.findByRole('link', { name: 'Sign in with SSO' })
     expect(link.getAttribute('href')).toBe('/v1/auth/oidc/start?return=%2Fbots%2Fdocs-bot')
-    // The password setup stays.
-    expect(screen.getByLabelText('Setup code')).toBeTruthy()
+    // The form is not there until it is asked for.
+    expect(screen.queryByLabelText('Setup code')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Set a password instead' }))
+    expect(await screen.findByLabelText('Setup code')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Set a password' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Set a password instead' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Sign in with SSO' })).toBeTruthy()
   })
 
   it('shows no single sign-on on the setup page when it is off', async () => {
     open({ code: 'ABCD2345' })
     await screen.findByRole('heading', { name: 'Set a password' })
+    expect(screen.getByLabelText('Setup code')).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Sign in with SSO' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Set a password instead' })).toBeNull()
   })
 
   it('shows no single sign-on button when it is off', async () => {
     open({ password: PASSWORD })
     await screen.findByLabelText('Password')
     expect(screen.queryByRole('link', { name: 'Sign in with SSO' })).toBeNull()
+  })
+
+  it('sets the first password in Settings, with no current password, for a browser signed in by the provider', async () => {
+    const { mock } = open({ oidc: true, signedIn: true }, '/settings')
+    expect(await screen.findByRole('heading', { name: 'Set a password' })).toBeTruthy()
+    expect(screen.queryByLabelText('Current password')).toBeNull()
+    await type('New password', 'a first password, long enough')
+    await type('New password again', 'a first password, long enough')
+    fireEvent.click(screen.getByRole('button', { name: 'Set a password' }))
+    expect(await screen.findByRole('status')).toBeTruthy()
+    expect(mock.calls).toContain('POST /v1/auth/password')
+    // Now there is one: the change form asks for the current one.
+    expect(await screen.findByLabelText('Current password')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Change the password' })).toBeTruthy()
+  })
+
+  it('wants the current password to change one, and says when it is wrong', async () => {
+    open({ password: PASSWORD, oidc: true, signedIn: true }, '/settings')
+    expect(await screen.findByRole('heading', { name: 'Change the password' })).toBeTruthy()
+    await type('New password', 'another password, long enough')
+    await type('New password again', 'another password, long enough')
+    expect((screen.getByRole('button', { name: 'Change the password' }) as HTMLButtonElement).disabled).toBe(true)
+    await type('Current password', 'not the one at all')
+    fireEvent.click(screen.getByRole('button', { name: 'Change the password' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/current password is wrong/)
+    await type('Current password', PASSWORD)
+    fireEvent.click(screen.getByRole('button', { name: 'Change the password' }))
+    expect((await screen.findByRole('status')).textContent).toMatch(/changed/)
+  })
+
+  it('shows the way to Settings only for a session of a browser', async () => {
+    open({ password: PASSWORD, signedIn: true })
+    expect(await screen.findByLabelText('Password')).toBeTruthy()
+    cleanup()
+    open(undefined, '/bots')
+    await screen.findAllByText('docs-bot')
+    expect(screen.queryByLabelText('Password')).toBeNull()
   })
 
   it('keeps the session in memory only', () => {

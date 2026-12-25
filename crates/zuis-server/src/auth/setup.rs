@@ -68,6 +68,11 @@ impl Setup {
         Ok(code)
     }
 
+    /// Ends the code that is in play, if any.
+    pub fn drop_code(&mut self) {
+        self.live = None;
+    }
+
     /// Whether a code is in play.
     pub fn is_live(&self, now: Instant) -> bool {
         self.live

@@ -40,9 +40,9 @@ follows: [PRN-6, PRN-11]
 | `GET /v1/auth/oidc/callback` | end an OIDC login; `oidc_failed` or `idp_unavailable` | 302 |
 | `POST /v1/auth/logout` | end this session | 204 |
 | `POST /v1/auth/sign-out-all` | end every session | 204 |
-| `POST /v1/auth/password` | change the password, `{current, new}` | 204 |
+| `POST /v1/auth/password` | change the password, `{current, new}`; a signed-in browser may leave `current` out while none is set | 204 |
 | `POST /v1/auth/setup-code` | a new setup code, `{code}` | 200 |
-| `GET /v1/auth/session` | who this is, and the CSRF value of a session | 200 |
+| `GET /v1/auth/session` | who this is, the CSRF value of a session, and whether a password is set | 200 |
 | `GET /v1/auth/log` | the audit log, newest first, `limit` 1 to 1000 | 200 |
 
 | Status | Codes |

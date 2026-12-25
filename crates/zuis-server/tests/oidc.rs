@@ -572,6 +572,39 @@ impl Zuis {
         .await
     }
 
+    /// A write with a JSON body, as a browser with a session or a caller with
+    /// a token makes it.
+    async fn write(
+        &self,
+        path: &str,
+        body: &str,
+        bearer: Option<&str>,
+        session: Option<(&str, &str)>,
+    ) -> Answer {
+        let mut r = self
+            .http
+            .post(format!("{}{path}", self.url))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ORIGIN, &self.url)
+            .body(body.to_owned());
+        if let Some(b) = bearer {
+            r = r.bearer_auth(b);
+        }
+        if let Some((cookie, csrf)) = session {
+            r = r
+                .header(header::COOKIE, format!("__Host-zuis_session={cookie}"))
+                .header("x-zuis-csrf", csrf);
+        }
+        let response = r.send().await.expect("answer");
+        let (status, headers) = (response.status(), response.headers().clone());
+        let text = response.text().await.unwrap_or_default();
+        Answer {
+            status,
+            headers,
+            body: serde_json::from_str(&text).unwrap_or(Value::Null),
+        }
+    }
+
     async fn log(&self) -> Vec<Value> {
         let a = self
             .get("/v1/auth/log?limit=100", Some(&self.local_token))
@@ -1710,5 +1743,154 @@ async fn t52_hydra_logs_a_browser_in_and_gives_machines_tokens() {
     assert_eq!(
         (me.body["via"].as_str(), me.body["actor"].as_str()),
         (Some("web-oidc"), Some("ann@example"))
+    );
+}
+
+const FIRST: &str = r#"{"new":"a first password, long enough"}"#;
+
+#[tokio::test]
+async fn t56_a_signed_in_browser_sets_the_first_password_without_a_code() {
+    let issuer = Issuer::start().await;
+    let z = serve(&issuer.url, Options::default()).await;
+    // A code is in play, as when zuisd printed one at start.
+    let code = z
+        .post("/v1/auth/setup-code", Some(&z.local_token))
+        .await
+        .body["code"]
+        .as_str()
+        .expect("a code")
+        .to_owned();
+    let done = z.sign_in(&issuer, "ann@example", None).await;
+    let cookie = done.cookie("__Host-zuis_session").expect("session");
+    let csrf = z.session(&cookie).await.body["csrf"]
+        .as_str()
+        .expect("csrf")
+        .to_owned();
+    let with = Some((cookie.as_str(), csrf.as_str()));
+    assert_eq!(z.session(&cookie).await.body["password_set"], false);
+    // No password is set yet.
+    let login = z
+        .write(
+            "/v1/auth/login",
+            r#"{"password":"a first password, long enough"}"#,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(
+        (login.status, login.code()),
+        (StatusCode::UNAUTHORIZED, "setup_needed")
+    );
+    // Too short is refused, and sets nothing.
+    let short = z
+        .write("/v1/auth/password", r#"{"new":"short"}"#, None, with)
+        .await;
+    assert_eq!(short.status, StatusCode::BAD_REQUEST);
+    // The browser sets it, with no current password and no code.
+    let set = z.write("/v1/auth/password", FIRST, None, with).await;
+    assert_eq!(set.status, StatusCode::NO_CONTENT, "{:?}", set.body);
+    // It is the password now.
+    let login = z
+        .write(
+            "/v1/auth/login",
+            r#"{"password":"a first password, long enough"}"#,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(login.status, StatusCode::OK, "{:?}", login.body);
+    // The browser that set it stays in; the code that was in play is gone.
+    let after = z.session(&cookie).await;
+    assert_eq!(after.status, StatusCode::OK);
+    assert_eq!(after.body["password_set"], true);
+    let late = z
+        .write(
+            "/v1/auth/setup",
+            &format!(r#"{{"code":"{code}","password":"another password, long enough"}}"#),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(
+        (late.status, late.code()),
+        (StatusCode::CONFLICT, "setup_done")
+    );
+    // The write is in the audit log, by whom made it and through which way.
+    let rows = z.log().await;
+    let row = rows
+        .iter()
+        .find(|r| r["action"] == "POST /v1/auth/password")
+        .expect("an audit row");
+    assert_eq!(
+        (
+            row["via"].as_str(),
+            row["actor"].as_str(),
+            row["outcome"].as_str()
+        ),
+        (Some("web-oidc"), Some("ann@example"), Some("ok"))
+    );
+    // With a password there, the current one is needed again, also by a session.
+    let again = z
+        .write(
+            "/v1/auth/password",
+            r#"{"new":"yet another password, long enough"}"#,
+            None,
+            with,
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST, "{:?}", again.body);
+    let wrong = z
+        .write(
+            "/v1/auth/password",
+            r#"{"current":"not it at all, but long","new":"yet another password, long enough"}"#,
+            None,
+            with,
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{:?}", wrong.body);
+    // A wrong try costs a second.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let right = z
+        .write(
+            "/v1/auth/password",
+            r#"{"current":"a first password, long enough","new":"yet another password, long enough"}"#,
+            None,
+            with,
+        )
+        .await;
+    assert_eq!(right.status, StatusCode::NO_CONTENT, "{:?}", right.body);
+}
+
+#[tokio::test]
+async fn t56_a_token_cannot_set_the_first_password() {
+    let issuer = Issuer::start().await;
+    let z = serve(&issuer.url, Options::default()).await;
+    let by_token = z
+        .write("/v1/auth/password", FIRST, Some(&z.local_token), None)
+        .await;
+    assert_eq!(
+        by_token.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        by_token.body
+    );
+    // The token of the provider is no better.
+    let provider = issuer.bearer(issuer.claims());
+    let by_idp = z
+        .write("/v1/auth/password", FIRST, Some(&provider), None)
+        .await;
+    assert_eq!(by_idp.status, StatusCode::BAD_REQUEST, "{:?}", by_idp.body);
+    // Nothing was set.
+    let login = z
+        .write(
+            "/v1/auth/login",
+            r#"{"password":"a first password, long enough"}"#,
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(
+        (login.status, login.code()),
+        (StatusCode::UNAUTHORIZED, "setup_needed")
     );
 }
