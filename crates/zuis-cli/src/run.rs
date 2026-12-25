@@ -3,11 +3,13 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use zuis_api::{
-    AuthStatus, BotInfo, BotList, Call, Client, ClientError, ClientInfo, ClientWithSecret,
-    CreateBot, CreateClient, KeyItem, SendKeys, SendOutcome, SendResult, StartBot,
+    AuditList, AuthStatus, BotInfo, BotList, Call, Client, ClientError, ClientInfo,
+    ClientWithSecret, CreateBot, CreateClient, KeyItem, PasswordChange, SendKeys, SendOutcome,
+    SendResult, StartBot,
 };
 
 use crate::output::{self, clean, print, warn, word};
+use crate::prompt::Passwords;
 use crate::token::{self, Failed, Identity, Problem};
 use crate::{Action, Args, AuthAction, ClientAction};
 
@@ -346,10 +348,54 @@ async fn perform(client: &Client, command: Action, json: bool) -> Result<u8, Fai
             })
             .await?;
         }
-        Action::Auth(AuthAction::Status) => unreachable!("answered before a token is got"),
+        Action::Auth(action) => auth(client, action, json).await?,
         Action::Client(action) => clients(client, action, json).await?,
     }
     Ok(OK)
+}
+
+async fn auth(client: &Client, action: AuthAction, json: bool) -> Result<(), Failure> {
+    match action {
+        AuthAction::Status => unreachable!("answered before a token is got"),
+        AuthAction::SetupCode => {
+            show(client.setup_code(), json, |made| {
+                print(&format!("setup code: {}", word(&made.code)));
+                warn("it works once and for 30 minutes: enter it in the browser to set a password");
+            })
+            .await?;
+        }
+        AuthAction::Password {
+            current_file,
+            new_file,
+        } => {
+            let passwords = Passwords::new();
+            let current = passwords
+                .current(current_file.as_deref())
+                .map_err(Failure::Usage)?;
+            let new = passwords
+                .new_one(new_file.as_deref())
+                .map_err(Failure::Usage)?;
+            client
+                .change_password(&PasswordChange { current, new })
+                .await?;
+            if !json {
+                print("password changed; every browser session ended");
+            }
+        }
+        AuthAction::SignOutAll => {
+            client.sign_out_all().await?;
+            if !json {
+                print("every browser session ended");
+            }
+        }
+        AuthAction::Log { rows } => {
+            show(client.audit_log(rows), json, |log: AuditList| {
+                print(&output::audit(&log.items));
+            })
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// A client with its secret: shown once, so it is said so.

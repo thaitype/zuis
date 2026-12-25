@@ -774,7 +774,7 @@ async fn t21_auth_status_says_which_client_this_is() {
     let out = s.ok(&["auth", "status"]).await;
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], "auth: on");
-    assert_eq!(lines[1], "ways: token");
+    assert_eq!(lines[1], "ways: token, password");
     assert!(
         lines[2].starts_with("token url: http://127.0.0.1:"),
         "{out}"
@@ -949,4 +949,168 @@ async fn t21_a_401_later_is_exit_1_and_names_the_client() {
     let seen = asked.lock().expect("lock").clone();
     assert!(seen[0].starts_with("POST /v1/auth/token"), "{seen:?}");
     assert!(seen[1].starts_with("GET /v1/bots"), "{seen:?}");
+}
+
+// ---- the browser's side, from the command line ----
+
+const PASSWORD: &str = "a long enough password";
+
+impl Server {
+    async fn with_input(&self, args: &[&str], input: &str) -> Ran {
+        let config = self.config.to_str().expect("utf8");
+        zuis_env(&self.url, args, input, &[("XDG_CONFIG_HOME", config)]).await
+    }
+
+    /// The setup code that `zuis auth setup-code` prints.
+    async fn setup_code(&self) -> String {
+        let out = self.ok(&["auth", "setup-code"]).await;
+        out.strip_prefix("setup code: ")
+            .expect("a code")
+            .trim()
+            .to_owned()
+    }
+
+    /// Sets the password with a code, as a browser does. Returns its cookie.
+    async fn browser(&self) -> String {
+        let body = json!({"code": self.setup_code().await, "password": PASSWORD});
+        let answer = reqwest::Client::new()
+            .post(format!("{}/v1/auth/setup", self.url))
+            .json(&body)
+            .send()
+            .await
+            .expect("setup");
+        assert_eq!(answer.status(), 200);
+        let cookie = answer.headers()["set-cookie"].to_str().expect("cookie");
+        cookie.split(';').next().expect("pair").to_owned()
+    }
+
+    async fn browser_gets(&self, cookie: &str, path: &str) -> u16 {
+        reqwest::Client::new()
+            .get(format!("{}{path}", self.url))
+            .header("cookie", cookie)
+            .send()
+            .await
+            .expect("get")
+            .status()
+            .as_u16()
+    }
+
+    async fn login(&self, password: &str) -> u16 {
+        reqwest::Client::new()
+            .post(format!("{}/v1/auth/login", self.url))
+            .json(&json!({ "password": password }))
+            .send()
+            .await
+            .expect("login")
+            .status()
+            .as_u16()
+    }
+}
+
+#[tokio::test]
+async fn t43_a_setup_code_from_the_cli_sets_the_first_password() {
+    let s = serve_auth().await;
+    let code = s.setup_code().await;
+    assert_eq!(code.len(), 8, "{code}");
+    let cookie = s.browser().await;
+    assert_eq!(s.browser_gets(&cookie, "/v1/bots").await, 200);
+    let json = Server::json(&s.ok(&["--json", "auth", "setup-code"]).await);
+    assert_eq!(json["code"].as_str().map(str::len), Some(8));
+}
+
+#[tokio::test]
+async fn t43_the_password_is_changed_from_standard_input_or_from_files() {
+    let s = serve_auth().await;
+    let cookie = s.browser().await;
+    let new = "the new password!";
+    let ran = s
+        .with_input(&["auth", "password"], &format!("{PASSWORD}\n{new}\n"))
+        .await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.out, "password changed; every browser session ended\n");
+    assert!(!ran.err.contains(PASSWORD) && !ran.err.contains(new));
+    assert_eq!(
+        s.browser_gets(&cookie, "/v1/bots").await,
+        401,
+        "its sessions ended"
+    );
+    assert_eq!(s.login(new).await, 200);
+
+    // A wrong current password: nothing changes, and it is not exit 2.
+    let wrong = s
+        .with_input(
+            &["auth", "password"],
+            "not the password\nanother new password\n",
+        )
+        .await;
+    assert_eq!(wrong.code, 1, "{}", wrong.err);
+    assert!(wrong.err.contains("invalid_request"), "{}", wrong.err);
+    // Standard input that ends too soon is a mistake of the caller.
+    let short = s.with_input(&["auth", "password"], "only one line\n").await;
+    assert_eq!(short.code, 2, "{}", short.err);
+
+    let dir = s.dir.path();
+    let (old, next) = (dir.join("old"), dir.join("next"));
+    std::fs::write(&old, format!("{new}\nignored second line\n")).expect("file");
+    std::fs::write(&next, "from a file, again\n").expect("file");
+    let files = [old.to_str().expect("utf8"), next.to_str().expect("utf8")];
+    // The wait after the failed try above has to pass first.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let by_file = s
+        .run(&[
+            "auth",
+            "password",
+            "--current-file",
+            files[0],
+            "--new-file",
+            files[1],
+        ])
+        .await;
+    assert_eq!(by_file.code, 0, "{}", by_file.err);
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    assert_eq!(s.login("from a file, again").await, 200);
+}
+
+#[tokio::test]
+async fn t43_sign_out_all_ends_every_browser_session() {
+    let s = serve_auth().await;
+    let cookie = s.browser().await;
+    assert_eq!(s.browser_gets(&cookie, "/v1/bots").await, 200);
+    assert_eq!(
+        s.ok(&["auth", "sign-out-all"]).await,
+        "every browser session ended\n"
+    );
+    assert_eq!(s.browser_gets(&cookie, "/v1/bots").await, 401);
+    // The CLI is a client, not a session: it goes on.
+    assert_eq!(s.ok(&["ls"]).await.lines().count(), 1);
+}
+
+#[tokio::test]
+async fn t43_the_log_is_printed_newest_first() {
+    let s = serve_auth().await;
+    s.ok(&["create", "a", "--profile", "claude"]).await;
+    s.ok(&["client", "add", "ci"]).await;
+    // Each run of zuis asked for a token too, and that is a row.
+    let out = s.ok(&["auth", "log", "-n", "10"]).await;
+    let rows: Vec<Vec<&str>> = out
+        .lines()
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert_eq!(&rows[0][..4], ["AT", "VIA", "ACTOR", "ACTION"]);
+    let at = |route: &str| rows.iter().position(|r| r.get(4) == Some(&route));
+    let (client, bot) = (at("/v1/auth/clients"), at("/v1/bots"));
+    assert!(client.is_some() && bot.is_some(), "{out}");
+    assert!(client < bot, "newest first: {out}");
+    let row = &rows[client.expect("row")];
+    assert_eq!(
+        &row[1..5],
+        ["client-local", "local", "POST", "/v1/auth/clients"]
+    );
+    assert!(row[0].ends_with('Z'), "{out}");
+    assert_eq!(s.ok(&["auth", "log", "-n", "2"]).await.lines().count(), 3);
+    let json = Server::json(&s.ok(&["--json", "auth", "log"]).await);
+    assert!(json["items"].as_array().is_some_and(|i| i.len() >= 2));
+    let bad = s.run(&["auth", "log", "-n", "0"]).await;
+    assert_eq!(bad.code, 1, "{}", bad.err);
+    assert!(bad.err.contains("invalid_request"), "{}", bad.err);
 }

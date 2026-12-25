@@ -4,6 +4,7 @@
 //! Exit codes: CLI-1.
 
 mod output;
+mod prompt;
 mod run;
 mod token;
 
@@ -108,6 +109,26 @@ pub enum Action {
 pub enum AuthAction {
     /// Whether auth is on, which ways, and which client this is.
     Status,
+    /// Get a new setup code from zuisd: it sets a new password in the browser.
+    SetupCode,
+    /// Change the instance password. The current and the new one are read from
+    /// standard input, one line each, or from files.
+    Password {
+        /// A file whose first line is the current password.
+        #[arg(long, value_name = "FILE")]
+        current_file: Option<std::path::PathBuf>,
+        /// A file whose first line is the new password.
+        #[arg(long, value_name = "FILE")]
+        new_file: Option<std::path::PathBuf>,
+    },
+    /// End every browser session.
+    SignOutAll,
+    /// Print the audit log, newest first.
+    Log {
+        /// How many rows, 1 to 1000. The default is 50.
+        #[arg(short = 'n', value_name = "ROWS")]
+        rows: Option<u32>,
+    },
 }
 
 #[derive(Subcommand)]

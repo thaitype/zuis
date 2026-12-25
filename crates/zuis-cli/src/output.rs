@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use zuis_api::{BotInfo, ClientInfo, ProfileInfo};
+use zuis_api::{AuditRow, BotInfo, ClientInfo, ProfileInfo};
 
 /// Newlines and tabs stay; anything else that could drive a terminal goes.
 pub fn clean(text: &str) -> String {
@@ -97,6 +97,29 @@ pub fn profiles(profiles: &[ProfileInfo]) -> String {
         })
         .collect();
     table(&["NAME", "KIND", "SOURCE", "MODEL", "DESCRIPTION"], &rows)
+}
+
+/// `AT`, `VIA`, `ACTOR`, `ACTION`, `TARGET`, `SIZE` and `OUTCOME`, as zuisd sent
+/// them: newest first.
+pub fn audit(rows: &[AuditRow]) -> String {
+    let rows: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| {
+            vec![
+                word(&r.at),
+                word(&r.via),
+                word(r.actor.as_deref().unwrap_or("-")),
+                word(&r.action),
+                word(r.target.as_deref().unwrap_or("-")),
+                r.size.map_or_else(|| "-".into(), |s| s.to_string()),
+                word(&r.outcome),
+            ]
+        })
+        .collect();
+    table(
+        &["AT", "VIA", "ACTOR", "ACTION", "TARGET", "SIZE", "OUTCOME"],
+        &rows,
+    )
 }
 
 /// `NAME`, `STATE`, `GENERATION` and `CREATED`, by name.

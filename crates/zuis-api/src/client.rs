@@ -250,6 +250,31 @@ impl Client {
         Call::new(self.request(Method::GET, &["v1", "auth", "status"]))
     }
 
+    /// A new setup code. It sets a new password through `POST /v1/auth/setup`.
+    pub fn setup_code(&self) -> Call<SetupCode> {
+        Call::new(self.request(Method::POST, &["v1", "auth", "setup-code"]))
+    }
+
+    /// Changes the instance password. Every session ends, as the caller has none.
+    pub async fn change_password(&self, change: &PasswordChange) -> Result<(), ClientError> {
+        let request = self.request(Method::POST, &["v1", "auth", "password"])?;
+        Self::answer(request.json(change)).await.map(drop)
+    }
+
+    pub async fn sign_out_all(&self) -> Result<(), ClientError> {
+        let request = self.request(Method::POST, &["v1", "auth", "sign-out-all"])?;
+        Self::answer(request).await.map(drop)
+    }
+
+    /// The newest `limit` rows of the audit log, newest first.
+    pub fn audit_log(&self, limit: Option<u32>) -> Call<AuditList> {
+        let request = self.request(Method::GET, &["v1", "auth", "log"]);
+        Call::new(request.map(|r| match limit {
+            Some(limit) => r.query(&[("limit", limit)]),
+            None => r,
+        }))
+    }
+
     pub fn clients(&self) -> Call<ClientList> {
         Call::new(self.request(Method::GET, &["v1", "auth", "clients"]))
     }
