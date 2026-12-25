@@ -11,7 +11,7 @@ the token as `Authorization: Bearer` on every request of that command.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `ZUIS_CLIENT_ID` | the client id | from the client file |
+| `ZUIS_CLIENT_ID` | the client's name | from the client file |
 | `ZUIS_CLIENT_SECRET_FILE` | a file holding the secret | — |
 | `ZUIS_CLIENT_SECRET` | the secret itself; `zuis` warns when it is used | — |
 | `ZUIS_CLIENT_ISSUER` | where the client gets its token: `zuisd` or `oidc` | `zuisd` |
@@ -51,7 +51,7 @@ where its secret came from. An issuer that does not answer exits 3.
 | `auth password` | changes the instance password |
 | `auth sign-out-all` | ends every browser session |
 | `auth log [-n <rows>]` | prints the audit log, newest first |
-| `client add <name>` | makes a client and prints its id and secret once |
+| `client add <name>` | makes a client and prints its name and secret once |
 | `client ls` | lists clients, without secrets |
 | `client disable <name>`, `client enable <name>` | turns a client off or on |
 | `client rotate <name>` | gives a client a new secret, printed once; its old tokens stop working |

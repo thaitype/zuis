@@ -37,12 +37,13 @@ new code from `POST /v1/auth/setup-code`, which answers 200 with the code, sets 
 the same way. Until a password is set,
 a browser gets 401 `setup_needed`.
 
-**Machine clients.** A client has an id, a name, a secret and a `generation`. zuisd stores the
+**Machine clients.** A client has a name, a secret and a `generation`. The name is its id: the user chooses it, it is
+unique, and it is 1 to 32 characters of `[a-z][a-z0-9-]*`. zuisd stores the
 sha256 of the secret and shows the secret once, when it is made or rotated. Rotating adds 1 to
 `generation`. A client is disabled, never deleted. The client `local` can be disabled only while
 another client is enabled or OIDC is on.
 
-At its first start zuisd makes the client `local` and writes its id and secret to the client
+At its first start zuisd makes the client `local` and writes its name and secret to the client
 file (`SERVER-3`) as two lines, `client_id=local` and `client_secret=<secret>`. When the file is
 gone and `local` exists, zuisd rotates `local` at start and writes the file again. It writes the
 file by a temporary file made with `O_EXCL` and mode 0600, then a rename, and refuses a file that
@@ -123,7 +124,7 @@ proxy's.
 
 Every `POST`, `PUT` and `DELETE` that reaches a handler adds a row to `audit_log`, also when it
 fails, and so do failed logins and token requests. A row has the time, `via` (`web-password`,
-`web-oidc`, `client-local`, `client-oidc`, `setup`), the actor, the action, the target and the
+`web-oidc`, `client-local`, `client-oidc`, `setup`, `none`), the actor, the action, the target and the
 outcome. Message text and keys are never written: only the action, the bot and the size. zuis
 has no code that changes or removes a row. `GET /v1/auth/log` reads them, newest first.
 

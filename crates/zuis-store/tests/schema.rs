@@ -187,8 +187,8 @@ async fn an_unreadable_row_stops_the_open_and_is_not_an_empty_list() {
     let path = dir.path().join("zuis.db");
     drop(open(&path).await.expect("make"));
     let db = SqliteDb::open(&path).expect("open");
-    let bad = "INSERT INTO machine_clients (id, name, secret_sha256, generation, disabled, created_at) \
-               VALUES (CAST(x'ff' AS TEXT), 'n', 's', 1, 0, 0)";
+    let bad = "INSERT INTO instance_password (only, hash, changed_at) \
+               VALUES (1, CAST(x'ff' AS TEXT), 0)";
     db.batch(vec![Stmt::new(bad)]).await.expect("row");
     drop(db);
     let failed = open(&path).await.map(|_| ());

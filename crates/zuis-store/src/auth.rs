@@ -71,7 +71,7 @@ pub async fn set_password(db: &dyn Db, hash: &str, now: i64) -> Result<(), DbErr
 /// A machine client. Its secret is not here: only its sha256 is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Client {
-    pub id: String,
+    /// The name the user chose. It is the client's id everywhere.
     pub name: String,
     pub generation: i64,
     pub disabled: bool,
@@ -80,7 +80,6 @@ pub struct Client {
 
 fn client_of(row: &Row) -> Result<Client, DbError> {
     Ok(Client {
-        id: row.text("id")?.to_owned(),
         name: row.text("name")?.to_owned(),
         generation: row.int("generation")?,
         disabled: row.int("disabled")? != 0,
@@ -88,31 +87,24 @@ fn client_of(row: &Row) -> Result<Client, DbError> {
     })
 }
 
-const CLIENT: &str = "SELECT id, name, generation, disabled, created_at FROM machine_clients";
+const CLIENT: &str = "SELECT name, generation, disabled, created_at FROM machine_clients";
 
-/// Adds an enabled client at generation 1. A taken id is
-/// [`DbError::Constraint`].
-pub async fn add_client(
-    db: &dyn Db,
-    id: &str,
-    name: &str,
-    secret: &str,
-    now: i64,
-) -> Result<(), DbError> {
+/// Adds an enabled client at generation 1. A taken name, or one that is not
+/// `[a-z][a-z0-9-]{0,31}`, is [`DbError::Constraint`].
+pub async fn add_client(db: &dyn Db, name: &str, secret: &str, now: i64) -> Result<(), DbError> {
     let stmt = Stmt::new(
-        "INSERT INTO machine_clients (id, name, secret_sha256, generation, disabled, created_at) \
-         VALUES (?, ?, ?, 1, 0, ?)",
+        "INSERT INTO machine_clients (name, secret_sha256, generation, disabled, created_at) \
+         VALUES (?, ?, 1, 0, ?)",
     )
-    .bind(id)
     .bind(name)
     .bind(sha256_hex(secret))
     .bind(now);
     db.batch(vec![stmt]).await.map(drop)
 }
 
-pub async fn client(db: &dyn Db, id: &str) -> Result<Option<Client>, DbError> {
+pub async fn client(db: &dyn Db, name: &str) -> Result<Option<Client>, DbError> {
     let rows = db
-        .query(Stmt::new(format!("{CLIENT} WHERE id = ?")).bind(id))
+        .query(Stmt::new(format!("{CLIENT} WHERE name = ?")).bind(name))
         .await?;
     one(rows).map(|row| client_of(&row)).transpose()
 }
@@ -120,20 +112,20 @@ pub async fn client(db: &dyn Db, id: &str) -> Result<Option<Client>, DbError> {
 /// Every client, the oldest first.
 pub async fn clients(db: &dyn Db) -> Result<Vec<Client>, DbError> {
     let rows = db
-        .query(Stmt::new(format!("{CLIENT} ORDER BY created_at, id")))
+        .query(Stmt::new(format!("{CLIENT} ORDER BY created_at, name")))
         .await?;
     rows.iter().map(client_of).collect()
 }
 
-/// The client `id` when `secret` is its secret, disabled or not. A secret
-/// that does not match is `None`, the same as an unknown id.
+/// The client `name` when `secret` is its secret, disabled or not. A secret
+/// that does not match is `None`, the same as an unknown name.
 pub async fn client_with_secret(
     db: &dyn Db,
-    id: &str,
+    name: &str,
     secret: &str,
 ) -> Result<Option<Client>, DbError> {
-    let stmt = Stmt::new(format!("{CLIENT} WHERE id = ? AND secret_sha256 = ?"))
-        .bind(id)
+    let stmt = Stmt::new(format!("{CLIENT} WHERE name = ? AND secret_sha256 = ?"))
+        .bind(name)
         .bind(sha256_hex(secret));
     one(db.query(stmt).await?)
         .map(|row| client_of(&row))
@@ -142,13 +134,13 @@ pub async fn client_with_secret(
 
 /// Replaces the secret and adds 1 to the generation, which is returned.
 /// `None` if there is no such client.
-pub async fn rotate_client(db: &dyn Db, id: &str, secret: &str) -> Result<Option<i64>, DbError> {
+pub async fn rotate_client(db: &dyn Db, name: &str, secret: &str) -> Result<Option<i64>, DbError> {
     let stmt = Stmt::new(
         "UPDATE machine_clients SET secret_sha256 = ?, generation = generation + 1 \
-         WHERE id = ? RETURNING generation",
+         WHERE name = ? RETURNING generation",
     )
     .bind(sha256_hex(secret))
-    .bind(id);
+    .bind(name);
     let mut out = db.batch(vec![stmt]).await?;
     let rows = out.pop().unwrap_or_default();
     one(rows).map(|row| row.int("generation")).transpose()
@@ -156,10 +148,10 @@ pub async fn rotate_client(db: &dyn Db, id: &str, secret: &str) -> Result<Option
 
 /// Disables or enables a client. A client is never deleted. `false` if there
 /// is no such client.
-pub async fn set_client_disabled(db: &dyn Db, id: &str, disabled: bool) -> Result<bool, DbError> {
-    let stmt = Stmt::new("UPDATE machine_clients SET disabled = ? WHERE id = ? RETURNING id")
+pub async fn set_client_disabled(db: &dyn Db, name: &str, disabled: bool) -> Result<bool, DbError> {
+    let stmt = Stmt::new("UPDATE machine_clients SET disabled = ? WHERE name = ? RETURNING name")
         .bind(i64::from(disabled))
-        .bind(id);
+        .bind(name);
     changed(db, stmt).await
 }
 
@@ -275,7 +267,8 @@ pub async fn end_old_sessions(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Audit {
     pub at: i64,
-    /// `web-password`, `web-oidc`, `client-local`, `client-oidc` or `setup`.
+    /// `web-password`, `web-oidc`, `client-local`, `client-oidc`, `setup` or
+    /// `none` (auth is off).
     pub via: String,
     pub actor: Option<String>,
     pub action: String,

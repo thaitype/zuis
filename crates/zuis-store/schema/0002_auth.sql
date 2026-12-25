@@ -4,8 +4,9 @@ CREATE TABLE instance_password (
   changed_at INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE machine_clients (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
+  name TEXT PRIMARY KEY CHECK (
+    length(name) BETWEEN 1 AND 32 AND name GLOB '[a-z]*' AND name NOT GLOB '*[^a-z0-9-]*'
+  ),
   secret_sha256 TEXT NOT NULL,
   generation INTEGER NOT NULL CHECK (generation >= 1),
   disabled INTEGER NOT NULL CHECK (disabled IN (0, 1)),
@@ -23,7 +24,7 @@ CREATE TABLE audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at INTEGER NOT NULL,
   via TEXT NOT NULL
-    CHECK (via IN ('web-password', 'web-oidc', 'client-local', 'client-oidc', 'setup')),
+    CHECK (via IN ('web-password', 'web-oidc', 'client-local', 'client-oidc', 'setup', 'none')),
   actor TEXT,
   action TEXT NOT NULL,
   target TEXT,

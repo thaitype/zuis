@@ -39,10 +39,8 @@ async fn the_password_is_one_argon2id_hash_that_is_replaced() {
 #[tokio::test]
 async fn a_client_keeps_only_the_hash_of_its_secret() {
     let (_dir, db) = new_db().await;
-    auth::add_client(&db, "local", "Local", "s3cret", 10)
-        .await
-        .unwrap();
-    let again = auth::add_client(&db, "local", "Other", "x", 11).await;
+    auth::add_client(&db, "local", "s3cret", 10).await.unwrap();
+    let again = auth::add_client(&db, "local", "x", 11).await;
     assert!(matches!(again, Err(DbError::Constraint(_))), "{again:?}");
 
     let stored = raw(&db, "SELECT secret_sha256 FROM machine_clients").await;
@@ -81,8 +79,8 @@ async fn a_client_keeps_only_the_hash_of_its_secret() {
 #[tokio::test]
 async fn rotating_adds_one_and_disabling_keeps_the_row() {
     let (_dir, db) = new_db().await;
-    auth::add_client(&db, "a", "A", "one", 1).await.unwrap();
-    auth::add_client(&db, "b", "B", "two", 2).await.unwrap();
+    auth::add_client(&db, "a", "one", 1).await.unwrap();
+    auth::add_client(&db, "b", "two", 2).await.unwrap();
     assert_eq!(
         auth::rotate_client(&db, "a", "three").await.unwrap(),
         Some(2)
@@ -111,7 +109,7 @@ async fn rotating_adds_one_and_disabling_keeps_the_row() {
     let all = auth::clients(&db).await.unwrap();
     assert_eq!(
         all.iter()
-            .map(|c| (c.id.as_str(), c.disabled))
+            .map(|c| (c.name.as_str(), c.disabled))
             .collect::<Vec<_>>(),
         [("a", true), ("b", false)]
     );
@@ -247,4 +245,36 @@ async fn the_log_only_grows_and_reads_newest_first() {
         auth::audit_append(&db, &negative).await.is_err(),
         "a size is not negative"
     );
+}
+
+#[tokio::test]
+async fn a_client_name_is_lowercase_letters_digits_and_hyphens_from_one_to_32() {
+    let (_dir, db) = new_db().await;
+    let long = format!("a{}", "b".repeat(31));
+    for good in ["a", "local", "ci-2", "a-", &long] {
+        auth::add_client(&db, good, "s", 1).await.expect(good);
+    }
+    let too_long = format!("a{}", "b".repeat(32));
+    for bad in [
+        "", "A", "Local", "1a", "-a", "a b", "a_b", "a.b", "é", "a\n", &too_long,
+    ] {
+        let failed = auth::add_client(&db, bad, "s", 1).await;
+        assert!(
+            matches!(failed, Err(DbError::Constraint(_))),
+            "{bad:?}: {failed:?}"
+        );
+    }
+    assert_eq!(auth::clients(&db).await.unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn the_log_takes_none_for_a_write_made_while_auth_is_off() {
+    let (_dir, db) = new_db().await;
+    let off = Audit {
+        via: "none".into(),
+        actor: None,
+        ..entry(1, "POST /v1/bots")
+    };
+    auth::audit_append(&db, &off).await.unwrap();
+    assert_eq!(auth::audit_newest(&db, 1).await.unwrap(), [off]);
 }
