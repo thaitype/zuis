@@ -20,6 +20,7 @@ follows: [PRN-6, PRN-8]
 | `POST /v1/bots/{name}/keys` | keys | 204 |
 | `POST /v1/bots/{name}/interrupt` | end the turn under way (`CORE-5`) | 204 |
 | `POST /v1/bots/{name}/resize` | resize, `{cols, rows}` | 204 |
+| `GET /v1/bots/{name}/events` | a WebSocket that says what changed | 101 |
 | `GET /v1/bots/{name}/screen` | peek, `lines` 1 to 1000, 80 by default | 200 |
 | `GET /v1/bots/{name}/transcript` | read the conversation, with `limit`, `offset`, `since` | 200 |
 | `GET /v1/bots/{name}/sessions` | list the conversations of the home | 200 |
@@ -30,7 +31,7 @@ follows: [PRN-6, PRN-8]
 | Status | Codes |
 | --- | --- |
 | 400 | `invalid_request`, `invalid_key` |
-| 403 | `forbidden_host` |
+| 403 | `forbidden_host`, `forbidden_origin` |
 | 404 | `bot_not_found`, `profile_not_found`, `not_found` |
 | 405 | `method_not_allowed` |
 | 409 | `bot_exists`, `profile_exists`, `profile_read_only`, `profile_in_use`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `stale_rev`, `key_not_allowed`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found` |
@@ -49,6 +50,11 @@ The `Host` header must name the served port and be `localhost`, a loopback addre
 address. A server opened to a network also accepts any IP address, but no other name, which stops
 DNS rebinding. Every `POST` needs `content-type: application/json`, with or without a body. No
 CORS headers are sent.
+
+The events socket sends `{"channel": "terminal"}` or `{"channel": "transcript"}` when that part
+of the bot changed, and nothing of what it holds: the page then reads it over HTTP. zuisd looks
+every 250 ms. A request with an `Origin` that is not zuisd's own is refused with
+`forbidden_origin`; a program that sends no `Origin` is let in. The socket closes when zuisd stops.
 
 A request body is at most 4 MiB. Each command runs in its own task, so a client that goes away
 does not cut it off.

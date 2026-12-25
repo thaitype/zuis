@@ -25,13 +25,7 @@ it. A missing file is fine. An unknown field or a bad profile stops zuisd. The f
 | `--no-start-herdr` | off |
 | `--max-message` | 32 KiB, at most 512 KiB |
 
-zuisd reads its own `CLAUDE_CONFIG_DIR` once (`CORE-6`).
-
-A conversation of Claude Code is `<config dir>/projects/<slug>/<id>.jsonl`. zuisd reads these
-files and never writes them (`CORE-10`). The slug is the resolved path of the home with every UTF-16 unit that is not an ASCII letter
-or digit replaced by `-`, so an emoji gives two. Measured on Claude Code 2.1.353. Claude Code
-cuts a slug over 200 characters and adds a hash that zuis does not copy, so for such a home a
-named session is refused, `continue` finds nothing and the transcript is empty.
+zuisd reads its own config directory variable of each kind once (`CORE-6`, `CORE-8`).
 
 The hook log of a bot is `sessions/<pane label>.jsonl` in the state directory: the directory has
 mode 0700 and the file 0600. It is emptied at each start and removed with the bot.

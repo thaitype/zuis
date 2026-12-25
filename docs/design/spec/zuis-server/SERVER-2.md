@@ -8,9 +8,7 @@ Everything zuisd writes about bots and profiles is in `zuis.db`, a SQLite databa
 table `bots` has one row per bot with every field of its record (`CORE-2`), the session id and the
 config directory included. There is no pane id.
 
-`zuis-store` holds the database: `Db` is the seam (`query` reads; `batch` runs statements in one
-transaction, all or none), and `SqliteDb` is SQLite behind it, with one writer, read-only readers,
-write-ahead logging and `synchronous=FULL`. The files have mode 0600 and a new directory 0700.
+`zuis-store` holds the database. A write is one transaction, all or none, with `synchronous=FULL`. The files have mode 0600 and a new directory 0700.
 
 The tables `teams` and `team_members` hold the teams, and `teams_revision` their `rev`
 (`CORE-2`). A bot is the key of `team_members`, so it is in one team at most. A write of the teams

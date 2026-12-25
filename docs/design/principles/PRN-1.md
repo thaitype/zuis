@@ -3,8 +3,7 @@ title: A message goes only to a ready agent
 status: active
 ---
 
-**zuis types a message only when it can tell that the agent is ready to read one.** When it cannot
-tell, it refuses and nothing is written.
+**zuis types a message only when it can tell that the agent is ready to read one.**
 
 ## Why
 
@@ -13,6 +12,7 @@ answer. While an agent starts, it can be lost or land on a dialog that has not b
 
 ## What follows
 
+- When zuis cannot tell, it refuses and nothing is written.
 - Ready needs three things at once: the expected process, the agent name the engine reports, and
   an idle hint. A hint alone is not enough, because it can stay idle after the agent has exited.
 - A blocked, working, unknown or missing agent gets no message. The caller gets an error code.

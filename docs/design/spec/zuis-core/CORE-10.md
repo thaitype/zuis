@@ -11,7 +11,7 @@ in `zuis-claude`; Grok is at the end.
 ## The hook
 
 Every start of a `claude-code` agent has `--settings` with inline JSON that sets one
-`SessionStart` hook: `{ cat; echo; } >> '<log>'`. Claude Code gives the hook the session id when a
+`SessionStart` hook that appends its input to the bot's hook log. Claude Code gives the hook the session id when a
 conversation starts, is resumed, cleared, compacted or branched (measured on 2.1.353). The log is
 emptied before each start (`SERVER-3`).
 
@@ -19,6 +19,12 @@ Of a line only `session_id` is taken, and only if it is a UUID, because it becom
 an argument. Anything that runs as the user can write the log.
 
 ## Which conversation
+
+A conversation of Claude Code is `<config dir>/projects/<slug>/<id>.jsonl`. zuisd reads these
+files and never writes them. The slug is the resolved path of the home with every UTF-16 unit that is not an ASCII letter
+or digit replaced by `-`, so an emoji gives two. Measured on Claude Code 2.1.353. Claude Code
+cuts a slug over 200 characters and adds a hash that zuis does not copy, so for such a home a
+named session is refused, `continue` finds nothing and the transcript is empty.
 
 The session of a bot is the last id in its log. With no line in the log, as when hooks are turned
 off, zuis follows what Claude Code notes about `/clear`: a `derived-from` record with `via`

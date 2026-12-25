@@ -14,6 +14,9 @@ a spec.
 | `zuis-server` | `spec/zuis-server/` | `SERVER-<n>` |
 | `zuis-cli` | `spec/zuis-cli/` | `CLI-<n>` |
 
+Three crates have no folder of their own. `zuis-claude` and `zuis-grok`, the agent kinds, are in
+`CORE-8` and `CORE-10`. `zuis-store`, the database, is in `SERVER-2`.
+
 ## Frontmatter
 
 - `title`
