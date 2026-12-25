@@ -280,19 +280,23 @@ pub struct Audit {
     pub actor: Option<String>,
     pub action: String,
     pub target: Option<String>,
+    /// Bytes of the message or keys; `None` for any other action.
+    pub size: Option<i64>,
     pub outcome: String,
 }
 
 /// Adds a row to the end of the log.
 pub async fn audit_append(db: &dyn Db, entry: &Audit) -> Result<(), DbError> {
     let stmt = Stmt::new(
-        "INSERT INTO audit_log (at, via, actor, action, target, outcome) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO audit_log (at, via, actor, action, target, size, outcome) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(entry.at)
     .bind(entry.via.as_str())
     .bind(entry.actor.as_deref())
     .bind(entry.action.as_str())
     .bind(entry.target.as_deref())
+    .bind(entry.size)
     .bind(entry.outcome.as_str());
     db.batch(vec![stmt]).await.map(drop)
 }
@@ -300,7 +304,7 @@ pub async fn audit_append(db: &dyn Db, entry: &Audit) -> Result<(), DbError> {
 /// The newest `limit` rows, newest first.
 pub async fn audit_newest(db: &dyn Db, limit: u32) -> Result<Vec<Audit>, DbError> {
     let stmt = Stmt::new(
-        "SELECT at, via, actor, action, target, outcome FROM audit_log ORDER BY id DESC LIMIT ?",
+        "SELECT at, via, actor, action, target, size, outcome FROM audit_log ORDER BY id DESC LIMIT ?",
     )
     .bind(i64::from(limit));
     let rows = db.query(stmt).await?;
@@ -312,6 +316,7 @@ pub async fn audit_newest(db: &dyn Db, limit: u32) -> Result<Vec<Audit>, DbError
                 actor: row.opt_text("actor")?.map(str::to_owned),
                 action: row.text("action")?.to_owned(),
                 target: row.opt_text("target")?.map(str::to_owned),
+                size: row.opt_int("size")?,
                 outcome: row.text("outcome")?.to_owned(),
             })
         })

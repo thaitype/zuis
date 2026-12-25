@@ -197,6 +197,7 @@ fn entry(at: i64, action: &str) -> Audit {
         actor: Some("local".into()),
         action: action.into(),
         target: Some("bot-1".into()),
+        size: None,
         outcome: "ok".into(),
     }
 }
@@ -230,5 +231,20 @@ async fn the_log_only_grows_and_reads_newest_first() {
     assert!(
         auth::audit_append(&db, &bad).await.is_err(),
         "via is one of the five"
+    );
+
+    let sent = Audit {
+        size: Some(42),
+        ..entry(5, "bot.send")
+    };
+    auth::audit_append(&db, &sent).await.unwrap();
+    assert_eq!(auth::audit_newest(&db, 1).await.unwrap(), [sent]);
+    let negative = Audit {
+        size: Some(-1),
+        ..entry(5, "x")
+    };
+    assert!(
+        auth::audit_append(&db, &negative).await.is_err(),
+        "a size is not negative"
     );
 }

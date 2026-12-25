@@ -99,6 +99,14 @@ impl Row {
         }
     }
 
+    pub fn opt_int(&self, column: &str) -> Result<Option<i64>, DbError> {
+        match self.get(column)? {
+            Value::Int(v) => Ok(Some(*v)),
+            Value::Null => Ok(None),
+            _ => Err(DbError::Column(format!("{column}: not an integer"))),
+        }
+    }
+
     pub fn opt_text(&self, column: &str) -> Result<Option<&str>, DbError> {
         match self.get(column)? {
             Value::Text(v) => Ok(Some(v)),

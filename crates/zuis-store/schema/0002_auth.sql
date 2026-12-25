@@ -27,5 +27,6 @@ CREATE TABLE audit_log (
   actor TEXT,
   action TEXT NOT NULL,
   target TEXT,
+  size INTEGER CHECK (size IS NULL OR size >= 0),
   outcome TEXT NOT NULL
 ) STRICT;
