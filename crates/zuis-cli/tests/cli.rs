@@ -724,14 +724,6 @@ async fn t21_variables_that_do_not_make_one_client_are_exit_2() {
             &[
                 ("ZUIS_CLIENT_ID", "ci"),
                 ("ZUIS_CLIENT_SECRET", "s"),
-                ("ZUIS_CLIENT_ISSUER", "oidc"),
-            ],
-            "not supported",
-        ),
-        (
-            &[
-                ("ZUIS_CLIENT_ID", "ci"),
-                ("ZUIS_CLIENT_SECRET", "s"),
                 ("ZUIS_CLIENT_ISSUER", "other"),
             ],
             "must be zuisd or oidc",
@@ -752,6 +744,25 @@ async fn t21_variables_that_do_not_make_one_client_are_exit_2() {
     // Read only with a client id: the client file is used.
     let ran = s.with(&["ls"], &[("ZUIS_CLIENT_ISSUER", "other")]).await;
     assert_eq!(ran.code, 0, "{}", ran.err);
+}
+
+#[tokio::test]
+async fn t44_the_issuer_oidc_needs_a_provider_that_zuisd_knows() {
+    let s = serve().await;
+    // This zuisd has no OIDC: there is no token URL of a provider to go to.
+    let ran = s
+        .with(
+            &["ls"],
+            &[
+                ("ZUIS_CLIENT_ID", "ci"),
+                ("ZUIS_CLIENT_SECRET", "s"),
+                ("ZUIS_CLIENT_ISSUER", "oidc"),
+            ],
+        )
+        .await;
+    assert_eq!(ran.code, 3, "{}", ran.err);
+    assert!(ran.err.contains("the identity provider"), "{}", ran.err);
+    assert!(ran.err.contains("issuer oidc"), "{}", ran.err);
 }
 
 #[tokio::test]

@@ -121,7 +121,10 @@ fn report(
         ClientError::Issuer(_) => {
             warn(&format!("error: {}", clean(&error.to_string())));
             if let Some(who) = who {
-                warn(&format!("the token of client {} was not got", who.describe()));
+                warn(&format!(
+                    "the token of client {} was not got",
+                    who.describe()
+                ));
             }
             UNREACHABLE
         }

@@ -41,7 +41,10 @@ pub(super) async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> J
         oidc: app
             .auth
             .oidc_status()
-            .map(|(token_url, audience)| OidcStatus { token_url, audience }),
+            .map(|(token_url, audience)| OidcStatus {
+                token_url,
+                audience,
+            }),
     })
 }
 

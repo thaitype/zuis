@@ -232,7 +232,10 @@ impl Auth {
         let mut response = idp
             .http()
             .post(&discovery.token_endpoint)
-            .basic_auth(form_encode(&s.client_id), Some(form_encode(&s.client_secret)))
+            .basic_auth(
+                form_encode(&s.client_id),
+                Some(form_encode(&s.client_secret)),
+            )
             .header("content-type", "application/x-www-form-urlencoded")
             .header("accept", "application/json")
             .body(body)
@@ -253,12 +256,14 @@ impl Auth {
         let bytes = read_limited(&mut response, &discovery.token_endpoint)
             .await
             .map_err(from_idp)?;
-        let answer: Value = serde_json::from_slice(&bytes)
-            .map_err(|_| failed("the token answer is not JSON"))?;
+        let answer: Value =
+            serde_json::from_slice(&bytes).map_err(|_| failed("the token answer is not JSON"))?;
         let field = |name: &str| answer.get(name).and_then(Value::as_str);
         let (Some(id_token), Some(access_token)) = (field("id_token"), field("access_token"))
         else {
-            return Err(failed("the token answer has no ID token or no access token"));
+            return Err(failed(
+                "the token answer has no ID token or no access token",
+            ));
         };
         let now = unix_now();
         let id_claims = self

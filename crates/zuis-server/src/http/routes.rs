@@ -796,10 +796,7 @@ pub fn router(app: Arc<App>) -> Router {
             routing::get(super::session::get_session),
         )
         .route("/v1/auth/log", routing::get(super::session::audit_log))
-        .route(
-            "/v1/auth/oidc/start",
-            routing::get(super::oidc::oidc_start),
-        )
+        .route("/v1/auth/oidc/start", routing::get(super::oidc::oidc_start))
         .route(
             "/v1/auth/oidc/callback",
             routing::get(super::oidc::oidc_callback),

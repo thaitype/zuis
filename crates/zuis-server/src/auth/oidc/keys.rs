@@ -27,9 +27,14 @@ impl Alg {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Material {
-    Rsa { n: Vec<u8>, e: Vec<u8> },
+    Rsa {
+        n: Vec<u8>,
+        e: Vec<u8>,
+    },
     /// An uncompressed P-256 point: `04 || x || y`.
-    Ec { point: Vec<u8> },
+    Ec {
+        point: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,11 +147,7 @@ pub fn split(token: &str) -> Option<Token<'_>> {
 /// The `iss` of a token that has not been checked. It only says which checker
 /// to hand the token to; nothing is trusted because of it.
 pub fn claimed_issuer(token: &str) -> Option<String> {
-    split(token)?
-        .claims
-        .get("iss")?
-        .as_str()
-        .map(str::to_owned)
+    split(token)?.claims.get("iss")?.as_str().map(str::to_owned)
 }
 
 /// Why a signature did not check.
@@ -298,13 +299,15 @@ mod tests {
     fn ec(kid: &str) -> Ec {
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
-        let pair =
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
-                .unwrap();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
         let point = pair.public_key().as_ref().to_vec();
         let jwk = json!({"kty": "EC", "crv": "P-256", "kid": kid,
             "x": base64url(&point[1..33]), "y": base64url(&point[33..])});
-        Ec { key: one(&jwk).unwrap(), pair }
+        Ec {
+            key: one(&jwk).unwrap(),
+            pair,
+        }
     }
 
     fn sign(pair: &EcdsaKeyPair, header: Value, claims: Value) -> String {
@@ -325,15 +328,23 @@ mod tests {
         assert!(token.typ_ok());
         // One letter of the claims changed: the signature no longer fits.
         let mut parts: Vec<String> = RS_TOKEN.split('.').map(str::to_owned).collect();
-        parts[1] = base64url(br#"{"iss":"https://idp.test","sub":"other","aud":"zuis","exp":4000000000}"#);
+        parts[1] =
+            base64url(br#"{"iss":"https://idp.test","sub":"other","aud":"zuis","exp":4000000000}"#);
         let forged = parts.join(".");
-        assert_eq!(split(&forged).unwrap().check(&[rsa_key()]), Err(Unsigned::Bad));
+        assert_eq!(
+            split(&forged).unwrap().check(&[rsa_key()]),
+            Err(Unsigned::Bad)
+        );
     }
 
     #[test]
     fn t50_an_es256_token_checks_with_its_key_only() {
         let (one_key, other) = (ec("a"), ec("a"));
-        let token = sign(&one_key.pair, json!({"alg": "ES256", "kid": "a"}), json!({"sub": "x"}));
+        let token = sign(
+            &one_key.pair,
+            json!({"alg": "ES256", "kid": "a"}),
+            json!({"sub": "x"}),
+        );
         let parsed = split(&token).unwrap();
         assert_eq!(parsed.check(&[one_key.key.clone()]), Ok(()));
         // The same kid, another key.
@@ -347,7 +358,10 @@ mod tests {
         let by_b = sign(&b.pair, json!({"alg": "ES256", "kid": "b"}), json!({}));
         assert_eq!(split(&by_b).unwrap().check(&keys), Ok(()));
         let by_c = sign(&b.pair, json!({"alg": "ES256", "kid": "c"}), json!({}));
-        assert_eq!(split(&by_c).unwrap().check(&keys), Err(Unsigned::UnknownKey));
+        assert_eq!(
+            split(&by_c).unwrap().check(&keys),
+            Err(Unsigned::UnknownKey)
+        );
         // A kid of one key with the signature of the other.
         let crossed = sign(&b.pair, json!({"alg": "ES256", "kid": "a"}), json!({}));
         assert_eq!(split(&crossed).unwrap().check(&keys), Err(Unsigned::Bad));
@@ -362,34 +376,57 @@ mod tests {
     #[test]
     fn t50_no_other_algorithm_is_read() {
         let e = ec("a");
-        for alg in ["none", "HS256", "HS512", "PS256", "ES384", "EdDSA", "rs256", ""] {
+        for alg in [
+            "none", "HS256", "HS512", "PS256", "ES384", "EdDSA", "rs256", "",
+        ] {
             let token = sign(&e.pair, json!({"alg": alg, "kid": "a"}), json!({}));
-            assert_eq!(split(&token).unwrap().check(&[e.key.clone()]), Err(Unsigned::Bad), "{alg}");
+            assert_eq!(
+                split(&token).unwrap().check(&[e.key.clone()]),
+                Err(Unsigned::Bad),
+                "{alg}"
+            );
         }
         // The algorithm and the key must be of one kind: an EC key does not
         // check a token that says RS256, nor an RSA key one that says ES256.
         let as_rs = sign(&e.pair, json!({"alg": "RS256", "kid": "a"}), json!({}));
-        assert_eq!(split(&as_rs).unwrap().check(&[e.key.clone()]), Err(Unsigned::UnknownKey));
+        assert_eq!(
+            split(&as_rs).unwrap().check(&[e.key.clone()]),
+            Err(Unsigned::UnknownKey)
+        );
         let rs = split(RS_TOKEN).unwrap();
         assert_eq!(rs.check(&[e.key]), Err(Unsigned::UnknownKey));
         // A missing or empty signature.
         assert!(split("eyJhbGciOiJub25lIn0.e30.").is_some());
         assert_eq!(
-            split("eyJhbGciOiJub25lIn0.e30.").unwrap().check(&[rsa_key()]),
+            split("eyJhbGciOiJub25lIn0.e30.")
+                .unwrap()
+                .check(&[rsa_key()]),
             Err(Unsigned::Bad)
         );
     }
 
     #[test]
     fn t50_a_token_that_is_not_three_json_parts_is_not_split() {
-        for bad in ["", "a.b", "a.b.c.d", "!!.!!.!!", "e30.e30", "W10.e30.AA", "e30.W10.AA"] {
+        for bad in [
+            "",
+            "a.b",
+            "a.b.c.d",
+            "!!.!!.!!",
+            "e30.e30",
+            "W10.e30.AA",
+            "e30.W10.AA",
+        ] {
             assert!(split(bad).is_none(), "{bad}");
         }
     }
 
     #[test]
     fn t50_the_issuer_is_read_to_choose_a_checker_and_trusted_for_nothing() {
-        let t = format!("{}.{}.AA", base64url(b"{}"), base64url(br#"{"iss":"https://a"}"#));
+        let t = format!(
+            "{}.{}.AA",
+            base64url(b"{}"),
+            base64url(br#"{"iss":"https://a"}"#)
+        );
         assert_eq!(claimed_issuer(&t).as_deref(), Some("https://a"));
         assert_eq!(claimed_issuer("not a token"), None);
         let none = format!("{}.{}.AA", base64url(b"{}"), base64url(b"{}"));
@@ -410,7 +447,10 @@ mod tests {
              "x": base64url(&match &e.key.material { Material::Ec { point } => point[1..33].to_vec(), _ => vec![] }),
              "y": base64url(&match &e.key.material { Material::Ec { point } => point[33..].to_vec(), _ => vec![] })},
         ]});
-        let kids: Vec<_> = parse_jwks(&jwks).into_iter().filter_map(|k| k.kid).collect();
+        let kids: Vec<_> = parse_jwks(&jwks)
+            .into_iter()
+            .filter_map(|k| k.kid)
+            .collect();
         assert_eq!(kids, ["ok", "e"]);
         assert!(parse_jwks(&json!({})).is_empty());
         assert!(parse_jwks(&json!({"keys": 1})).is_empty());
@@ -419,7 +459,11 @@ mod tests {
     fn access(claims: Value, now: i64) -> Option<String> {
         access_subject(
             &claims,
-            &Access { issuer: "https://idp", audience: "zuis", now },
+            &Access {
+                issuer: "https://idp",
+                audience: "zuis",
+                now,
+            },
         )
     }
 
@@ -427,7 +471,11 @@ mod tests {
     fn t50_an_access_token_needs_iss_aud_exp_and_a_subject() {
         let good = json!({"iss": "https://idp", "aud": "zuis", "exp": 1000, "sub": "ci"});
         assert_eq!(access(good.clone(), 999).as_deref(), Some("ci"));
-        assert_eq!(access(good.clone(), 1000), None, "exp is the first second it is over");
+        assert_eq!(
+            access(good.clone(), 1000),
+            None,
+            "exp is the first second it is over"
+        );
         for (name, value) in [
             ("iss", json!("https://idp/")),
             ("iss", json!("https://other")),
@@ -462,7 +510,12 @@ mod tests {
     fn identity(claims: Value, now: i64) -> Option<String> {
         id_subject(
             &claims,
-            &Identity { issuer: "https://idp", client_id: "web", nonce: "n1", now },
+            &Identity {
+                issuer: "https://idp",
+                client_id: "web",
+                nonce: "n1",
+                now,
+            },
         )
     }
 

@@ -351,8 +351,12 @@ fn oidc<'a>(
     };
     Ok(OidcConfig {
         issuer: issuer.to_owned(),
-        client_id: get("ZUIS_AUTH_OIDC_CLIENT_ID").unwrap_or_default().to_owned(),
-        audience: get("ZUIS_AUTH_OIDC_AUDIENCE").unwrap_or_default().to_owned(),
+        client_id: get("ZUIS_AUTH_OIDC_CLIENT_ID")
+            .unwrap_or_default()
+            .to_owned(),
+        audience: get("ZUIS_AUTH_OIDC_AUDIENCE")
+            .unwrap_or_default()
+            .to_owned(),
         secret,
     })
 }
@@ -466,7 +470,11 @@ mod tests {
             assert_eq!(e.variable, *name, "{e}");
         }
         let both = [&OIDC_SET[..], &[("ZUIS_AUTH_OIDC_CLIENT_SECRET", "s")]].concat();
-        assert!(refused(&with_public(&both), LOOPBACK).reason.contains("both set"));
+        assert!(
+            refused(&with_public(&both), LOOPBACK)
+                .reason
+                .contains("both set")
+        );
     }
 
     #[test]

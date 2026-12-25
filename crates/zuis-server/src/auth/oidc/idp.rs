@@ -85,9 +85,7 @@ impl std::fmt::Display for Failure {
 
 /// An address the identity provider gave must be https, or http on loopback.
 fn endpoint_ok(url: &str) -> bool {
-    parts(url).is_some_and(|p| {
-        p.scheme == "https" || (p.scheme == "http" && loopback_host(p.host))
-    })
+    parts(url).is_some_and(|p| p.scheme == "https" || (p.scheme == "http" && loopback_host(p.host)))
 }
 
 fn discovery_of(document: &Value, issuer: &str) -> Result<Discovery, String> {
@@ -202,7 +200,10 @@ impl Idp {
             .await
             .map_err(|e| Failure::Down(format!("{url}: {}", short(&e))))?;
         if !response.status().is_success() {
-            return Err(Failure::Bad(format!("{url}: answered {}", response.status())));
+            return Err(Failure::Bad(format!(
+                "{url}: answered {}",
+                response.status()
+            )));
         }
         let body = read_limited(&mut response, url).await?;
         serde_json::from_slice(&body)
@@ -217,8 +218,7 @@ impl Idp {
             self.settings.issuer.trim_end_matches('/')
         );
         let document = self.get_json(&url).await?;
-        let discovery =
-            discovery_of(&document, &self.settings.issuer).map_err(Failure::Bad)?;
+        let discovery = discovery_of(&document, &self.settings.issuer).map_err(Failure::Bad)?;
         let jwks = self.get_json(&discovery.jwks_uri).await?;
         let keys = parse_jwks(&jwks);
         if keys.is_empty() {
@@ -249,10 +249,7 @@ impl Idp {
     pub async fn refetch_keys(&self) -> bool {
         let uri = {
             let mut state = lock(&self.state);
-            if state
-                .last_refetch
-                .is_some_and(|at| at.elapsed() < REFETCH)
-            {
+            if state.last_refetch.is_some_and(|at| at.elapsed() < REFETCH) {
                 return false;
             }
             let Some(discovery) = &state.discovery else {
@@ -298,10 +295,7 @@ pub fn short(error: &reqwest::Error) -> String {
 }
 
 /// The body of an answer, up to `MAX_BODY` bytes.
-pub async fn read_limited(
-    response: &mut reqwest::Response,
-    url: &str,
-) -> Result<Vec<u8>, Failure> {
+pub async fn read_limited(response: &mut reqwest::Response, url: &str) -> Result<Vec<u8>, Failure> {
     let mut body = Vec::new();
     while let Some(chunk) = response
         .chunk()
@@ -330,6 +324,80 @@ impl Default for Pacing {
         Self {
             ok: Duration::from_secs(300),
             first: Duration::from_secs(30),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn document(issuer: &str, extra: Value) -> Value {
+        let mut d = json!({
+            "issuer": issuer,
+            "authorization_endpoint": "https://idp.example/auth",
+            "token_endpoint": "https://idp.example/token",
+            "jwks_uri": "https://idp.example/jwks",
+        });
+        for (k, v) in extra.as_object().into_iter().flatten() {
+            d[k] = v.clone();
+        }
+        d
+    }
+
+    #[test]
+    fn t53_the_discovery_document_is_for_this_issuer_to_the_letter() {
+        let ok = discovery_of(
+            &document("https://idp.example", json!({})),
+            "https://idp.example",
+        );
+        assert_eq!(ok.unwrap().token_endpoint, "https://idp.example/token");
+        for issuer in [
+            "https://idp.example/",
+            "https://IDP.example",
+            "https://other.example",
+            "",
+        ] {
+            let d = document(issuer, json!({}));
+            assert!(discovery_of(&d, "https://idp.example").is_err(), "{issuer}");
+        }
+        assert!(discovery_of(&json!({}), "https://idp.example").is_err());
+    }
+
+    #[test]
+    fn t53_every_address_of_the_document_is_https_or_loopback_http() {
+        for name in ["authorization_endpoint", "token_endpoint", "jwks_uri"] {
+            for bad in [
+                "http://idp.example/x",
+                "ftp://idp.example/x",
+                "/relative",
+                "javascript:alert(1)",
+                "https://u@idp.example/x",
+            ] {
+                let d = document("https://idp.example", json!({ name: bad }));
+                assert!(
+                    discovery_of(&d, "https://idp.example").is_err(),
+                    "{name} {bad}"
+                );
+            }
+            for good in [
+                "http://127.0.0.1:9/x",
+                "http://localhost/x",
+                "https://elsewhere.example/x",
+            ] {
+                let d = document("https://idp.example", json!({ name: good }));
+                assert!(
+                    discovery_of(&d, "https://idp.example").is_ok(),
+                    "{name} {good}"
+                );
+            }
+            let mut d = document("https://idp.example", json!({}));
+            d.as_object_mut().unwrap().remove(name);
+            assert!(
+                discovery_of(&d, "https://idp.example").is_err(),
+                "no {name}"
+            );
         }
     }
 }

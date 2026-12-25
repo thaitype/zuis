@@ -390,7 +390,11 @@ mod tests {
                 if let Some((head, rest)) = text.split_once("\r\n\r\n") {
                     let want = head
                         .lines()
-                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ").map(str::to_owned))
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length: ")
+                                .map(str::to_owned)
+                        })
                         .and_then(|n| n.trim().parse::<usize>().ok())
                         .unwrap_or(0);
                     if rest.len() >= want {
@@ -435,14 +439,28 @@ mod tests {
 
     #[tokio::test]
     async fn t22_the_token_comes_from_the_provider_with_the_audience() {
-        let (url, task) = provider("200 OK", r#"{"access_token":"idp-token","token_type":"Bearer"}"#).await;
-        let got = get(&oidc_identity(), &status(Some(url))).await.expect("token");
+        let (url, task) = provider(
+            "200 OK",
+            r#"{"access_token":"idp-token","token_type":"Bearer"}"#,
+        )
+        .await;
+        let got = get(&oidc_identity(), &status(Some(url)))
+            .await
+            .expect("token");
         assert_eq!(got.as_deref(), Some("idp-token"));
         let request = task.await.unwrap();
         // The client in Basic auth, form-encoded: "ci+bot:s%26cret".
         let basic = "Y2krYm90OnMlMjZjcmV0";
-        assert!(request.to_ascii_lowercase().contains(&format!("authorization: basic {basic}").to_ascii_lowercase()), "{request}");
-        assert!(request.ends_with("grant_type=client_credentials&audience=zuis+api"), "{request}");
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains(&format!("authorization: basic {basic}").to_ascii_lowercase()),
+            "{request}"
+        );
+        assert!(
+            request.ends_with("grant_type=client_credentials&audience=zuis+api"),
+            "{request}"
+        );
     }
 
     #[tokio::test]

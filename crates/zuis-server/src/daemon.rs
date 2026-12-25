@@ -161,14 +161,12 @@ async fn start_oidc(
 ) -> Result<Arc<Oidc>, StartError> {
     let secret = match &config.secret {
         SecretSource::Plain(secret) => secret.clone(),
-        SecretSource::File(path) => {
-            read_secret_file(Path::new(path)).map_err(|e| {
-                StartError::Auth(ConfigError {
-                    variable: "ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE".into(),
-                    reason: e.to_string(),
-                })
-            })?
-        }
+        SecretSource::File(path) => read_secret_file(Path::new(path)).map_err(|e| {
+            StartError::Auth(ConfigError {
+                variable: "ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE".into(),
+                reason: e.to_string(),
+            })
+        })?,
     };
     let idp = Arc::new(Idp::new(
         IdpSettings {

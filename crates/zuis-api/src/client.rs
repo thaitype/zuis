@@ -204,7 +204,10 @@ impl Client {
             )
             .body(match audience {
                 Some(audience) => {
-                    format!("grant_type=client_credentials&audience={}", form_encode(audience))
+                    format!(
+                        "grant_type=client_credentials&audience={}",
+                        form_encode(audience)
+                    )
                 }
                 None => "grant_type=client_credentials".to_owned(),
             });
