@@ -10,7 +10,7 @@ use zuis_core::PaneSize;
 use zuis_core::terminal::EngineError;
 
 use crate::config::HerdrConfig;
-use crate::server::inherited;
+use crate::server::environment;
 
 /// The last line of `terminal session control`.
 #[derive(Deserialize)]
@@ -26,10 +26,7 @@ pub(crate) async fn once(
     terminal: &str,
     size: PaneSize,
 ) -> Result<(), EngineError> {
-    let mut env = config
-        .env
-        .clone()
-        .unwrap_or_else(|| inherited(std::env::vars_os()));
+    let mut env = environment(config);
     env.retain(|(key, _)| key != "HERDR_SOCKET_PATH");
     env.push(("HERDR_SOCKET_PATH".into(), config.socket.clone().into()));
     let (cols, rows) = (size.cols.to_string(), size.rows.to_string());

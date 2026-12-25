@@ -11,14 +11,29 @@ use std::thread;
 
 use crate::config::HerdrConfig;
 
-/// The environment a server gets when none is given: ours without the variables
-/// Herdr sets in its panes, which would point the new server's clients at the
-/// pane zuisd was started from. Panes inherit what is left.
+/// The variables no `herdr` process of ours gets: those Herdr sets in its panes,
+/// which would point the new server's clients at the pane zuisd was started
+/// from, and the auth ones, so no secret reaches a bot (HERDR-3, SERVER-5).
+const WITHHELD: [&str; 3] = ["HERDR_", "ZUIS_AUTH_", "ZUIS_CLIENT_"];
+
+/// `vars` without the withheld ones. Panes inherit what is left.
 pub(crate) fn inherited(
     vars: impl Iterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
-    vars.filter(|(key, _)| !key.to_string_lossy().starts_with("HERDR_"))
-        .collect()
+    vars.filter(|(key, _)| {
+        let key = key.to_string_lossy();
+        !WITHHELD.iter().any(|prefix| key.starts_with(prefix))
+    })
+    .collect()
+}
+
+/// The environment of a `herdr` process: the one the caller gave or ours, and
+/// either way without the withheld variables.
+pub(crate) fn environment(config: &HerdrConfig) -> Vec<(OsString, OsString)> {
+    match &config.env {
+        Some(given) => inherited(given.iter().cloned()),
+        None => inherited(std::env::vars_os()),
+    }
 }
 
 /// Starts `herdr --session <name> server` in its own OS session, so it lives on
@@ -32,10 +47,7 @@ pub(crate) fn spawn(config: &HerdrConfig, session: &str) -> io::Result<()> {
         .append(true)
         .mode(0o600)
         .open(&config.log)?;
-    let env = config
-        .env
-        .clone()
-        .unwrap_or_else(|| inherited(std::env::vars_os()));
+    let env = environment(config);
     let mut command = Command::new(&config.program);
     command
         .args(["--session", session, "server"])
@@ -73,5 +85,36 @@ mod tests {
             .map(|(k, _)| k)
             .collect();
         assert_eq!(kept, ["PATH", "MY_HERDR_X"]);
+    }
+
+    fn names(env: Vec<(OsString, OsString)>) -> Vec<String> {
+        env.into_iter()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    const SECRETS: [&str; 6] = [
+        "ZUIS_AUTH_OIDC_CLIENT_SECRET",
+        "ZUIS_AUTH_LOCAL",
+        "ZUIS_CLIENT_ID",
+        "ZUIS_CLIENT_SECRET",
+        "ZUIS_CLIENT_SECRET_FILE",
+        "HERDR_SOCKET_PATH",
+    ];
+
+    #[test]
+    fn t17_no_herdr_process_gets_an_auth_variable_from_our_environment_or_the_caller() {
+        let all = || {
+            SECRETS
+                .iter()
+                .chain(["PATH", "ZUIS_AUTH", "ZUIS_PUBLIC_URL"].iter())
+                .map(|k| (OsString::from(k), OsString::from("v")))
+                .collect::<Vec<_>>()
+        };
+        let want = ["PATH", "ZUIS_AUTH", "ZUIS_PUBLIC_URL"];
+        assert_eq!(names(inherited(all().into_iter())), want);
+        let given =
+            HerdrConfig::session("s", std::path::Path::new("/c"), "/l".into()).with_env(all());
+        assert_eq!(names(environment(&given)), want);
     }
 }
