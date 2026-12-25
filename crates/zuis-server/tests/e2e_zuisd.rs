@@ -74,7 +74,7 @@ async fn t16_a_bot_over_http() {
             part("client_id"),
             part("client_secret")
         );
-        let answer = reqwest::Client::new()
+        let answer = zuis_api::tls::client()
             .post(format!("{url}/v1/auth/token"))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(form)

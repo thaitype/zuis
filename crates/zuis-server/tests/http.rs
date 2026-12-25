@@ -147,7 +147,7 @@ impl Server {
         headers: &[(&str, &str)],
         body: &str,
     ) -> (StatusCode, Value, reqwest::header::HeaderMap) {
-        let http = reqwest::Client::builder().no_proxy().build().expect("http");
+        let http = zuis_api::tls::builder().no_proxy().build().expect("http");
         let mut request = http
             .request(method, format!("{}{path}", self.url))
             .body(body.to_owned());
@@ -528,7 +528,7 @@ async fn t18_a_start_goes_on_when_the_client_leaves() {
     finds.push(vec![agent(StateHint::Idle)]);
     s.engine.play(finds);
 
-    let impatient = reqwest::Client::builder()
+    let impatient = zuis_api::tls::builder()
         .no_proxy()
         .timeout(Duration::from_millis(200))
         .build()
@@ -687,7 +687,7 @@ async fn t20_the_web_ui_from_a_directory() {
     std::fs::write(server.dir.path().join("secret"), "secret").expect("secret");
     let address = server.url.strip_prefix("http://").expect("url");
 
-    let http = reqwest::Client::new();
+    let http = zuis_api::tls::client();
     let get = |path: &str| http.get(format!("http://{address}{path}")).send();
     for page in ["/", "/bots/a.b", "/profiles"] {
         let answer = get(page).await.expect("page");

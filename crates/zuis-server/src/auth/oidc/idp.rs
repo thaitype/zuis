@@ -116,7 +116,7 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 
 impl Idp {
     pub fn new(settings: Settings, file: Option<PathBuf>) -> Self {
-        let http = reqwest::Client::builder()
+        let http = zuis_api::tls::builder()
             .timeout(TIMEOUT)
             .redirect(Policy::none())
             .user_agent("zuisd")
@@ -406,7 +406,7 @@ mod tests {
                 "ftp://idp.example/x",
                 "/relative",
                 "javascript:alert(1)",
-                "https://u@idp.example/x",
+                "https://u\u{40}idp.example/x",
             ] {
                 let d = document("https://idp.example", json!({ name: bad }));
                 assert!(

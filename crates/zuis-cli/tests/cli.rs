@@ -984,7 +984,7 @@ impl Server {
     /// Sets the password with a code, as a browser does. Returns its cookie.
     async fn browser(&self) -> String {
         let body = json!({"code": self.setup_code().await, "password": PASSWORD});
-        let answer = reqwest::Client::new()
+        let answer = zuis_api::tls::client()
             .post(format!("{}/v1/auth/setup", self.url))
             .json(&body)
             .send()
@@ -996,7 +996,7 @@ impl Server {
     }
 
     async fn browser_gets(&self, cookie: &str, path: &str) -> u16 {
-        reqwest::Client::new()
+        zuis_api::tls::client()
             .get(format!("{}{path}", self.url))
             .header("cookie", cookie)
             .send()
@@ -1007,7 +1007,7 @@ impl Server {
     }
 
     async fn login(&self, password: &str) -> u16 {
-        reqwest::Client::new()
+        zuis_api::tls::client()
             .post(format!("{}/v1/auth/login", self.url))
             .json(&json!({ "password": password }))
             .send()

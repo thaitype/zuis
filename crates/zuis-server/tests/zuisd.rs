@@ -104,7 +104,7 @@ async fn bearer(url: &str, dir: &tempfile::TempDir) -> String {
         value("client_id"),
         value("client_secret")
     );
-    let answer = reqwest::Client::new()
+    let answer = zuis_api::tls::client()
         .post(format!("{url}/v1/auth/token"))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(form)
@@ -385,7 +385,7 @@ async fn t31_a_lost_client_file_rotates_local_at_start() {
         .nth(1)
         .and_then(|l| l.strip_prefix("client_secret="))
         .expect("old");
-    let answer = reqwest::Client::new()
+    let answer = zuis_api::tls::client()
         .post(format!("{url}/v1/auth/token"))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(format!(
@@ -435,7 +435,7 @@ async fn t31_the_public_url_host_is_served_and_named_in_the_token_url() {
     let mut child = zuisd_with(&dir, &["--listen", "127.0.0.1:0"], &env);
     let url = started(&mut child).expect("start");
     let get = |host: &'static str| {
-        reqwest::Client::new()
+        zuis_api::tls::client()
             .get(format!("{url}/v1/auth/status"))
             .header("host", host)
             .send()
@@ -480,7 +480,7 @@ async fn t31_with_auth_off_every_route_is_open_and_writes_are_audited_with_via_n
     assert_eq!(status["auth"], false);
     assert_eq!(status["token_url"], serde_json::Value::Null);
     // A token is not needed and so is not given.
-    let answer = reqwest::Client::new()
+    let answer = zuis_api::tls::client()
         .post(format!("{url}/v1/auth/token"))
         .header("content-type", "application/x-www-form-urlencoded")
         .body("grant_type=client_credentials&client_id=local&client_secret=x")
@@ -616,7 +616,7 @@ async fn t41_the_setup_code_is_printed_until_a_password_is_set() {
     let lines = stderr_lines(&mut first);
     let code = printed_code(&lines).expect("a setup code on standard error");
     assert_eq!(code.len(), 8, "{code}");
-    let http = reqwest::Client::new();
+    let http = zuis_api::tls::client();
     // A browser is told to set up.
     let answer = http
         .get(format!("{url}/v1/bots"))
@@ -676,7 +676,7 @@ async fn t41_with_the_insecure_opt_in_the_cookie_is_plain() {
     let url = started(&mut child).expect("start");
     let lines = stderr_lines(&mut child);
     let code = printed_code(&lines).expect("code");
-    let setup = reqwest::Client::new()
+    let setup = zuis_api::tls::client()
         .post(format!("{url}/v1/auth/setup"))
         .header("content-type", "application/json")
         .body(format!(
@@ -707,7 +707,7 @@ async fn t41_with_auth_off_there_is_no_session_to_make() {
     let url = started(&mut child).expect("start");
     let lines = stderr_lines(&mut child);
     assert_eq!(printed_code(&lines), None, "no password is asked for");
-    let http = reqwest::Client::new();
+    let http = zuis_api::tls::client();
     for path in ["login", "setup"] {
         let answer = http
             .post(format!("{url}/v1/auth/{path}"))
@@ -768,7 +768,7 @@ async fn t55_zuisd_starts_with_oidc_when_the_provider_does_not_answer() {
         "{said}"
     );
     assert!(!said.contains("web-secret"), "{said}");
-    let http = reqwest::Client::builder()
+    let http = zuis_api::tls::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("client");

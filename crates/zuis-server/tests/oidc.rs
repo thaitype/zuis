@@ -450,7 +450,7 @@ async fn serve(issuer_url: &str, options: Options) -> Zuis {
         task,
         db,
         url,
-        http: reqwest::Client::builder()
+        http: zuis_api::tls::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap(),
@@ -1473,7 +1473,7 @@ impl Hydra {
             "{}",
             String::from_utf8_lossy(&run.stderr)
         );
-        let http = reqwest::Client::new();
+        let http = zuis_api::tls::client();
         for _ in 0..120 {
             if http
                 .get(format!("{issuer}/.well-known/openid-configuration"))
@@ -1562,7 +1562,7 @@ async fn hop(http: &reqwest::Client, jar: &mut Jar, url: &str) -> (StatusCode, S
 #[ignore = "needs Docker and the image oryd/hydra:v2.3.0"]
 async fn t52_hydra_logs_a_browser_in_and_gives_machines_tokens() {
     let hydra = Hydra::start().await;
-    let plain = reqwest::Client::builder()
+    let plain = zuis_api::tls::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();

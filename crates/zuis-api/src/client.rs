@@ -116,7 +116,7 @@ impl Client {
         if base.scheme() != "http" || base.host_str().is_none() {
             return Err(ClientError::Url("expected http://host:port".into()));
         }
-        let http = reqwest::Client::builder()
+        let http = crate::tls::builder()
             // A proxy from the environment must not see local requests.
             .no_proxy()
             .timeout(TIMEOUT)
@@ -189,7 +189,7 @@ impl Client {
                 "{token_url}: must be an http or https address"
             )));
         }
-        let http = reqwest::Client::builder()
+        let http = crate::tls::builder()
             .no_proxy()
             .timeout(TOKEN_TIMEOUT)
             .build()

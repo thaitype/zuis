@@ -4,6 +4,7 @@
 //! status, reason or outcome, or on extra fields (API-1).
 
 mod client;
+pub mod tls;
 mod types;
 
 pub use client::{Call, Client, ClientError};

@@ -24,7 +24,9 @@ axum = { version = "0.8", features = ["ws"] }
 clap = { version = "4", features = ["derive", "env"] }
 libc = "0.2"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots-no-provider"] }
+# The TLS provider is named here and installed by zuis-api (reqwest's own switch for it lists a QUIC crate in the lockfile).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ring = { version = "0.17", default-features = false, features = ["std"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 rustix = { version = "1", features = ["process", "rand", "system", "termios"] }
