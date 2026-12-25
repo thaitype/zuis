@@ -7,6 +7,8 @@ the HTTP API or the web UI.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
 ### Added
 
 - The database gets a second schema file for authentication: the instance password, machine
@@ -85,5 +87,6 @@ The first tagged release.
   is kept.
 - Interrupt sends the key of the bot's own kind.
 
-[Unreleased]: https://github.com/thaitype/zuis/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/thaitype/zuis/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/thaitype/zuis/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/thaitype/zuis/tree/v0.4.0
