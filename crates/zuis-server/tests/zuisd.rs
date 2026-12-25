@@ -730,3 +730,105 @@ async fn t41_with_auth_off_there_is_no_session_to_make() {
     assert_eq!(session["csrf"], serde_json::Value::Null);
     stop(child);
 }
+
+fn oidc_env<'a>(issuer: &'a str, secret_file: &'a str) -> Vec<(&'a str, &'a str)> {
+    vec![
+        ("ZUIS_AUTH_OIDC_ISSUER", issuer),
+        ("ZUIS_AUTH_OIDC_CLIENT_ID", "zuis-web"),
+        ("ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE", secret_file),
+        ("ZUIS_AUTH_OIDC_AUDIENCE", "zuis"),
+        ("ZUIS_PUBLIC_URL", "http://localhost:7420"),
+        ("ZUIS_AUTH_ALLOW_INSECURE_HTTP", "true"),
+    ]
+}
+
+#[tokio::test]
+async fn t55_zuisd_starts_with_oidc_when_the_provider_does_not_answer() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let secret = dir.path().join("secret");
+    std::fs::write(&secret, "web-secret\n").expect("secret");
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600)).expect("mode");
+    // An address that nothing listens on.
+    let gone = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        format!("http://{}", l.local_addr().expect("address"))
+    };
+    let secret = secret.to_str().expect("utf8");
+    let mut child = zuisd_with(&dir, &["--listen", "127.0.0.1:0"], &oidc_env(&gone, secret));
+    let url = started(&mut child).expect("it starts without the provider");
+    let lines = stderr_lines(&mut child);
+    let mut said = String::new();
+    while let Ok(line) = lines.recv_timeout(Duration::from_secs(1)) {
+        said.push_str(&line);
+        said.push('\n');
+    }
+    assert!(
+        said.contains("the identity provider does not answer"),
+        "{said}"
+    );
+    assert!(!said.contains("web-secret"), "{said}");
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("client");
+    let status: serde_json::Value = http
+        .get(format!("{url}/v1/auth/status"))
+        .send()
+        .await
+        .expect("status")
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(
+        status["ways"],
+        serde_json::json!(["token", "password", "oidc"])
+    );
+    assert!(status["oidc"].is_null());
+    let start = http
+        .get(format!("{url}/v1/auth/oidc/start"))
+        .send()
+        .await
+        .expect("start");
+    assert_eq!(start.status(), 503);
+    let body: serde_json::Value = start.json().await.expect("json");
+    assert_eq!(body["error"]["code"], "idp_unavailable");
+    // The password still works: a browser is told to set it up.
+    assert_eq!(
+        http.get(format!("{url}/v1/bots"))
+            .send()
+            .await
+            .expect("get")
+            .status(),
+        401
+    );
+    stop(child);
+}
+
+#[test]
+fn t55_oidc_refuses_a_bad_start_naming_the_variable() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let secret = dir.path().join("secret");
+    std::fs::write(&secret, "web-secret\n").expect("secret");
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o644)).expect("mode");
+    let secret = secret.to_str().expect("utf8");
+    let issuer = "http://127.0.0.1:9";
+    let args = ["--listen", "127.0.0.1:0"];
+    // Others can read the secret file.
+    let said = refused_with(&dir, &args, &oidc_env(issuer, secret));
+    assert!(said.contains("ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE"), "{said}");
+    assert!(said.contains("others can read"), "{said}");
+    assert!(!said.contains("web-secret"), "{said}");
+    // No public address to return to.
+    let mut env = oidc_env(issuer, secret);
+    env.retain(|(k, _)| *k != "ZUIS_PUBLIC_URL");
+    assert!(refused_with(&dir, &args, &env).contains("ZUIS_PUBLIC_URL"));
+    // The audience is the client.
+    let mut env = oidc_env(issuer, secret);
+    env.retain(|(k, _)| *k != "ZUIS_AUTH_OIDC_AUDIENCE");
+    env.push(("ZUIS_AUTH_OIDC_AUDIENCE", "zuis-web"));
+    assert!(refused_with(&dir, &args, &env).contains("ZUIS_AUTH_OIDC_AUDIENCE"));
+    // The local ways off without OIDC.
+    assert!(refused_with(&dir, &args, &[("ZUIS_AUTH_LOCAL", "false")]).contains("ZUIS_AUTH_LOCAL"));
+}
