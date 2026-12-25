@@ -38,7 +38,7 @@ pub enum ErrorCode {
     StartTimeout,
     /// No credential, or one that does not hold (SERVER-5).
     Unauthenticated,
-    /// The client id or secret of a token request is wrong, or the client is off.
+    /// The client name or secret of a token request is wrong, or the client is off.
     InvalidClient,
     /// Too many tries of a secret (SERVER-5).
     TooManyAttempts,

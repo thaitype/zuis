@@ -15,7 +15,7 @@ const TYPE: &str = "at+jwt";
 pub struct Claims {
     pub iss: String,
     pub aud: String,
-    /// The client id.
+    /// The client's name.
     pub sub: String,
     /// The client's generation when the token was made.
     #[serde(rename = "gen")]

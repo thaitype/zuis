@@ -39,7 +39,7 @@ tries the client `local`, or the other issuer, by itself. For a client set by `Z
 the message names the client and the issuer, and says how to use the client file instead: unset
 `ZUIS_CLIENT_ID`, `ZUIS_CLIENT_SECRET` and `ZUIS_CLIENT_SECRET_FILE`.
 
-A refused credential, at the token URL or later with 401, exits 1 and names the client id and
+A refused credential, at the token URL or later with 401, exits 1 and names the client and
 where its secret came from. An issuer that does not answer exits 3.
 
 ## Commands

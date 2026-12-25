@@ -158,7 +158,7 @@ pub(super) async fn token(
     let (id, secret) = credentials(&headers, &fields)?;
     note_actor(&id);
     if id.is_empty() || id.len() > MAX_ID {
-        return Err(invalid_client("the client id or secret is wrong"));
+        return Err(invalid_client("the client name or secret is wrong"));
     }
     match app.auth.token(&id, &secret, Instant::now()).await {
         Ok(token) => {
@@ -179,7 +179,7 @@ pub(super) async fn token(
         }
         Err(TokenRefusal::InvalidClient) => {
             let mut response =
-                invalid_client("the client id or secret is wrong, or the client is off")
+                invalid_client("the client name or secret is wrong, or the client is off")
                     .into_response();
             response
                 .headers_mut()

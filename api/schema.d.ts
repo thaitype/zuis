@@ -667,7 +667,7 @@ export interface components {
         };
         /**
          * @description The client credentials grant, form-encoded (`POST /v1/auth/token`). The
-         *     client may send its id and secret in HTTP Basic auth instead.
+         *     client may send its name and secret in HTTP Basic auth instead.
          */
         TokenRequest: {
             client_id?: string | null;

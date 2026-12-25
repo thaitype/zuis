@@ -174,7 +174,7 @@ pub enum CommandOutput {
 pub enum Caller {
     Local,
     /// An authenticated caller: the way it came in by (`client-local`, ...) and
-    /// its actor, the client id or the IdP's `sub`. The actor decides nothing.
+    /// its actor, the client's name or the IdP's `sub`. The actor decides nothing.
     Client {
         via: String,
         actor: String,

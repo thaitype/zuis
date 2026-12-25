@@ -1940,7 +1940,7 @@
       },
       "TokenRequest": {
         "type": "object",
-        "description": "The client credentials grant, form-encoded (`POST /v1/auth/token`). The\nclient may send its id and secret in HTTP Basic auth instead.",
+        "description": "The client credentials grant, form-encoded (`POST /v1/auth/token`). The\nclient may send its name and secret in HTTP Basic auth instead.",
         "required": [
           "grant_type"
         ],

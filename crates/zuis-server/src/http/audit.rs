@@ -19,7 +19,7 @@ use crate::auth::{VIA_LOCAL, VIA_NONE, unix_now};
 pub(super) struct Note {
     /// Bytes of the message or keys.
     size: Option<i64>,
-    /// Who made a request that has no caller yet: the client id of a token
+    /// Who made a request that has no caller yet: the client name of a token
     /// request.
     actor: Option<String>,
 }

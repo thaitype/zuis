@@ -65,7 +65,7 @@ zuisd listening on http://127.0.0.1:7420
 A line saying that Herdr is not reachable yet is fine. `zuisd` starts it when the first bot needs
 it.
 
-> **Every call needs a token.** At its first start `zuisd` makes a client `local` and writes its id
+> **Every call needs a token.** At its first start `zuisd` makes a client `local` and writes its name
 > and secret to `~/.config/zuis/client` (mode 0600). A program gets a token with
 > `POST /v1/auth/token` (the OAuth client credentials grant) and sends it as
 > `Authorization: Bearer`. The command line and the web UI do not get one yet in this build.

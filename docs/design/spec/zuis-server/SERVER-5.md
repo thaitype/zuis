@@ -20,7 +20,7 @@ All the ways that are turned on are accepted side by side. zuisd never swaps one
 also when the IdP is down. A request that matches none gets 401 `unauthenticated`. Which routes
 need no credential is in `SERVER-1`.
 
-The `Caller` of a command carries the way (`via`) and an `actor`: the client id, or the IdP's
+The `Caller` of a command carries the way (`via`) and an `actor`: the client's name, or the IdP's
 `sub`. The actor is written to the audit log and decides nothing.
 
 ## The local ways
@@ -56,13 +56,13 @@ folder that is a link, and a folder that another user owns. A folder of the user
 can open is closed to mode 0700, and zuisd says so at start.
 
 **The token endpoint.** `POST /v1/auth/token` is the OAuth 2.0 client credentials grant:
-`grant_type=client_credentials`, form-encoded, with the client id and secret in HTTP Basic auth
+`grant_type=client_credentials`, form-encoded, with the client name (`client_id`) and secret in HTTP Basic auth
 or in the form. The answer is `{"access_token", "token_type": "Bearer", "expires_in": 900}`. Bad
 credentials or a disabled client get 401 `invalid_client`.
 
 **zuisd's tokens.** A token is a JWT signed with HS256 by the signing key (`SERVER-3`), with the
-header `typ` set to `at+jwt`. Its claims are `iss` = `zuisd`, `aud` = `zuis`, `sub` = the client
-id, `gen` = the client's generation, `iat`, `exp` (15 minutes later) and `jti`. On every request
+header `typ` set to `at+jwt`. Its claims are `iss` = `zuisd`, `aud` = `zuis`, `sub` = the client's
+name, `gen` = the client's generation, `iat`, `exp` (15 minutes later) and `jti`. On every request
 zuisd checks the signature, the header, `iss`, `aud` and `exp`, then reads the client, cached
 for at most one second. A disabled client, or a `gen` other than the client's, is refused, so
 disabling and rotating take effect at the next request.
