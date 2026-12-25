@@ -342,9 +342,14 @@ impl Auth {
             .await
             .map_err(|e| failed("the password hash failed", e))?
             .map_err(|e| failed("cannot hash the password", e))?;
-        store::set_password(&*self.db, &hash, unix_now())
+        // One statement checks and writes: of two browsers that both saw no
+        // password, only one sets it, and the other does not end its sessions.
+        let set = store::set_first_password(&*self.db, &hash, unix_now())
             .await
             .map_err(|e| failed("cannot set the password", e))?;
+        if !set {
+            return Err(TryRefusal::Wrong);
+        }
         lock(&on.setup).drop_code();
         store::end_sessions_except(&*self.db, Some(keep))
             .await

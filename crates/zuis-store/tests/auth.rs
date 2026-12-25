@@ -16,6 +16,23 @@ async fn raw(db: &SqliteDb, sql: &str) -> Vec<zuis_store::Row> {
 }
 
 #[tokio::test]
+async fn the_first_password_is_set_only_when_none_is_and_never_replaces() {
+    let (_dir, db) = new_db().await;
+    assert!(auth::set_first_password(&db, "clear", 1).await.is_err());
+    assert!(auth::set_first_password(&db, ARGON, 1).await.unwrap());
+    let other = format!("{ARGON}x");
+    assert!(!auth::set_first_password(&db, &other, 2).await.unwrap());
+    assert_eq!(
+        auth::password_hash(&db).await.unwrap().as_deref(),
+        Some(ARGON),
+        "the hash is untouched"
+    );
+    // A change still replaces it.
+    auth::set_password(&db, &other, 3).await.unwrap();
+    assert!(!auth::set_first_password(&db, ARGON, 4).await.unwrap());
+}
+
+#[tokio::test]
 async fn the_password_is_one_argon2id_hash_that_is_replaced() {
     let (_dir, db) = new_db().await;
     assert_eq!(auth::password_hash(&db).await.unwrap(), None);

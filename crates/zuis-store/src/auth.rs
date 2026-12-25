@@ -66,6 +66,22 @@ pub async fn set_password(db: &dyn Db, hash: &str, now: i64) -> Result<(), DbErr
     db.batch(vec![stmt]).await.map(drop)
 }
 
+/// Sets the password only when none is set, in one statement, and says whether
+/// it did. Two callers that both saw no password cannot both win.
+pub async fn set_first_password(db: &dyn Db, hash: &str, now: i64) -> Result<bool, DbError> {
+    if !hash.starts_with("$argon2id$") {
+        return Err(DbError::Other("the password hash is not argon2id".into()));
+    }
+    let stmt = Stmt::new(
+        "INSERT INTO instance_password (only, hash, changed_at) VALUES (1, ?, ?) \
+         ON CONFLICT (only) DO NOTHING RETURNING only",
+    )
+    .bind(hash)
+    .bind(now);
+    let rows = db.batch(vec![stmt]).await?;
+    Ok(rows.first().is_some_and(|r| !r.is_empty()))
+}
+
 // ---- machine clients ----
 
 /// A machine client. Its secret is not here: only its sha256 is stored.
