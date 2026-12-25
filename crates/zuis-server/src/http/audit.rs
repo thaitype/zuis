@@ -61,10 +61,11 @@ fn target(path: &str) -> Option<String> {
 }
 
 pub(super) async fn audit(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    // The end of an OIDC login is a `GET`, and it makes a session.
     let writes = matches!(
         *request.method(),
         Method::POST | Method::PUT | Method::DELETE
-    );
+    ) || request.uri().path() == "/v1/auth/oidc/callback";
     if !writes {
         return next.run(request).await;
     }
@@ -95,7 +96,7 @@ pub(super) async fn audit(State(app): State<Arc<App>>, request: Request, next: N
                 note.actor.clone(),
             ),
         };
-        let outcome = if response.status().is_success() {
+        let outcome = if response.status().is_success() || response.status().is_redirection() {
             "ok".to_owned()
         } else {
             format!("failed:{}", response.status().as_u16())

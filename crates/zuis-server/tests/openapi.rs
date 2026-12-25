@@ -33,6 +33,8 @@ fn t11_every_route_is_in_the_document() {
             "delete /v1/profiles/{name}",
             "get /v1/auth/clients",
             "get /v1/auth/log",
+        "get /v1/auth/oidc/callback",
+        "get /v1/auth/oidc/start",
             "get /v1/auth/session",
             "get /v1/auth/status",
             "get /v1/bots",
@@ -90,8 +92,8 @@ fn t11_query_parameters_are_optional_and_in_the_query() {
     assert_eq!(
         queries,
         [
-            "after", "force", "format", "limit", "limit", "limit", "lines", "offset", "q", "since",
-            "source"
+            "after", "code", "error", "force", "format", "limit", "limit", "limit", "lines",
+            "offset", "q", "return", "since", "source", "state"
         ]
     );
 }

@@ -8,7 +8,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use zuis_api::{AuthStatus, ErrorEnvelope, TokenRequest, TokenResponse};
+use zuis_api::{AuthStatus, ErrorEnvelope, OidcStatus, TokenRequest, TokenResponse};
 use zuis_core::{CoreError, ErrorCode};
 
 use super::App;
@@ -37,8 +37,11 @@ pub(super) async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> J
     Json(AuthStatus {
         auth: enabled,
         ways: app.auth.ways().into_iter().map(Into::into).collect(),
-        token_url,
-        oidc: None,
+        token_url: token_url.filter(|_| app.auth.local()),
+        oidc: app
+            .auth
+            .oidc_status()
+            .map(|(token_url, audience)| OidcStatus { token_url, audience }),
     })
 }
 
@@ -141,6 +144,13 @@ pub(super) async fn token(
 ) -> Result<Response, Failure> {
     if !app.auth.enabled() {
         return Err(invalid_client("auth is off: no token is needed"));
+    }
+    if !app.auth.local() {
+        return Err(Failure::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "no such route",
+        ));
     }
     if body.len() > MAX_FORM {
         return Err(invalid("the request is too large"));

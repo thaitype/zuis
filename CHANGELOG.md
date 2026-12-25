@@ -29,6 +29,13 @@ the HTTP API or the web UI.
   `zuis.db`, and a write made with it needs an `X-Zuis-CSRF` value and an own `Origin`. New routes
   `/v1/auth/setup`, `login`, `logout`, `sign-out-all`, `password`, `setup-code`, `session` and `log`,
   and the commands `zuis auth setup-code`, `password`, `sign-out-all` and `log`.
+- OIDC. With `ZUIS_AUTH_OIDC_ISSUER` (and the client id, its secret, the audience and
+  `ZUIS_PUBLIC_URL`) the web UI offers "Sign in with SSO" (authorization code with PKCE; zuisd keeps no
+  token of the identity provider), and bearer JWTs of the provider (RS256 or ES256, checked against its
+  JWKS, `iss` and `aud`) let machines in; `ZUIS_CLIENT_ISSUER=oidc` makes `zuis` get its token from
+  the provider. `ZUIS_AUTH_LOCAL=false` turns off the password and zuisd's own tokens. The keys are
+  kept in `oidc-jwks.json` in the state directory, so that tokens still check while the provider is
+  down. `zuisd` and `zuis` now speak https (rustls, with the system's root certificates).
 
 ### Changed
 

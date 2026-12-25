@@ -6,6 +6,7 @@ mod clients;
 mod error;
 mod events;
 mod guard;
+mod oidc;
 mod routes;
 mod session;
 mod token;

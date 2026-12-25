@@ -41,6 +41,9 @@ pub enum ClientError {
     /// The request may have been carried out.
     #[error("no usable answer from zuisd: {0}")]
     Lost(String),
+    /// The identity provider of a client could not be used (CLI-3).
+    #[error("the identity provider: {0}")]
+    Issuer(String),
     #[error("{}: {}", error.code, error.message)]
     Api {
         status: u16,
@@ -169,10 +172,21 @@ impl Client {
         name: &str,
         secret: &str,
     ) -> Result<String, ClientError> {
+        Self::fetch_token_for(token_url, name, secret, None).await
+    }
+
+    /// The same at the token URL of an identity provider, which wants the
+    /// `audience` that zuis is. Its failures are the provider's, not zuisd's.
+    pub async fn fetch_token_for(
+        token_url: &str,
+        name: &str,
+        secret: &str,
+        audience: Option<&str>,
+    ) -> Result<String, ClientError> {
         let url = Url::parse(token_url).map_err(|e| ClientError::Url(e.to_string()))?;
-        if url.scheme() != "http" || url.host_str().is_none() {
+        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
             return Err(ClientError::Url(format!(
-                "{token_url}: this build speaks http only"
+                "{token_url}: must be an http or https address"
             )));
         }
         let http = reqwest::Client::builder()
@@ -188,7 +202,15 @@ impl Client {
                 reqwest::header::CONTENT_TYPE,
                 "application/x-www-form-urlencoded",
             )
-            .body("grant_type=client_credentials");
+            .body(match audience {
+                Some(audience) => {
+                    format!("grant_type=client_credentials&audience={}", form_encode(audience))
+                }
+                None => "grant_type=client_credentials".to_owned(),
+            });
+        if audience.is_some() {
+            return Self::provider_token(request).await;
+        }
         let body = Self::answer(request)
             .await?
             .text()
@@ -197,6 +219,47 @@ impl Client {
         let token: TokenResponse =
             serde_json::from_str(&body).map_err(|e| ClientError::Lost(e.to_string()))?;
         Ok(token.access_token)
+    }
+
+    /// The answer of an identity provider to the client credentials grant: a
+    /// token, or the OAuth error it gives (RFC 6749 5.2).
+    async fn provider_token(request: RequestBuilder) -> Result<String, ClientError> {
+        let down = |e: reqwest::Error| {
+            let why = if e.is_timeout() {
+                "it did not answer in time"
+            } else if e.is_connect() {
+                "cannot connect"
+            } else {
+                "the request failed"
+            };
+            ClientError::Issuer(why.into())
+        };
+        let response = request.send().await.map_err(down)?;
+        let status = response.status();
+        let body = response.text().await.map_err(down)?;
+        if status.is_success() {
+            // Only the token is needed: a provider may leave out the rest.
+            return serde_json::from_str::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|v| v.get("access_token")?.as_str().map(str::to_owned))
+                .ok_or_else(|| ClientError::Issuer("its answer holds no token".into()));
+        }
+        let said: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+        let text = |name: &str| said.get(name).and_then(|v| v.as_str()).map(str::to_owned);
+        if !(400..500).contains(&status.as_u16()) {
+            return Err(ClientError::Issuer(format!("it answered {status}")));
+        }
+        Err(ClientError::Api {
+            status: status.as_u16(),
+            error: ApiError {
+                code: text("error").unwrap_or_else(|| "invalid_client".into()),
+                message: text("error_description")
+                    .unwrap_or_else(|| "the identity provider refused the client".into()),
+                retry_safe: false,
+                detail: None,
+            },
+            body,
+        })
     }
 
     async fn answer(request: RequestBuilder) -> Result<Response, ClientError> {

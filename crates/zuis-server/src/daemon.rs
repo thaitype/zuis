@@ -15,7 +15,10 @@ use zuis_core::{BotRegistry, Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
 use zuis_grok::Grok;
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 
-use crate::auth::config::{AuthConfig, ConfigError};
+use crate::auth::config::{AuthConfig, ConfigError, OidcConfig, PublicUrl, SecretSource};
+use crate::auth::files::read_secret_file;
+use crate::auth::oidc::Oidc;
+use crate::auth::oidc::idp::{FILE as JWKS_FILE, Idp, Pacing, Settings as IdpSettings, keep_fresh};
 use crate::auth::{Auth, start_local};
 use crate::config::{ConfigError as ProfilesError, load_profiles};
 use crate::home::HomeDirs;
@@ -148,6 +151,50 @@ pub struct Daemon {
     app: Arc<App>,
 }
 
+/// The identity provider: its secret is read, the keys of the JWKS file are
+/// loaded, and one fetch is tried. A provider that does not answer does not stop
+/// zuisd: it is tried again in the background (SERVER-5).
+async fn start_oidc(
+    config: &OidcConfig,
+    public: &PublicUrl,
+    state: &Path,
+) -> Result<Arc<Oidc>, StartError> {
+    let secret = match &config.secret {
+        SecretSource::Plain(secret) => secret.clone(),
+        SecretSource::File(path) => {
+            read_secret_file(Path::new(path)).map_err(|e| {
+                StartError::Auth(ConfigError {
+                    variable: "ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE".into(),
+                    reason: e.to_string(),
+                })
+            })?
+        }
+    };
+    let idp = Arc::new(Idp::new(
+        IdpSettings {
+            issuer: config.issuer.clone(),
+            client_id: config.client_id.clone(),
+            client_secret: secret,
+            audience: config.audience.clone(),
+            redirect_uri: format!("{}/v1/auth/oidc/callback", public.text),
+        },
+        Some(state.join(JWKS_FILE)),
+    ));
+    idp.load_file();
+    let answered = match idp.refresh().await {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!(
+                "zuisd: warning: the identity provider does not answer ({e}); the local ways \
+                 work, and zuisd tries again"
+            );
+            false
+        }
+    };
+    tokio::spawn(keep_fresh(Arc::clone(&idp), answered, Pacing::default()));
+    Ok(Arc::new(Oidc::new(idp)))
+}
+
 /// Does everything that can refuse to start. An engine that is not there does
 /// not: it may come later.
 pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartError> {
@@ -195,13 +242,21 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
             );
         }
     }
-    let auth = if options.auth.enabled {
+    let mut auth = if options.auth.enabled {
         Auth::on(local.key, registry.db())
     } else {
         Auth::off(registry.db())
     }
     .with_config_home(dirs.config_home.clone())
-    .with_insecure_http(options.auth.allow_insecure_http);
+    .with_insecure_http(options.auth.allow_insecure_http)
+    .with_local(options.auth.local);
+    if let (true, Some(config), Some(public)) = (
+        options.auth.enabled,
+        &options.auth.oidc,
+        &options.auth.public_url,
+    ) {
+        auth = auth.with_oidc(start_oidc(config, public, &dirs.state).await?);
+    }
     // While no password is set, a browser needs this code to set one.
     let code = auth
         .start_setup(std::time::Instant::now())

@@ -677,6 +677,8 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
         super::session::change_password,
         super::session::setup_code,
         super::session::get_session,
+        super::oidc::oidc_start,
+        super::oidc::oidc_callback,
         super::session::audit_log,
         profiles,
         create_profile,
@@ -794,6 +796,14 @@ pub fn router(app: Arc<App>) -> Router {
             routing::get(super::session::get_session),
         )
         .route("/v1/auth/log", routing::get(super::session::audit_log))
+        .route(
+            "/v1/auth/oidc/start",
+            routing::get(super::oidc::oidc_start),
+        )
+        .route(
+            "/v1/auth/oidc/callback",
+            routing::get(super::oidc::oidc_callback),
+        )
         .fallback(elsewhere)
         .method_not_allowed_fallback(no_method)
         .layer(middleware::from_fn_with_state(

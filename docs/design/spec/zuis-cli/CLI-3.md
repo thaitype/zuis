@@ -20,8 +20,7 @@ With `ZUIS_CLIENT_ID` set, `zuis` uses that client, and its secret from `ZUIS_CL
 or `ZUIS_CLIENT_SECRET`. Both set, or neither, is exit 2. Without `ZUIS_CLIENT_ID`, it reads the
 client file that zuisd wrote (`SERVER-3`), `$XDG_CONFIG_HOME/zuis/client` or `~/.config/zuis/client`,
 which is always the client `local` of zuisd's own issuer. Auth on and no client file is exit 2,
-with a message that says where zuis looked. `ZUIS_CLIENT_ISSUER` is read only with `ZUIS_CLIENT_ID`. Any other value is exit 2. Until `oidc`
-is supported, `ZUIS_CLIENT_ISSUER=oidc` is exit 2 as well, with a message that says so.
+with a message that says where zuis looked. `ZUIS_CLIENT_ISSUER` is read only with `ZUIS_CLIENT_ID`. Any other value is exit 2.
 
 These variables are checked before zuisd is asked anything. With auth off the secret is not
 read, and no token is asked for.
@@ -45,7 +44,11 @@ the message names the client and the issuer, and says how to use the client file
 `ZUIS_CLIENT_ID`, `ZUIS_CLIENT_SECRET` and `ZUIS_CLIENT_SECRET_FILE`.
 
 A refused credential, at the token URL or later with 401, exits 1 and names the client and
-where its secret came from. An issuer that does not answer exits 3.
+where its secret came from. The IdP's own refusal (its OAuth `error`, such as `invalid_client`) is
+the same. An issuer that does not answer exits 3, and so does `oidc` when zuisd does not know the
+IdP's token URL (`oidc` is `null` in the status). The IdP's token URL may be `https`; the client
+sends its name and secret in HTTP Basic auth, form-encoded, with `grant_type=client_credentials` and
+`audience`.
 
 ## Commands
 

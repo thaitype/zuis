@@ -144,6 +144,22 @@ pub(super) async fn authenticate(
     mut request: Request,
     next: Next,
 ) -> Response {
+    // With the local ways off the routes of the password and of zuisd's tokens
+    // are not there, whoever asks.
+    if app.auth.enabled()
+        && !app.auth.local()
+        && *request.method() == Method::POST
+        && matches!(
+            request.uri().path(),
+            "/v1/auth/token"
+                | "/v1/auth/login"
+                | "/v1/auth/setup"
+                | "/v1/auth/setup-code"
+                | "/v1/auth/password"
+        )
+    {
+        return Failure::new(StatusCode::NOT_FOUND, "not_found", "no such route").into_response();
+    }
     if public(request.method(), request.uri().path()) {
         return next.run(request).await;
     }

@@ -35,6 +35,20 @@ fn must_be_on(app: &App) -> Result<(), Failure> {
     }
 }
 
+/// The password and the setup code exist only while `ZUIS_AUTH_LOCAL` is on.
+fn must_be_local(app: &App) -> Result<(), Failure> {
+    must_be_on(app)?;
+    if app.auth.local() {
+        Ok(())
+    } else {
+        Err(Failure::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "no such route",
+        ))
+    }
+}
+
 /// A browser that sends an `Origin` sends zuisd's own. A page of another site
 /// cannot make a request here that it could not make anyway (it cannot send
 /// `application/json`), but a refusal costs nothing.
@@ -114,7 +128,7 @@ pub(super) async fn setup(
     headers: HeaderMap,
     Body(body): Body<SetupRequest>,
 ) -> Result<Response, Failure> {
-    must_be_on(&app)?;
+    must_be_local(&app)?;
     origin(&app, &headers)?;
     note_via(VIA_SETUP);
     let session = app
@@ -131,7 +145,7 @@ pub(super) async fn login(
     headers: HeaderMap,
     Body(body): Body<LoginRequest>,
 ) -> Result<Response, Failure> {
-    must_be_on(&app)?;
+    must_be_local(&app)?;
     origin(&app, &headers)?;
     note_via(VIA_PASSWORD);
     let session = app
@@ -179,7 +193,7 @@ pub(super) async fn change_password(
     Extension(identity): Extension<Identity>,
     Body(body): Body<PasswordChange>,
 ) -> Result<StatusCode, Failure> {
-    must_be_on(&app)?;
+    must_be_local(&app)?;
     let keep = identity.session.as_ref().map(|s| s.cookie.as_str());
     app.auth
         .change_password(&body.current, &body.new, keep, Instant::now())
@@ -197,7 +211,7 @@ pub(super) async fn change_password(
 #[utoipa::path(post, path = "/v1/auth/setup-code", responses(
     (status = 200, body = SetupCode), (status = "default", body = ErrorEnvelope)))]
 pub(super) async fn setup_code(State(app): State<Arc<App>>) -> Result<Json<SetupCode>, Failure> {
-    must_be_on(&app)?;
+    must_be_local(&app)?;
     let code = app.auth.new_setup_code(Instant::now())?;
     Ok(Json(SetupCode { code }))
 }

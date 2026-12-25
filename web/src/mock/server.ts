@@ -33,6 +33,10 @@ export interface MockAuth {
   password?: string
   /** The setup code. */
   code?: string
+  /** Sign-in through an identity provider is on. */
+  oidc?: boolean
+  /** `false`: no password, as with ZUIS_AUTH_LOCAL=false. */
+  local?: boolean
 }
 
 export interface MockOptions {
@@ -165,7 +169,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: Mock
       case 'GET session':
         if (!auth) return { via: 'none', actor: null, csrf: null }
         if (signedIn) return session
-        throw password === undefined
+        throw password === undefined && auth.local !== false
           ? new Refused(401, 'setup_needed', 'No password is set: use the setup code.')
           : new Refused(401, 'unauthenticated', 'No valid credential.')
       case 'POST login': {
@@ -192,7 +196,10 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: Mock
   function route(method: string, url: URL, body: unknown, csrf: string | null): unknown {
     const parts = url.pathname.split('/').slice(2).map(decodeURIComponent)
     const [root, name, action = ''] = parts
-    if (root === 'auth' && name === 'status') return { auth: !!auth, ways: auth ? ['token', 'password'] : [], token_url: null, oidc: null }
+    if (root === 'auth' && name === 'status') {
+      const ways = auth ? [...(auth.local === false ? [] : ['token', 'password']), ...(auth.oidc ? ['oidc'] : [])] : []
+      return { auth: !!auth, ways, token_url: null, oidc: null }
+    }
     const open = root === 'auth' && (name === 'login' || name === 'setup')
     if (auth && !open && !(root === 'auth' && name === 'session') && !signedIn) {
       throw password === undefined

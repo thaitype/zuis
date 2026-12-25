@@ -136,6 +136,26 @@ describe('signing in', () => {
     cleanup()
   })
 
+  it('offers the single sign-on beside the password when it is on, and back to this page', async () => {
+    open({ password: PASSWORD, oidc: true }, '/bots/docs-bot?tab=terminal')
+    const link = await screen.findByRole('link', { name: 'Sign in with SSO' })
+    // Only a path of this site is asked to come back to.
+    expect(link.getAttribute('href')).toBe('/v1/auth/oidc/start?return=%2Fbots%2Fdocs-bot%3Ftab%3Dterminal')
+    expect(screen.getByLabelText('Password')).toBeTruthy()
+  })
+
+  it('offers only the single sign-on when the password is off', async () => {
+    open({ oidc: true, local: false })
+    expect(await screen.findByRole('link', { name: 'Sign in with SSO' })).toBeTruthy()
+    expect(screen.queryByLabelText('Password')).toBeNull()
+  })
+
+  it('shows no single sign-on button when it is off', async () => {
+    open({ password: PASSWORD })
+    await screen.findByLabelText('Password')
+    expect(screen.queryByRole('link', { name: 'Sign in with SSO' })).toBeNull()
+  })
+
   it('keeps the session in memory only', () => {
     expect(SESSION_KEY).toEqual(['session'])
     expect(localStorage.length).toBe(0)

@@ -65,11 +65,13 @@ impl Auth {
     }
 
     /// `local` may be disabled only while another client is enabled or OIDC is
-    /// on (OIDC is not built yet).
+    /// on.
     pub async fn disable_client(&self, name: &str) -> Result<Client, CoreError> {
         if name == LOCAL_CLIENT {
             let others = self.clients().await?;
-            if !others.iter().any(|c| c.name != LOCAL_CLIENT && !c.disabled) {
+            let other_way = self.oidc.is_some()
+                || others.iter().any(|c| c.name != LOCAL_CLIENT && !c.disabled);
+            if !other_way {
                 return Err(CoreError::new(
                     ErrorCode::ClientInUse,
                     "local is the only client that is enabled: enable another first",

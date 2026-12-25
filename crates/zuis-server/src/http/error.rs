@@ -38,8 +38,10 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
         }
         C::BotBusy | C::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
         C::Unauthenticated | C::InvalidClient | C::SetupNeeded => StatusCode::UNAUTHORIZED,
-        C::EngineFailed | C::StartFailed | C::ContinueFailed => StatusCode::BAD_GATEWAY,
-        C::EngineUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+        C::EngineFailed | C::StartFailed | C::ContinueFailed | C::OidcFailed => {
+            StatusCode::BAD_GATEWAY
+        }
+        C::EngineUnavailable | C::IdpUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         C::StartTimeout => StatusCode::GATEWAY_TIMEOUT,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }

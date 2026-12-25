@@ -49,6 +49,10 @@ pub enum ErrorCode {
     SetupCodeInvalid,
     /// There is no setup code in play, and a password is set.
     SetupDone,
+    /// The identity provider refused or sent something that does not check.
+    OidcFailed,
+    /// The identity provider does not answer (SERVER-5).
+    IdpUnavailable,
     /// Too many tries of a secret (SERVER-5).
     TooManyAttempts,
     /// A client of that name is there already.
@@ -103,6 +107,8 @@ impl ErrorCode {
             Self::CsrfFailed => "csrf_failed",
             Self::SetupCodeInvalid => "setup_code_invalid",
             Self::SetupDone => "setup_done",
+            Self::OidcFailed => "oidc_failed",
+            Self::IdpUnavailable => "idp_unavailable",
             Self::TooManyAttempts => "too_many_attempts",
             Self::HomeNotAllowed => "home_not_allowed",
             Self::ClientExists => "client_exists",
@@ -125,6 +131,7 @@ impl ErrorCode {
                 | Self::BotBusy
                 | Self::EngineFailed
                 | Self::EngineUnavailable
+                | Self::IdpUnavailable
                 | Self::BotNotReady
                 | Self::BotWorking
                 | Self::TranscriptUnreadable

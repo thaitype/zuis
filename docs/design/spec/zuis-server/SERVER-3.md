@@ -48,7 +48,10 @@ A boolean is `true` or `false`.
 zuisd stops before it listens, naming the variable, on:
 
 - a bad value;
-- an OIDC variable without the issuer, or the issuer without the others;
+- an OIDC variable without the issuer, or the issuer without the others, `ZUIS_PUBLIC_URL`
+  included (the login returns to it);
+- `ZUIS_AUTH_OIDC_AUDIENCE` equal to `ZUIS_AUTH_OIDC_CLIENT_ID`: an ID token would then pass for an
+  access token (`SERVER-5`);
 - a `ZUIS_PUBLIC_URL` with a path or query, or without `https` unless the insecure opt-in is set;
 - `ZUIS_AUTH_LOCAL=false` without OIDC;
 - `ZUIS_AUTH=false` with an address that is not loopback;
@@ -62,7 +65,9 @@ It warns at start:
 - for an address that is not loopback with neither `ZUIS_PUBLIC_URL` nor the opt-in;
 - for each bot made before 0.5 whose home is not allowed (`SERVER-4`), naming it.
 
-An IdP that does not answer does not stop it.
+An IdP that does not answer does not stop it; zuisd warns, and keeps trying (`SERVER-5`). A secret
+file is read at start, and a file that is a link, that is not a plain file or that others can
+read stops zuisd.
 
 zuisd reads its own config directory variable of each kind once (`CORE-6`, `CORE-8`).
 

@@ -66,6 +66,15 @@ fn failed(what: &str, error: impl std::fmt::Display) -> TryRefusal {
 }
 
 impl Auth {
+    /// Whether the way that made a session is still on.
+    pub(super) fn way_is_on(&self, via: &str, on: &On) -> bool {
+        match via {
+            VIA_PASSWORD => on.local,
+            super::oidc::VIA_OIDC => self.oidc.is_some(),
+            _ => true,
+        }
+    }
+
     fn turned_on(&self) -> Result<&On, CoreError> {
         self.on
             .as_ref()
@@ -145,10 +154,19 @@ impl Auth {
     }
 
     async fn new_session(&self, via: &str) -> Result<NewSession, CoreError> {
+        self.new_session_for(via, None).await
+    }
+
+    /// A session of this way, for this actor.
+    pub(super) async fn new_session_for(
+        &self,
+        via: &str,
+        actor: Option<&str>,
+    ) -> Result<NewSession, CoreError> {
         let random = |what| crypto::random_text(32).map_err(|e| internal(what, e));
         let cookie = random("no random bytes")?;
         let csrf = random("no random bytes")?;
-        store::add_session(&*self.db, &cookie, &csrf, via, None, unix_now())
+        store::add_session(&*self.db, &cookie, &csrf, via, actor, unix_now())
             .await
             .map_err(|e| internal("cannot make the session", e))?;
         Ok(NewSession { cookie, csrf })
@@ -167,7 +185,7 @@ impl Auth {
             return Ok(None);
         };
         self.sweep_sessions().await;
-        if self.password_is_set().await? {
+        if !on.local || self.password_is_set().await? {
             return Ok(None);
         }
         lock(&on.setup)

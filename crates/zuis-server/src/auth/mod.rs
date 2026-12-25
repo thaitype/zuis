@@ -1,5 +1,5 @@
 //! Who may call zuisd (PRN-11, SERVER-5): zuisd's own tokens for machine
-//! clients, and the password with its sessions for browsers. OIDC is not here yet.
+//! clients, and the password with its sessions for browsers. and OIDC, where an identity provider lets browsers and machines in.
 
 pub mod browser;
 pub mod clients;
@@ -8,6 +8,7 @@ pub mod crypto;
 pub mod files;
 pub mod jwt;
 pub mod limit;
+pub mod oidc;
 pub mod password;
 pub mod setup;
 
@@ -77,6 +78,8 @@ struct On {
     /// `ZUIS_AUTH_ALLOW_INSECURE_HTTP`: a cookie without `Secure` and without the
     /// `__Host-` prefix.
     insecure: bool,
+    /// The password and zuisd's own tokens are on (`ZUIS_AUTH_LOCAL`).
+    local: bool,
 }
 
 /// A browser session a request came in with.
@@ -100,6 +103,7 @@ pub struct Auth {
     /// are kept either way.
     db: Arc<SqliteDb>,
     on: Option<On>,
+    oidc: Option<Arc<oidc::Oidc>>,
     /// Where the client file is kept, so that rotating `local` can write it.
     config_home: Option<PathBuf>,
 }
@@ -110,6 +114,7 @@ impl Auth {
         Self {
             db,
             on: None,
+            oidc: None,
             config_home: None,
         }
     }
@@ -117,6 +122,7 @@ impl Auth {
     pub fn on(key: Vec<u8>, db: Arc<SqliteDb>) -> Self {
         Self {
             db,
+            oidc: None,
             config_home: None,
             on: Some(On {
                 key,
@@ -125,6 +131,7 @@ impl Auth {
                 attempts: Mutex::default(),
                 setup: Mutex::default(),
                 insecure: false,
+                local: true,
             }),
         }
     }
@@ -143,17 +150,41 @@ impl Auth {
         self
     }
 
+    /// `ZUIS_AUTH_LOCAL=false`: no password and no tokens of zuisd.
+    pub fn with_local(mut self, local: bool) -> Self {
+        if let Some(on) = &mut self.on {
+            on.local = local;
+        }
+        self
+    }
+
+    /// OIDC on, against this identity provider.
+    pub fn with_oidc(mut self, oidc: Arc<oidc::Oidc>) -> Self {
+        if self.on.is_some() {
+            self.oidc = Some(oidc);
+        }
+        self
+    }
+
+    /// The password and zuisd's own tokens are on.
+    pub fn local(&self) -> bool {
+        self.on.as_ref().is_some_and(|o| o.local)
+    }
+
     pub fn enabled(&self) -> bool {
         self.on.is_some()
     }
 
     /// The ways to authenticate that are turned on.
     pub fn ways(&self) -> Vec<&'static str> {
-        if self.enabled() {
-            vec!["token", "password"]
-        } else {
-            Vec::new()
+        let mut ways = Vec::new();
+        if self.local() {
+            ways.extend(["token", "password"]);
         }
+        if self.oidc.is_some() {
+            ways.push("oidc");
+        }
+        ways
     }
 
     async fn client(&self, on: &On, id: &str) -> Result<Option<Client>, CoreError> {
@@ -193,6 +224,8 @@ impl Auth {
         let Some(header) = headers.get(header::AUTHORIZATION) else {
             if let Some(cookie) = browser::cookie(headers, browser::cookie_name(on.insecure))
                 && let Some(session) = self.session(on, &cookie, touch).await?
+                // A session of a way that is off since it began is not one.
+                && self.way_is_on(&session.via, on)
             {
                 return Ok(Identity {
                     caller: Caller::Client {
@@ -208,7 +241,7 @@ impl Auth {
             let password = store::password_hash(&*self.db)
                 .await
                 .map_err(|e| internal("cannot read the password", e))?;
-            return Err(if password.is_none() {
+            return Err(if password.is_none() && on.local {
                 CoreError::new(
                     ErrorCode::SetupNeeded,
                     "no password is set: use the setup code",
@@ -227,6 +260,25 @@ impl Auth {
                     .then_some(token.trim())
             })
             .ok_or_else(refused)?;
+        // The checker is chosen by who the token says issued it, and each one
+        // takes its own algorithm only: zuisd's tokens are HS256 with its key,
+        // the provider's are RS256 or ES256 with its keys. No other pair passes.
+        let issuer = oidc::keys::claimed_issuer(token).ok_or_else(refused)?;
+        if let Some(oidc) = &self.oidc
+            && issuer == oidc.idp.settings.issuer
+        {
+            let actor = self.oidc_bearer(token).await.ok_or_else(refused)?;
+            return Ok(Identity {
+                caller: Caller::Client {
+                    via: oidc::VIA_CLIENT_OIDC.into(),
+                    actor: Some(actor),
+                },
+                session: None,
+            });
+        }
+        if issuer != jwt::ISSUER || !on.local {
+            return Err(refused());
+        }
         let claims = jwt::verify(&on.key, token, unix_now()).ok_or_else(refused)?;
         let client = self.client(on, &claims.sub).await?.ok_or_else(refused)?;
         // Disabling and rotating take effect at the next request: a token of an

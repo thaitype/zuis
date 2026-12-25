@@ -279,3 +279,27 @@ mod tests {
         assert!(said.is_empty());
     }
 }
+
+/// A secret from a file: the first line, without its line end. A file that is
+/// a link, that is not a plain file, or that others can read is refused.
+pub fn read_secret_file(path: &Path) -> Result<String, FileError> {
+    let meta = fs::symlink_metadata(path).map_err(|e| io_error(path, e))?;
+    if !meta.file_type().is_file() {
+        return Err(FileError(format!(
+            "{}: not a plain file (a link is refused)",
+            path.display()
+        )));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(FileError(format!(
+            "{}: others can read it; make it mode 0600",
+            path.display()
+        )));
+    }
+    let text = fs::read_to_string(path).map_err(|e| io_error(path, e))?;
+    let secret = text.lines().next().unwrap_or_default().trim_end();
+    if secret.is_empty() {
+        return Err(FileError(format!("{}: it is empty", path.display())));
+    }
+    Ok(secret.to_owned())
+}

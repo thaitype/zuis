@@ -56,12 +56,40 @@ pub struct PublicUrl {
     pub authority: String,
 }
 
+/// Where the secret of the OIDC client is: a file, or, with a warning, a variable.
+#[derive(Clone, PartialEq, Eq)]
+pub enum SecretSource {
+    File(String),
+    Plain(String),
+}
+
+impl fmt::Debug for SecretSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::File(path) => write!(f, "File({path:?})"),
+            Self::Plain(_) => f.write_str("Plain(..)"),
+        }
+    }
+}
+
+/// The login and token checks against an identity provider (SERVER-5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OidcConfig {
+    pub issuer: String,
+    pub client_id: String,
+    pub audience: String,
+    pub secret: SecretSource,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthConfig {
     /// `false` when `ZUIS_AUTH=false`.
     pub enabled: bool,
     pub public_url: Option<PublicUrl>,
     pub allow_insecure_http: bool,
+    /// `false` when `ZUIS_AUTH_LOCAL=false`: no password and no tokens of zuisd.
+    pub local: bool,
+    pub oidc: Option<OidcConfig>,
     /// The names of the `ZUIS_AUTH_*` variables that were set but are ignored
     /// because auth is off.
     pub ignored: Vec<String>,
@@ -73,6 +101,8 @@ impl Default for AuthConfig {
             enabled: true,
             public_url: None,
             allow_insecure_http: false,
+            local: true,
+            oidc: None,
             ignored: Vec::new(),
         }
     }
@@ -88,15 +118,15 @@ fn boolean(name: &str, value: &str) -> Result<bool, ConfigError> {
 
 /// Splits `scheme://authority[path]` and says what the URL holds beyond the
 /// authority. Only what zuisd needs: no userinfo, query or fragment.
-struct Parts<'a> {
-    scheme: &'a str,
-    host: &'a str,
+pub(crate) struct Parts<'a> {
+    pub scheme: &'a str,
+    pub host: &'a str,
     port: Option<u16>,
     /// A path other than none or `/`, a query or a fragment.
     more: bool,
 }
 
-fn parts(url: &str) -> Option<Parts<'_>> {
+pub(crate) fn parts(url: &str) -> Option<Parts<'_>> {
     let (scheme, rest) = url.split_once("://")?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(end);
@@ -122,7 +152,7 @@ fn parts(url: &str) -> Option<Parts<'_>> {
     })
 }
 
-fn loopback_host(host: &str) -> bool {
+pub(crate) fn loopback_host(host: &str) -> bool {
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     bare.eq_ignore_ascii_case("localhost")
         || bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
@@ -188,6 +218,8 @@ pub fn parse(
         .transpose()?;
     let mut warnings = Vec::new();
     let mut ignored = Vec::new();
+    let mut local = true;
+    let mut oidc_config = None;
     if !enabled {
         if !listen.ip().is_loopback() {
             return refuse(
@@ -210,7 +242,7 @@ pub fn parse(
         }
         warnings.push(warning);
     } else {
-        let local = get("ZUIS_AUTH_LOCAL").map_or(Ok(true), |v| boolean("ZUIS_AUTH_LOCAL", v))?;
+        local = get("ZUIS_AUTH_LOCAL").map_or(Ok(true), |v| boolean("ZUIS_AUTH_LOCAL", v))?;
         let issuer = get("ZUIS_AUTH_OIDC_ISSUER");
         match issuer {
             None => {
@@ -224,7 +256,9 @@ pub fn parse(
                     );
                 }
             }
-            Some(issuer) => oidc(issuer, &get, &mut warnings)?,
+            Some(issuer) => {
+                oidc_config = Some(oidc(issuer, &get, public.is_some(), &mut warnings)?);
+            }
         }
     }
     if insecure {
@@ -243,20 +277,21 @@ pub fn parse(
             enabled,
             public_url: public,
             allow_insecure_http: insecure,
+            local,
+            oidc: oidc_config,
             ignored,
         },
         warnings,
     })
 }
 
-/// The OIDC variables, checked as SERVER-3 says. This build has no OIDC login
-/// or token check yet, and zuisd does not start with one asked for and not
-/// done.
+/// The OIDC variables, checked as SERVER-3 says.
 fn oidc<'a>(
     issuer: &str,
     get: &impl Fn(&str) -> Option<&'a str>,
+    has_public_url: bool,
     warnings: &mut Vec<String>,
-) -> Result<(), ConfigError> {
+) -> Result<OidcConfig, ConfigError> {
     const NAME: &str = "ZUIS_AUTH_OIDC_ISSUER";
     // An issuer may have a path (a realm).
     let ok = parts(issuer).is_some_and(|p| {
@@ -274,7 +309,21 @@ fn oidc<'a>(
             return refuse(name, "is needed with ZUIS_AUTH_OIDC_ISSUER");
         }
     }
-    match (
+    // The audience of the access tokens is what tells them from ID tokens, whose
+    // audience is the client: the two must differ.
+    if get("ZUIS_AUTH_OIDC_CLIENT_ID") == get("ZUIS_AUTH_OIDC_AUDIENCE") {
+        return refuse(
+            "ZUIS_AUTH_OIDC_AUDIENCE",
+            "must not be the same as ZUIS_AUTH_OIDC_CLIENT_ID: an ID token would then pass for an access token",
+        );
+    }
+    if !has_public_url {
+        return refuse(
+            PUBLIC_URL,
+            "is needed with ZUIS_AUTH_OIDC_ISSUER: the login returns to it",
+        );
+    }
+    let secret = match (
         get("ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE"),
         get("ZUIS_AUTH_OIDC_CLIENT_SECRET"),
     ) {
@@ -290,14 +339,22 @@ fn oidc<'a>(
                 "and ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE are both set: use one",
             );
         }
-        (None, Some(_)) => warnings.push(
-            "ZUIS_AUTH_OIDC_CLIENT_SECRET holds a secret in a plain variable: \
-             use ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE"
-                .into(),
-        ),
-        _ => {}
-    }
-    refuse(NAME, "OIDC is not available in this build of zuisd yet")
+        (None, Some(plain)) => {
+            warnings.push(
+                "ZUIS_AUTH_OIDC_CLIENT_SECRET holds a secret in a plain variable: \
+                 use ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE"
+                    .into(),
+            );
+            SecretSource::Plain(plain.to_owned())
+        }
+        (Some(file), None) => SecretSource::File(file.to_owned()),
+    };
+    Ok(OidcConfig {
+        issuer: issuer.to_owned(),
+        client_id: get("ZUIS_AUTH_OIDC_CLIENT_ID").unwrap_or_default().to_owned(),
+        audience: get("ZUIS_AUTH_OIDC_AUDIENCE").unwrap_or_default().to_owned(),
+        secret,
+    })
 }
 
 #[cfg(test)]
@@ -322,6 +379,15 @@ mod tests {
         ("ZUIS_AUTH_OIDC_AUDIENCE", "zuis"),
         ("ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE", "/run/secret"),
     ];
+
+    const PUBLIC: (&str, &str) = ("ZUIS_PUBLIC_URL", "https://zuis.example.com");
+
+    /// The OIDC variables with the public address they need.
+    fn with_public(vars: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
+        let mut all = vars.to_vec();
+        all.push(PUBLIC);
+        all
+    }
 
     #[test]
     fn nothing_set_is_auth_on_with_no_warning() {
@@ -396,11 +462,11 @@ mod tests {
                 .filter(|(i, _)| *i != left_out)
                 .map(|(_, v)| *v)
                 .collect();
-            let e = refused(&vars, LOOPBACK);
+            let e = refused(&with_public(&vars), LOOPBACK);
             assert_eq!(e.variable, *name, "{e}");
         }
         let both = [&OIDC_SET[..], &[("ZUIS_AUTH_OIDC_CLIENT_SECRET", "s")]].concat();
-        assert!(refused(&both, LOOPBACK).reason.contains("both set"));
+        assert!(refused(&with_public(&both), LOOPBACK).reason.contains("both set"));
     }
 
     #[test]
@@ -413,7 +479,7 @@ mod tests {
         ] {
             let mut vars = OIDC_SET.to_vec();
             vars[0].1 = issuer;
-            let e = refused(&vars, LOOPBACK);
+            let e = refused(&with_public(&vars), LOOPBACK);
             assert_eq!(e.variable, "ZUIS_AUTH_OIDC_ISSUER", "{issuer}");
             assert!(e.reason.starts_with("must be https"), "{issuer}: {e}");
         }
@@ -424,16 +490,52 @@ mod tests {
         ] {
             let mut vars = OIDC_SET.to_vec();
             vars[0].1 = issuer;
-            let e = refused(&vars, LOOPBACK);
-            assert!(e.reason.contains("not available"), "{issuer}: {e}");
+            let parsed = run(&with_public(&vars), LOOPBACK).expect(issuer);
+            assert_eq!(parsed.config.oidc.expect("on").issuer, issuer);
         }
     }
 
     #[test]
-    fn a_valid_issuer_is_refused_until_oidc_is_built() {
+    fn a_valid_oidc_set_turns_oidc_on_and_needs_the_public_address() {
+        let parsed = run(&with_public(&OIDC_SET), LOOPBACK).unwrap();
+        let oidc = parsed.config.oidc.expect("on");
+        assert_eq!(
+            (oidc.client_id.as_str(), oidc.audience.as_str()),
+            ("zuis-web", "zuis")
+        );
+        assert_eq!(oidc.secret, SecretSource::File("/run/secret".into()));
+        assert!(parsed.config.local);
+        assert!(parsed.warnings.is_empty());
         let e = refused(&OIDC_SET, LOOPBACK);
-        assert_eq!(e.variable, "ZUIS_AUTH_OIDC_ISSUER");
-        assert!(e.reason.contains("not available"));
+        assert_eq!(e.variable, "ZUIS_PUBLIC_URL");
+    }
+
+    #[test]
+    fn the_audience_must_not_be_the_client_id() {
+        let mut vars = with_public(&OIDC_SET);
+        vars[2].1 = "zuis-web";
+        let e = refused(&vars, LOOPBACK);
+        assert_eq!(e.variable, "ZUIS_AUTH_OIDC_AUDIENCE");
+        assert!(e.reason.contains("ZUIS_AUTH_OIDC_CLIENT_ID"));
+        // Another audience is fine, also one that only looks alike.
+        vars[2].1 = "zuis-web2";
+        assert!(run(&vars, LOOPBACK).is_ok());
+    }
+
+    #[test]
+    fn a_secret_in_a_variable_works_with_a_warning_and_is_not_printed() {
+        let mut vars = with_public(&OIDC_SET[..3]);
+        vars.push(("ZUIS_AUTH_OIDC_CLIENT_SECRET", "hunter2hunter2"));
+        let parsed = run(&vars, LOOPBACK).unwrap();
+        assert!(parsed.warnings[0].contains("plain variable"));
+        assert!(!format!("{:?}", parsed.config).contains("hunter2"));
+    }
+
+    #[test]
+    fn the_local_ways_may_be_off_with_oidc() {
+        let mut vars = with_public(&OIDC_SET);
+        vars.push(("ZUIS_AUTH_LOCAL", "false"));
+        assert!(!run(&vars, LOOPBACK).unwrap().config.local);
     }
 
     #[test]

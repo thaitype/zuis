@@ -118,6 +118,13 @@ fn report(
             warn(&format!("hint: is zuisd running at {}?", word(url)));
             UNREACHABLE
         }
+        ClientError::Issuer(_) => {
+            warn(&format!("error: {}", clean(&error.to_string())));
+            if let Some(who) = who {
+                warn(&format!("the token of client {} was not got", who.describe()));
+            }
+            UNREACHABLE
+        }
         ClientError::Lost(_) => {
             warn(&format!("error: {}", clean(&error.to_string())));
             warn("the request may have been carried out: look before trying again");

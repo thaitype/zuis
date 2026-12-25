@@ -1,7 +1,7 @@
 import createClient from 'openapi-fetch'
 import type { paths } from '../../../api/schema'
 import type { ErrorEnvelope, KeyItem, TeamsDoc, Transcript } from './types'
-import type { AuthSession, BotInfo, Health, NewProfile, Screen, SendResult, StartBot } from './types'
+import type { AuthSession, AuthStatus, BotInfo, Health, NewProfile, Screen, SendResult, StartBot } from './types'
 
 export class ApiError extends Error {
   readonly code: string
@@ -60,6 +60,7 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
     served,
     health: () => unwrap<Health>(client.GET('/v1/health')),
     /** Who this browser is. Refused with `setup_needed` or `unauthenticated` when nobody. */
+    authStatus: () => unwrap<AuthStatus>(client.GET('/v1/auth/status')),
     session: async () => taking(await unwrap<AuthSession>(client.GET('/v1/auth/session'))),
     login: async (password: string) =>
       taking(await unwrap<AuthSession>(client.POST('/v1/auth/login', { body: { password } }))),

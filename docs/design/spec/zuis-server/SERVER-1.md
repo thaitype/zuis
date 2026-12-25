@@ -36,8 +36,8 @@ follows: [PRN-6, PRN-11]
 | `POST /v1/auth/clients/{name}/rotate` | give a client a new secret, shown once | 200 |
 | `POST /v1/auth/setup` | set the password with a setup code, and sign in | 200 |
 | `POST /v1/auth/login` | sign in with the password | 200 |
-| `GET /v1/auth/oidc/start` | begin an OIDC login | 302 |
-| `GET /v1/auth/oidc/callback` | end an OIDC login | 302 |
+| `GET /v1/auth/oidc/start` | begin an OIDC login, `return` is a path of this site; 404 with OIDC off, 503 `idp_unavailable` | 302 |
+| `GET /v1/auth/oidc/callback` | end an OIDC login; `oidc_failed` or `idp_unavailable` | 302 |
 | `POST /v1/auth/logout` | end this session | 204 |
 | `POST /v1/auth/sign-out-all` | end every session | 204 |
 | `POST /v1/auth/password` | change the password, `{current, new}` | 204 |
