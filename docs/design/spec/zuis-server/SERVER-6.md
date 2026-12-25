@@ -24,7 +24,7 @@ logged, and the delivery goes on as if it had not been tried.
 | `ts` | the time in UTC, RFC 3339 with 9 decimals, such as `2026-12-25T10:00:00.000000000Z` |
 | `via`, `actor` | the sender, as in `audit_log` (`SERVER-5`) |
 | `bot` | the bot's name |
-| `text` | the text as it came, before cleaning |
+| `text` | the text after cleaning (`CORE-4`), which is what the bot is given |
 | `state` | what became of it |
 | `error` | the error code of a `failed` message, else none |
 | `ref` | the sender's `ref`, or none |
@@ -67,7 +67,8 @@ the size, zuisd logs one warning line per insert, with the size and the limit. N
 | `q` | a part of the text; ASCII letters match in either case |
 | `since`, `until` | RFC 3339 times; `since` is included, `until` is not |
 
-`after` and `before` together are `invalid_request`.
+`after` and `before` together are `invalid_request`. Without either the answer is that of
+`before=latest`.
 The filters are joined with AND. A 409 has the current epoch in `detail`.
 
 The answer is `{"epoch", "entries", "has_more", "next"}`. `entries` are in ascending `id`, always,
@@ -86,4 +87,4 @@ Readers:
 - `zuis messages` (`CLI-1`) does the same across bots, and polls every 500 ms with `--follow`.
 - On 409 both start again from `before=latest` with the new epoch.
 
-Text is stored as it was sent. Nothing in it is masked.
+Text is stored as the bot is given it. Nothing in it is masked.

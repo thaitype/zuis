@@ -11,7 +11,7 @@ the HTTP API or the web UI.
 
 - The message ledger. Every message sent to a bot, also with a start, is kept in `zuis.db` with the
   time, the sender (as in the audit log), the bot, the text, what became of it (`delivered`,
-  `uncertain` or `failed`) and an optional `ref` (`zuis send --ref`), which only ties messages
+  `uncertain` or `failed`) and an optional `ref` (`--ref` on `zuis send` and `zuis start`), which only ties messages
   together. Keys, resizes and interrupts are not kept. `GET /v1/messages` reads it by cursor
   (`after`, `before`, `before=latest`, `limit` up to 1000), with the filters `bot`, `state`, `ref`,
   `q`, `since` and `until`, and an `epoch` that a new database changes (409 `messages_reset`). The

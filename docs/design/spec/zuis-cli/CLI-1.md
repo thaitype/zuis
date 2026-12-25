@@ -10,7 +10,7 @@ default `http://127.0.0.1:7420`.
 | Command | Does |
 | --- | --- |
 | `create <name> --profile <p> [--home <dir>]` | creates a bot; a relative home is made absolute here |
-| `start <name> [<message>] [--continue \| --session <id>]` | starts, continues or resumes; `-` reads the message from standard input |
+| `start <name> [<message>] [--ref <r>] [--continue \| --session <id>]` | starts, continues or resumes; `-` reads the message from standard input |
 | `stop <name>` | stops |
 | `rm <name> [--force]` | removes the record; the home is kept |
 | `ls [--search <text>]` | lists every page |
