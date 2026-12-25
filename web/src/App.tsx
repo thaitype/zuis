@@ -1,5 +1,7 @@
 import { useEffect } from 'react'
 import { Navigate, Outlet, Route, Routes, useMatch } from 'react-router'
+import { AuthGate } from '@/components/AuthGate'
+import { SignOut } from '@/components/SignOut'
 import { TopBar } from '@/components/TopBar'
 import { useIsDesktop } from '@/lib/useMediaQuery'
 import { BotsDetail } from '@/pages/BotsDetail'
@@ -19,7 +21,11 @@ function Layout() {
   return (
     <div className="flex h-dvh flex-col bg-background text-foreground">
       {/* On a phone an open bot has its own header with a way back. */}
-      {(desktop || !bot) && <TopBar />}
+      {(desktop || !bot) && (
+        <TopBar>
+          <SignOut />
+        </TopBar>
+      )}
       <div className="flex min-h-0 flex-1 flex-col">
         <Outlet />
       </div>
@@ -28,6 +34,14 @@ function Layout() {
 }
 
 export function App() {
+  return (
+    <AuthGate>
+      <Pages />
+    </AuthGate>
+  )
+}
+
+function Pages() {
   return (
     <Routes>
       <Route element={<Layout />}>

@@ -123,6 +123,21 @@ try {
   page = await openBrowser(path.join(stack.base, 'browser'))
   await page.size(1280, 800)
 
+  await begin('0: set the password with the code zuisd printed, and sign in')
+  await page.goto(`${stack.url}/bots`)
+  await see('Set a password')
+  const code = await until(() => /The setup code is (\w{8});/.exec(stack.log.join(''))?.[1], 'the setup code on standard error')
+  const focus = (selector, index = 0) => page.js(`document.querySelectorAll(${JSON.stringify(selector)})[${index}].focus()`)
+  const password = 'an e2e password, long enough'
+  await focus('input[autocomplete=off]')
+  await page.type(code.toLowerCase())
+  await focus('input[autocomplete=new-password]', 0)
+  await page.type(password)
+  await focus('input[autocomplete=new-password]', 1)
+  await page.type(password)
+  await page.click('=Set the password and sign in')
+  await see('No bots yet')
+
   await begin('add a profile for the stand-in, and one that cannot start')
   await page.goto(`${stack.url}/profiles`)
   await addProfile('stand-in', stack.standIn)

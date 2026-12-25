@@ -1,0 +1,143 @@
+import { QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { createApi, EVERYTHING } from '@/api/client'
+import { ApiContext } from '@/api/context'
+import { createQueries, SESSION_KEY } from '@/api/session'
+import { createMock, type MockAuth } from '@/mock/server'
+import { passwordProblem } from '@/lib/password'
+import { App } from './App'
+
+beforeEach(() => {
+  window.matchMedia = (query: string) =>
+    ({ matches: query.includes('768'), media: query, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+})
+
+const PASSWORD = 'a long enough password'
+
+function open(auth?: MockAuth, path = '/bots') {
+  const mock = createMock({ delay: 0, auth })
+  const client = createQueries()
+  client.setDefaultOptions({ queries: { retry: false } })
+  render(
+    <ApiContext.Provider value={createApi(mock.fetch, 'http://zuis.test', EVERYTHING)}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </ApiContext.Provider>,
+  )
+  return { mock, client }
+}
+
+const type = async (label: string | RegExp, value: string) =>
+  fireEvent.change(await screen.findByLabelText(label), { target: { value } })
+
+describe('the password rules of the setup page', () => {
+  it('counts characters at the bottom, bytes at the top, and wants the two to match', () => {
+    expect(passwordProblem('eleven char', 'eleven char')).toMatch(/at least 12/)
+    expect(passwordProblem('twelve chars', 'twelve chars')).toBeUndefined()
+    expect(passwordProblem('é'.repeat(12), 'é'.repeat(12))).toBeUndefined()
+    expect(passwordProblem('a'.repeat(1025), 'a'.repeat(1025))).toMatch(/at most 1024/)
+    expect(passwordProblem('é'.repeat(513), 'é'.repeat(513))).toMatch(/at most 1024/)
+    expect(passwordProblem('twelve chars', 'twelve charz')).toMatch(/differ/)
+  })
+})
+
+describe('signing in', () => {
+  it('shows no login and no sign-out while auth is off', async () => {
+    open(undefined, '/bots')
+    expect((await screen.findAllByText('docs-bot')).length).toBeGreaterThan(0)
+    expect(screen.queryByLabelText('Sign out')).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Sign in' })).toBeNull()
+  })
+
+  it('asks for the setup code while no password is set, and signs in with it', async () => {
+    const { mock } = open({ code: 'ABCD2345' })
+    expect(await screen.findByRole('heading', { name: 'Set a password' })).toBeTruthy()
+    // Nothing of the app was asked for.
+    expect(mock.calls.filter((c) => c.includes('/bots'))).toEqual([])
+
+    await type('Setup code', 'WRONG000')
+    await type('Password', PASSWORD)
+    await type('Password again', PASSWORD)
+    fireEvent.click(screen.getByRole('button', { name: 'Set the password and sign in' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/not the setup code/)
+
+    // A short or different password is told before zuisd is asked.
+    await type('Password', 'short')
+    expect(screen.getByRole('alert').textContent).toMatch(/at least 12/)
+    const asked = mock.calls.length
+    fireEvent.submit(screen.getByRole('button', { name: 'Set the password and sign in' }).closest('form')!)
+    expect(mock.calls.length).toBe(asked)
+
+    await type('Setup code', 'ABCD2345')
+    await type('Password', PASSWORD)
+    fireEvent.click(screen.getByRole('button', { name: 'Set the password and sign in' }))
+    expect((await screen.findAllByText('docs-bot')).length).toBeGreaterThan(0)
+  })
+
+  it('shows the login once a password is set, and refuses a wrong one', async () => {
+    open({ password: PASSWORD })
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeTruthy()
+    await type('Password', 'not the password at all')
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/password is wrong/)
+    expect(screen.queryAllByText('docs-bot')).toEqual([])
+
+    await type('Password', PASSWORD)
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect((await screen.findAllByText('docs-bot')).length).toBeGreaterThan(0)
+  })
+
+  it('sends the CSRF value with a write', async () => {
+    const { mock } = open({ password: PASSWORD }, '/bots/docs-bot')
+    await type('Password', PASSWORD)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
+    const box = await screen.findByLabelText('Message')
+    fireEvent.change(box, { target: { value: 'run the tests' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    // The mock answers 403 csrf_failed to a write that does not carry it.
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(''))
+    expect(mock.calls).toContain('POST /v1/bots/docs-bot/messages')
+  })
+
+  it('goes back to the login when the session ends, and again to the app after it', async () => {
+    const { mock, client } = open({ password: PASSWORD })
+    await type('Password', PASSWORD)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
+    expect((await screen.findAllByText('docs-bot')).length).toBeGreaterThan(0)
+
+    mock.expire()
+    // The next read, such as the poll of the list, is answered with 401.
+    await client.invalidateQueries({ queryKey: ['bots'] })
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeTruthy()
+    expect(screen.queryAllByText('docs-bot')).toEqual([])
+
+    await type('Password', PASSWORD)
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect((await screen.findAllByText('docs-bot')).length).toBeGreaterThan(0)
+  })
+
+  it('signs out from the top bar', async () => {
+    const { mock } = open({ password: PASSWORD })
+    await type('Password', PASSWORD)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
+    fireEvent.click(await screen.findByLabelText('Sign out'))
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeTruthy()
+    expect(mock.calls).toContain('POST /v1/auth/logout')
+    cleanup()
+  })
+
+  it('keeps the session in memory only', () => {
+    expect(SESSION_KEY).toEqual(['session'])
+    expect(localStorage.length).toBe(0)
+  })
+})
