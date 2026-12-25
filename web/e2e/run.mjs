@@ -583,7 +583,12 @@ try {
   await manage()
   const now = await teams()
   const elsewhere = { ...now, teams: [...now.teams, { id: 'other', name: 'Elsewhere', members: [] }] }
-  assert.equal(await page.js(`fetch('/v1/teams', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(elsewhere))} }).then((r) => r.status)`), 200)
+  // A write from a page needs the CSRF value of its session.
+  const csrf = await page.js(`fetch('/v1/auth/session').then((r) => r.json()).then((j) => j.csrf)`)
+  assert.equal(
+    await page.js(`fetch('/v1/teams', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Zuis-CSRF': ${JSON.stringify(csrf)} }, body: ${JSON.stringify(JSON.stringify(elsewhere))} }).then((r) => r.status)`),
+    200,
+  )
   assert.equal((await teams()).rev, now.rev + 1, 'the other write landed')
   await tick('claude-2 in Builders')
   await page.click('=Save')
