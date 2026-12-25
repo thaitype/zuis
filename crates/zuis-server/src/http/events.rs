@@ -6,13 +6,14 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Extension;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use tokio::time::{MissedTickBehavior, interval};
 use zuis_api::{Event, EventChannel};
-use zuis_core::{BotName, Command, CommandOutput, ScreenRequest};
+use zuis_core::{BotName, Caller, Command, CommandOutput, ScreenRequest};
 
 use super::App;
 use super::error::Failure;
@@ -96,6 +97,7 @@ pub(super) async fn events(
     State(app): State<Arc<App>>,
     Name(bot): Name,
     headers: HeaderMap,
+    Extension(caller): Extension<Caller>,
     socket: WebSocketUpgrade,
 ) -> Result<Response, Failure> {
     if !own_origin(&headers) {
@@ -109,11 +111,13 @@ pub(super) async fn events(
     // The page has nothing to say on this socket.
     Ok(socket
         .max_message_size(1024)
-        .on_upgrade(move |socket| watch(app, bot, socket)))
+        .on_upgrade(move |socket| super::CALLER.scope(caller, watch(app, bot, headers, socket))))
 }
 
 /// Samples one bot for as long as its socket is open.
-async fn watch(app: Arc<App>, bot: BotName, mut socket: WebSocket) {
+/// It ends when its token does (SERVER-5): each look asks again whether the
+/// credential the socket was opened with still holds.
+async fn watch(app: Arc<App>, bot: BotName, headers: HeaderMap, mut socket: WebSocket) {
     let mut closing = app.closing.subscribe();
     let mut tick = interval(EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -122,6 +126,9 @@ async fn watch(app: Arc<App>, bot: BotName, mut socket: WebSocket) {
     while !*closing.borrow() {
         tokio::select! {
             _ = tick.tick() => {
+                if app.auth.authenticate(&headers).await.is_err() {
+                    return;
+                }
                 let samples = [
                     (EventChannel::Terminal, terminal.changed(terminal_sample(&app, &bot).await)),
                     (EventChannel::Transcript, transcript.changed(transcript_sample(&app, &bot).await)),

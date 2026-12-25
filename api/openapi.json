@@ -10,6 +10,66 @@
     "version": "0.4.0"
   },
   "paths": {
+    "/v1/auth/status": {
+      "get": {
+        "tags": [
+          "super::token"
+        ],
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/token": {
+      "post": {
+        "tags": [
+          "super::token"
+        ],
+        "operationId": "token",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/bots": {
       "get": {
         "tags": [],
@@ -881,6 +941,45 @@
           }
         }
       },
+      "AuthStatus": {
+        "type": "object",
+        "description": "How to authenticate to this zuisd (`GET /v1/auth/status`). Open on the same\nterms as the status of a bot (API-1): a client keeps a way it does not know.",
+        "required": [
+          "auth",
+          "ways"
+        ],
+        "properties": {
+          "auth": {
+            "type": "boolean",
+            "description": "`false` when auth is off and no route needs a credential."
+          },
+          "oidc": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OidcStatus",
+                "description": "The identity provider, when OIDC is on."
+              }
+            ]
+          },
+          "token_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where `POST` gets a token of zuisd. `null` while auth is off."
+          },
+          "ways": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ways that are on. Today `token`: a bearer token from `token_url`."
+          }
+        }
+      },
       "BotInfo": {
         "type": "object",
         "required": [
@@ -1171,6 +1270,23 @@
           }
         },
         "additionalProperties": false
+      },
+      "OidcStatus": {
+        "type": "object",
+        "required": [
+          "token_url",
+          "audience"
+        ],
+        "properties": {
+          "audience": {
+            "type": "string",
+            "description": "The audience zuis wants in that token."
+          },
+          "token_url": {
+            "type": "string",
+            "description": "Where the identity provider gives a token to a machine client."
+          }
+        }
       },
       "ProfileInfo": {
         "type": "object",
@@ -1557,6 +1673,54 @@
             "format": "int32",
             "description": "The shape of the document: 1.",
             "minimum": 0
+          }
+        }
+      },
+      "TokenRequest": {
+        "type": "object",
+        "description": "The client credentials grant, form-encoded (`POST /v1/auth/token`). The\nclient may send its id and secret in HTTP Basic auth instead.",
+        "required": [
+          "grant_type"
+        ],
+        "properties": {
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant_type": {
+            "type": "string",
+            "description": "Must be `client_credentials`."
+          }
+        }
+      },
+      "TokenResponse": {
+        "type": "object",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds.",
+            "minimum": 0
+          },
+          "token_type": {
+            "type": "string",
+            "description": "`Bearer`."
           }
         }
       },

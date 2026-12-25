@@ -36,6 +36,14 @@ pub enum ErrorCode {
     StartFailed,
     ContinueFailed,
     StartTimeout,
+    /// No credential, or one that does not hold (SERVER-5).
+    Unauthenticated,
+    /// The client id or secret of a token request is wrong, or the client is off.
+    InvalidClient,
+    /// Too many tries of a secret (SERVER-5).
+    TooManyAttempts,
+    /// The home of a bot would hold, or lie inside, what zuisd keeps secret.
+    HomeNotAllowed,
     Internal,
 }
 
@@ -75,6 +83,10 @@ impl ErrorCode {
             Self::StartFailed => "start_failed",
             Self::ContinueFailed => "continue_failed",
             Self::StartTimeout => "start_timeout",
+            Self::Unauthenticated => "unauthenticated",
+            Self::InvalidClient => "invalid_client",
+            Self::TooManyAttempts => "too_many_attempts",
+            Self::HomeNotAllowed => "home_not_allowed",
             Self::Internal => "internal",
         }
     }
@@ -95,6 +107,7 @@ impl ErrorCode {
                 | Self::BotNotReady
                 | Self::BotWorking
                 | Self::TranscriptUnreadable
+                | Self::TooManyAttempts
         )
     }
 }

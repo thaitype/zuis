@@ -14,6 +14,7 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
         | C::ProfileReadOnly
         | C::ProfileInUse
         | C::HomeNotEmpty
+        | C::HomeNotAllowed
         | C::BotRunning
         | C::BotNotStarted
         | C::StaleEpoch
@@ -31,7 +32,8 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
         C::ProfileUnknown | C::ProfileUnknownKind | C::Unsupported | C::TranscriptUnreadable => {
             StatusCode::UNPROCESSABLE_ENTITY
         }
-        C::BotBusy => StatusCode::TOO_MANY_REQUESTS,
+        C::BotBusy | C::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
+        C::Unauthenticated | C::InvalidClient => StatusCode::UNAUTHORIZED,
         C::EngineFailed | C::StartFailed | C::ContinueFailed => StatusCode::BAD_GATEWAY,
         C::EngineUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         C::StartTimeout => StatusCode::GATEWAY_TIMEOUT,

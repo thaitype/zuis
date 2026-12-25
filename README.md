@@ -65,12 +65,12 @@ zuisd listening on http://127.0.0.1:7420
 A line saying that Herdr is not reachable yet is fine. `zuisd` starts it when the first bot needs
 it.
 
-> **There is no authentication.** `zuisd` listens on loopback only, so other machines cannot reach
-> it. But every program and every user on this machine can: they can create bots, type into them
-> and read their screens, which amounts to running commands as you. They can also store a profile
-> with any command and start a bot with it, which runs that command directly. Do not run it on a shared
-> machine, and do not forward or proxy the port. Listening on any other address needs
-> `--allow-remote-without-auth`, which opens all of this to the network.
+> **Every call needs a token.** At its first start `zuisd` makes a client `local` and writes its id
+> and secret to `~/.config/zuis/client` (mode 0600). A program gets a token with
+> `POST /v1/auth/token` (the OAuth client credentials grant) and sends it as
+> `Authorization: Bearer`. The command line and the web UI do not get one yet in this build.
+> `ZUIS_AUTH=false` turns auth off, only on a loopback address, and `zuisd` warns at every start.
+> `zuisd` does no TLS: from another machine, put it behind an HTTPS proxy and set `ZUIS_PUBLIC_URL`.
 
 Before you rely on it, read the [limitations](docs/limitations.md).
 

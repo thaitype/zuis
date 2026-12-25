@@ -118,6 +118,47 @@ open_enum! {
     }
 }
 
+/// How to authenticate to this zuisd (`GET /v1/auth/status`). Open on the same
+/// terms as the status of a bot (API-1): a client keeps a way it does not know.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AuthStatus {
+    /// `false` when auth is off and no route needs a credential.
+    pub auth: bool,
+    /// The ways that are on. Today `token`: a bearer token from `token_url`.
+    pub ways: Vec<String>,
+    /// Where `POST` gets a token of zuisd. `null` while auth is off.
+    pub token_url: Option<String>,
+    /// The identity provider, when OIDC is on.
+    pub oidc: Option<OidcStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OidcStatus {
+    /// Where the identity provider gives a token to a machine client.
+    pub token_url: String,
+    /// The audience zuis wants in that token.
+    pub audience: String,
+}
+
+/// The client credentials grant, form-encoded (`POST /v1/auth/token`). The
+/// client may send its id and secret in HTTP Basic auth instead.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TokenRequest {
+    /// Must be `client_credentials`.
+    pub grant_type: String,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TokenResponse {
+    pub access_token: String,
+    /// `Bearer`.
+    pub token_type: String,
+    /// Seconds.
+    pub expires_in: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Health {
     pub version: String,

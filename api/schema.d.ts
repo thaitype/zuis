@@ -4,6 +4,38 @@
  */
 
 export interface paths {
+    "/v1/auth/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bots": {
         parameters: {
             query?: never;
@@ -288,6 +320,19 @@ export interface components {
              */
             retry_safe: boolean;
         };
+        /**
+         * @description How to authenticate to this zuisd (`GET /v1/auth/status`). Open on the same
+         *     terms as the status of a bot (API-1): a client keeps a way it does not know.
+         */
+        AuthStatus: {
+            /** @description `false` when auth is off and no route needs a credential. */
+            auth: boolean;
+            oidc?: null | components["schemas"]["OidcStatus"];
+            /** @description Where `POST` gets a token of zuisd. `null` while auth is off. */
+            token_url?: string | null;
+            /** @description The ways that are on. Today `token`: a bearer token from `token_url`. */
+            ways: string[];
+        };
         BotInfo: {
             agent: components["schemas"]["AgentInfo"];
             /**
@@ -387,6 +432,12 @@ export interface components {
          */
         KeyText: {
             text: string;
+        };
+        OidcStatus: {
+            /** @description The audience zuis wants in that token. */
+            audience: string;
+            /** @description Where the identity provider gives a token to a machine client. */
+            token_url: string;
         };
         /** @description A profile without its command, which can hold account paths. */
         ProfileInfo: {
@@ -524,6 +575,26 @@ export interface components {
              */
             version: number;
         };
+        /**
+         * @description The client credentials grant, form-encoded (`POST /v1/auth/token`). The
+         *     client may send its id and secret in HTTP Basic auth instead.
+         */
+        TokenRequest: {
+            client_id?: string | null;
+            client_secret?: string | null;
+            /** @description Must be `client_credentials`. */
+            grant_type: string;
+        };
+        TokenResponse: {
+            access_token: string;
+            /**
+             * Format: int64
+             * @description Seconds.
+             */
+            expires_in: number;
+            /** @description `Bearer`. */
+            token_type: string;
+        };
         ToolCall: {
             id: string;
             /** @description As the agent gave it to the tool. */
@@ -581,6 +652,56 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthStatus"];
+                };
+            };
+        };
+    };
+    token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["TokenRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenResponse"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list: {
         parameters: {
             query?: {

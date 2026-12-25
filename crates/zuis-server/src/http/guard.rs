@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
-use axum::http::{Method, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
@@ -20,6 +20,8 @@ pub struct HostRule {
     port: u16,
     listen: IpAddr,
     any_address: bool,
+    /// The host of `ZUIS_PUBLIC_URL`, as a `Host` header holds it.
+    public: Option<String>,
 }
 
 impl HostRule {
@@ -29,10 +31,25 @@ impl HostRule {
             port,
             listen,
             any_address: remote,
+            public: None,
         }
     }
 
+    /// Also accepts the host of `ZUIS_PUBLIC_URL` (SERVER-3): `authority` is the
+    /// host, with a port only when it is not the scheme's own.
+    pub fn with_public(mut self, authority: Option<String>) -> Self {
+        self.public = authority;
+        self
+    }
+
     pub fn allows(&self, host: &str) -> bool {
+        if self
+            .public
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case(host))
+        {
+            return true;
+        }
         // The port is whatever follows the last colon outside brackets.
         let (name, port) = match host.rsplit_once(':') {
             Some((name, port)) if !port.contains(']') => (name, port.parse().ok()),
@@ -75,14 +92,74 @@ fn refusal(hosts: &HostRule, request: &Request) -> Option<Failure> {
     }
     // Every POST, with a body or not: a page on another site can send a plain
     // POST without asking, but not one with this content type.
-    if request.method() == Method::POST && !header(header::CONTENT_TYPE).is_some_and(is_json) {
-        return Some(Failure::new(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "unsupported_media_type",
-            "POST needs content-type application/json",
-        ));
+    if request.method() == Method::POST {
+        let form = request.uri().path() == TOKEN_PATH;
+        let right = header(header::CONTENT_TYPE)
+            .is_some_and(|v| if form { is_form(v) } else { is_json(v) });
+        if !right {
+            return Some(Failure::new(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                if form {
+                    "this POST needs content-type application/x-www-form-urlencoded"
+                } else {
+                    "POST needs content-type application/json"
+                },
+            ));
+        }
     }
     None
+}
+
+pub(super) const TOKEN_PATH: &str = "/v1/auth/token";
+
+fn is_form(value: &str) -> bool {
+    let essence = value.split(';').next().unwrap_or_default();
+    essence
+        .trim()
+        .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+}
+
+/// The routes that need no credential (SERVER-1): the web UI's files, the API
+/// document, and the few that hand out credentials or say how to get one.
+fn public(method: &Method, path: &str) -> bool {
+    if path != "/v1" && !path.starts_with("/v1/") {
+        return true;
+    }
+    matches!(
+        (method.as_str(), path),
+        ("GET", "/v1/auth/status")
+            | ("POST", TOKEN_PATH)
+            | ("POST", "/v1/auth/setup")
+            | ("POST", "/v1/auth/login")
+            | ("GET", "/v1/auth/oidc/start")
+            | ("GET", "/v1/auth/oidc/callback")
+    )
+}
+
+/// 401 for a request with no valid credential, unless the route is public or
+/// auth is off. Sets who the caller is for what follows.
+pub(super) async fn authenticate(
+    State(app): State<Arc<App>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    if public(request.method(), request.uri().path()) {
+        return next.run(request).await;
+    }
+    match app.auth.authenticate(request.headers()).await {
+        Ok(caller) => {
+            request.extensions_mut().insert(caller.clone());
+            super::CALLER.scope(caller, next.run(request)).await
+        }
+        Err(error) => {
+            let mut response = Failure::from(error).into_response();
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+            response
+        }
+    }
 }
 
 pub(super) async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {

@@ -400,6 +400,7 @@ async fn send(
     Name(bot): Name,
     Body(body): Body<SendMessage>,
 ) -> Answer<SendResult> {
+    super::audit::note_size(body.text.len());
     let command = Command::SendMessage {
         bot,
         text: body.text,
@@ -418,6 +419,15 @@ async fn keys(
     Name(bot): Name,
     Body(body): Body<SendKeys>,
 ) -> Result<StatusCode, Failure> {
+    super::audit::note_size(
+        body.keys
+            .iter()
+            .map(|item| match item {
+                KeyItem::Name(name) => name.len(),
+                KeyItem::Text(text) => text.text.len(),
+            })
+            .sum(),
+    );
     let keys = body
         .keys
         .into_iter()
@@ -653,6 +663,8 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
     info(title = "zuisd", description = "Run and talk to agent bots."),
     paths(
         health,
+        super::token::status,
+        super::token::token,
         profiles,
         create_profile,
         remove_profile,
@@ -731,8 +743,18 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bots/{name}/screen", routing::get(screen))
         .route("/v1/bots/{name}/events", routing::get(events))
         .route("/openapi.json", routing::get(document))
+        .route("/v1/auth/status", routing::get(super::token::status))
+        .route("/v1/auth/token", routing::post(super::token::token))
         .fallback(elsewhere)
         .method_not_allowed_fallback(no_method)
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&app),
+            super::audit::audit,
+        ))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&app),
+            super::guard::authenticate,
+        ))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&app),

@@ -7,7 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use time::format_description::well_known::Rfc3339;
 use zuis_core::terminal::{
@@ -170,7 +170,7 @@ impl ProfileBase {
 /// Every record is also held in memory, which answers all reads. It changes
 /// only after the database has committed.
 pub struct SqliteRegistry {
-    db: SqliteDb,
+    db: Arc<SqliteDb>,
     bots: Mutex<BTreeMap<BotName, Binding>>,
     /// Taken after `bots` when both are needed.
     teams: Mutex<Teams>,
@@ -224,7 +224,7 @@ impl SqliteRegistry {
             },
             e => invalid(e.to_string()),
         };
-        let db = zuis_store::open(&path).await.map_err(failed)?;
+        let db = Arc::new(zuis_store::open(&path).await.map_err(failed)?);
         let rows = db
             .query(Stmt::new("SELECT * FROM bots"))
             .await
@@ -266,6 +266,11 @@ impl SqliteRegistry {
             stored: Mutex::new(stored),
             _lock: lock,
         })
+    }
+
+    /// The database, for what else zuisd keeps in it (auth).
+    pub fn db(&self) -> Arc<SqliteDb> {
+        Arc::clone(&self.db)
     }
 
     fn bots(&self) -> MutexGuard<'_, BTreeMap<BotName, Binding>> {

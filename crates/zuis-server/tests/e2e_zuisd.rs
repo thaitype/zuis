@@ -60,7 +60,31 @@ async fn t16_a_bot_over_http() {
         .trim()
         .strip_prefix("zuisd listening on ")
         .expect("url");
-    let client = Client::new(url).expect("client");
+    let token = {
+        let file = fs::read_to_string(herdr.base().join("c/zuis/client")).expect("client");
+        let part = |key: &str| {
+            let prefix = format!("{key}=");
+            file.lines()
+                .find_map(|l| l.strip_prefix(&prefix))
+                .expect(key)
+                .to_owned()
+        };
+        let form = format!(
+            "grant_type=client_credentials&client_id={}&client_secret={}",
+            part("client_id"),
+            part("client_secret")
+        );
+        let answer = reqwest::Client::new()
+            .post(format!("{url}/v1/auth/token"))
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(form)
+            .send()
+            .await
+            .expect("token");
+        let body: serde_json::Value = answer.json().await.expect("json");
+        body["access_token"].as_str().expect("token").to_owned()
+    };
+    let client = Client::new(url).expect("client").with_bearer(token);
     assert!(!client.health().await.expect("health").engines[0].available);
 
     let bot = CreateBot {

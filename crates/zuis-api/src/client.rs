@@ -86,6 +86,7 @@ impl<T: DeserializeOwned + 'static> IntoFuture for Call<T> {
 pub struct Client {
     base: Url,
     http: reqwest::Client,
+    bearer: Option<String>,
 }
 
 impl Client {
@@ -101,7 +102,17 @@ impl Client {
             .timeout(TIMEOUT)
             .build()
             .map_err(|e| ClientError::Url(e.to_string()))?;
-        Ok(Self { base, http })
+        Ok(Self {
+            base,
+            http,
+            bearer: None,
+        })
+    }
+
+    /// Sends `token` as `Authorization: Bearer` with every request.
+    pub fn with_bearer(mut self, token: impl Into<String>) -> Self {
+        self.bearer = Some(token.into());
+        self
     }
 
     /// Each segment is escaped, so a name cannot change the route.
@@ -114,7 +125,10 @@ impl Client {
         if let Ok(mut path) = url.path_segments_mut() {
             path.pop_if_empty().extend(segments);
         }
-        let request = self.http.request(method.clone(), url);
+        let mut request = self.http.request(method.clone(), url);
+        if let Some(token) = &self.bearer {
+            request = request.bearer_auth(token);
+        }
         // zuisd asks this of every POST, with or without a body.
         if method == Method::POST {
             Ok(request.header(reqwest::header::CONTENT_TYPE, "application/json"))

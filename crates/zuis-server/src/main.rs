@@ -7,11 +7,12 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use tokio::signal::unix::{SignalKind, signal};
 use zuis_core::DEFAULT_MAX_MESSAGE;
+use zuis_server::auth::config::parse;
 use zuis_server::daemon::{Dirs, Options, prepare};
 use zuis_server::http::openapi;
 
-/// Run and talk to agent bots. There is no auth: anyone who can reach the
-/// address can drive every bot.
+/// Run and talk to agent bots. Every call needs a token, unless `ZUIS_AUTH=false`
+/// on a loopback address (the `ZUIS_AUTH_*` variables).
 #[derive(Parser)]
 #[command(name = "zuisd", version)]
 struct Args {
@@ -20,9 +21,6 @@ struct Args {
     /// Address to serve on.
     #[arg(long, default_value = "127.0.0.1:7420")]
     listen: SocketAddr,
-    /// Needed to listen on an address that is not loopback.
-    #[arg(long)]
-    allow_remote_without_auth: bool,
     /// Herdr session that holds the bots.
     #[arg(long, default_value = "default")]
     herdr_session: String,
@@ -47,9 +45,17 @@ enum Action {
 }
 
 async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
+    let vars = std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value)))
+        .filter(|(name, _)| name.starts_with("ZUIS_"))
+        .map(|(name, value)| (name, value.to_string_lossy().into_owned()));
+    let auth = parse(vars, args.listen)?;
+    for warning in &auth.warnings {
+        eprintln!("zuisd: warning: {warning}");
+    }
     let options = Options {
+        auth: auth.config,
         listen: args.listen,
-        allow_remote: args.allow_remote_without_auth,
         herdr_session: args.herdr_session,
         herdr_socket: args.herdr_socket,
         start_herdr: !args.no_start_herdr,

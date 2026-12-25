@@ -1,0 +1,244 @@
+//! Who may call zuisd (PRN-11, SERVER-5): zuisd's own tokens for machine
+//! clients. The password, sessions and OIDC are not here yet.
+
+pub mod config;
+pub mod crypto;
+pub mod files;
+pub mod jwt;
+pub mod limit;
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use axum::http::{HeaderMap, header};
+use zuis_core::{Caller, CoreError, ErrorCode};
+use zuis_store::SqliteDb;
+use zuis_store::auth::{self as store, Client};
+
+use crate::registry::RegistryError;
+use limit::Attempts;
+
+/// The id of the client that zuisd makes for the command line.
+pub const LOCAL_CLIENT: &str = "local";
+/// `via` of a caller that came in with a token of zuisd.
+pub const VIA_LOCAL: &str = "client-local";
+/// How long a client is read from memory before the database is asked again.
+const CLIENT_CACHE: Duration = Duration::from_secs(1);
+
+pub fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Each change leaves the data whole, so a panic elsewhere does not spoil it.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn internal(what: &str, error: impl std::fmt::Display) -> CoreError {
+    CoreError::new(ErrorCode::Internal, format!("{what}: {error}"))
+}
+
+/// A token as OAuth hands it out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Token {
+    pub value: String,
+    pub expires_in: i64,
+}
+
+/// Why a token was not handed out.
+#[derive(Debug)]
+pub enum TokenRefusal {
+    /// 401 `invalid_client`: a wrong id or secret, or a client that is off.
+    InvalidClient,
+    /// 429 `too_many_attempts`, after this long.
+    TooMany(Duration),
+    Failed(CoreError),
+}
+
+struct On {
+    key: Vec<u8>,
+    db: Arc<SqliteDb>,
+    clients: Mutex<HashMap<String, (Instant, Option<Client>)>>,
+    attempts: Mutex<Attempts>,
+}
+
+/// The auth of one zuisd: off, or on with its key and database.
+pub struct Auth {
+    on: Option<On>,
+}
+
+impl Auth {
+    /// `ZUIS_AUTH=false`: every route is open and no credential is read.
+    pub fn off() -> Self {
+        Self { on: None }
+    }
+
+    pub fn on(key: Vec<u8>, db: Arc<SqliteDb>) -> Self {
+        Self {
+            on: Some(On {
+                key,
+                db,
+                clients: Mutex::default(),
+                attempts: Mutex::default(),
+            }),
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.on.is_some()
+    }
+
+    /// The ways to authenticate that are turned on.
+    pub fn ways(&self) -> Vec<&'static str> {
+        if self.enabled() {
+            vec!["token"]
+        } else {
+            Vec::new()
+        }
+    }
+
+    async fn client(&self, on: &On, id: &str) -> Result<Option<Client>, CoreError> {
+        if let Some((at, client)) = lock(&on.clients).get(id)
+            && at.elapsed() < CLIENT_CACHE
+        {
+            return Ok(client.clone());
+        }
+        let client = store::client(&*on.db, id)
+            .await
+            .map_err(|e| internal("cannot read the client", e))?;
+        let mut cache = lock(&on.clients);
+        if cache.len() >= 256 {
+            cache.retain(|_, (at, _)| at.elapsed() < CLIENT_CACHE);
+        }
+        cache.insert(id.to_owned(), (Instant::now(), client.clone()));
+        Ok(client)
+    }
+
+    /// Who the request is, from its `Authorization: Bearer` header. Every way
+    /// that fails is 401 `unauthenticated`; none leads to another.
+    pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Caller, CoreError> {
+        let Some(on) = &self.on else {
+            return Ok(Caller::Local);
+        };
+        let refused = || CoreError::new(ErrorCode::Unauthenticated, "no valid credential");
+        let token = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| {
+                let (scheme, token) = v.split_once(' ')?;
+                scheme
+                    .eq_ignore_ascii_case("bearer")
+                    .then_some(token.trim())
+            })
+            .ok_or_else(refused)?;
+        let claims = jwt::verify(&on.key, token, unix_now()).ok_or_else(refused)?;
+        let client = self.client(on, &claims.sub).await?.ok_or_else(refused)?;
+        // Disabling and rotating take effect at the next request: a token of an
+        // older generation, or of a client that is off, ends here.
+        if client.disabled || claims.generation != client.generation {
+            return Err(refused());
+        }
+        Ok(Caller::Client {
+            via: VIA_LOCAL.into(),
+            actor: client.id,
+        })
+    }
+
+    /// The client credentials grant: a token for `id` if `secret` is its
+    /// secret. `now` is the clock of the attempts limit.
+    pub async fn token(&self, id: &str, secret: &str, now: Instant) -> Result<Token, TokenRefusal> {
+        let Some(on) = &self.on else {
+            return Err(TokenRefusal::InvalidClient);
+        };
+        lock(&on.attempts)
+            .take(id, now)
+            .map_err(TokenRefusal::TooMany)?;
+        let found = store::client_with_secret(&*on.db, id, secret)
+            .await
+            .map_err(|e| TokenRefusal::Failed(internal("cannot read the client", e)))?;
+        let Some(client) = found else {
+            lock(&on.attempts).failed(id, now);
+            return Err(TokenRefusal::InvalidClient);
+        };
+        lock(&on.attempts).succeeded(id);
+        if client.disabled {
+            return Err(TokenRefusal::InvalidClient);
+        }
+        let jti = crypto::random_text(16)
+            .map_err(|e| TokenRefusal::Failed(internal("no random bytes", e)))?;
+        let claims = jwt::Claims::new(&client.id, client.generation, unix_now(), jti);
+        Ok(Token {
+            value: jwt::sign(&on.key, &claims),
+            expires_in: jwt::LIFETIME,
+        })
+    }
+
+    /// Adds a row to the audit log. A row that cannot be written is said on
+    /// standard error: the request has been answered by then.
+    pub async fn audit(&self, entry: &store::Audit) {
+        if let Some(on) = &self.on
+            && let Err(e) = store::audit_append(&*on.db, entry).await
+        {
+            eprintln!("zuisd: cannot write the audit log: {e}");
+        }
+    }
+}
+
+/// What start-up made of the keys and the client `local`.
+pub struct Local {
+    pub key: Vec<u8>,
+    /// Lines to tell the user.
+    pub notes: Vec<String>,
+}
+
+/// Makes the signing key and the client `local` if they are missing, and writes
+/// the client file (SERVER-5). A new `local` gets a secret and the file. When
+/// the file is gone and `local` exists, `local` is rotated, since its secret
+/// was only ever in that file.
+pub async fn start_local(
+    db: &SqliteDb,
+    state: &Path,
+    config_home: &Path,
+) -> Result<Local, RegistryError> {
+    let failed = |reason: String| RegistryError::Invalid {
+        path: state.to_owned(),
+        reason,
+    };
+    let key = files::signing_key(state).map_err(|e| failed(e.to_string()))?;
+    let secret = || crypto::random_text(32).map_err(|e| failed(format!("no random bytes: {e}")));
+    let now = unix_now();
+    let mut notes = Vec::new();
+    let exists = store::client(db, LOCAL_CLIENT)
+        .await
+        .map_err(|e| failed(e.to_string()))?
+        .is_some();
+    let file = files::client_file_exists(config_home).map_err(|e| failed(e.to_string()))?;
+    let new_secret = match (exists, file) {
+        (false, _) => {
+            let secret = secret()?;
+            store::add_client(db, LOCAL_CLIENT, LOCAL_CLIENT, &secret, now)
+                .await
+                .map_err(|e| failed(e.to_string()))?;
+            Some(secret)
+        }
+        (true, false) => {
+            let secret = secret()?;
+            store::rotate_client(db, LOCAL_CLIENT, &secret)
+                .await
+                .map_err(|e| failed(e.to_string()))?;
+            notes.push("the client file was gone: the client local has a new secret".into());
+            Some(secret)
+        }
+        (true, true) => None,
+    };
+    if let Some(secret) = new_secret {
+        let said = files::write_client_file(config_home, LOCAL_CLIENT, &secret)
+            .map_err(|e| failed(e.to_string()))?;
+        notes.extend(said);
+    }
+    Ok(Local { key, notes })
+}

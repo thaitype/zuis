@@ -6,11 +6,11 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 
 ## Security
 
-- **There is no authentication.** Whoever reaches the port drives every bot, reads its screen and
-  can store a profile with any command and run it. Do not use a shared machine, and do not forward
-  or proxy the port.
-- **Loopback is the default.** Another address needs `--allow-remote-without-auth`, which gives
-  all of the above to the network.
+- **Every call needs a token,** but a bot is not kept from asking for one. A bot runs as the same
+  user as `zuisd` and can read the client file, the signing key and `zuis.db`, so it can drive the
+  API. Auth tells callers from non-callers, not people from each other.
+- **`zuisd` does no TLS.** From another machine, put it behind an HTTPS proxy and set
+  `ZUIS_PUBLIC_URL`. `ZUIS_AUTH=false` turns auth off and is accepted only on a loopback address.
 - **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
   bot can drive another. Keep your agents asking before they act.
 

@@ -50,9 +50,7 @@ fn binding(bot: &str) -> Binding {
 #[test]
 fn t9_home_is_a_fresh_repository() {
     let tmp = tempfile::tempdir().expect("tmp");
-    let homes = HomeDirs {
-        base: tmp.path().join("bots"),
-    };
+    let homes = HomeDirs::in_dir(tmp.path().join("bots"));
     for (bot, file) in [("a", "CLAUDE.md"), ("b", "AGENTS.md")] {
         let home = homes.create(&name(bot), None, file).expect("create");
         assert_eq!(home, tmp.path().join("bots").join(bot));

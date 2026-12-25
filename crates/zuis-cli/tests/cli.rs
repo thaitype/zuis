@@ -18,6 +18,7 @@ use zuis_core::Core;
 use zuis_core::terminal::{
     EngineError, EngineKind, KindTable, StateHint, TerminalAgent, builtin_profiles,
 };
+use zuis_server::auth::Auth;
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, router};
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
@@ -49,16 +50,19 @@ async fn serve() -> Server {
     );
     let core = Core::new(
         registry.clone(),
-        Arc::new(HomeDirs {
-            base: dir.path().join("bots"),
-        }),
+        Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
         registry,
         vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let address = listener.local_addr().expect("address");
     let hosts = HostRule::new(address.ip(), address.port(), false);
-    let routes = router(Arc::new(App::new(core, vec![engine.clone()], hosts)));
+    let routes = router(Arc::new(App::new(
+        core,
+        vec![engine.clone()],
+        hosts,
+        Auth::off(),
+    )));
     tokio::spawn(async move { axum::serve(listener, routes).await });
     Server {
         dir,

@@ -31,6 +31,7 @@ fn t11_every_route_is_in_the_document() {
         [
             "delete /v1/bots/{name}",
             "delete /v1/profiles/{name}",
+            "get /v1/auth/status",
             "get /v1/bots",
             "get /v1/bots/{name}",
             "get /v1/bots/{name}/events",
@@ -40,6 +41,7 @@ fn t11_every_route_is_in_the_document() {
             "get /v1/health",
             "get /v1/profiles",
             "get /v1/teams",
+            "post /v1/auth/token",
             "post /v1/bots",
             "post /v1/bots/{name}/interrupt",
             "post /v1/bots/{name}/keys",

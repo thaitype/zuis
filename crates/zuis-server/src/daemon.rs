@@ -11,11 +11,13 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use zuis_claude::ClaudeCode;
 use zuis_core::terminal::{Host, KindTable, TerminalAgent, TerminalEngine};
-use zuis_core::{Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
+use zuis_core::{BotRegistry, Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
 use zuis_grok::Grok;
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 
-use crate::config::{ConfigError, load_profiles};
+use crate::auth::config::{AuthConfig, ConfigError};
+use crate::auth::{Auth, start_local};
+use crate::config::{ConfigError as ProfilesError, load_profiles};
 use crate::home::HomeDirs;
 use crate::http::{App, HostRule, Ui, router};
 use crate::registry::{ProfileBase, RegistryError, SqliteRegistry};
@@ -26,7 +28,8 @@ const DRAIN: Duration = Duration::from_secs(35);
 #[derive(Debug, Clone)]
 pub struct Options {
     pub listen: SocketAddr,
-    pub allow_remote: bool,
+    /// The auth variables, read once (SERVER-3).
+    pub auth: AuthConfig,
     pub herdr_session: String,
     /// Talk to this socket and never start a server.
     pub herdr_socket: Option<PathBuf>,
@@ -40,7 +43,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             listen: SocketAddr::from(([127, 0, 0, 1], 7420)),
-            allow_remote: false,
+            auth: AuthConfig::default(),
             herdr_session: "default".into(),
             herdr_socket: None,
             start_herdr: true,
@@ -100,11 +103,8 @@ fn kinds(state: &Path) -> KindTable {
 pub enum StartError {
     #[error("HOME is not set to an absolute path")]
     NoHome,
-    #[error(
-        "{0} is not a loopback address and there is no auth; \
-         pass --allow-remote-without-auth to listen there all the same"
-    )]
-    Remote(SocketAddr),
+    #[error(transparent)]
+    Auth(#[from] ConfigError),
     #[error("invalid Herdr session name {0:?}")]
     Session(String),
     #[error("no index.html in --web-dir {0:?}")]
@@ -112,7 +112,7 @@ pub enum StartError {
     #[error("--max-message must be 1 to {MAX_MESSAGE_CAP}")]
     MaxMessage,
     #[error(transparent)]
-    Config(#[from] ConfigError),
+    Config(#[from] ProfilesError),
     #[error(transparent)]
     State(#[from] RegistryError),
     #[error("cannot listen on {address}: {source}")]
@@ -151,9 +151,6 @@ pub struct Daemon {
 /// Does everything that can refuse to start. An engine that is not there does
 /// not: it may come later.
 pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartError> {
-    if !options.listen.ip().is_loopback() && !options.allow_remote {
-        return Err(StartError::Remote(options.listen));
-    }
     if !(1..=MAX_MESSAGE_CAP).contains(&options.max_message) {
         return Err(StartError::MaxMessage);
     }
@@ -177,6 +174,32 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         user_home: dirs.user_home.clone(),
     };
     let registry = Arc::new(SqliteRegistry::open(&dirs.state, &[ENGINE], base).await?);
+    // The key and the client are made even with auth off, so that turning it
+    // on needs nothing else.
+    let local = start_local(&registry.db(), &dirs.state, &dirs.config_home).await?;
+    for note in &local.notes {
+        eprintln!("zuisd: {note}");
+    }
+    let homes = HomeDirs {
+        base: dirs.bots.clone(),
+        user_home: Some(dirs.user_home.clone()),
+        protected: vec![dirs.config_home.join("zuis"), dirs.state.clone()],
+    };
+    for binding in BotRegistry::list(&*registry) {
+        if !homes.allowed(&binding.home) {
+            eprintln!(
+                "zuisd: warning: the home of bot {} ({}) holds or lies inside what zuisd keeps \
+                 secret, so the bot can read it; make the bot again with another home",
+                binding.bot,
+                binding.home.display()
+            );
+        }
+    }
+    let auth = if options.auth.enabled {
+        Auth::on(local.key, registry.db())
+    } else {
+        Auth::off()
+    };
 
     let engine = Arc::new(HerdrEngine::new(herdr));
     match engine.check().await {
@@ -193,9 +216,7 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
 
     let core = Core::new(
         registry.clone(),
-        Arc::new(HomeDirs {
-            base: dirs.bots.clone(),
-        }),
+        Arc::new(homes),
         registry,
         vec![Arc::new(
             TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
@@ -206,12 +227,18 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     )
     .with_max_message(options.max_message);
     let remote = !address.ip().is_loopback();
-    let hosts = HostRule::new(address.ip(), address.port(), remote);
+    let public = options.auth.public_url.as_ref();
+    let hosts = HostRule::new(address.ip(), address.port(), remote)
+        .with_public(public.map(|p| p.authority.clone()));
     Ok(Daemon {
         address,
         drain: DRAIN,
         listener,
-        app: Arc::new(App::new(core, vec![engine], hosts).with_ui(ui)),
+        app: Arc::new(
+            App::new(core, vec![engine], hosts, auth)
+                .with_public_url(public.map(|p| p.text.clone()))
+                .with_ui(ui),
+        ),
     })
 }
 

@@ -18,6 +18,7 @@ use zuis_core::terminal::{
     EngineKind, Host, KindTable, StateHint, TerminalAgent, builtin_profiles,
 };
 use zuis_core::{Core, ErrorCode};
+use zuis_server::auth::{Auth, start_local};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, Ui, router, status_of};
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
@@ -29,6 +30,8 @@ struct Server {
     app: Arc<App>,
     url: String,
     client: Client,
+    /// A token of the client `local`, which every call carries.
+    token: String,
 }
 
 async fn serve() -> Server {
@@ -60,11 +63,17 @@ async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Ser
         .await
         .expect("state"),
     );
+    let config_home = dir.path().join("xdg-config");
+    let local = start_local(&registry.db(), &dir.path().join("state"), &config_home)
+        .await
+        .expect("the client local");
+    // Signed here, not asked for, so that no try of the attempts limit is used.
+    let claims = zuis_server::auth::jwt::Claims::new("local", 1, now(), "test".into());
+    let token = zuis_server::auth::jwt::sign(&local.key, &claims);
+    let auth = Auth::on(local.key, registry.db());
     let core = Core::new(
         registry.clone(),
-        Arc::new(HomeDirs {
-            base: dir.path().join("bots"),
-        }),
+        Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
         registry,
         vec![Arc::new(
             TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
@@ -81,7 +90,7 @@ async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Ser
         .expect("bind");
     let address = listener.local_addr().expect("address");
     let hosts = HostRule::new(address.ip(), address.port(), false);
-    let mut app = App::new(core, vec![engine.clone()], hosts);
+    let mut app = App::new(core, vec![engine.clone()], hosts, auth);
     if let Some(files) = files {
         let ui = dir.path().join("ui");
         for (name, text) in files {
@@ -95,13 +104,14 @@ async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Ser
     let routes = router(Arc::clone(&app));
     tokio::spawn(async move { axum::serve(listener, routes).await });
     let url = format!("http://{address}");
-    let client = Client::new(&url).expect("client");
+    let client = Client::new(&url).expect("client").with_bearer(&token);
     Server {
         dir,
         engine,
         app,
         url,
         client,
+        token,
     }
 }
 
@@ -141,7 +151,14 @@ impl Server {
         let mut request = http
             .request(method, format!("{}{path}", self.url))
             .body(body.to_owned());
-        for (name, value) in headers {
+        // `anonymous` is no header: it says to send no token of ours.
+        let own = !headers
+            .iter()
+            .any(|(n, _)| matches!(*n, "authorization" | "anonymous"));
+        if own {
+            request = request.bearer_auth(&self.token);
+        }
+        for (name, value) in headers.iter().filter(|(n, _)| *n != "anonymous") {
             request = request.header(*name, *value);
         }
         let response = request.send().await.expect("response");
@@ -192,6 +209,10 @@ fn t10_every_code_has_its_status() {
         (C::Unsupported, 422),
         (C::TranscriptUnreadable, 422),
         (C::BotBusy, 429),
+        (C::TooManyAttempts, 429),
+        (C::Unauthenticated, 401),
+        (C::InvalidClient, 401),
+        (C::HomeNotAllowed, 409),
         (C::EngineFailed, 502),
         (C::StartFailed, 502),
         (C::ContinueFailed, 502),
@@ -510,6 +531,7 @@ async fn t18_a_start_goes_on_when_the_client_leaves() {
         .expect("http");
     let gone = impatient
         .post(format!("{}/v1/bots/a/start", s.url))
+        .bearer_auth(&s.token)
         .header("content-type", "application/json")
         .body("{}")
         .send()
@@ -683,7 +705,18 @@ async fn t20_the_web_ui_from_a_directory() {
     );
     let missing = get("/assets/gone.js").await.expect("missing");
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-    let api = get("/v1/nothing").await.expect("api");
+    let anonymous = get("/v1/nothing").await.expect("api");
+    assert_eq!(
+        anonymous.status(),
+        StatusCode::UNAUTHORIZED,
+        "the API is not the UI"
+    );
+    let api = http
+        .get(format!("http://{address}/v1/nothing"))
+        .bearer_auth(&server.token)
+        .send()
+        .await
+        .expect("api");
     assert_eq!(api.status(), StatusCode::NOT_FOUND);
     assert!(api.text().await.expect("text").contains("not_found"));
 
@@ -718,6 +751,10 @@ async fn listen(server: &Server, bot: &str, origin: Option<&str>) -> Result<Sock
     use tokio_tungstenite::tungstenite::{Error, client::IntoClientRequest};
     let url = format!("{}/v1/bots/{bot}/events", server.url.replace("http", "ws"));
     let mut request = url.into_client_request().expect("request");
+    let bearer = format!("Bearer {}", server.token);
+    request
+        .headers_mut()
+        .insert("authorization", bearer.parse().expect("header"));
     if let Some(origin) = origin {
         let value = origin.parse().expect("origin");
         request.headers_mut().insert("origin", value);
@@ -883,4 +920,539 @@ async fn teams_are_read_and_replaced_as_one_document() {
         (written.rev, written.teams[0].name.as_str()),
         (3, "Writers")
     );
+}
+
+// ---- auth (PRN-11, SERVER-1, SERVER-5) ----
+
+const ANON: (&str, &str) = ("anonymous", "");
+const JSON: (&str, &str) = ("content-type", "application/json");
+const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
+
+impl Server {
+    fn state(&self) -> std::path::PathBuf {
+        self.dir.path().join("state")
+    }
+
+    /// A second handle on the database, to read the audit log and change clients.
+    fn store(&self) -> SqliteDb {
+        SqliteDb::open(&self.state().join("zuis.db")).expect("db")
+    }
+
+    fn secret(&self) -> String {
+        let file = std::fs::read_to_string(self.dir.path().join("xdg-config/zuis/client"));
+        let file = file.expect("client file");
+        let line = file.lines().find(|l| l.starts_with("client_secret="));
+        line.expect("secret")["client_secret=".len()..].to_owned()
+    }
+
+    /// A token signed with the key of this zuisd, for claims of the test's choosing.
+    fn forged(&self, mutate: impl FnOnce(&mut zuis_server::auth::jwt::Claims)) -> String {
+        let key = std::fs::read(self.state().join("token-key")).expect("key");
+        let mut claims = zuis_server::auth::jwt::Claims::new("local", 1, now(), "j".into());
+        mutate(&mut claims);
+        zuis_server::auth::jwt::sign(&key, &claims)
+    }
+
+    async fn status_with(&self, bearer: &str) -> (StatusCode, Value) {
+        let header = format!("Bearer {bearer}");
+        let (status, body, _) = self
+            .raw(Method::GET, "/v1/bots", &[("authorization", &header)], "")
+            .await;
+        (status, body)
+    }
+
+    async fn token_request(
+        &self,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (StatusCode, Value, reqwest::header::HeaderMap) {
+        let mut all = vec![ANON, FORM];
+        all.extend_from_slice(headers);
+        self.raw(Method::POST, "/v1/auth/token", &all, body).await
+    }
+
+    fn form(&self) -> String {
+        format!(
+            "grant_type=client_credentials&client_id=local&client_secret={}",
+            self.secret()
+        )
+    }
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time")
+        .as_secs() as i64
+}
+
+#[tokio::test]
+async fn t30_every_route_needs_a_credential_except_the_public_ones() {
+    let files = [("index.html", "<p>page</p>")];
+    let s = serve_ui(Some(&files)).await;
+    s.create("a").await;
+    let guarded = [
+        (Method::GET, "/v1/health"),
+        (Method::GET, "/v1/profiles"),
+        (Method::POST, "/v1/profiles"),
+        (Method::DELETE, "/v1/profiles/p"),
+        (Method::GET, "/v1/bots"),
+        (Method::POST, "/v1/bots"),
+        (Method::GET, "/v1/bots/a"),
+        (Method::DELETE, "/v1/bots/a"),
+        (Method::POST, "/v1/bots/a/start"),
+        (Method::POST, "/v1/bots/a/stop"),
+        (Method::POST, "/v1/bots/a/messages"),
+        (Method::POST, "/v1/bots/a/keys"),
+        (Method::POST, "/v1/bots/a/interrupt"),
+        (Method::POST, "/v1/bots/a/resize"),
+        (Method::GET, "/v1/bots/a/events"),
+        (Method::GET, "/v1/bots/a/screen"),
+        (Method::GET, "/v1/bots/a/transcript"),
+        (Method::GET, "/v1/bots/a/sessions"),
+        (Method::GET, "/v1/teams"),
+        (Method::PUT, "/v1/teams"),
+        // Not a route, and not for anonymous callers to learn so.
+        (Method::GET, "/v1/nothing"),
+        (Method::GET, "/v1/auth/log"),
+    ];
+    for (method, path) in guarded {
+        let headers = [ANON, JSON];
+        let (status, body, answer) = s.raw(method.clone(), path, &headers, "{}").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        assert_eq!(body["error"]["code"], "unauthenticated", "{method} {path}");
+        assert_eq!(answer["www-authenticate"], "Bearer");
+    }
+    // The public ones answer without a credential.
+    for path in ["/openapi.json", "/v1/auth/status", "/", "/bots/a"] {
+        let (status, _, _) = s.raw(Method::GET, path, &[ANON], "").await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+    }
+    // These are public, and their handlers are not built yet: not 401.
+    for (method, path) in [
+        (Method::POST, "/v1/auth/setup"),
+        (Method::POST, "/v1/auth/login"),
+        (Method::GET, "/v1/auth/oidc/start"),
+        (Method::GET, "/v1/auth/oidc/callback"),
+    ] {
+        let (status, _, _) = s.raw(method.clone(), path, &[ANON, JSON], "{}").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    // With the token, the same routes work.
+    assert_eq!(s.status_with(&s.token).await.0, StatusCode::OK);
+    // Nothing the anonymous calls asked for happened.
+    assert_eq!(
+        s.client
+            .bots(None, None, None)
+            .await
+            .expect("bots")
+            .items
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn t30_a_token_that_does_not_hold_is_refused_whatever_the_reason() {
+    let s = serve().await;
+    assert_eq!(
+        s.status_with(&s.token).await.0,
+        StatusCode::OK,
+        "the control"
+    );
+    let other_key = zuis_server::auth::jwt::sign(
+        b"another key, of the same length!",
+        &zuis_server::auth::jwt::Claims::new("local", 1, now(), "j".into()),
+    );
+    for (why, token) in [
+        ("junk", "not.a.token".to_owned()),
+        ("empty", String::new()),
+        ("another key", other_key),
+        ("expired", s.forged(|c| c.exp = now() - 1)),
+        ("wrong audience", s.forged(|c| c.aud = "other".into())),
+        ("wrong issuer", s.forged(|c| c.iss = "other".into())),
+        ("unknown client", s.forged(|c| c.sub = "nobody".into())),
+        ("older generation", s.forged(|c| c.generation = 0)),
+        ("newer generation", s.forged(|c| c.generation = 2)),
+    ] {
+        let (status, body) = s.status_with(&token).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{why}");
+        assert_eq!(body["error"]["code"], "unauthenticated", "{why}");
+    }
+    for header in [
+        "Basic bG9jYWw6eA==",
+        "Token abc",
+        "Bearer",
+        &format!("bearer  {}x", s.token),
+    ] {
+        let (status, _, _) = s
+            .raw(Method::GET, "/v1/bots", &[("authorization", header)], "")
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{header}");
+    }
+    // The scheme is not case sensitive.
+    let lower = format!("bearer {}", s.token);
+    let (status, _, _) = s
+        .raw(Method::GET, "/v1/bots", &[("authorization", &lower)], "")
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn t30_disabling_and_rotating_end_a_token_within_a_second() {
+    let s = serve().await;
+    let db = s.store();
+    assert!(
+        zuis_store::auth::set_client_disabled(&db, "local", true)
+            .await
+            .expect("off")
+    );
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(
+        s.status_with(&s.token).await.0,
+        StatusCode::UNAUTHORIZED,
+        "disabled"
+    );
+    let (status, body, _) = s.token_request(&[], &s.form()).await;
+    assert_eq!(
+        (status.as_u16(), body["error"]["code"].as_str()),
+        (401, Some("invalid_client"))
+    );
+    zuis_store::auth::set_client_disabled(&db, "local", false)
+        .await
+        .expect("on");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(
+        s.status_with(&s.token).await.0,
+        StatusCode::OK,
+        "enabled again"
+    );
+    zuis_store::auth::rotate_client(&db, "local", "a new secret")
+        .await
+        .expect("rotate");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(
+        s.status_with(&s.token).await.0,
+        StatusCode::UNAUTHORIZED,
+        "rotated"
+    );
+}
+
+#[tokio::test]
+async fn t30_the_token_endpoint_is_the_client_credentials_grant() {
+    let s = serve().await;
+    let (status, body, headers) = s.token_request(&[], &s.form()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(body["token_type"], "Bearer");
+    assert_eq!(body["expires_in"], 900);
+    let token = body["access_token"].as_str().expect("token");
+    assert_eq!(s.status_with(token).await.0, StatusCode::OK, "it works");
+    // The claims of SERVER-5.
+    let claims: Value = {
+        let payload = token.split('.').nth(1).expect("payload");
+        let bytes = zuis_server::auth::crypto::unbase64(payload).expect("base64");
+        serde_json::from_slice(&bytes).expect("json")
+    };
+    assert_eq!(
+        (
+            claims["iss"].as_str(),
+            claims["aud"].as_str(),
+            claims["sub"].as_str(),
+            claims["gen"].as_i64()
+        ),
+        (Some("zuisd"), Some("zuis"), Some("local"), Some(1))
+    );
+    assert_eq!(
+        claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap(),
+        900
+    );
+    assert!(claims["jti"].as_str().is_some_and(|j| j.len() >= 16));
+    let (_, again, _) = s.token_request(&[], &s.form()).await;
+    let second: Value = {
+        let payload = again["access_token"]
+            .as_str()
+            .expect("t")
+            .split('.')
+            .nth(1)
+            .expect("p");
+        serde_json::from_slice(&zuis_server::auth::crypto::unbase64(payload).expect("b"))
+            .expect("j")
+    };
+    assert_ne!(claims["jti"], second["jti"], "each token has its own jti");
+    let header: Value = {
+        let h = token.split('.').next().expect("header");
+        serde_json::from_slice(&zuis_server::auth::crypto::unbase64(h).expect("b")).expect("j")
+    };
+    assert_eq!(
+        (header["alg"].as_str(), header["typ"].as_str()),
+        (Some("HS256"), Some("at+jwt"))
+    );
+
+    // HTTP Basic works too, and so does a secret with characters to escape.
+    let basic = zuis_server::auth::crypto::base64url(format!("local:{}", s.secret()).as_bytes());
+    let basic = basic.replace('-', "+").replace('_', "/");
+    let auth = format!("Basic {basic}");
+    let body = "grant_type=client_credentials";
+    let (status, _, _) = s.token_request(&[("authorization", &auth)], body).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn t30_a_bad_token_request_is_refused_with_its_own_code() {
+    let s = serve().await;
+    let secret = s.secret();
+    type Case<'a> = (&'a str, Vec<(&'a str, &'a str)>, String, u16, &'a str);
+    let cases: Vec<Case> = vec![
+        (
+            "wrong secret",
+            vec![],
+            "grant_type=client_credentials&client_id=local&client_secret=x".into(),
+            401,
+            "invalid_client",
+        ),
+        (
+            "unknown client",
+            vec![],
+            format!("grant_type=client_credentials&client_id=nobody&client_secret={secret}"),
+            401,
+            "invalid_client",
+        ),
+        (
+            "no credentials",
+            vec![],
+            "grant_type=client_credentials".into(),
+            401,
+            "invalid_client",
+        ),
+        (
+            "no grant",
+            vec![],
+            format!("client_id=local&client_secret={secret}"),
+            400,
+            "invalid_request",
+        ),
+        (
+            "another grant",
+            vec![],
+            format!("grant_type=password&client_id=local&client_secret={secret}"),
+            400,
+            "invalid_request",
+        ),
+        (
+            "a name twice",
+            vec![],
+            format!(
+                "grant_type=client_credentials&client_id=local&client_id=local&client_secret={secret}"
+            ),
+            400,
+            "invalid_request",
+        ),
+        (
+            "a bad escape",
+            vec![],
+            "grant_type=%zz".into(),
+            400,
+            "invalid_request",
+        ),
+        (
+            "two ways",
+            vec![("authorization", "Basic bG9jYWw6eA==")],
+            format!("grant_type=client_credentials&client_id=local&client_secret={secret}"),
+            400,
+            "invalid_request",
+        ),
+        (
+            "bad Basic",
+            vec![("authorization", "Basic !!")],
+            "grant_type=client_credentials".into(),
+            400,
+            "invalid_request",
+        ),
+    ];
+    for (why, headers, body, status, code) in cases {
+        let (got, answer, _) = s.token_request(&headers, &body).await;
+        assert_eq!(
+            (got.as_u16(), answer["error"]["code"].as_str()),
+            (status, Some(code)),
+            "{why}"
+        );
+        // Tokens are never handed out on a refusal.
+        assert!(answer.get("access_token").is_none(), "{why}");
+        // A refused try holds the client up for a second: let it pass.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+    // Only the form type is taken here, and a form is not taken elsewhere.
+    let (status, body, _) = s
+        .raw(Method::POST, "/v1/auth/token", &[ANON, JSON], "{}")
+        .await;
+    assert_eq!(
+        (status.as_u16(), body["error"]["code"].as_str()),
+        (415, Some("unsupported_media_type"))
+    );
+    let (status, _, _) = s.raw(Method::POST, "/v1/bots", &[FORM], "name=a").await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+#[tokio::test]
+async fn t30_a_wrong_secret_makes_the_next_try_wait() {
+    let s = serve().await;
+    let wrong = "grant_type=client_credentials&client_id=local&client_secret=x";
+    let (status, _, _) = s.token_request(&[], wrong).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // Even the right secret waits its turn.
+    let (status, body, headers) = s.token_request(&[], &s.form()).await;
+    assert_eq!(
+        (status.as_u16(), body["error"]["code"].as_str()),
+        (429, Some("too_many_attempts"))
+    );
+    assert_eq!(headers["retry-after"], "1");
+    assert_eq!(body["error"]["retry_safe"], true);
+    // Another client is not held up by it.
+    let (status, _, _) = s
+        .token_request(
+            &[],
+            "grant_type=client_credentials&client_id=b&client_secret=x",
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (status, _, _) = s.token_request(&[], &s.form()).await;
+    assert_eq!(status, StatusCode::OK);
+    // A bearer token never counts.
+    for _ in 0..40 {
+        assert_eq!(s.status_with(&s.token).await.0, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn t30_thirty_tries_a_minute_are_taken_in_all() {
+    let s = serve().await;
+    for i in 0..30 {
+        // A new name each time, so that no client waits on its own.
+        let body = format!("grant_type=client_credentials&client_id=c{i}&client_secret=x");
+        let (status, _, _) = s.token_request(&[], &body).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{i}");
+    }
+    let (status, body, _) = s.token_request(&[], &s.form()).await;
+    assert_eq!(
+        (status.as_u16(), body["error"]["code"].as_str()),
+        (429, Some("too_many_attempts"))
+    );
+}
+
+#[tokio::test]
+async fn t30_status_says_how_to_get_a_token() {
+    let s = serve().await;
+    let (status, body, _) = s.raw(Method::GET, "/v1/auth/status", &[ANON], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"auth": true, "ways": ["token"], "token_url": format!("{}/v1/auth/token", s.url), "oidc": null})
+    );
+}
+
+#[tokio::test]
+async fn t30_writes_and_failed_token_requests_are_audited_without_text() {
+    let s = serve().await;
+    s.create("a").await;
+    let (status, _, _) = s
+        .raw(
+            Method::POST,
+            "/v1/bots",
+            &[JSON],
+            r#"{"name":"a","profile":"claude"}"#,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    s.start("a").await;
+    let text = "a-very-private-message-text";
+    s.client.send("a", text).await.expect("send");
+    s.client.bots(None, None, None).await.expect("a read");
+    // Not a handler: no row.
+    let (status, _, _) = s
+        .raw(Method::POST, "/v1/bots/a/events", &[JSON], "{}")
+        .await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    let (status, _, _) = s.raw(Method::POST, "/v1/bots", &[ANON, JSON], "{}").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    s.token_request(
+        &[],
+        "grant_type=client_credentials&client_id=mallory&client_secret=x",
+    )
+    .await;
+
+    let rows = zuis_store::auth::audit_newest(&s.store(), 100)
+        .await
+        .expect("log");
+    let line = |r: &zuis_store::auth::Audit| {
+        format!(
+            "{} {} {:?} {:?} {:?} {}",
+            r.via, r.action, r.actor, r.target, r.size, r.outcome
+        )
+    };
+    let got: Vec<String> = rows.iter().rev().map(line).collect();
+    assert_eq!(
+        got,
+        [
+            r#"client-local POST /v1/bots Some("local") None None ok"#,
+            r#"client-local POST /v1/bots Some("local") None None failed:409"#,
+            r#"client-local POST /v1/bots/{name}/start Some("local") Some("a") None ok"#,
+            r#"client-local POST /v1/bots/{name}/messages Some("local") Some("a") Some(27) ok"#,
+            r#"client-local POST /v1/auth/token Some("mallory") None None failed:401"#,
+        ]
+    );
+    let all = format!("{rows:?}");
+    assert!(
+        !all.contains(text),
+        "the text of a message is never written"
+    );
+    assert!(rows.iter().all(|r| r.at >= now() - 60));
+}
+
+#[tokio::test]
+async fn t30_a_good_token_request_is_audited_too() {
+    let s = serve().await;
+    s.token_request(&[], &s.form()).await;
+    let rows = zuis_store::auth::audit_newest(&s.store(), 10)
+        .await
+        .expect("log");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].actor.as_deref(), rows[0].outcome.as_str()),
+        (Some("local"), "ok")
+    );
+    assert!(!format!("{rows:?}").contains(&s.secret()));
+}
+
+#[tokio::test]
+async fn t30_the_events_socket_needs_a_token_and_ends_with_it() {
+    use tokio_tungstenite::tungstenite::{Error, client::IntoClientRequest};
+    let s = serve().await;
+    s.create("a").await;
+    let url = format!("{}/v1/bots/a/events", s.url.replace("http", "ws"));
+    // No credential: refused before the upgrade. A token in the URL is not read.
+    for url in [url.clone(), format!("{url}?access_token={}", s.token)] {
+        let request = url.into_client_request().expect("request");
+        match tokio_tungstenite::connect_async(request).await {
+            Err(Error::Http(answer)) => assert_eq!(answer.status(), 401),
+            other => panic!("{other:?}"),
+        }
+    }
+    let mut socket = listen(&s, "a", None).await.expect("with a token");
+    // Ending the client ends the socket at the next look.
+    let db = s.store();
+    zuis_store::auth::set_client_disabled(&db, "local", true)
+        .await
+        .expect("off");
+    use futures_util::StreamExt;
+    let closed = tokio::time::timeout(Duration::from_secs(4), async {
+        while let Some(Ok(message)) = socket.next().await {
+            if message.is_close() {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the socket stayed open");
 }

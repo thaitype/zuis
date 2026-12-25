@@ -46,8 +46,9 @@ another client is enabled or OIDC is on.
 At its first start zuisd makes the client `local` and writes its name and secret to the client
 file (`SERVER-3`) as two lines, `client_id=local` and `client_secret=<secret>`. When the file is
 gone and `local` exists, zuisd rotates `local` at start and writes the file again. It writes the
-file by a temporary file made with `O_EXCL` and mode 0600, then a rename, and refuses a file that
-is a link or a folder that another user owns or others can open.
+file by a temporary file made with `O_EXCL` and mode 0600, then a rename, and refuses a file or
+folder that is a link, and a folder that another user owns. A folder of the user's own that others
+can open is closed to mode 0700, and zuisd says so at start.
 
 **The token endpoint.** `POST /v1/auth/token` is the OAuth 2.0 client credentials grant:
 `grant_type=client_credentials`, form-encoded, with the client id and secret in HTTP Basic auth
@@ -58,7 +59,7 @@ credentials or a disabled client get 401 `invalid_client`.
 header `typ` set to `at+jwt`. Its claims are `iss` = `zuisd`, `aud` = `zuis`, `sub` = the client
 id, `gen` = the client's generation, `iat`, `exp` (15 minutes later) and `jti`. On every request
 zuisd checks the signature, the header, `iss`, `aud` and `exp`, then reads the client, cached
-for at most one second. A disabled client, or a `gen` below the client's, is refused, so
+for at most one second. A disabled client, or a `gen` other than the client's, is refused, so
 disabling and rotating take effect at the next request.
 
 ## OIDC
@@ -124,8 +125,9 @@ proxy's.
 
 Every `POST`, `PUT` and `DELETE` that reaches a handler adds a row to `audit_log`, also when it
 fails, and so do failed logins and token requests. A row has the time, `via` (`web-password`,
-`web-oidc`, `client-local`, `client-oidc`, `setup`, `none`), the actor, the action, the target and the
-outcome. Message text and keys are never written: only the action, the bot and the size. zuis
+`web-oidc`, `client-local`, `client-oidc`, `setup`, `none`), the actor, the action, the target, the
+size of a message or keys, and the outcome. Message text and keys are never written: only the
+action, the bot and the size. zuis
 has no code that changes or removes a row. `GET /v1/auth/log` reads them, newest first.
 
 ## Auth off

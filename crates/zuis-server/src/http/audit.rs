@@ -1,0 +1,116 @@
+//! The audit log (SERVER-5): every `POST`, `PUT` and `DELETE` that reaches a
+//! handler adds a row, also when it fails. A row holds the way, the actor, the
+//! action, the bot and the size of a message or keys, never their text.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use axum::extract::{MatchedPath, Request, State};
+use axum::http::Method;
+use axum::middleware::Next;
+use axum::response::Response;
+use zuis_core::Caller;
+use zuis_store::auth::Audit;
+
+use super::App;
+use crate::auth::{VIA_LOCAL, unix_now};
+
+/// What a handler tells the log beyond the request line.
+#[derive(Default)]
+pub(super) struct Note {
+    /// Bytes of the message or keys.
+    size: Option<i64>,
+    /// Who made a request that has no caller yet: the client id of a token
+    /// request.
+    actor: Option<String>,
+}
+
+tokio::task_local! {
+    static NOTE: Arc<Mutex<Note>>;
+}
+
+fn note(change: impl FnOnce(&mut Note)) {
+    let _ = NOTE.try_with(|n| change(&mut n.lock().unwrap_or_else(PoisonError::into_inner)));
+}
+
+/// The size of the message or keys of this request.
+pub(super) fn note_size(bytes: usize) {
+    note(|n| n.size = i64::try_from(bytes).ok());
+}
+
+/// The client that a token request named.
+pub(super) fn note_actor(client: &str) {
+    note(|n| n.actor = Some(client.to_owned()));
+}
+
+/// The bot or profile a route names: `/v1/bots/<x>/...` and `/v1/profiles/<x>`.
+fn target(path: &str) -> Option<String> {
+    let mut parts = path.trim_start_matches('/').split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("v1"), Some("bots" | "profiles"), Some(name)) => Some(name.to_owned()),
+        _ => None,
+    }
+}
+
+pub(super) async fn audit(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    let writes = matches!(
+        *request.method(),
+        Method::POST | Method::PUT | Method::DELETE
+    );
+    if !writes || !app.auth.enabled() {
+        return next.run(request).await;
+    }
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let matched = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|m| m.as_str().to_owned());
+    let caller = request.extensions().get::<Caller>().cloned();
+    let shared = Arc::new(Mutex::new(Note::default()));
+    let response = NOTE.scope(Arc::clone(&shared), next.run(request)).await;
+    // A route nobody took, or a method it does not take, reached no handler.
+    let Some(matched) = matched else {
+        return response;
+    };
+    if response.status() == axum::http::StatusCode::METHOD_NOT_ALLOWED {
+        return response;
+    }
+    let entry = {
+        let note = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let (via, actor) = match caller {
+            Some(Caller::Client { via, actor }) => (via, Some(actor)),
+            _ => (VIA_LOCAL.to_owned(), note.actor.clone()),
+        };
+        let outcome = if response.status().is_success() {
+            "ok".to_owned()
+        } else {
+            format!("failed:{}", response.status().as_u16())
+        };
+        Audit {
+            at: unix_now(),
+            via,
+            actor,
+            action: format!("{method} {matched}"),
+            target: target(&path),
+            size: note.size,
+            outcome,
+        }
+    };
+    app.auth.audit(&entry).await;
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_target_is_the_bot_or_the_profile() {
+        assert_eq!(target("/v1/bots/ann/messages").as_deref(), Some("ann"));
+        assert_eq!(target("/v1/bots/ann").as_deref(), Some("ann"));
+        assert_eq!(target("/v1/profiles/p").as_deref(), Some("p"));
+        assert_eq!(target("/v1/bots"), None);
+        assert_eq!(target("/v1/teams"), None);
+        assert_eq!(target("/v1/auth/token"), None);
+    }
+}
