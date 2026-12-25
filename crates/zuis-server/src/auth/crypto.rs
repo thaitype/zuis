@@ -3,16 +3,12 @@
 
 use sha2::{Digest, Sha256};
 
-/// `len` bytes from the system's random source.
+/// `len` bytes from the system's random source (ring's, which asks the
+/// operating system on Linux and macOS alike).
 pub fn random(len: usize) -> Result<Vec<u8>, std::io::Error> {
     let mut bytes = vec![0u8; len];
-    let mut filled = 0;
-    while filled < len {
-        let n =
-            rustix::rand::getrandom(&mut bytes[filled..], rustix::rand::GetRandomFlags::empty())
-                .map_err(std::io::Error::from)?;
-        filled += n;
-    }
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+        .map_err(|_| std::io::Error::other("the system's random source failed"))?;
     Ok(bytes)
 }
 
