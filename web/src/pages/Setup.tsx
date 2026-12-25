@@ -6,6 +6,8 @@ import { SESSION_KEY } from '@/api/session'
 import { Button } from '@/components/ui/button'
 import { MIN_CHARS, passwordProblem } from '@/lib/password'
 import { AuthPage, FIELD } from './AuthPage'
+import { SsoButton } from './Sso'
+import { useWays } from './ways'
 
 /** Sets the first password, with the code that zuisd printed when it started. */
 export function Setup() {
@@ -15,6 +17,7 @@ export function Setup() {
   const [password, setPassword] = useState('')
   const [again, setAgain] = useState('')
   const [shown, setShown] = useState(false)
+  const { sso, href } = useWays()
   const setup = useMutation({
     mutationFn: () => api.setup(code.trim(), password),
     onSuccess: (session) => {
@@ -38,6 +41,13 @@ export function Setup() {
       onSubmit={() => !problem && setup.mutate()}
       error={problem ?? (setup.error ? errorText(setup.error) : undefined)}
     >
+      {/* With a provider the first person in need not set a password at all. */}
+      {sso && (
+        <>
+          <SsoButton href={href} />
+          <p className="text-center text-xs text-muted-fg">or set a password with the setup code</p>
+        </>
+      )}
       <label className="flex flex-col gap-1 text-sm">
         Setup code
         <input

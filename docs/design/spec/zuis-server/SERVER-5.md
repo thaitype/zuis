@@ -54,7 +54,9 @@ a setup with no code in play is 409 `setup_done`.
 A new code from `POST /v1/auth/setup-code`, which needs a credential and answers 200 with the code,
 sets a new password the same way. A successful setup ends every session that was made before it.
 Until a password is set, a browser gets 401 `setup_needed`; a browser is a request with no
-`Authorization` header.
+`Authorization` header. The web UI then shows the page that sets the password; with OIDC on it
+shows "Sign in with SSO" there as well (the same link as the login page), because `setup_needed`
+only says that no password is set, not that the browser cannot come in.
 
 `POST /v1/auth/login` takes the password and starts a session; a wrong one is 401
 `unauthenticated`. `POST /v1/auth/password` takes `current` and `new`, and needs the current

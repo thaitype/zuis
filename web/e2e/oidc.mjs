@@ -48,8 +48,9 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 
 build()
 try {
-  const [hydraPort, adminPort, loginPort, zuisdPort] = await Promise.all([freePort(), freePort(), freePort(), freePort()])
+  const [hydraPort, adminPort, loginPort, zuisdPort, bothPort] = await Promise.all([freePort(), freePort(), freePort(), freePort(), freePort()])
   const home = `http://localhost:${zuisdPort}`
+  const both = `http://localhost:${bothPort}`
 
   begin('start Hydra in docker, and the login and consent pages of this test')
   const { issuer, adminUrl } = await startHydra({ name, hydraPort, adminPort, loginPort })
@@ -57,25 +58,54 @@ try {
   console.log(`  container ${name}, issuer ${issuer}`)
   accepting = loginPages({ adminUrl, port: loginPort, subject: WHO })
   await hydraReady(issuer)
-  await admin(`${adminUrl}/admin/clients`, 'POST', browserClient({ id: CLIENT, secret: SECRET, callback: `${home}/v1/auth/oidc/callback` }))
+  await admin(`${adminUrl}/admin/clients`, 'POST', browserClient({ id: CLIENT, secret: SECRET, callback: [home, both].map((h) => `${h}/v1/auth/oidc/callback`) }))
 
-  begin('start zuisd with OIDC on and the local ways off')
-  // The secret file lives in the directory of the stack, which is made first.
   secretDir = mkdtempSync('/tmp/zt.oidc.')
   const secretFile = path.join(secretDir, 'oidc-secret')
   writeFileSync(secretFile, `${SECRET}\n`, { mode: 0o600 })
+  const oidcEnv = (url) => ({
+    ZUIS_AUTH_OIDC_ISSUER: issuer,
+    ZUIS_AUTH_OIDC_CLIENT_ID: CLIENT,
+    ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE: secretFile,
+    ZUIS_AUTH_OIDC_AUDIENCE: AUDIENCE,
+    ZUIS_PUBLIC_URL: url,
+    // The address is plain http on this machine.
+    ZUIS_AUTH_ALLOW_INSECURE_HTTP: 'true',
+  })
+
+  // OIDC and the password both on, and no password set yet: the page that asks
+  // for one must also offer the provider, or nobody can come in that way.
+  begin('both ways on, no password set: the setup page offers single sign-on')
+  stack = createStack({ listen: bothPort, env: oidcEnv(both) })
+  await stack.startDaemon()
+  page = await openBrowser(path.join(stack.base, 'browser'))
+  await page.size(1280, 800)
+  await page.goto(`${both}/bots`)
+  await until(() => page.js(`document.body.innerText.includes('Set a password')`), 'the setup page')
+  await until(() => page.js(`document.body.innerText.includes('Sign in with SSO')`), 'the SSO button on the setup page')
+  if (shots) await page.shot(`${shots}/oidc-0-setup-page-with-sso.png`)
+  await page.click('=Sign in with SSO')
+  await until(() => page.js(`document.body.innerText.includes('Log in as ${WHO}')`), 'the login page of the provider')
+  await page.click(`=Log in as ${WHO}`)
+  await until(() => page.js(`document.body.innerText.includes('Allow')`), 'the consent page of the provider')
+  await page.click('=Allow')
+  await until(() => page.js(`location.origin === ${JSON.stringify(both)} && location.pathname === '/bots'`), 'the page of zuis')
+  await until(() => page.js(`document.body.innerText.includes('No bots yet')`), 'the bots page')
+  const first = await page.js(`fetch('/v1/auth/session').then((r) => r.json())`)
+  assert.deepEqual([first.via, first.actor], ['web-oidc', WHO])
+  if (shots) await page.shot(`${shots}/oidc-0-setup-page-signed-in.png`)
+  await page.click('[aria-label="Sign out"]')
+  // Still no password: the setup page is back, with the button.
+  await until(() => page.js(`document.body.innerText.includes('Set a password') && document.body.innerText.includes('Sign in with SSO')`), 'the setup page again')
+  await page.close()
+  await stack.close()
+  page = undefined
+  stack = undefined
+
+  begin('start zuisd with OIDC on and the local ways off')
   stack = createStack({
     listen: zuisdPort,
-    env: {
-      ZUIS_AUTH_LOCAL: 'false',
-      ZUIS_AUTH_OIDC_ISSUER: issuer,
-      ZUIS_AUTH_OIDC_CLIENT_ID: CLIENT,
-      ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE: secretFile,
-      ZUIS_AUTH_OIDC_AUDIENCE: AUDIENCE,
-      ZUIS_PUBLIC_URL: home,
-      // The address is plain http on this machine.
-      ZUIS_AUTH_ALLOW_INSECURE_HTTP: 'true',
-    },
+    env: { ...oidcEnv(home), ZUIS_AUTH_LOCAL: 'false' },
   })
   await stack.startDaemon()
   page = await openBrowser(path.join(stack.base, 'browser'))

@@ -1,11 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useLocation } from 'react-router'
 import { useApi } from '@/api/context'
 import { errorText } from '@/api/errors'
 import { SESSION_KEY } from '@/api/session'
 import { Button } from '@/components/ui/button'
 import { AuthPage, FIELD } from './AuthPage'
+import { SsoButton } from './Sso'
+import { useWays } from './ways'
 
 /** Signs in with the instance password. */
 export function Login() {
@@ -22,15 +23,7 @@ export function Login() {
     },
   })
 
-  // Which ways are on. While it is not known the password is offered, as it
-  // was before: a zuisd that does not tell is a zuisd with the password.
-  const status = useQuery({ queryKey: ['auth-status'], queryFn: api.authStatus, retry: false })
-  const ways = status.data?.ways ?? ['password']
-  const password_on = ways.includes('password')
-  const sso = ways.includes('oidc')
-  // Back to the page the browser was on, which is a path of this site.
-  const here = useLocation()
-  const back = `${here.pathname}${here.search}`
+  const { password: password_on, sso, href } = useWays()
 
   return (
     <AuthPage
@@ -38,11 +31,7 @@ export function Login() {
       onSubmit={() => login.mutate()}
       error={login.error ? errorText(login.error) : undefined}
     >
-      {sso && (
-        <Button asChild variant={password_on ? 'outline' : 'default'}>
-          <a href={`/v1/auth/oidc/start?return=${encodeURIComponent(back)}`}>Sign in with SSO</a>
-        </Button>
-      )}
+      {sso && <SsoButton href={href} quiet={password_on} />}
       {password_on && (
         <>
       <label className="flex flex-col gap-1 text-sm">

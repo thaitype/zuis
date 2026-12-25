@@ -150,6 +150,21 @@ describe('signing in', () => {
     expect(screen.queryByLabelText('Password')).toBeNull()
   })
 
+  it('offers the single sign-on on the setup page too, while no password is set', async () => {
+    open({ oidc: true, code: 'ABCD2345' }, '/bots/docs-bot')
+    expect(await screen.findByRole('heading', { name: 'Set a password' })).toBeTruthy()
+    const link = await screen.findByRole('link', { name: 'Sign in with SSO' })
+    expect(link.getAttribute('href')).toBe('/v1/auth/oidc/start?return=%2Fbots%2Fdocs-bot')
+    // The password setup stays.
+    expect(screen.getByLabelText('Setup code')).toBeTruthy()
+  })
+
+  it('shows no single sign-on on the setup page when it is off', async () => {
+    open({ code: 'ABCD2345' })
+    await screen.findByRole('heading', { name: 'Set a password' })
+    expect(screen.queryByRole('link', { name: 'Sign in with SSO' })).toBeNull()
+  })
+
   it('shows no single sign-on button when it is off', async () => {
     open({ password: PASSWORD })
     await screen.findByLabelText('Password')

@@ -118,7 +118,7 @@ export const browserClient = ({ id, secret, callback }) => ({
   grant_types: ['authorization_code'],
   response_types: ['code'],
   scope: 'openid',
-  redirect_uris: [callback],
+  redirect_uris: [callback].flat(),
   audience: [AUDIENCE],
   token_endpoint_auth_method: 'client_secret_basic',
   access_token_strategy: 'jwt',
