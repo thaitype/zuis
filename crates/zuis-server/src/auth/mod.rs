@@ -1,12 +1,15 @@
 //! Who may call zuisd (PRN-11, SERVER-5): zuisd's own tokens for machine
-//! clients. The password, sessions and OIDC are not here yet.
+//! clients, and the password with its sessions for browsers. OIDC is not here yet.
 
+pub mod browser;
 pub mod clients;
 pub mod config;
 pub mod crypto;
 pub mod files;
 pub mod jwt;
 pub mod limit;
+pub mod password;
+pub mod setup;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -65,7 +68,30 @@ pub enum TokenRefusal {
 struct On {
     key: Vec<u8>,
     clients: Mutex<HashMap<String, (Instant, Option<Client>)>>,
+    /// Sessions by the sha256 of their cookie, read from memory for at most as
+    /// long as clients are.
+    sessions: Mutex<HashMap<String, (Instant, Option<store::Session>)>>,
+    /// Tries of passwords and of client secrets share the limit of the minute.
     attempts: Mutex<Attempts>,
+    setup: Mutex<setup::Setup>,
+    /// `ZUIS_AUTH_ALLOW_INSECURE_HTTP`: a cookie without `Secure` and without the
+    /// `__Host-` prefix.
+    insecure: bool,
+}
+
+/// A browser session a request came in with.
+#[derive(Clone)]
+pub struct Live {
+    /// The value of its cookie.
+    pub cookie: String,
+    pub csrf: String,
+}
+
+/// Who a request is, and the session it came with, if it came with one.
+#[derive(Clone)]
+pub struct Identity {
+    pub caller: Caller,
+    pub session: Option<Live>,
 }
 
 /// The auth of one zuisd: off, or on with its key and database.
@@ -95,7 +121,10 @@ impl Auth {
             on: Some(On {
                 key,
                 clients: Mutex::default(),
+                sessions: Mutex::default(),
                 attempts: Mutex::default(),
+                setup: Mutex::default(),
+                insecure: false,
             }),
         }
     }
@@ -106,6 +135,14 @@ impl Auth {
         self
     }
 
+    /// `ZUIS_AUTH_ALLOW_INSECURE_HTTP=true`: sessions over plain http.
+    pub fn with_insecure_http(mut self, insecure: bool) -> Self {
+        if let Some(on) = &mut self.on {
+            on.insecure = insecure;
+        }
+        self
+    }
+
     pub fn enabled(&self) -> bool {
         self.on.is_some()
     }
@@ -113,7 +150,7 @@ impl Auth {
     /// The ways to authenticate that are turned on.
     pub fn ways(&self) -> Vec<&'static str> {
         if self.enabled() {
-            vec!["token"]
+            vec!["token", "password"]
         } else {
             Vec::new()
         }
@@ -136,16 +173,53 @@ impl Auth {
         Ok(client)
     }
 
-    /// Who the request is, from its `Authorization: Bearer` header. Every way
-    /// that fails is 401 `unauthenticated`; none leads to another.
-    pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Caller, CoreError> {
+    /// Who the request is: from its `Authorization: Bearer` header, or, when it
+    /// has none, from its session cookie. Every way that fails is 401, and none
+    /// leads to another. A request with no `Authorization` header is a browser:
+    /// it gets `setup_needed` while no password is set. `touch` says that this
+    /// use keeps the session alive.
+    pub async fn authenticate(
+        &self,
+        headers: &HeaderMap,
+        touch: bool,
+    ) -> Result<Identity, CoreError> {
         let Some(on) = &self.on else {
-            return Ok(Caller::Local);
+            return Ok(Identity {
+                caller: Caller::Local,
+                session: None,
+            });
         };
         let refused = || CoreError::new(ErrorCode::Unauthenticated, "no valid credential");
-        let token = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
+        let Some(header) = headers.get(header::AUTHORIZATION) else {
+            if let Some(cookie) = browser::cookie(headers, browser::cookie_name(on.insecure))
+                && let Some(session) = self.session(on, &cookie, touch).await?
+            {
+                return Ok(Identity {
+                    caller: Caller::Client {
+                        via: session.via,
+                        actor: session.actor,
+                    },
+                    session: Some(Live {
+                        cookie,
+                        csrf: session.csrf,
+                    }),
+                });
+            }
+            let password = store::password_hash(&*self.db)
+                .await
+                .map_err(|e| internal("cannot read the password", e))?;
+            return Err(if password.is_none() {
+                CoreError::new(
+                    ErrorCode::SetupNeeded,
+                    "no password is set: use the setup code",
+                )
+            } else {
+                refused()
+            });
+        };
+        let token = header
+            .to_str()
+            .ok()
             .and_then(|v| {
                 let (scheme, token) = v.split_once(' ')?;
                 scheme
@@ -160,9 +234,12 @@ impl Auth {
         if client.disabled || claims.generation != client.generation {
             return Err(refused());
         }
-        Ok(Caller::Client {
-            via: VIA_LOCAL.into(),
-            actor: client.name,
+        Ok(Identity {
+            caller: Caller::Client {
+                via: VIA_LOCAL.into(),
+                actor: Some(client.name),
+            },
+            session: None,
         })
     }
 

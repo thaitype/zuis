@@ -32,6 +32,8 @@ fn t11_every_route_is_in_the_document() {
             "delete /v1/bots/{name}",
             "delete /v1/profiles/{name}",
             "get /v1/auth/clients",
+            "get /v1/auth/log",
+            "get /v1/auth/session",
             "get /v1/auth/status",
             "get /v1/bots",
             "get /v1/bots/{name}",
@@ -46,6 +48,12 @@ fn t11_every_route_is_in_the_document() {
             "post /v1/auth/clients/{name}/disable",
             "post /v1/auth/clients/{name}/enable",
             "post /v1/auth/clients/{name}/rotate",
+            "post /v1/auth/login",
+            "post /v1/auth/logout",
+            "post /v1/auth/password",
+            "post /v1/auth/setup",
+            "post /v1/auth/setup-code",
+            "post /v1/auth/sign-out-all",
             "post /v1/auth/token",
             "post /v1/bots",
             "post /v1/bots/{name}/interrupt",
@@ -82,7 +90,8 @@ fn t11_query_parameters_are_optional_and_in_the_query() {
     assert_eq!(
         queries,
         [
-            "after", "force", "format", "limit", "limit", "lines", "offset", "q", "since", "source"
+            "after", "force", "format", "limit", "limit", "limit", "lines", "offset", "q", "since",
+            "source"
         ]
     );
 }

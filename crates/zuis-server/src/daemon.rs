@@ -200,7 +200,23 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     } else {
         Auth::off(registry.db())
     }
-    .with_config_home(dirs.config_home.clone());
+    .with_config_home(dirs.config_home.clone())
+    .with_insecure_http(options.auth.allow_insecure_http);
+    // While no password is set, a browser needs this code to set one.
+    let code = auth
+        .start_setup(std::time::Instant::now())
+        .await
+        .map_err(|e| {
+            StartError::Auth(ConfigError {
+                variable: "setup code".into(),
+                reason: e.message,
+            })
+        })?;
+    if let Some(code) = code {
+        eprintln!(
+            "zuisd: no password is set. The setup code is {code}; it works once, for 30 minutes"
+        );
+    }
 
     let engine = Arc::new(HerdrEngine::new(herdr));
     match engine.check().await {

@@ -198,6 +198,268 @@
         }
       }
     },
+    "/v1/auth/log": {
+      "get": {
+        "tags": [
+          "super::session"
+        ],
+        "operationId": "audit_log",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 1000; 50 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/login": {
+      "post": {
+        "tags": [
+          "super::session"
+        ],
+        "operationId": "login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "super::session"
+        ],
+        "operationId": "logout",
+        "responses": {
+          "204": {
+            "description": "The session ended"
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/password": {
+      "post": {
+        "tags": [
+          "super::session"
+        ],
+        "operationId": "change_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The password was changed"
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/session": {
+      "get": {
+        "tags": [
+          "super::session"
+        ],
+        "operationId": "get_session",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/setup": {
+      "post": {
+        "tags": [
+          "super::session"
+        ],
+        "operationId": "setup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/setup-code": {
+      "post": {
+        "tags": [
+          "super::session"
+        ],
+        "operationId": "setup_code",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupCode"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/sign-out-all": {
+      "post": {
+        "tags": [
+          "super::session"
+        ],
+        "operationId": "sign_out_all",
+        "responses": {
+          "204": {
+            "description": "Every session ended"
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/status": {
       "get": {
         "tags": [
@@ -1129,6 +1391,96 @@
           }
         }
       },
+      "AuditList": {
+        "type": "object",
+        "description": "The newest rows first.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditRow"
+            }
+          }
+        }
+      },
+      "AuditRow": {
+        "type": "object",
+        "description": "One row of the audit log. Never holds the text of a message or keys.",
+        "required": [
+          "at",
+          "via",
+          "action",
+          "outcome"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "The method and route, such as `POST /v1/bots/{name}/messages`."
+          },
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`ok`, or `failed:<status>`."
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes of a message or keys.",
+            "minimum": 0
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bot, profile or client."
+          },
+          "via": {
+            "type": "string"
+          }
+        }
+      },
+      "AuthSession": {
+        "type": "object",
+        "description": "Who the request is (`GET /v1/auth/session`), and what a login answers with.",
+        "required": [
+          "via"
+        ],
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client's name; none for a browser signed in by password."
+          },
+          "csrf": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a session of a browser: the value to send in `X-Zuis-CSRF` with each\nwrite. `null` for a request that came in with a token, or with no auth."
+          },
+          "via": {
+            "type": "string",
+            "description": "`web-password`, `client-local`, ..., or `none` while auth is off."
+          }
+        }
+      },
       "AuthStatus": {
         "type": "object",
         "description": "How to authenticate to this zuisd (`GET /v1/auth/status`). Open on the same\nterms as the status of a bot (API-1): a client keeps a way it does not know.",
@@ -1533,6 +1885,19 @@
         },
         "additionalProperties": false
       },
+      "LoginRequest": {
+        "type": "object",
+        "description": "`POST /v1/auth/login`.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "OidcStatus": {
         "type": "object",
         "required": [
@@ -1549,6 +1914,25 @@
             "description": "Where the identity provider gives a token to a machine client."
           }
         }
+      },
+      "PasswordChange": {
+        "type": "object",
+        "description": "`POST /v1/auth/password`.",
+        "required": [
+          "current",
+          "new"
+        ],
+        "properties": {
+          "current": {
+            "type": "string",
+            "description": "The password there is."
+          },
+          "new": {
+            "type": "string",
+            "description": "The one to set: 12 characters to 1024 bytes."
+          }
+        },
+        "additionalProperties": false
       },
       "ProfileInfo": {
         "type": "object",
@@ -1844,6 +2228,35 @@
             "description": "The newest first."
           }
         }
+      },
+      "SetupCode": {
+        "type": "object",
+        "description": "A new setup code (`POST /v1/auth/setup-code`).",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        }
+      },
+      "SetupRequest": {
+        "type": "object",
+        "description": "`POST /v1/auth/setup`: the setup code that zuisd printed, and the password\nto set: 12 characters to 1024 bytes.",
+        "required": [
+          "code",
+          "password"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "StartBot": {
         "type": "object",

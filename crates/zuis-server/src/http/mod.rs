@@ -7,6 +7,7 @@ mod error;
 mod events;
 mod guard;
 mod routes;
+mod session;
 mod token;
 mod ui;
 

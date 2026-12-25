@@ -9,15 +9,17 @@ use std::time::Duration;
 use axum::Extension;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use tokio::time::{MissedTickBehavior, interval};
 use zuis_api::{Event, EventChannel};
-use zuis_core::{BotName, Caller, Command, CommandOutput, ScreenRequest};
+use zuis_core::{BotName, Command, CommandOutput, ScreenRequest};
 
 use super::App;
 use super::error::Failure;
+use super::guard::own_origin;
 use super::routes::Name;
+use crate::auth::Identity;
 
 /// Each open socket reads its bot this often.
 const EVERY: Duration = Duration::from_millis(250);
@@ -76,20 +78,6 @@ async fn transcript_sample(app: &App, bot: &BotName) -> Option<u64> {
     }
 }
 
-/// A browser sends the origin of the page with every WebSocket, and lets any
-/// page open one to any address. Programs that are not browsers send none.
-fn own_origin(headers: &HeaderMap) -> bool {
-    let Some(origin) = headers.get(header::ORIGIN) else {
-        return true;
-    };
-    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
-    let authority = origin.to_str().ok().and_then(|o| {
-        o.strip_prefix("http://")
-            .or_else(|| o.strip_prefix("https://"))
-    });
-    matches!((authority, host), (Some(a), Some(h)) if a.eq_ignore_ascii_case(h))
-}
-
 #[utoipa::path(get, path = "/v1/bots/{name}/events", params(("name" = String, Path)),
     responses((status = 101, description = "A WebSocket that sends `Event` messages", body = Event),
         (status = "default", body = zuis_api::ErrorEnvelope)))]
@@ -97,10 +85,14 @@ pub(super) async fn events(
     State(app): State<Arc<App>>,
     Name(bot): Name,
     headers: HeaderMap,
-    Extension(caller): Extension<Caller>,
+    Extension(identity): Extension<Identity>,
     socket: WebSocketUpgrade,
 ) -> Result<Response, Failure> {
-    if !own_origin(&headers) {
+    // A browser sends the origin of the page with every WebSocket, and lets any
+    // page open one to any address. A program that is not a browser sends none,
+    // which is fine with a token, but not with the cookie of a browser.
+    let by_cookie = identity.session.is_some();
+    if !own_origin(&headers, app.public_url.as_deref(), by_cookie) {
         return Err(Failure::new(
             StatusCode::FORBIDDEN,
             "forbidden_origin",
@@ -109,9 +101,9 @@ pub(super) async fn events(
     }
     app.execute(Command::GetBot { bot: bot.clone() }).await?;
     // The page has nothing to say on this socket.
-    Ok(socket
-        .max_message_size(1024)
-        .on_upgrade(move |socket| super::CALLER.scope(caller, watch(app, bot, headers, socket))))
+    Ok(socket.max_message_size(1024).on_upgrade(move |socket| {
+        super::CALLER.scope(identity.caller, watch(app, bot, headers, socket))
+    }))
 }
 
 /// Samples one bot for as long as its socket is open.
@@ -126,7 +118,9 @@ async fn watch(app: Arc<App>, bot: BotName, headers: HeaderMap, mut socket: WebS
     while !*closing.borrow() {
         tokio::select! {
             _ = tick.tick() => {
-                if app.auth.authenticate(&headers).await.is_err() {
+                // A socket does not keep a session alive: the page reads over HTTP,
+                // which does.
+                if app.auth.authenticate(&headers, false).await.is_err() {
                     return;
                 }
                 let samples = [
@@ -161,6 +155,8 @@ async fn watch(app: Arc<App>, bot: BotName, headers: HeaderMap, mut socket: WebS
 
 #[cfg(test)]
 mod tests {
+    use axum::http::header;
+
     use super::*;
 
     fn told(samples: &[Option<u64>]) -> Vec<bool> {
@@ -200,7 +196,7 @@ mod tests {
             if let Some(origin) = origin {
                 headers.insert(header::ORIGIN, origin.parse().expect("origin"));
             }
-            own_origin(&headers)
+            own_origin(&headers, None, false)
         };
         assert!(with(None));
         assert!(with(Some("http://127.0.0.1:7420")));

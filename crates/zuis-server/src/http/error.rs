@@ -7,7 +7,8 @@ use zuis_core::{CoreError, ErrorCode};
 pub fn status_of(code: ErrorCode) -> StatusCode {
     use ErrorCode as C;
     match code {
-        C::InvalidRequest | C::InvalidKey => StatusCode::BAD_REQUEST,
+        C::InvalidRequest | C::InvalidKey | C::SetupCodeInvalid => StatusCode::BAD_REQUEST,
+        C::CsrfFailed => StatusCode::FORBIDDEN,
         C::BotNotFound | C::ProfileNotFound | C::ClientNotFound => StatusCode::NOT_FOUND,
         C::BotExists
         | C::ProfileExists
@@ -17,6 +18,7 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
         | C::HomeNotAllowed
         | C::ClientExists
         | C::ClientInUse
+        | C::SetupDone
         | C::BotRunning
         | C::BotNotStarted
         | C::StaleEpoch
@@ -35,7 +37,7 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
             StatusCode::UNPROCESSABLE_ENTITY
         }
         C::BotBusy | C::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
-        C::Unauthenticated | C::InvalidClient => StatusCode::UNAUTHORIZED,
+        C::Unauthenticated | C::InvalidClient | C::SetupNeeded => StatusCode::UNAUTHORIZED,
         C::EngineFailed | C::StartFailed | C::ContinueFailed => StatusCode::BAD_GATEWAY,
         C::EngineUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         C::StartTimeout => StatusCode::GATEWAY_TIMEOUT,
@@ -44,7 +46,7 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
 }
 
 #[derive(Debug)]
-pub(crate) struct Failure(StatusCode, ApiError);
+pub(crate) struct Failure(StatusCode, ApiError, Option<u64>);
 
 impl Failure {
     /// For what only HTTP can get wrong.
@@ -57,7 +59,14 @@ impl Failure {
                 retry_safe: false,
                 detail: None,
             },
+            None,
         )
+    }
+
+    /// Says how many seconds to wait, in `Retry-After`.
+    pub(crate) fn with_retry_after(mut self, seconds: u64) -> Self {
+        self.2 = Some(seconds);
+        self
     }
 
     pub(crate) fn invalid(message: impl Into<String>) -> Self {
@@ -81,12 +90,21 @@ impl From<CoreError> for Failure {
                 retry_safe: error.retry_safe,
                 detail: error.detail,
             },
+            None,
         )
     }
 }
 
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
-        (self.0, Json(ErrorEnvelope { error: self.1 })).into_response()
+        let mut response = (self.0, Json(ErrorEnvelope { error: self.1 })).into_response();
+        if let Some(seconds) = self.2
+            && let Ok(value) = axum::http::HeaderValue::from_str(&seconds.to_string())
+        {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, value);
+        }
+        response
     }
 }

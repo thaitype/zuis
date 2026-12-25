@@ -583,3 +583,150 @@ async fn t31_a_home_over_the_secrets_is_refused_and_an_older_bot_with_one_is_war
         );
     }
 }
+
+/// The lines zuisd writes to standard error from now on.
+fn stderr_lines(child: &mut Zuisd) -> mpsc::Receiver<String> {
+    let stderr = child.0.stderr.take().expect("stderr");
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    receiver
+}
+
+/// The setup code zuisd printed at start.
+fn printed_code(lines: &mpsc::Receiver<String>) -> Option<String> {
+    while let Ok(line) = lines.recv_timeout(Duration::from_secs(1)) {
+        if let Some((_, rest)) = line.split_once("The setup code is ") {
+            return rest.split(';').next().map(str::to_owned);
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn t41_the_setup_code_is_printed_until_a_password_is_set() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut first = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut first).expect("start");
+    let lines = stderr_lines(&mut first);
+    let code = printed_code(&lines).expect("a setup code on standard error");
+    assert_eq!(code.len(), 8, "{code}");
+    let http = reqwest::Client::new();
+    // A browser is told to set up.
+    let answer = http
+        .get(format!("{url}/v1/bots"))
+        .send()
+        .await
+        .expect("get");
+    assert_eq!(answer.status(), 401);
+    let body: serde_json::Value = answer.json().await.expect("json");
+    assert_eq!(body["error"]["code"], "setup_needed");
+    // The printed code sets the password and signs the browser in.
+    let setup = http
+        .post(format!("{url}/v1/auth/setup"))
+        .header("content-type", "application/json")
+        .body(format!(
+            r#"{{"code":"{code}","password":"a long enough password"}}"#
+        ))
+        .send()
+        .await
+        .expect("setup");
+    assert_eq!(setup.status(), 200);
+    let cookie = setup.headers()["set-cookie"].to_str().expect("cookie");
+    let pair = cookie.split(';').next().expect("pair").to_owned();
+    assert!(pair.starts_with("__Host-zuis_session="), "{pair}");
+    let bots = http
+        .get(format!("{url}/v1/bots"))
+        .header("cookie", pair)
+        .send()
+        .await
+        .expect("bots");
+    assert_eq!(bots.status(), 200);
+    stop(first);
+
+    // The password is kept, and so no code is printed again; and the session,
+    // which is in the database, outlives the restart.
+    let mut again = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut again).expect("start again");
+    let lines = stderr_lines(&mut again);
+    assert_eq!(printed_code(&lines), None);
+    let kept = http
+        .get(format!("{url}/v1/bots"))
+        .header("cookie", cookie.split(';').next().expect("pair"))
+        .send()
+        .await
+        .expect("bots");
+    assert_eq!(kept.status(), 200, "a session outlives a restart");
+    stop(again);
+}
+
+#[tokio::test]
+async fn t41_with_the_insecure_opt_in_the_cookie_is_plain() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut child = zuisd_with(
+        &dir,
+        &["--listen", "127.0.0.1:0"],
+        &[("ZUIS_AUTH_ALLOW_INSECURE_HTTP", "true")],
+    );
+    let url = started(&mut child).expect("start");
+    let lines = stderr_lines(&mut child);
+    let code = printed_code(&lines).expect("code");
+    let setup = reqwest::Client::new()
+        .post(format!("{url}/v1/auth/setup"))
+        .header("content-type", "application/json")
+        .body(format!(
+            r#"{{"code":"{code}","password":"a long enough password"}}"#
+        ))
+        .send()
+        .await
+        .expect("setup");
+    assert_eq!(setup.status(), 200);
+    let cookie = setup.headers()["set-cookie"].to_str().expect("cookie");
+    assert!(cookie.starts_with("zuis_session="), "{cookie}");
+    assert!(!cookie.contains("Secure"), "{cookie}");
+    assert!(
+        cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"),
+        "{cookie}"
+    );
+    stop(child);
+}
+
+#[tokio::test]
+async fn t41_with_auth_off_there_is_no_session_to_make() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut child = zuisd_with(
+        &dir,
+        &["--listen", "127.0.0.1:0"],
+        &[("ZUIS_AUTH", "false")],
+    );
+    let url = started(&mut child).expect("start");
+    let lines = stderr_lines(&mut child);
+    assert_eq!(printed_code(&lines), None, "no password is asked for");
+    let http = reqwest::Client::new();
+    for path in ["login", "setup"] {
+        let answer = http
+            .post(format!("{url}/v1/auth/{path}"))
+            .header("content-type", "application/json")
+            .body(r#"{"password":"a long enough password","code":"ABCDEFGH"}"#)
+            .send()
+            .await
+            .expect("answer");
+        assert_eq!(answer.status(), 400, "{path}");
+    }
+    let session: serde_json::Value = http
+        .get(format!("{url}/v1/auth/session"))
+        .send()
+        .await
+        .expect("session")
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(session["via"], "none");
+    assert_eq!(session["csrf"], serde_json::Value::Null);
+    stop(child);
+}

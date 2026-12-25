@@ -40,6 +40,15 @@ pub enum ErrorCode {
     Unauthenticated,
     /// The client name or secret of a token request is wrong, or the client is off.
     InvalidClient,
+    /// A browser that has no session, while no password is set (SERVER-5).
+    SetupNeeded,
+    /// A write made with the session cookie that lacks the CSRF value or an
+    /// `Origin` of zuisd's own.
+    CsrfFailed,
+    /// The setup code is not the live one: wrong, used, expired or void.
+    SetupCodeInvalid,
+    /// There is no setup code in play, and a password is set.
+    SetupDone,
     /// Too many tries of a secret (SERVER-5).
     TooManyAttempts,
     /// A client of that name is there already.
@@ -90,6 +99,10 @@ impl ErrorCode {
             Self::StartTimeout => "start_timeout",
             Self::Unauthenticated => "unauthenticated",
             Self::InvalidClient => "invalid_client",
+            Self::SetupNeeded => "setup_needed",
+            Self::CsrfFailed => "csrf_failed",
+            Self::SetupCodeInvalid => "setup_code_invalid",
+            Self::SetupDone => "setup_done",
             Self::TooManyAttempts => "too_many_attempts",
             Self::HomeNotAllowed => "home_not_allowed",
             Self::ClientExists => "client_exists",

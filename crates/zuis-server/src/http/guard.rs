@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
@@ -147,8 +147,21 @@ pub(super) async fn authenticate(
     if public(request.method(), request.uri().path()) {
         return next.run(request).await;
     }
-    match app.auth.authenticate(request.headers()).await {
-        Ok(caller) => {
+    match app.auth.authenticate(request.headers(), true).await {
+        Ok(identity) => {
+            // A session is a browser's: it holds the cookie that any page can make
+            // the browser send, so a write needs more than the cookie.
+            if let Some(session) = &identity.session
+                && !matches!(
+                    *request.method(),
+                    Method::GET | Method::HEAD | Method::OPTIONS
+                )
+                && let Err(failure) = csrf(&app, request.headers(), &session.csrf)
+            {
+                return failure.into_response();
+            }
+            let caller = identity.caller.clone();
+            request.extensions_mut().insert(identity);
             request.extensions_mut().insert(caller.clone());
             super::CALLER.scope(caller, next.run(request)).await
         }
@@ -159,6 +172,50 @@ pub(super) async fn authenticate(
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
             response
         }
+    }
+}
+
+/// Whether a request that names an `Origin` names zuisd's own: this host, or
+/// `ZUIS_PUBLIC_URL`. With `required`, a request with none is refused too, as a
+/// browser always sends one with a write.
+pub(super) fn own_origin(headers: &HeaderMap, public: Option<&str>, required: bool) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return !required;
+    };
+    let Ok(origin) = origin.to_str() else {
+        return false;
+    };
+    if public.is_some_and(|p| p.eq_ignore_ascii_case(origin)) {
+        return true;
+    }
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    let authority = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"));
+    matches!((authority, host), (Some(a), Some(h)) if a.eq_ignore_ascii_case(h))
+}
+
+const CSRF_HEADER: &str = "x-zuis-csrf";
+
+fn csrf_failed(message: &str) -> Failure {
+    Failure::new(StatusCode::FORBIDDEN, "csrf_failed", message)
+}
+
+/// A write made with the session cookie: the CSRF value of the session in
+/// `X-Zuis-CSRF`, and an `Origin` of zuisd's own (SERVER-5).
+fn csrf(app: &App, headers: &HeaderMap, expected: &str) -> Result<(), Failure> {
+    if !own_origin(headers, app.public_url.as_deref(), true) {
+        return Err(csrf_failed(
+            "a write with a session needs an Origin of zuisd's own",
+        ));
+    }
+    let sent = headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok());
+    if sent.is_some_and(|s| crate::auth::crypto::same(s.as_bytes(), expected.as_bytes())) {
+        Ok(())
+    } else {
+        Err(csrf_failed(
+            "a write with a session needs its X-Zuis-CSRF value",
+        ))
     }
 }
 

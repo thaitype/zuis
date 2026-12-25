@@ -22,6 +22,8 @@ pub(super) struct Note {
     /// Who made a request that has no caller yet: the client name of a token
     /// request.
     actor: Option<String>,
+    /// The way of a request that has no caller yet: a login or a setup.
+    via: Option<String>,
 }
 
 tokio::task_local! {
@@ -35,6 +37,11 @@ fn note(change: impl FnOnce(&mut Note)) {
 /// The size of the message or keys of this request.
 pub(super) fn note_size(bytes: usize) {
     note(|n| n.size = i64::try_from(bytes).ok());
+}
+
+/// The way a request that makes a session came in by.
+pub(super) fn note_via(via: &str) {
+    note(|n| n.via = Some(via.to_owned()));
 }
 
 /// The client that a token request named.
@@ -80,10 +87,13 @@ pub(super) async fn audit(State(app): State<Arc<App>>, request: Request, next: N
     let entry = {
         let note = shared.lock().unwrap_or_else(PoisonError::into_inner);
         let (via, actor) = match caller {
-            Some(Caller::Client { via, actor }) => (via, Some(actor)),
+            Some(Caller::Client { via, actor }) => (via, actor),
             // Auth is off: nobody proved anything.
             _ if !app.auth.enabled() => (VIA_NONE.to_owned(), None),
-            _ => (VIA_LOCAL.to_owned(), note.actor.clone()),
+            _ => (
+                note.via.clone().unwrap_or_else(|| VIA_LOCAL.to_owned()),
+                note.actor.clone(),
+            ),
         };
         let outcome = if response.status().is_success() {
             "ok".to_owned()

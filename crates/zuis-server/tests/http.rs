@@ -212,6 +212,10 @@ fn t10_every_code_has_its_status() {
         (C::TooManyAttempts, 429),
         (C::Unauthenticated, 401),
         (C::InvalidClient, 401),
+        (C::SetupNeeded, 401),
+        (C::CsrfFailed, 403),
+        (C::SetupCodeInvalid, 400),
+        (C::SetupDone, 409),
         (C::HomeNotAllowed, 409),
         (C::EngineFailed, 502),
         (C::StartFailed, 502),
@@ -1020,23 +1024,32 @@ async fn t30_every_route_needs_a_credential_except_the_public_ones() {
         (Method::POST, "/v1/auth/clients/ci/disable"),
         (Method::POST, "/v1/auth/clients/ci/enable"),
         (Method::POST, "/v1/auth/clients/ci/rotate"),
+        (Method::POST, "/v1/auth/logout"),
+        (Method::POST, "/v1/auth/sign-out-all"),
+        (Method::POST, "/v1/auth/password"),
+        (Method::POST, "/v1/auth/setup-code"),
+        (Method::GET, "/v1/auth/session"),
     ];
     for (method, path) in guarded {
+        // A browser while no password is set is sent to the setup; a program
+        // that sent a token that does not hold is not.
         let headers = [ANON, JSON];
         let (status, body, answer) = s.raw(method.clone(), path, &headers, "{}").await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
-        assert_eq!(body["error"]["code"], "unauthenticated", "{method} {path}");
+        assert_eq!(body["error"]["code"], "setup_needed", "{method} {path}");
         assert_eq!(answer["www-authenticate"], "Bearer");
+        let headers = [("authorization", "Bearer nope"), JSON];
+        let (status, body, _) = s.raw(method.clone(), path, &headers, "{}").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        assert_eq!(body["error"]["code"], "unauthenticated", "{method} {path}");
     }
     // The public ones answer without a credential.
     for path in ["/openapi.json", "/v1/auth/status", "/", "/bots/a"] {
         let (status, _, _) = s.raw(Method::GET, path, &[ANON], "").await;
         assert_eq!(status, StatusCode::OK, "{path}");
     }
-    // These are public, and their handlers are not built yet: not 401.
+    // These are public, and not 401. OIDC is not built yet.
     for (method, path) in [
-        (Method::POST, "/v1/auth/setup"),
-        (Method::POST, "/v1/auth/login"),
         (Method::GET, "/v1/auth/oidc/start"),
         (Method::GET, "/v1/auth/oidc/callback"),
     ] {
@@ -1353,7 +1366,7 @@ async fn t30_status_says_how_to_get_a_token() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        json!({"auth": true, "ways": ["token"], "token_url": format!("{}/v1/auth/token", s.url), "oidc": null})
+        json!({"auth": true, "ways": ["token", "password"], "token_url": format!("{}/v1/auth/token", s.url), "oidc": null})
     );
 }
 
@@ -1787,4 +1800,568 @@ async fn t32_client_changes_are_audited_by_name_and_never_with_a_secret() {
     for secret in [&made["secret"], &rotated["secret"]] {
         assert!(!all.contains(secret.as_str().unwrap()));
     }
+}
+
+// ---- browsers: the password, sessions and CSRF (SERVER-5) ----
+
+const PASSWORD: &str = "a long enough password";
+
+/// A browser that is signed in.
+struct Browser {
+    /// `name=value`, as the browser sends it.
+    cookie: String,
+    csrf: String,
+}
+
+impl Server {
+    /// A setup code, asked for with the token of `local`.
+    async fn code(&self) -> String {
+        let (status, body, _) = self
+            .raw(Method::POST, "/v1/auth/setup-code", &[JSON], "{}")
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["code"].as_str().expect("code").to_owned()
+    }
+
+    /// A request from a page of zuisd's own, with or without a session.
+    async fn page(
+        &self,
+        method: Method,
+        path: &str,
+        who: Option<&Browser>,
+        body: &str,
+    ) -> (StatusCode, Value, reqwest::header::HeaderMap) {
+        let origin = self.url.clone();
+        let mut headers = vec![ANON, JSON, ("origin", origin.as_str())];
+        let cookie;
+        let csrf;
+        if let Some(who) = who {
+            cookie = who.cookie.clone();
+            csrf = who.csrf.clone();
+            headers.push(("cookie", cookie.as_str()));
+            headers.push(("x-zuis-csrf", csrf.as_str()));
+        }
+        self.raw(method, path, &headers, body).await
+    }
+
+    /// Sets the password with a new code, and signs in.
+    async fn sign_up(&self) -> Browser {
+        let body = json!({"code": self.code().await, "password": PASSWORD}).to_string();
+        let (status, answer, headers) =
+            self.page(Method::POST, "/v1/auth/setup", None, &body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        browser_of(&answer, &headers)
+    }
+
+    async fn log_in(&self, password: &str) -> (StatusCode, Value, reqwest::header::HeaderMap) {
+        let body = json!({"password": password}).to_string();
+        self.page(Method::POST, "/v1/auth/login", None, &body).await
+    }
+}
+
+fn browser_of(body: &Value, headers: &reqwest::header::HeaderMap) -> Browser {
+    let set = headers["set-cookie"].to_str().expect("cookie");
+    Browser {
+        cookie: set.split(';').next().expect("pair").to_owned(),
+        csrf: body["csrf"].as_str().expect("csrf").to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn t40_the_setup_code_sets_the_password_and_signs_in() {
+    let s = serve().await;
+    // No code that is guessed works, and a short password costs no try.
+    let body = json!({"code": "ABCDEFGH", "password": PASSWORD}).to_string();
+    let (status, answer, _) = s.page(Method::POST, "/v1/auth/setup", None, &body).await;
+    assert_eq!(
+        (status.as_u16(), code(&answer)),
+        (400, Some("setup_code_invalid"))
+    );
+    let one = s.code().await;
+    let short = json!({"code": one, "password": "eleven char"}).to_string();
+    let (status, answer, _) = s.page(Method::POST, "/v1/auth/setup", None, &short).await;
+    assert_eq!(
+        (status.as_u16(), code(&answer)),
+        (400, Some("invalid_request"))
+    );
+    let long = json!({"code": one, "password": "x".repeat(1025)}).to_string();
+    let (status, _, _) = s.page(Method::POST, "/v1/auth/setup", None, &long).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let good = json!({"code": one.to_lowercase(), "password": PASSWORD}).to_string();
+    let (status, answer, headers) = s.page(Method::POST, "/v1/auth/setup", None, &good).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["via"], "web-password");
+    assert_eq!(answer["actor"], Value::Null);
+    let cookie = headers["set-cookie"].to_str().expect("cookie");
+    assert!(cookie.starts_with("__Host-zuis_session="), "{cookie}");
+    for part in [
+        "HttpOnly",
+        "Secure",
+        "SameSite=Lax",
+        "Path=/",
+        "Max-Age=604800",
+    ] {
+        assert!(cookie.contains(part), "{part} in {cookie}");
+    }
+    assert!(!cookie.contains("Domain"), "{cookie}");
+    assert_eq!(headers["cache-control"], "no-store");
+
+    // The code worked once.
+    let (status, answer, _) = s.page(Method::POST, "/v1/auth/setup", None, &good).await;
+    assert_eq!((status.as_u16(), code(&answer)), (409, Some("setup_done")));
+    // Only a hash of the cookie and an argon2id hash of the password are kept.
+    let db = s.store();
+    let hash = zuis_store::auth::password_hash(&db)
+        .await
+        .expect("hash")
+        .expect("set");
+    assert!(
+        hash.starts_with("$argon2id$") && !hash.contains(PASSWORD),
+        "{hash}"
+    );
+    let value = cookie.split(['=', ';']).nth(1).expect("value");
+    let sessions = zuis_store::auth::sessions(&db).await.expect("sessions");
+    assert_eq!(sessions.len(), 1);
+    assert!(
+        zuis_store::auth::session(&db, value)
+            .await
+            .expect("read")
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn t40_five_wrong_tries_void_the_code() {
+    let s = serve().await;
+    let real = s.code().await;
+    for _ in 0..5 {
+        let body = json!({"code": "WRONG000", "password": PASSWORD}).to_string();
+        let (status, _, _) = s.page(Method::POST, "/v1/auth/setup", None, &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let body = json!({"code": real, "password": PASSWORD}).to_string();
+    let (status, answer, _) = s.page(Method::POST, "/v1/auth/setup", None, &body).await;
+    assert_eq!(
+        (status.as_u16(), code(&answer)),
+        (400, Some("setup_code_invalid"))
+    );
+    assert_eq!(
+        zuis_store::auth::password_hash(&s.store())
+            .await
+            .expect("hash"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn t40_a_session_reads_and_a_write_needs_the_csrf_value_and_an_own_origin() {
+    let s = serve().await;
+    let who = s.sign_up().await;
+    let (status, body, _) = s
+        .page(Method::GET, "/v1/auth/session", Some(&who), "")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["via"].as_str(), body["csrf"].as_str()),
+        (Some("web-password"), Some(who.csrf.as_str()))
+    );
+    let (status, _, _) = s.page(Method::GET, "/v1/bots", Some(&who), "").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let make = json!({"name": "a", "profile": "claude"}).to_string();
+    let cookie = who.cookie.as_str();
+    let wrong = ["not-it", ""];
+    for (headers, why) in [
+        (
+            vec![ANON, JSON, ("cookie", cookie), ("origin", s.url.as_str())],
+            "no csrf",
+        ),
+        (
+            vec![
+                ANON,
+                JSON,
+                ("cookie", cookie),
+                ("origin", s.url.as_str()),
+                ("x-zuis-csrf", wrong[0]),
+            ],
+            "wrong csrf",
+        ),
+        (
+            vec![
+                ANON,
+                JSON,
+                ("cookie", cookie),
+                ("x-zuis-csrf", who.csrf.as_str()),
+            ],
+            "no origin",
+        ),
+        (
+            vec![
+                ANON,
+                JSON,
+                ("cookie", cookie),
+                ("origin", "http://evil.example"),
+                ("x-zuis-csrf", who.csrf.as_str()),
+            ],
+            "other origin",
+        ),
+        (
+            vec![
+                ANON,
+                JSON,
+                ("cookie", cookie),
+                ("origin", "null"),
+                ("x-zuis-csrf", who.csrf.as_str()),
+            ],
+            "null origin",
+        ),
+    ] {
+        let (status, body, _) = s.raw(Method::POST, "/v1/bots", &headers, &make).await;
+        assert_eq!(
+            (status.as_u16(), code(&body)),
+            (403, Some("csrf_failed")),
+            "{why}"
+        );
+    }
+    assert!(
+        s.client
+            .bots(None, None, None)
+            .await
+            .expect("bots")
+            .items
+            .is_empty()
+    );
+    let (status, body, _) = s.page(Method::POST, "/v1/bots", Some(&who), &make).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // A token needs neither.
+    let (status, _, _) = s.raw(Method::DELETE, "/v1/bots/a", &[], "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn t40_login_checks_the_password_and_waits_longer_after_each_failure() {
+    let s = serve().await;
+    // No password yet.
+    let (status, body, _) = s.log_in(PASSWORD).await;
+    assert_eq!((status.as_u16(), code(&body)), (401, Some("setup_needed")));
+    s.sign_up().await;
+    let (status, body, headers) = s.log_in("not the password!").await;
+    assert_eq!(
+        (status.as_u16(), code(&body)),
+        (401, Some("unauthenticated"))
+    );
+    assert!(headers.get("set-cookie").is_none());
+    // The next try waits, also with the right password.
+    let (status, body, headers) = s.log_in(PASSWORD).await;
+    assert_eq!(
+        (status.as_u16(), code(&body)),
+        (429, Some("too_many_attempts"))
+    );
+    assert_eq!(headers["retry-after"], "1");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (status, body, headers) = s.log_in(PASSWORD).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        headers["set-cookie"]
+            .to_str()
+            .expect("cookie")
+            .starts_with("__Host-zuis_session=")
+    );
+    // Every login is a session of its own.
+    assert_eq!(
+        zuis_store::auth::sessions(&s.store())
+            .await
+            .expect("all")
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn t40_a_session_ends_after_12_hours_idle_and_7_days_in_all() {
+    let s = serve().await;
+    s.sign_up().await;
+    let db = s.store();
+    let now = now();
+    let make = |name: &'static str, created: i64, used: i64| {
+        let db = &db;
+        async move {
+            let cookie = format!("{name}-cookie-value");
+            zuis_store::auth::add_session(db, &cookie, "csrf", "web-password", None, created)
+                .await
+                .expect("session");
+            zuis_store::auth::touch_session(db, &cookie, used)
+                .await
+                .expect("touch");
+            Browser {
+                cookie: format!("__Host-zuis_session={cookie}"),
+                csrf: "csrf".into(),
+            }
+        }
+    };
+    let fresh = make("fresh", now - 100, now - 100).await;
+    let near_idle = make("near-idle", now - 3600, now - (12 * 3600 - 30)).await;
+    let idle = make("idle", now - 3600, now - 12 * 3600).await;
+    let near_old = make("near-old", now - (7 * 86400 - 30), now - 10).await;
+    let old = make("old", now - 7 * 86400, now - 10).await;
+    for (who, alive, why) in [
+        (&fresh, true, "fresh"),
+        (&near_idle, true, "just under 12 h idle"),
+        (&idle, false, "12 h idle"),
+        (&near_old, true, "just under 7 d"),
+        (&old, false, "7 d"),
+    ] {
+        let (status, body, _) = s.page(Method::GET, "/v1/bots", Some(who), "").await;
+        assert_eq!(status == StatusCode::OK, alive, "{why}: {body}");
+        if !alive {
+            assert_eq!(code(&body), Some("unauthenticated"), "{why}");
+        }
+    }
+    // An ended session is removed, not only refused.
+    let cookie = idle.cookie.split('=').nth(1).expect("value");
+    assert!(
+        zuis_store::auth::session(&db, cookie)
+            .await
+            .expect("read")
+            .is_none()
+    );
+    // Use keeps a session going: its last use moved up.
+    let value = near_idle.cookie.split('=').nth(1).expect("value");
+    let seen = zuis_store::auth::session(&db, value)
+        .await
+        .expect("read")
+        .expect("there");
+    assert!(seen.last_used_at >= now - 5, "{}", seen.last_used_at - now);
+}
+
+#[tokio::test]
+async fn t40_logout_sign_out_all_and_a_password_change() {
+    let s = serve().await;
+    let first = s.sign_up().await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (_, body, headers) = s.log_in(PASSWORD).await;
+    let second = browser_of(&body, &headers);
+    let alive = |who: &Browser| {
+        let who = Browser {
+            cookie: who.cookie.clone(),
+            csrf: who.csrf.clone(),
+        };
+        let s = &s;
+        async move { s.page(Method::GET, "/v1/bots", Some(&who), "").await.0 == StatusCode::OK }
+    };
+    // A password change ends the others but not the one that made it.
+    let change = json!({"current": PASSWORD, "new": "another long password"}).to_string();
+    let (status, body, _) = s
+        .page(Method::POST, "/v1/auth/password", Some(&first), &change)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(alive(&first).await);
+    assert!(!alive(&second).await);
+    // The old password is gone, the new one is the password.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(s.log_in(PASSWORD).await.0, StatusCode::UNAUTHORIZED);
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let (status, body, headers) = s.log_in("another long password").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let third = browser_of(&body, &headers);
+
+    // A wrong current password changes nothing.
+    let bad = json!({"current": "not the password", "new": "yet another password"}).to_string();
+    let (status, body, _) = s
+        .page(Method::POST, "/v1/auth/password", Some(&first), &bad)
+        .await;
+    assert_eq!(
+        (status.as_u16(), code(&body)),
+        (400, Some("invalid_request"))
+    );
+
+    let (status, _, headers) = s
+        .page(Method::POST, "/v1/auth/logout", Some(&third), "{}")
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(
+        headers["set-cookie"]
+            .to_str()
+            .expect("cookie")
+            .contains("Max-Age=0")
+    );
+    assert!(!alive(&third).await);
+    assert!(alive(&first).await, "logout ends one session only");
+
+    let (status, _, _) = s
+        .page(Method::POST, "/v1/auth/sign-out-all", Some(&first), "{}")
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!alive(&first).await);
+    assert!(
+        zuis_store::auth::sessions(&s.store())
+            .await
+            .expect("all")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn t40_a_new_setup_code_resets_the_password_and_ends_every_session() {
+    let s = serve().await;
+    let old = s.sign_up().await;
+    // A browser cannot ask: it needs a credential, and the cookie holds.
+    let (status, body, _) = s
+        .page(Method::POST, "/v1/auth/setup-code", Some(&old), "{}")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // With no code in play, and a password set, there is nothing to set up.
+    let (status, body, _) = s
+        .page(
+            Method::POST,
+            "/v1/auth/setup",
+            None,
+            &json!({"code": "ABCDEFGH", "password": PASSWORD}).to_string(),
+        )
+        .await;
+    assert_eq!(
+        (status.as_u16(), code(&body)),
+        (400, Some("setup_code_invalid"))
+    );
+    let new = json!({"code": body_code(&s).await, "password": "brand new password"}).to_string();
+    let (status, answer, headers) = s.page(Method::POST, "/v1/auth/setup", None, &new).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let fresh = browser_of(&answer, &headers);
+    let (status, _, _) = s.page(Method::GET, "/v1/bots", Some(&old), "").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = s.page(Method::GET, "/v1/bots", Some(&fresh), "").await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+async fn body_code(s: &Server) -> String {
+    s.code().await
+}
+
+#[tokio::test]
+async fn t40_a_cookie_and_a_token_are_not_mixed() {
+    let s = serve().await;
+    let who = s.sign_up().await;
+    // A token that does not hold is refused, though the cookie would hold.
+    let headers = [
+        ("authorization", "Bearer nope"),
+        ("cookie", who.cookie.as_str()),
+    ];
+    let (status, body, _) = s.raw(Method::GET, "/v1/bots", &headers, "").await;
+    assert_eq!(
+        (status.as_u16(), code(&body)),
+        (401, Some("unauthenticated"))
+    );
+    // The cookie of a made-up session, and one under another name, are not read.
+    for cookie in ["__Host-zuis_session=made-up", "zuis_session=made-up"] {
+        let (status, body, _) = s
+            .raw(Method::GET, "/v1/bots", &[ANON, ("cookie", cookie)], "")
+            .await;
+        assert_eq!(
+            (status.as_u16(), code(&body)),
+            (401, Some("unauthenticated")),
+            "{cookie}"
+        );
+    }
+    let value = who.cookie.replace("__Host-zuis_session", "zuis_session");
+    let (status, _, _) = s
+        .raw(
+            Method::GET,
+            "/v1/bots",
+            &[ANON, ("cookie", value.as_str())],
+            "",
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "the plain name is for the insecure opt-in"
+    );
+}
+
+#[tokio::test]
+async fn t40_the_log_is_read_newest_first_and_holds_no_password() {
+    let s = serve().await;
+    let who = s.sign_up().await;
+    s.log_in("this is wrong!!").await;
+    let (status, body, _) = s
+        .page(Method::GET, "/v1/auth/log?limit=3", Some(&who), "")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = body["items"].as_array().expect("items");
+    assert_eq!(rows.len(), 3, "{body}");
+    assert_eq!(rows[0]["action"], "POST /v1/auth/login");
+    assert_eq!(
+        (rows[0]["via"].as_str(), rows[0]["outcome"].as_str()),
+        (Some("web-password"), Some("failed:401"))
+    );
+    // The first of the three: the setup that made the password.
+    let (_, all, _) = s.raw(Method::GET, "/v1/auth/log", &[], "").await;
+    let all = all["items"].as_array().expect("items");
+    let setup = all
+        .iter()
+        .find(|r| r["action"] == "POST /v1/auth/setup")
+        .expect("setup row");
+    assert_eq!(
+        (setup["via"].as_str(), setup["outcome"].as_str()),
+        (Some("setup"), Some("ok"))
+    );
+    let text = all_text(&all);
+    for secret in [PASSWORD, "this is wrong!!", who.csrf.as_str()] {
+        assert!(!text.contains(secret), "{secret} is in the log");
+    }
+    assert!(all[0]["at"].as_str().is_some_and(|t| t.ends_with('Z')));
+    for query in ["limit=0", "limit=1001", "limit=x"] {
+        let (status, _, _) = s
+            .raw(Method::GET, &format!("/v1/auth/log?{query}"), &[], "")
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+    }
+}
+
+fn all_text(rows: &[Value]) -> String {
+    serde_json::to_string(rows).expect("json")
+}
+
+#[tokio::test]
+async fn t40_the_events_socket_takes_the_cookie_with_an_origin_and_ends_with_the_session() {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::{Error, client::IntoClientRequest};
+    let s = serve().await;
+    s.create("a").await;
+    let who = s.sign_up().await;
+    let url = format!("{}/v1/bots/a/events", s.url.replace("http", "ws"));
+    let connect = |origin: Option<String>| {
+        let mut request = url.clone().into_client_request().expect("request");
+        request
+            .headers_mut()
+            .insert("cookie", who.cookie.parse().expect("cookie"));
+        if let Some(origin) = origin {
+            request
+                .headers_mut()
+                .insert("origin", origin.parse().expect("origin"));
+        }
+        tokio_tungstenite::connect_async(request)
+    };
+    // The cookie without an Origin, or with another one, is a page of another site.
+    for origin in [None, Some("http://evil.example".to_owned())] {
+        match connect(origin).await {
+            Err(Error::Http(answer)) => assert_eq!(answer.status(), 403),
+            other => panic!("{other:?}"),
+        }
+    }
+    let (mut socket, _) = connect(Some(s.url.clone())).await.expect("open");
+    let (status, _, _) = s
+        .page(Method::POST, "/v1/auth/logout", Some(&who), "{}")
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let closed = tokio::time::timeout(Duration::from_secs(4), async {
+        while let Some(Ok(message)) = socket.next().await {
+            if message.is_close() {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the socket stayed open");
 }
