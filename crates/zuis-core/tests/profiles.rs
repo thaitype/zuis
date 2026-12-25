@@ -68,7 +68,10 @@ async fn a_profile_is_not_removed_while_a_bot_is_made_from_it() {
             profile: mine.clone(),
             home: None,
         };
-        tokio::spawn(async move { core.execute(&context, command).await })
+        {
+            let context = context.clone();
+            tokio::spawn(async move { core.execute(&context, command).await })
+        }
     };
     made.recv_timeout(Duration::from_secs(10)).expect("making");
     let removing = {

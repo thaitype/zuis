@@ -15,6 +15,9 @@ export type Turn = Schemas['Turn']
 // zuisd always sends it, as null when there is none.
 export type Transcript = Schemas['Transcript'] & { session_id: string | null }
 export type SessionInfo = Schemas['SessionInfo']
+/** Who this browser is (`GET /v1/auth/session`). */
+export type AuthSession = Schemas['AuthSession']
+export type AuthStatus = Schemas['AuthStatus']
 export type ErrorEnvelope = Schemas['ErrorEnvelope']
 export type BotEvent = Schemas['Event']
 export type KeyItem = Schemas['KeyItem']

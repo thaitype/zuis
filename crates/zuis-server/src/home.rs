@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use zuis_core::{BotName, CoreError, ErrorCode, HomeMaker};
@@ -13,6 +13,62 @@ const GITIGNORE: &str = ".env\n*.log\n";
 /// Makes homes under `base` unless a path is given.
 pub struct HomeDirs {
     pub base: PathBuf,
+    /// The user's home directory, which is never a bot's home.
+    pub user_home: Option<PathBuf>,
+    /// The config and state directories of zuisd: no home may be one, hold one
+    /// or lie inside one, so a bot is never given the client file or the
+    /// signing key (SERVER-4, SERVER-5).
+    pub protected: Vec<PathBuf>,
+}
+
+/// `path` with every link followed as far as it exists, and the rest kept.
+/// `None` when a `..` is left that cannot be resolved.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    let mut rest = Vec::new();
+    let mut here = path.to_path_buf();
+    loop {
+        if let Ok(mut done) = fs::canonicalize(&here) {
+            done.extend(rest.iter().rev());
+            return Some(done);
+        }
+        let name = here.file_name()?.to_owned();
+        rest.push(name);
+        here = here.parent()?.to_path_buf();
+    }
+}
+
+impl HomeDirs {
+    /// Homes under `base`, with nothing kept out.
+    pub fn in_dir(base: PathBuf) -> Self {
+        Self {
+            base,
+            user_home: None,
+            protected: Vec::new(),
+        }
+    }
+
+    /// Whether a bot may have `home`. The check uses the resolved paths.
+    pub fn allowed(&self, home: &Path) -> bool {
+        if home.components().any(|c| c == Component::ParentDir) && !home.exists() {
+            return false;
+        }
+        let Some(home) = resolved(home) else {
+            return false;
+        };
+        if self
+            .user_home
+            .as_deref()
+            .and_then(resolved)
+            .is_some_and(|user| user == home)
+        {
+            return false;
+        }
+        !self.protected.iter().any(|dir| {
+            // A directory that cannot be resolved is compared as it is.
+            let dir = resolved(dir).unwrap_or_else(|| dir.clone());
+            home.starts_with(&dir) || dir.starts_with(&home)
+        })
+    }
 }
 
 fn internal(what: &str, error: impl std::fmt::Display) -> CoreError {
@@ -31,6 +87,16 @@ impl HomeMaker for HomeDirs {
             return Err(CoreError::new(
                 ErrorCode::InvalidRequest,
                 "home must be an absolute path without control characters",
+            ));
+        }
+        if !self.allowed(&home) {
+            return Err(CoreError::new(
+                ErrorCode::HomeNotAllowed,
+                format!(
+                    "{} is the user's home, or holds or lies inside the config or state \
+                     directory of zuisd",
+                    home.display()
+                ),
             ));
         }
         let not_empty = || {

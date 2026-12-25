@@ -3,12 +3,15 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use zuis_api::{
-    BotInfo, BotList, Call, Client, ClientError, CreateBot, KeyItem, SendKeys, SendOutcome,
+    AuditList, AuthStatus, BotInfo, BotList, Call, Client, ClientError, ClientInfo,
+    ClientWithSecret, CreateBot, CreateClient, KeyItem, PasswordChange, SendKeys, SendOutcome,
     SendResult, StartBot,
 };
 
 use crate::output::{self, clean, print, warn, word};
-use crate::{Action, Args};
+use crate::prompt::Passwords;
+use crate::token::{self, Failed, Identity, Problem};
+use crate::{Action, Args, AuthAction, ClientAction};
 
 const OK: u8 = 0;
 const REFUSED: u8 = 1;
@@ -24,6 +27,8 @@ enum Failure {
     /// A read made before typing: nothing was typed.
     Lookup(ClientError),
     Usage(String),
+    /// Nothing was sent: there is no credential to send.
+    Refused(String),
 }
 
 impl From<ClientError> for Failure {
@@ -39,18 +44,31 @@ fn hint(code: &str, name: &str) -> Option<String> {
         "bot_not_running" | "bot_missing" => format!("zuis start {name} --continue"),
         "bot_blocked" | "bot_not_ready" | "start_timeout" => format!("zuis peek {name}"),
         "bot_working" => "wait for the bot to finish, then try again".into(),
+        "client_in_use" => "make or enable another client first: zuis client add <name>".into(),
+        "client_not_found" => "zuis client ls".into(),
         _ => return None,
     })
 }
 
 /// Prints a failure and picks the exit code (CLI-1). `writes` is set when the
 /// request that failed would have typed into a bot.
-fn report(failure: Failure, url: &str, json: bool, name: &str, writes: bool) -> u8 {
+fn report(
+    failure: Failure,
+    url: &str,
+    json: bool,
+    name: &str,
+    writes: bool,
+    who: Option<&Identity>,
+) -> u8 {
     let mut writes = writes;
     let error = match failure {
         Failure::Usage(message) => {
             warn(&format!("error: {}", clean(&message)));
             return USAGE;
+        }
+        Failure::Refused(message) => {
+            warn(&format!("error: {}", clean(&message)));
+            return REFUSED;
         }
         Failure::Client(error) => error,
         Failure::Lookup(error) => {
@@ -76,6 +94,15 @@ fn report(failure: Failure, url: &str, json: bool, name: &str, writes: bool) -> 
             if let Some(detail) = &error.detail {
                 warn(&clean(detail));
             }
+            if let (Some(who), "unauthenticated" | "invalid_client") = (who, error.code.as_str()) {
+                warn(&format!(
+                    "the credential of client {} was refused",
+                    who.describe()
+                ));
+                if let Some(hint) = who.unset_hint() {
+                    warn(hint);
+                }
+            }
             if unsure {
                 warn(&format!(
                     "hint: zuis peek {}, before trying again",
@@ -89,6 +116,16 @@ fn report(failure: Failure, url: &str, json: bool, name: &str, writes: bool) -> 
         ClientError::Unreachable(_) => {
             warn(&format!("error: {}", clean(&error.to_string())));
             warn(&format!("hint: is zuisd running at {}?", word(url)));
+            UNREACHABLE
+        }
+        ClientError::Issuer(_) => {
+            warn(&format!("error: {}", clean(&error.to_string())));
+            if let Some(who) = who {
+                warn(&format!(
+                    "the token of client {} was not got",
+                    who.describe()
+                ));
+            }
             UNREACHABLE
         }
         ClientError::Lost(_) => {
@@ -321,8 +358,125 @@ async fn perform(client: &Client, command: Action, json: bool) -> Result<u8, Fai
             })
             .await?;
         }
+        Action::Auth(action) => auth(client, action, json).await?,
+        Action::Client(action) => clients(client, action, json).await?,
     }
     Ok(OK)
+}
+
+async fn auth(client: &Client, action: AuthAction, json: bool) -> Result<(), Failure> {
+    match action {
+        AuthAction::Status => unreachable!("answered before a token is got"),
+        AuthAction::SetupCode => {
+            show(client.setup_code(), json, |made| {
+                print(&format!("setup code: {}", word(&made.code)));
+                warn("it works once and for 30 minutes: enter it in the browser to set a password");
+            })
+            .await?;
+        }
+        AuthAction::Password {
+            current_file,
+            new_file,
+        } => {
+            let passwords = Passwords::new();
+            let current = passwords
+                .current(current_file.as_deref())
+                .map_err(Failure::Usage)?;
+            let new = passwords
+                .new_one(new_file.as_deref())
+                .map_err(Failure::Usage)?;
+            client
+                .change_password(&PasswordChange {
+                    current: Some(current),
+                    new,
+                })
+                .await?;
+            if !json {
+                print("password changed; every browser session ended");
+            }
+        }
+        AuthAction::SignOutAll => {
+            client.sign_out_all().await?;
+            if !json {
+                print("every browser session ended");
+            }
+        }
+        AuthAction::Log { rows } => {
+            show(client.audit_log(rows), json, |log: AuditList| {
+                print(&output::audit(&log.items));
+            })
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// A client with its secret: shown once, so it is said so.
+fn say_secret(made: ClientWithSecret, what: &str) {
+    print(&format!(
+        "{what} {}\nsecret: {}",
+        word(&made.client.name),
+        word(&made.secret)
+    ));
+    warn("the secret is shown only now: keep it");
+}
+
+fn say_client(client: &ClientInfo, what: &str) {
+    print(&format!("{}: {what}", word(&client.name)));
+}
+
+async fn clients(client: &Client, action: ClientAction, json: bool) -> Result<(), ClientError> {
+    match action {
+        ClientAction::Add { name } => {
+            show(client.add_client(&CreateClient { name }), json, |made| {
+                say_secret(made, "made client");
+            })
+            .await
+        }
+        ClientAction::Ls => {
+            show(client.clients(), json, |list| {
+                print(&output::clients(&list.items));
+            })
+            .await
+        }
+        ClientAction::Disable { name } => {
+            show(client.disable_client(&name), json, |c| {
+                say_client(&c, "disabled");
+            })
+            .await
+        }
+        ClientAction::Enable { name } => {
+            show(client.enable_client(&name), json, |c| {
+                say_client(&c, "enabled");
+            })
+            .await
+        }
+        ClientAction::Rotate { name } => {
+            show(client.rotate_client(&name), json, |made| {
+                say_secret(made, "new secret for client");
+                warn("its old tokens stop working");
+            })
+            .await
+        }
+    }
+}
+
+/// `auth status`: what zuisd says and which client this is.
+fn say_status(status: &AuthStatus, identity: &Identity, body: &str, json: bool) {
+    if json {
+        print(body);
+        return;
+    }
+    if !status.auth {
+        print("auth: off");
+        return;
+    }
+    print("auth: on");
+    print(&format!("ways: {}", word(&status.ways.join(", "))));
+    if let Some(url) = &status.token_url {
+        print(&format!("token url: {}", word(url)));
+    }
+    print(&format!("client: {}", word(&identity.describe())));
 }
 
 fn target(command: &Action) -> (String, bool) {
@@ -339,19 +493,71 @@ fn target(command: &Action) -> (String, bool) {
         | Action::Stop { name }
         | Action::Rm { name, .. }
         | Action::Peek { name, .. } => (name.clone(), false),
-        Action::Ls { .. } | Action::Profiles => (String::new(), false),
+        Action::Client(
+            ClientAction::Disable { name }
+            | ClientAction::Enable { name }
+            | ClientAction::Rotate { name },
+        ) => (name.clone(), false),
+        Action::Ls { .. } | Action::Profiles | Action::Auth(_) | Action::Client(_) => {
+            (String::new(), false)
+        }
     }
+}
+
+fn fail_early(error: ClientError, url: &str, json: bool) -> u8 {
+    report(error.into(), url, json, "", false, None)
 }
 
 pub async fn run(args: Args) -> u8 {
     let Args { url, json, command } = args;
+    let (name, writes) = target(&command);
     let client = match Client::new(&url) {
         Ok(client) => client,
-        Err(error) => return report(error.into(), &url, json, "", false),
+        Err(error) => return report(error.into(), &url, json, "", false, None),
     };
-    let (name, writes) = target(&command);
+    // A name that cannot be sent is the person's mistake, whatever zuisd says.
+    if let Err(error) = Client::check_name(&name) {
+        return fail_early(error, &url, json);
+    }
+    let env = |name: &str| std::env::var(name).ok();
+    let identity = match token::identity(&env) {
+        Ok(identity) => identity,
+        Err(Problem::Usage(message) | Problem::Refused(message)) => {
+            return report(Failure::Usage(message), &url, json, "", false, None);
+        }
+    };
+    let fail = |failure, who: Option<&Identity>| report(failure, &url, json, &name, writes, who);
+    // Open to everyone: how to authenticate.
+    let body = match client.auth_status().body().await {
+        Ok(body) => body,
+        Err(error) => return fail(error.into(), None),
+    };
+    let status = match Call::<AuthStatus>::parse(&body) {
+        Ok(status) => status,
+        Err(error) => return fail(error.into(), None),
+    };
+    if let Action::Auth(AuthAction::Status) = command {
+        say_status(&status, &identity, &body, json);
+        return OK;
+    }
+    let client = match token::get(&identity, &status).await {
+        Ok(None) => client,
+        Ok(Some(token)) => {
+            if let Some(warning) = identity.warning() {
+                warn(warning);
+            }
+            client.with_bearer(token)
+        }
+        Err(Failed::Problem(Problem::Usage(message))) => {
+            return fail(Failure::Usage(message), None);
+        }
+        Err(Failed::Problem(Problem::Refused(message))) => {
+            return fail(Failure::Refused(message), None);
+        }
+        Err(Failed::Issuer(error)) => return fail(error.into(), Some(&identity)),
+    };
     match perform(&client, command, json).await {
         Ok(code) => code,
-        Err(failure) => report(failure, &url, json, &name, writes),
+        Err(failure) => fail(failure, Some(&identity)),
     }
 }

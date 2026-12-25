@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use common::zuis;
+use common::{Ran, zuis_env};
 use herdr::Herdr;
 
 /// Stops `zuisd` when the test ends, also by failing.
@@ -36,6 +36,53 @@ fn build_zuisd() -> PathBuf {
     let beside = Path::new(env!("CARGO_BIN_EXE_zuis")).with_file_name("zuisd");
     assert!(beside.is_file(), "no zuisd beside zuis");
     beside
+}
+
+/// Where the client file of the `zuisd` at each address is.
+static CONFIGS: std::sync::Mutex<Vec<(String, PathBuf)>> = std::sync::Mutex::new(Vec::new());
+
+/// The address `zuisd` says it listens on. It is remembered with the config home
+/// of its Herdr, so that `zuis` finds the client file zuisd wrote.
+fn listening<'a>(herdr: &Herdr, line: &'a str) -> &'a str {
+    let url = line
+        .trim()
+        .strip_prefix("zuisd listening on ")
+        .expect("url");
+    let config = herdr.base().join("c");
+    CONFIGS.lock().expect("lock").push((url.to_owned(), config));
+    url
+}
+
+fn config_of(url: &str) -> PathBuf {
+    let configs = CONFIGS.lock().expect("lock");
+    let (_, config) = configs.iter().rev().find(|(u, _)| u == url).expect("url");
+    config.clone()
+}
+
+/// `zuis` with the config home of the `zuisd` it talks to, so that it finds the
+/// client file and gets a token (CLI-3).
+async fn zuis(url: &str, args: &[&str], input: &str) -> Ran {
+    let config = config_of(url);
+    let env = [("XDG_CONFIG_HOME", config.to_str().expect("utf8"))];
+    zuis_env(url, args, input, &env).await
+}
+
+/// An API client that has a token, as `zuis` gets it.
+async fn api(url: &str) -> zuis_api::Client {
+    let text = fs::read_to_string(config_of(url).join("zuis/client")).expect("client file");
+    let value = |key: &str| {
+        let prefix = format!("{key}=");
+        let found = text.lines().find_map(|l| l.strip_prefix(&prefix));
+        found.expect("line").to_owned()
+    };
+    let client = zuis_api::Client::new(url).expect("client");
+    let status = client.auth_status().await.expect("status");
+    let token_url = status.token_url.expect("token url");
+    let token =
+        zuis_api::Client::fetch_token(&token_url, &value("client_id"), &value("client_secret"))
+            .await
+            .expect("token");
+    client.with_bearer(token)
 }
 
 async fn ok(url: &str, args: &[&str]) -> String {
@@ -91,10 +138,7 @@ async fn t16_a_bot_through_the_cli() {
     BufReader::new(daemon.0.stdout.take().expect("stdout"))
         .read_line(&mut line)
         .expect("line");
-    let url = line
-        .trim()
-        .strip_prefix("zuisd listening on ")
-        .expect("url");
+    let url = listening(&herdr, &line);
 
     ok(url, &["create", "a", "--profile", "stand-in"]).await;
     assert_eq!(ok(url, &["start", "a"]).await, "a: idle (ready, epoch 1)\n");
@@ -155,10 +199,7 @@ async fn t16_a_first_message_and_a_chosen_session() {
     BufReader::new(daemon.0.stdout.take().expect("stdout"))
         .read_line(&mut line)
         .expect("line");
-    let url = line
-        .trim()
-        .strip_prefix("zuisd listening on ")
-        .expect("url");
+    let url = listening(&herdr, &line);
     for _ in 0..50 {
         if herdr.run(&["workspace", "list"]).status.success() {
             break;
@@ -226,10 +267,7 @@ async fn a_stored_profile_starts_its_command() {
         BufReader::new(daemon.0.stdout.take().expect("stdout"))
             .read_line(&mut line)
             .expect("line");
-        let url = line
-            .trim()
-            .strip_prefix("zuisd listening on ")
-            .expect("url");
+        let url = listening(&herdr, &line);
         (daemon, url.to_owned())
     };
 
@@ -240,7 +278,7 @@ async fn a_stored_profile_starts_its_command() {
         command: format!("MARK=1 {}", stand_in.display()),
         ..zuis_api::CreateProfile::default()
     };
-    let client = zuis_api::Client::new(&url).expect("client");
+    let client = api(&url).await;
     client.create_profile(&profile).await.expect("create");
     drop(first);
 
@@ -312,11 +350,8 @@ async fn t20_the_transcript_follows_clear() {
     BufReader::new(daemon.0.stdout.take().expect("stdout"))
         .read_line(&mut line)
         .expect("line");
-    let url = line
-        .trim()
-        .strip_prefix("zuisd listening on ")
-        .expect("url");
-    let api = zuis_api::Client::new(url).expect("client");
+    let url = listening(&herdr, &line);
+    let api = api(url).await;
     let session = async || {
         let bot = api.bot("a").await.expect("bot");
         bot.agent_session.expect("a session")
@@ -411,10 +446,7 @@ fn serve(herdr: &Herdr) -> (Daemon, String) {
     BufReader::new(daemon.0.stdout.take().expect("stdout"))
         .read_line(&mut line)
         .expect("line");
-    let url = line
-        .trim()
-        .strip_prefix("zuisd listening on ")
-        .expect("url");
+    let url = listening(herdr, &line);
     (daemon, url.to_owned())
 }
 
@@ -424,7 +456,7 @@ async fn t21_a_bot_comes_back_after_herdr_is_gone() {
     let herdr = Herdr::new();
     let (_daemon, url) = serve(&herdr);
     let url = url.as_str();
-    let api = zuis_api::Client::new(url).expect("client");
+    let api = api(url).await;
     ok(url, &["create", "a", "--profile", "stand-in"]).await;
     ok(url, &["start", "a"]).await;
     ok(url, &["send", "a", "one"]).await;

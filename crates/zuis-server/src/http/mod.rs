@@ -1,10 +1,15 @@
 //! The HTTP API. It turns each request into a [`Command`] and the result back
 //! into JSON; every rule about bots lives in the core.
 
+mod audit;
+mod clients;
 mod error;
 mod events;
 mod guard;
+mod oidc;
 mod routes;
+mod session;
+mod token;
 mod ui;
 
 use std::sync::Arc;
@@ -14,15 +19,25 @@ use tokio::sync::{RwLock, watch};
 use zuis_core::terminal::TerminalEngine;
 use zuis_core::{Caller, Command, CommandOutput, Context, Core, CoreError, ErrorCode};
 
+use crate::auth::Auth;
+
 pub use error::status_of;
 pub use guard::HostRule;
 pub use routes::{openapi, router};
 pub use ui::Ui;
 
+tokio::task_local! {
+    /// Who is calling, for the commands that the request's task runs.
+    static CALLER: Caller;
+}
+
 pub struct App {
     core: Arc<Core>,
     engines: Vec<Arc<dyn TerminalEngine>>,
     hosts: HostRule,
+    auth: Auth,
+    /// `ZUIS_PUBLIC_URL`, as the base of the token URL.
+    public_url: Option<String>,
     ui: Ui,
     /// Turns true when zuisd is on its way out: open sockets then close.
     closing: watch::Sender<bool>,
@@ -31,15 +46,28 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(core: Core, engines: Vec<Arc<dyn TerminalEngine>>, hosts: HostRule) -> Self {
+    pub fn new(
+        core: Core,
+        engines: Vec<Arc<dyn TerminalEngine>>,
+        hosts: HostRule,
+        auth: Auth,
+    ) -> Self {
         Self {
             core: Arc::new(core),
             engines,
             hosts,
+            auth,
+            public_url: None,
             ui: Ui::default(),
             closing: watch::Sender::new(false),
             running: Arc::default(),
         }
+    }
+
+    /// The address people use (`ZUIS_PUBLIC_URL`), which `/v1/auth/status` gives.
+    pub fn with_public_url(mut self, url: Option<String>) -> Self {
+        self.public_url = url;
+        self
     }
 
     pub fn with_ui(mut self, ui: Ui) -> Self {
@@ -52,11 +80,10 @@ impl App {
     async fn execute(&self, command: Command) -> Result<CommandOutput, CoreError> {
         let core = Arc::clone(&self.core);
         let running = Arc::clone(&self.running).read_owned().await;
+        let caller = CALLER.try_with(Clone::clone).unwrap_or(Caller::Local);
         let task = tokio::spawn(async move {
             let _running = running;
-            let context = Context {
-                caller: Caller::Local,
-            };
+            let context = Context { caller };
             core.execute(&context, command).await
         });
         task.await.unwrap_or_else(|e| {

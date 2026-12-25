@@ -17,8 +17,6 @@ move to a new conversation on its own, as after `/clear`, and then the old one i
 - A fresh start makes a new session id and passes it to the agent.
 - For a supported kind, zuis reads the agent's session files to show the conversation and to
   follow the latest one of the bot (`CORE-10`). The stored id moves with it.
-- To be told which one that is, zuis passes a `SessionStart` hook to Claude Code as JSON in
-  `--settings`. No settings file of the user or of the home is changed.
 - Continue passes the stored or a reported id. Without one that was saved, it fails.
 - A start may name a session id, also to go back to an older one. It must be a UUID, and the
   agent's saved file for it must be in the directory of this bot's home. Otherwise nothing is
@@ -30,7 +28,3 @@ move to a new conversation on its own, as after `/clear`, and then the old one i
 
 - A kind of agent with no known way to set a session id cannot be continued or resumed.
 - A conversation that somebody else started in the bot's home counts as the bot's.
-- Claude Code names the directory of a home by replacing every character that is not an ASCII
-  letter or digit with `-`. Two homes such as `/x/a.b` and `/x/a-b` therefore share one
-  directory, and zuis cannot tell their conversations apart. Default homes cannot collide in
-  this way; a home given at create can.

@@ -18,6 +18,7 @@ use zuis_core::terminal::{
     EngineKind, Host, KindTable, StateHint, TerminalAgent, builtin_profiles,
 };
 use zuis_core::{Core, ErrorCode};
+use zuis_server::auth::{Auth, start_local};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, Ui, router, status_of};
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
@@ -29,6 +30,8 @@ struct Server {
     app: Arc<App>,
     url: String,
     client: Client,
+    /// A token of the client `local`, which every call carries.
+    token: String,
 }
 
 async fn serve() -> Server {
@@ -60,11 +63,17 @@ async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Ser
         .await
         .expect("state"),
     );
+    let config_home = dir.path().join("xdg-config");
+    let local = start_local(&registry.db(), &dir.path().join("state"), &config_home)
+        .await
+        .expect("the client local");
+    // Signed here, not asked for, so that no try of the attempts limit is used.
+    let claims = zuis_server::auth::jwt::Claims::new("local", 1, now(), "test".into());
+    let token = zuis_server::auth::jwt::sign(&local.key, &claims);
+    let auth = Auth::on(local.key, registry.db()).with_config_home(config_home.clone());
     let core = Core::new(
         registry.clone(),
-        Arc::new(HomeDirs {
-            base: dir.path().join("bots"),
-        }),
+        Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
         registry,
         vec![Arc::new(
             TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
@@ -81,7 +90,7 @@ async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Ser
         .expect("bind");
     let address = listener.local_addr().expect("address");
     let hosts = HostRule::new(address.ip(), address.port(), false);
-    let mut app = App::new(core, vec![engine.clone()], hosts);
+    let mut app = App::new(core, vec![engine.clone()], hosts, auth);
     if let Some(files) = files {
         let ui = dir.path().join("ui");
         for (name, text) in files {
@@ -95,13 +104,14 @@ async fn serve_in(dir: tempfile::TempDir, files: Option<&[(&str, &str)]>) -> Ser
     let routes = router(Arc::clone(&app));
     tokio::spawn(async move { axum::serve(listener, routes).await });
     let url = format!("http://{address}");
-    let client = Client::new(&url).expect("client");
+    let client = Client::new(&url).expect("client").with_bearer(&token);
     Server {
         dir,
         engine,
         app,
         url,
         client,
+        token,
     }
 }
 
@@ -137,11 +147,18 @@ impl Server {
         headers: &[(&str, &str)],
         body: &str,
     ) -> (StatusCode, Value, reqwest::header::HeaderMap) {
-        let http = reqwest::Client::builder().no_proxy().build().expect("http");
+        let http = zuis_api::tls::builder().no_proxy().build().expect("http");
         let mut request = http
             .request(method, format!("{}{path}", self.url))
             .body(body.to_owned());
-        for (name, value) in headers {
+        // `anonymous` is no header: it says to send no token of ours.
+        let own = !headers
+            .iter()
+            .any(|(n, _)| matches!(*n, "authorization" | "anonymous"));
+        if own {
+            request = request.bearer_auth(&self.token);
+        }
+        for (name, value) in headers.iter().filter(|(n, _)| *n != "anonymous") {
             request = request.header(*name, *value);
         }
         let response = request.send().await.expect("response");
@@ -192,6 +209,14 @@ fn t10_every_code_has_its_status() {
         (C::Unsupported, 422),
         (C::TranscriptUnreadable, 422),
         (C::BotBusy, 429),
+        (C::TooManyAttempts, 429),
+        (C::Unauthenticated, 401),
+        (C::InvalidClient, 401),
+        (C::SetupNeeded, 401),
+        (C::CsrfFailed, 403),
+        (C::SetupCodeInvalid, 400),
+        (C::SetupDone, 409),
+        (C::HomeNotAllowed, 409),
         (C::EngineFailed, 502),
         (C::StartFailed, 502),
         (C::ContinueFailed, 502),
@@ -503,13 +528,14 @@ async fn t18_a_start_goes_on_when_the_client_leaves() {
     finds.push(vec![agent(StateHint::Idle)]);
     s.engine.play(finds);
 
-    let impatient = reqwest::Client::builder()
+    let impatient = zuis_api::tls::builder()
         .no_proxy()
         .timeout(Duration::from_millis(200))
         .build()
         .expect("http");
     let gone = impatient
         .post(format!("{}/v1/bots/a/start", s.url))
+        .bearer_auth(&s.token)
         .header("content-type", "application/json")
         .body("{}")
         .send()
@@ -661,7 +687,7 @@ async fn t20_the_web_ui_from_a_directory() {
     std::fs::write(server.dir.path().join("secret"), "secret").expect("secret");
     let address = server.url.strip_prefix("http://").expect("url");
 
-    let http = reqwest::Client::new();
+    let http = zuis_api::tls::client();
     let get = |path: &str| http.get(format!("http://{address}{path}")).send();
     for page in ["/", "/bots/a.b", "/profiles"] {
         let answer = get(page).await.expect("page");
@@ -683,7 +709,18 @@ async fn t20_the_web_ui_from_a_directory() {
     );
     let missing = get("/assets/gone.js").await.expect("missing");
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-    let api = get("/v1/nothing").await.expect("api");
+    let anonymous = get("/v1/nothing").await.expect("api");
+    assert_eq!(
+        anonymous.status(),
+        StatusCode::UNAUTHORIZED,
+        "the API is not the UI"
+    );
+    let api = http
+        .get(format!("http://{address}/v1/nothing"))
+        .bearer_auth(&server.token)
+        .send()
+        .await
+        .expect("api");
     assert_eq!(api.status(), StatusCode::NOT_FOUND);
     assert!(api.text().await.expect("text").contains("not_found"));
 
@@ -718,6 +755,10 @@ async fn listen(server: &Server, bot: &str, origin: Option<&str>) -> Result<Sock
     use tokio_tungstenite::tungstenite::{Error, client::IntoClientRequest};
     let url = format!("{}/v1/bots/{bot}/events", server.url.replace("http", "ws"));
     let mut request = url.into_client_request().expect("request");
+    let bearer = format!("Bearer {}", server.token);
+    request
+        .headers_mut()
+        .insert("authorization", bearer.parse().expect("header"));
     if let Some(origin) = origin {
         let value = origin.parse().expect("origin");
         request.headers_mut().insert("origin", value);
@@ -883,4 +924,1476 @@ async fn teams_are_read_and_replaced_as_one_document() {
         (written.rev, written.teams[0].name.as_str()),
         (3, "Writers")
     );
+}
+
+// ---- auth (PRN-11, SERVER-1, SERVER-5) ----
+
+const ANON: (&str, &str) = ("anonymous", "");
+const JSON: (&str, &str) = ("content-type", "application/json");
+const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
+
+impl Server {
+    fn state(&self) -> std::path::PathBuf {
+        self.dir.path().join("state")
+    }
+
+    /// A second handle on the database, to read the audit log and change clients.
+    fn store(&self) -> SqliteDb {
+        SqliteDb::open(&self.state().join("zuis.db")).expect("db")
+    }
+
+    fn secret(&self) -> String {
+        let file = std::fs::read_to_string(self.dir.path().join("xdg-config/zuis/client"));
+        let file = file.expect("client file");
+        let line = file.lines().find(|l| l.starts_with("client_secret="));
+        line.expect("secret")["client_secret=".len()..].to_owned()
+    }
+
+    /// A token signed with the key of this zuisd, for claims of the test's choosing.
+    fn forged(&self, mutate: impl FnOnce(&mut zuis_server::auth::jwt::Claims)) -> String {
+        let key = std::fs::read(self.state().join("token-key")).expect("key");
+        let mut claims = zuis_server::auth::jwt::Claims::new("local", 1, now(), "j".into());
+        mutate(&mut claims);
+        zuis_server::auth::jwt::sign(&key, &claims)
+    }
+
+    async fn status_with(&self, bearer: &str) -> (StatusCode, Value) {
+        let header = format!("Bearer {bearer}");
+        let (status, body, _) = self
+            .raw(Method::GET, "/v1/bots", &[("authorization", &header)], "")
+            .await;
+        (status, body)
+    }
+
+    async fn token_request(
+        &self,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (StatusCode, Value, reqwest::header::HeaderMap) {
+        let mut all = vec![ANON, FORM];
+        all.extend_from_slice(headers);
+        self.raw(Method::POST, "/v1/auth/token", &all, body).await
+    }
+
+    fn form(&self) -> String {
+        format!(
+            "grant_type=client_credentials&client_id=local&client_secret={}",
+            self.secret()
+        )
+    }
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time")
+        .as_secs() as i64
+}
+
+#[tokio::test]
+async fn t30_every_route_needs_a_credential_except_the_public_ones() {
+    let files = [("index.html", "<p>page</p>")];
+    let s = serve_ui(Some(&files)).await;
+    s.create("a").await;
+    let guarded = [
+        (Method::GET, "/v1/health"),
+        (Method::GET, "/v1/profiles"),
+        (Method::POST, "/v1/profiles"),
+        (Method::DELETE, "/v1/profiles/p"),
+        (Method::GET, "/v1/bots"),
+        (Method::POST, "/v1/bots"),
+        (Method::GET, "/v1/bots/a"),
+        (Method::DELETE, "/v1/bots/a"),
+        (Method::POST, "/v1/bots/a/start"),
+        (Method::POST, "/v1/bots/a/stop"),
+        (Method::POST, "/v1/bots/a/messages"),
+        (Method::POST, "/v1/bots/a/keys"),
+        (Method::POST, "/v1/bots/a/interrupt"),
+        (Method::POST, "/v1/bots/a/resize"),
+        (Method::GET, "/v1/bots/a/events"),
+        (Method::GET, "/v1/bots/a/screen"),
+        (Method::GET, "/v1/bots/a/transcript"),
+        (Method::GET, "/v1/bots/a/sessions"),
+        (Method::GET, "/v1/teams"),
+        (Method::PUT, "/v1/teams"),
+        // Not a route, and not for anonymous callers to learn so.
+        (Method::GET, "/v1/nothing"),
+        (Method::GET, "/v1/auth/log"),
+        (Method::GET, "/v1/auth/clients"),
+        (Method::POST, "/v1/auth/clients"),
+        (Method::POST, "/v1/auth/clients/ci/disable"),
+        (Method::POST, "/v1/auth/clients/ci/enable"),
+        (Method::POST, "/v1/auth/clients/ci/rotate"),
+        (Method::POST, "/v1/auth/logout"),
+        (Method::POST, "/v1/auth/sign-out-all"),
+        (Method::POST, "/v1/auth/password"),
+        (Method::POST, "/v1/auth/setup-code"),
+        (Method::GET, "/v1/auth/session"),
+    ];
+    for (method, path) in guarded {
+        // A browser while no password is set is sent to the setup; a program
+        // that sent a token that does not hold is not.
+        let headers = [ANON, JSON];
+        let (status, body, answer) = s.raw(method.clone(), path, &headers, "{}").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        assert_eq!(body["error"]["code"], "setup_needed", "{method} {path}");
+        assert_eq!(answer["www-authenticate"], "Bearer");
+        let headers = [("authorization", "Bearer nope"), JSON];
+        let (status, body, _) = s.raw(method.clone(), path, &headers, "{}").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        assert_eq!(body["error"]["code"], "unauthenticated", "{method} {path}");
+    }
+    // The public ones answer without a credential.
+    for path in ["/openapi.json", "/v1/auth/status", "/", "/bots/a"] {
+        let (status, _, _) = s.raw(Method::GET, path, &[ANON], "").await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+    }
+    // These are public, and not 401. OIDC is not built yet.
+    for (method, path) in [
+        (Method::GET, "/v1/auth/oidc/start"),
+        (Method::GET, "/v1/auth/oidc/callback"),
+    ] {
+        let (status, _, _) = s.raw(method.clone(), path, &[ANON, JSON], "{}").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    // With the token, the same routes work.
+    assert_eq!(s.status_with(&s.token).await.0, StatusCode::OK);
+    // Nothing the anonymous calls asked for happened.
+    assert_eq!(
+        s.client
+            .bots(None, None, None)
+            .await
+            .expect("bots")
+            .items
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn t30_a_token_that_does_not_hold_is_refused_whatever_the_reason() {
+    let s = serve().await;
+    assert_eq!(
+        s.status_with(&s.token).await.0,
+        StatusCode::OK,
+        "the control"
+    );
+    let other_key = zuis_server::auth::jwt::sign(
+        b"another key, of the same length!",
+        &zuis_server::auth::jwt::Claims::new("local", 1, now(), "j".into()),
+    );
+    for (why, token) in [
+        ("junk", "not.a.token".to_owned()),
+        ("empty", String::new()),
+        ("another key", other_key),
+        ("expired", s.forged(|c| c.exp = now() - 1)),
+        ("wrong audience", s.forged(|c| c.aud = "other".into())),
+        ("wrong issuer", s.forged(|c| c.iss = "other".into())),
+        ("unknown client", s.forged(|c| c.sub = "nobody".into())),
+        ("older generation", s.forged(|c| c.generation = 0)),
+        ("newer generation", s.forged(|c| c.generation = 2)),
+    ] {
+        let (status, body) = s.status_with(&token).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{why}");
+        assert_eq!(body["error"]["code"], "unauthenticated", "{why}");
+    }
+    for header in [
+        "Basic bG9jYWw6eA==",
+        "Token abc",
+        "Bearer",
+        &format!("bearer  {}x", s.token),
+    ] {
+        let (status, _, _) = s
+            .raw(Method::GET, "/v1/bots", &[("authorization", header)], "")
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{header}");
+    }
+    // The scheme is not case sensitive.
+    let lower = format!("bearer {}", s.token);
+    let (status, _, _) = s
+        .raw(Method::GET, "/v1/bots", &[("authorization", &lower)], "")
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn t30_disabling_and_rotating_end_a_token_within_a_second() {
+    let s = serve().await;
+    let db = s.store();
+    assert!(
+        zuis_store::auth::set_client_disabled(&db, "local", true)
+            .await
+            .expect("off")
+    );
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(
+        s.status_with(&s.token).await.0,
+        StatusCode::UNAUTHORIZED,
+        "disabled"
+    );
+    let (status, body, _) = s.token_request(&[], &s.form()).await;
+    assert_eq!(
+        (status.as_u16(), body["error"]["code"].as_str()),
+        (401, Some("invalid_client"))
+    );
+    zuis_store::auth::set_client_disabled(&db, "local", false)
+        .await
+        .expect("on");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(
+        s.status_with(&s.token).await.0,
+        StatusCode::OK,
+        "enabled again"
+    );
+    zuis_store::auth::rotate_client(&db, "local", "a new secret")
+        .await
+        .expect("rotate");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(
+        s.status_with(&s.token).await.0,
+        StatusCode::UNAUTHORIZED,
+        "rotated"
+    );
+}
+
+#[tokio::test]
+async fn t30_the_token_endpoint_is_the_client_credentials_grant() {
+    let s = serve().await;
+    let (status, body, headers) = s.token_request(&[], &s.form()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(body["token_type"], "Bearer");
+    assert_eq!(body["expires_in"], 900);
+    let token = body["access_token"].as_str().expect("token");
+    assert_eq!(s.status_with(token).await.0, StatusCode::OK, "it works");
+    // The claims of SERVER-5.
+    let claims: Value = {
+        let payload = token.split('.').nth(1).expect("payload");
+        let bytes = zuis_server::auth::crypto::unbase64(payload).expect("base64");
+        serde_json::from_slice(&bytes).expect("json")
+    };
+    assert_eq!(
+        (
+            claims["iss"].as_str(),
+            claims["aud"].as_str(),
+            claims["sub"].as_str(),
+            claims["gen"].as_i64()
+        ),
+        (Some("zuisd"), Some("zuis"), Some("local"), Some(1))
+    );
+    assert_eq!(
+        claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap(),
+        900
+    );
+    assert!(claims["jti"].as_str().is_some_and(|j| j.len() >= 16));
+    let (_, again, _) = s.token_request(&[], &s.form()).await;
+    let second: Value = {
+        let payload = again["access_token"]
+            .as_str()
+            .expect("t")
+            .split('.')
+            .nth(1)
+            .expect("p");
+        serde_json::from_slice(&zuis_server::auth::crypto::unbase64(payload).expect("b"))
+            .expect("j")
+    };
+    assert_ne!(claims["jti"], second["jti"], "each token has its own jti");
+    let header: Value = {
+        let h = token.split('.').next().expect("header");
+        serde_json::from_slice(&zuis_server::auth::crypto::unbase64(h).expect("b")).expect("j")
+    };
+    assert_eq!(
+        (header["alg"].as_str(), header["typ"].as_str()),
+        (Some("HS256"), Some("at+jwt"))
+    );
+
+    // HTTP Basic works too, and so does a secret with characters to escape.
+    let basic = zuis_server::auth::crypto::base64url(format!("local:{}", s.secret()).as_bytes());
+    let basic = basic.replace('-', "+").replace('_', "/");
+    let auth = format!("Basic {basic}");
+    let body = "grant_type=client_credentials";
+    let (status, _, _) = s.token_request(&[("authorization", &auth)], body).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn t30_a_bad_token_request_is_refused_with_its_own_code() {
+    let s = serve().await;
+    let secret = s.secret();
+    type Case<'a> = (&'a str, Vec<(&'a str, &'a str)>, String, u16, &'a str);
+    let cases: Vec<Case> = vec![
+        (
+            "wrong secret",
+            vec![],
+            "grant_type=client_credentials&client_id=local&client_secret=x".into(),
+            401,
+            "invalid_client",
+        ),
+        (
+            "unknown client",
+            vec![],
+            format!("grant_type=client_credentials&client_id=nobody&client_secret={secret}"),
+            401,
+            "invalid_client",
+        ),
+        (
+            "no credentials",
+            vec![],
+            "grant_type=client_credentials".into(),
+            401,
+            "invalid_client",
+        ),
+        (
+            "no grant",
+            vec![],
+            format!("client_id=local&client_secret={secret}"),
+            400,
+            "invalid_request",
+        ),
+        (
+            "another grant",
+            vec![],
+            format!("grant_type=password&client_id=local&client_secret={secret}"),
+            400,
+            "invalid_request",
+        ),
+        (
+            "a name twice",
+            vec![],
+            format!(
+                "grant_type=client_credentials&client_id=local&client_id=local&client_secret={secret}"
+            ),
+            400,
+            "invalid_request",
+        ),
+        (
+            "a bad escape",
+            vec![],
+            "grant_type=%zz".into(),
+            400,
+            "invalid_request",
+        ),
+        (
+            "two ways",
+            vec![("authorization", "Basic bG9jYWw6eA==")],
+            format!("grant_type=client_credentials&client_id=local&client_secret={secret}"),
+            400,
+            "invalid_request",
+        ),
+        (
+            "bad Basic",
+            vec![("authorization", "Basic !!")],
+            "grant_type=client_credentials".into(),
+            400,
+            "invalid_request",
+        ),
+    ];
+    for (why, headers, body, status, code) in cases {
+        let (got, answer, _) = s.token_request(&headers, &body).await;
+        assert_eq!(
+            (got.as_u16(), answer["error"]["code"].as_str()),
+            (status, Some(code)),
+            "{why}"
+        );
+        // Tokens are never handed out on a refusal.
+        assert!(answer.get("access_token").is_none(), "{why}");
+        // A refused try holds the client up for a second: let it pass.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+    // Only the form type is taken here, and a form is not taken elsewhere.
+    let (status, body, _) = s
+        .raw(Method::POST, "/v1/auth/token", &[ANON, JSON], "{}")
+        .await;
+    assert_eq!(
+        (status.as_u16(), body["error"]["code"].as_str()),
+        (415, Some("unsupported_media_type"))
+    );
+    let (status, _, _) = s.raw(Method::POST, "/v1/bots", &[FORM], "name=a").await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+#[tokio::test]
+async fn t30_a_wrong_secret_makes_the_next_try_wait() {
+    let s = serve().await;
+    let wrong = "grant_type=client_credentials&client_id=local&client_secret=x";
+    let (status, _, _) = s.token_request(&[], wrong).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // Even the right secret waits its turn.
+    let (status, body, headers) = s.token_request(&[], &s.form()).await;
+    assert_eq!(
+        (status.as_u16(), body["error"]["code"].as_str()),
+        (429, Some("too_many_attempts"))
+    );
+    assert_eq!(headers["retry-after"], "1");
+    assert_eq!(body["error"]["retry_safe"], true);
+    // Another client is not held up by it.
+    let (status, _, _) = s
+        .token_request(
+            &[],
+            "grant_type=client_credentials&client_id=b&client_secret=x",
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (status, _, _) = s.token_request(&[], &s.form()).await;
+    assert_eq!(status, StatusCode::OK);
+    // A bearer token never counts.
+    for _ in 0..40 {
+        assert_eq!(s.status_with(&s.token).await.0, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn t30_thirty_tries_a_minute_are_taken_in_all() {
+    let s = serve().await;
+    for i in 0..30 {
+        // A new name each time, so that no client waits on its own.
+        let body = format!("grant_type=client_credentials&client_id=c{i}&client_secret=x");
+        let (status, _, _) = s.token_request(&[], &body).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{i}");
+    }
+    let (status, body, _) = s.token_request(&[], &s.form()).await;
+    assert_eq!(
+        (status.as_u16(), body["error"]["code"].as_str()),
+        (429, Some("too_many_attempts"))
+    );
+}
+
+#[tokio::test]
+async fn t30_status_says_how_to_get_a_token() {
+    let s = serve().await;
+    let (status, body, _) = s.raw(Method::GET, "/v1/auth/status", &[ANON], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"auth": true, "ways": ["token", "password"], "token_url": format!("{}/v1/auth/token", s.url), "oidc": null})
+    );
+}
+
+#[tokio::test]
+async fn t30_writes_and_failed_token_requests_are_audited_without_text() {
+    let s = serve().await;
+    s.create("a").await;
+    let (status, _, _) = s
+        .raw(
+            Method::POST,
+            "/v1/bots",
+            &[JSON],
+            r#"{"name":"a","profile":"claude"}"#,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    s.start("a").await;
+    let text = "a-very-private-message-text";
+    s.client.send("a", text).await.expect("send");
+    s.client.bots(None, None, None).await.expect("a read");
+    // Not a handler: no row.
+    let (status, _, _) = s
+        .raw(Method::POST, "/v1/bots/a/events", &[JSON], "{}")
+        .await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    let (status, _, _) = s.raw(Method::POST, "/v1/bots", &[ANON, JSON], "{}").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    s.token_request(
+        &[],
+        "grant_type=client_credentials&client_id=mallory&client_secret=x",
+    )
+    .await;
+
+    let rows = zuis_store::auth::audit_newest(&s.store(), 100)
+        .await
+        .expect("log");
+    let line = |r: &zuis_store::auth::Audit| {
+        format!(
+            "{} {} {:?} {:?} {:?} {}",
+            r.via, r.action, r.actor, r.target, r.size, r.outcome
+        )
+    };
+    let got: Vec<String> = rows.iter().rev().map(line).collect();
+    assert_eq!(
+        got,
+        [
+            r#"client-local POST /v1/bots Some("local") None None ok"#,
+            r#"client-local POST /v1/bots Some("local") None None failed:409"#,
+            r#"client-local POST /v1/bots/{name}/start Some("local") Some("a") None ok"#,
+            r#"client-local POST /v1/bots/{name}/messages Some("local") Some("a") Some(27) ok"#,
+            r#"client-local POST /v1/auth/token Some("mallory") None None failed:401"#,
+        ]
+    );
+    let all = format!("{rows:?}");
+    assert!(
+        !all.contains(text),
+        "the text of a message is never written"
+    );
+    assert!(rows.iter().all(|r| r.at >= now() - 60));
+}
+
+#[tokio::test]
+async fn t30_a_good_token_request_is_audited_too() {
+    let s = serve().await;
+    s.token_request(&[], &s.form()).await;
+    let rows = zuis_store::auth::audit_newest(&s.store(), 10)
+        .await
+        .expect("log");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].actor.as_deref(), rows[0].outcome.as_str()),
+        (Some("local"), "ok")
+    );
+    assert!(!format!("{rows:?}").contains(&s.secret()));
+}
+
+#[tokio::test]
+async fn t30_the_events_socket_needs_a_token_and_ends_with_it() {
+    use tokio_tungstenite::tungstenite::{Error, client::IntoClientRequest};
+    let s = serve().await;
+    s.create("a").await;
+    let url = format!("{}/v1/bots/a/events", s.url.replace("http", "ws"));
+    // No credential: refused before the upgrade. A token in the URL is not read.
+    for url in [url.clone(), format!("{url}?access_token={}", s.token)] {
+        let request = url.into_client_request().expect("request");
+        match tokio_tungstenite::connect_async(request).await {
+            Err(Error::Http(answer)) => assert_eq!(answer.status(), 401),
+            other => panic!("{other:?}"),
+        }
+    }
+    let mut socket = listen(&s, "a", None).await.expect("with a token");
+    // Ending the client ends the socket at the next look.
+    let db = s.store();
+    zuis_store::auth::set_client_disabled(&db, "local", true)
+        .await
+        .expect("off");
+    use futures_util::StreamExt;
+    let closed = tokio::time::timeout(Duration::from_secs(4), async {
+        while let Some(Ok(message)) = socket.next().await {
+            if message.is_close() {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the socket stayed open");
+}
+
+// ---- machine clients (SERVER-5) ----
+
+impl Server {
+    async fn clients(&self, method: Method, path: &str, body: &str) -> (StatusCode, Value) {
+        let (status, body, _) = self.raw(method, path, &[JSON], body).await;
+        (status, body)
+    }
+
+    async fn token_of(&self, name: &str, secret: &str) -> (StatusCode, Value) {
+        let form = format!("grant_type=client_credentials&client_id={name}&client_secret={secret}");
+        let (status, body, _) = self.token_request(&[], &form).await;
+        (status, body)
+    }
+}
+
+fn code(body: &Value) -> Option<&str> {
+    body["error"]["code"].as_str()
+}
+
+#[tokio::test]
+async fn t32_a_client_is_made_listed_and_its_secret_is_shown_once() {
+    let s = serve().await;
+    let (status, body) = s
+        .clients(Method::POST, "/v1/auth/clients", r#"{"name":"ci-1"}"#)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        (
+            body["name"].as_str(),
+            body["generation"].as_i64(),
+            body["disabled"].as_bool()
+        ),
+        (Some("ci-1"), Some(1), Some(false))
+    );
+    let secret = body["secret"].as_str().expect("secret").to_owned();
+    assert!(secret.len() >= 40);
+    assert!(
+        body["created_at"]
+            .as_str()
+            .is_some_and(|t| t.ends_with('Z'))
+    );
+
+    let (status, got) = s.token_of("ci-1", &secret).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let bearer = got["access_token"].as_str().expect("token");
+    assert_eq!(
+        s.status_with(bearer).await.0,
+        StatusCode::OK,
+        "the new client is let in"
+    );
+
+    let (status, list) = s.clients(Method::GET, "/v1/auth/clients", "").await;
+    assert_eq!(status, StatusCode::OK);
+    let mut names: Vec<_> = list["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["ci-1", "local"]);
+    assert!(
+        !list.to_string().contains(&secret),
+        "a list never holds a secret"
+    );
+    assert!(
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c.get("secret").is_none())
+    );
+}
+
+#[tokio::test]
+async fn t32_a_bad_or_taken_name_is_refused() {
+    let s = serve().await;
+    let long = "a".repeat(33);
+    for name in ["", "CI", "1a", "-a", "a b", "a_b", "é", long.as_str()] {
+        let body = json!({ "name": name }).to_string();
+        let (status, got) = s.clients(Method::POST, "/v1/auth/clients", &body).await;
+        assert_eq!(
+            (status.as_u16(), code(&got)),
+            (400, Some("invalid_request")),
+            "{name:?}"
+        );
+    }
+    for body in ["{}", r#"{"name":"a","id":"b"}"#, "[]", "x"] {
+        let (status, got) = s.clients(Method::POST, "/v1/auth/clients", body).await;
+        assert_eq!(
+            (status.as_u16(), code(&got)),
+            (400, Some("invalid_request")),
+            "{body}"
+        );
+    }
+    let (status, _) = s
+        .clients(Method::POST, "/v1/auth/clients", r#"{"name":"b"}"#)
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    for taken in ["b", "local"] {
+        let body = json!({ "name": taken }).to_string();
+        let (status, got) = s.clients(Method::POST, "/v1/auth/clients", &body).await;
+        assert_eq!(
+            (status.as_u16(), code(&got)),
+            (409, Some("client_exists")),
+            "{taken}"
+        );
+    }
+    assert_eq!(
+        s.clients(Method::GET, "/v1/auth/clients", "").await.1["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn t32_disabling_and_rotating_take_effect_at_once() {
+    let s = serve().await;
+    let (_, made) = s
+        .clients(Method::POST, "/v1/auth/clients", r#"{"name":"ci"}"#)
+        .await;
+    let secret = made["secret"].as_str().unwrap().to_owned();
+    let (_, got) = s.token_of("ci", &secret).await;
+    let first = got["access_token"].as_str().unwrap().to_owned();
+    assert_eq!(s.status_with(&first).await.0, StatusCode::OK);
+
+    let (status, off) = s
+        .clients(Method::POST, "/v1/auth/clients/ci/disable", "{}")
+        .await;
+    assert_eq!(
+        (status, off["disabled"].as_bool()),
+        (StatusCode::OK, Some(true))
+    );
+    // No wait: this zuisd forgot what it knew of the client.
+    assert_eq!(s.status_with(&first).await.0, StatusCode::UNAUTHORIZED);
+    let (status, refused) = s.token_of("ci", &secret).await;
+    assert_eq!(
+        (status.as_u16(), code(&refused)),
+        (401, Some("invalid_client"))
+    );
+    let (status, on) = s
+        .clients(Method::POST, "/v1/auth/clients/ci/enable", "{}")
+        .await;
+    assert_eq!(
+        (status, on["disabled"].as_bool()),
+        (StatusCode::OK, Some(false))
+    );
+    assert_eq!(
+        s.status_with(&first).await.0,
+        StatusCode::OK,
+        "the same token holds again"
+    );
+
+    let (status, rotated) = s
+        .clients(Method::POST, "/v1/auth/clients/ci/rotate", "{}")
+        .await;
+    assert_eq!(
+        (status, rotated["generation"].as_i64()),
+        (StatusCode::OK, Some(2))
+    );
+    let new_secret = rotated["secret"].as_str().unwrap().to_owned();
+    assert_ne!(new_secret, secret);
+    assert_eq!(
+        s.status_with(&first).await.0,
+        StatusCode::UNAUTHORIZED,
+        "its old tokens ended"
+    );
+    // The refused try above held `ci` up for a second.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(
+        s.token_of("ci", &secret).await.0,
+        StatusCode::UNAUTHORIZED,
+        "the old secret"
+    );
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (status, got) = s.token_of("ci", &new_secret).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        s.status_with(got["access_token"].as_str().unwrap()).await.0,
+        StatusCode::OK
+    );
+
+    for action in ["disable", "enable", "rotate"] {
+        let path = format!("/v1/auth/clients/nobody/{action}");
+        let (status, body) = s.clients(Method::POST, &path, "{}").await;
+        assert_eq!(
+            (status.as_u16(), code(&body)),
+            (404, Some("client_not_found")),
+            "{action}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn t32_local_is_not_disabled_while_it_is_the_only_way_in() {
+    let s = serve().await;
+    let (status, body) = s
+        .clients(Method::POST, "/v1/auth/clients/local/disable", "{}")
+        .await;
+    assert_eq!((status.as_u16(), code(&body)), (409, Some("client_in_use")));
+    assert_eq!(
+        s.status_with(&s.token).await.0,
+        StatusCode::OK,
+        "still let in"
+    );
+    // Another client that is off does not count.
+    s.clients(Method::POST, "/v1/auth/clients", r#"{"name":"ci"}"#)
+        .await;
+    s.clients(Method::POST, "/v1/auth/clients/ci/disable", "{}")
+        .await;
+    let (status, _) = s
+        .clients(Method::POST, "/v1/auth/clients/local/disable", "{}")
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    s.clients(Method::POST, "/v1/auth/clients/ci/enable", "{}")
+        .await;
+    let (status, body) = s
+        .clients(Method::POST, "/v1/auth/clients/local/disable", "{}")
+        .await;
+    assert_eq!(
+        (status, body["disabled"].as_bool()),
+        (StatusCode::OK, Some(true))
+    );
+    assert_eq!(s.status_with(&s.token).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn t32_rotating_local_writes_the_client_file_again_and_disabling_leaves_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = serve().await;
+    let file = s.dir.path().join("xdg-config/zuis/client");
+    let before = std::fs::read_to_string(&file).expect("file");
+    s.clients(Method::POST, "/v1/auth/clients", r#"{"name":"ci"}"#)
+        .await;
+    // Rotating another client does not touch it.
+    s.clients(Method::POST, "/v1/auth/clients/ci/rotate", "{}")
+        .await;
+    assert_eq!(std::fs::read_to_string(&file).expect("file"), before);
+
+    let (status, body) = s
+        .clients(Method::POST, "/v1/auth/clients/local/rotate", "{}")
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let secret = body["secret"].as_str().unwrap();
+    let after = std::fs::read_to_string(&file).expect("file");
+    assert_eq!(after, format!("client_id=local\nclient_secret={secret}\n"));
+    assert_ne!(after, before);
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(s.secret(), secret);
+    assert_eq!(
+        s.token_of("local", secret).await.0,
+        StatusCode::OK,
+        "the file's secret works"
+    );
+    let dir = file.parent().unwrap();
+    assert_eq!(
+        std::fs::read_dir(dir).unwrap().count(),
+        1,
+        "no temporary file is left"
+    );
+
+    // The rotation ended the token of the test, so it asks for a new one.
+    let (_, got) = s.token_of("local", secret).await;
+    let bearer = format!("Bearer {}", got["access_token"].as_str().unwrap());
+    let headers = [JSON, ("authorization", bearer.as_str())];
+    let as_local = |path: &'static str| s.raw(Method::POST, path, &headers, "{}");
+    let (status, _, _) = as_local("/v1/auth/clients/ci/enable").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = as_local("/v1/auth/clients/local/disable").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("file"),
+        after,
+        "disabling leaves the file"
+    );
+}
+
+#[tokio::test]
+async fn t32_client_changes_are_audited_by_name_and_never_with_a_secret() {
+    let s = serve().await;
+    let (_, made) = s
+        .clients(Method::POST, "/v1/auth/clients", r#"{"name":"ci"}"#)
+        .await;
+    let (_, rotated) = s
+        .clients(Method::POST, "/v1/auth/clients/ci/rotate", "{}")
+        .await;
+    s.clients(Method::POST, "/v1/auth/clients/ci/disable", "{}")
+        .await;
+    s.clients(Method::POST, "/v1/auth/clients/nobody/enable", "{}")
+        .await;
+    s.clients(Method::GET, "/v1/auth/clients", "").await;
+    let rows = zuis_store::auth::audit_newest(&s.store(), 100)
+        .await
+        .expect("log");
+    let got: Vec<String> = rows
+        .iter()
+        .rev()
+        .map(|r| {
+            format!(
+                "{} {:?} {} {}",
+                r.action,
+                r.target.as_deref().unwrap_or("-"),
+                r.actor.as_deref().unwrap_or("-"),
+                r.outcome
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            r#"POST /v1/auth/clients "-" local ok"#,
+            r#"POST /v1/auth/clients/{name}/rotate "ci" local ok"#,
+            r#"POST /v1/auth/clients/{name}/disable "ci" local ok"#,
+            r#"POST /v1/auth/clients/{name}/enable "nobody" local failed:404"#,
+        ]
+    );
+    let all = format!("{rows:?}");
+    for secret in [&made["secret"], &rotated["secret"]] {
+        assert!(!all.contains(secret.as_str().unwrap()));
+    }
+}
+
+// ---- browsers: the password, sessions and CSRF (SERVER-5) ----
+
+const PASSWORD: &str = "a long enough password";
+
+/// A browser that is signed in.
+struct Browser {
+    /// `name=value`, as the browser sends it.
+    cookie: String,
+    csrf: String,
+}
+
+impl Server {
+    /// A setup code, asked for with the token of `local`.
+    async fn code(&self) -> String {
+        let (status, body, _) = self
+            .raw(Method::POST, "/v1/auth/setup-code", &[JSON], "{}")
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["code"].as_str().expect("code").to_owned()
+    }
+
+    /// A request from a page of zuisd's own, with or without a session.
+    async fn page(
+        &self,
+        method: Method,
+        path: &str,
+        who: Option<&Browser>,
+        body: &str,
+    ) -> (StatusCode, Value, reqwest::header::HeaderMap) {
+        let origin = self.url.clone();
+        let mut headers = vec![ANON, JSON, ("origin", origin.as_str())];
+        let cookie;
+        let csrf;
+        if let Some(who) = who {
+            cookie = who.cookie.clone();
+            csrf = who.csrf.clone();
+            headers.push(("cookie", cookie.as_str()));
+            headers.push(("x-zuis-csrf", csrf.as_str()));
+        }
+        self.raw(method, path, &headers, body).await
+    }
+
+    /// Sets the password with a new code, and signs in.
+    async fn sign_up(&self) -> Browser {
+        let body = json!({"code": self.code().await, "password": PASSWORD}).to_string();
+        let (status, answer, headers) =
+            self.page(Method::POST, "/v1/auth/setup", None, &body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        browser_of(&answer, &headers)
+    }
+
+    async fn log_in(&self, password: &str) -> (StatusCode, Value, reqwest::header::HeaderMap) {
+        let body = json!({"password": password}).to_string();
+        self.page(Method::POST, "/v1/auth/login", None, &body).await
+    }
+}
+
+fn browser_of(body: &Value, headers: &reqwest::header::HeaderMap) -> Browser {
+    let set = headers["set-cookie"].to_str().expect("cookie");
+    Browser {
+        cookie: set.split(';').next().expect("pair").to_owned(),
+        csrf: body["csrf"].as_str().expect("csrf").to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn t40_the_setup_code_sets_the_password_and_signs_in() {
+    let s = serve().await;
+    // No code that is guessed works, and a short password costs no try.
+    let body = json!({"code": "ABCDEFGH", "password": PASSWORD}).to_string();
+    let (status, answer, _) = s.page(Method::POST, "/v1/auth/setup", None, &body).await;
+    assert_eq!(
+        (status.as_u16(), code(&answer)),
+        (400, Some("setup_code_invalid"))
+    );
+    let one = s.code().await;
+    let short = json!({"code": one, "password": "eleven char"}).to_string();
+    let (status, answer, _) = s.page(Method::POST, "/v1/auth/setup", None, &short).await;
+    assert_eq!(
+        (status.as_u16(), code(&answer)),
+        (400, Some("invalid_request"))
+    );
+    let long = json!({"code": one, "password": "x".repeat(1025)}).to_string();
+    let (status, _, _) = s.page(Method::POST, "/v1/auth/setup", None, &long).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let good = json!({"code": one.to_lowercase(), "password": PASSWORD}).to_string();
+    let (status, answer, headers) = s.page(Method::POST, "/v1/auth/setup", None, &good).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["via"], "web-password");
+    assert_eq!(answer["actor"], Value::Null);
+    let cookie = headers["set-cookie"].to_str().expect("cookie");
+    assert!(cookie.starts_with("__Host-zuis_session="), "{cookie}");
+    for part in [
+        "HttpOnly",
+        "Secure",
+        "SameSite=Lax",
+        "Path=/",
+        "Max-Age=604800",
+    ] {
+        assert!(cookie.contains(part), "{part} in {cookie}");
+    }
+    assert!(!cookie.contains("Domain"), "{cookie}");
+    assert_eq!(headers["cache-control"], "no-store");
+
+    // The code worked once.
+    let (status, answer, _) = s.page(Method::POST, "/v1/auth/setup", None, &good).await;
+    assert_eq!((status.as_u16(), code(&answer)), (409, Some("setup_done")));
+    // Only a hash of the cookie and an argon2id hash of the password are kept.
+    let db = s.store();
+    let hash = zuis_store::auth::password_hash(&db)
+        .await
+        .expect("hash")
+        .expect("set");
+    assert!(
+        hash.starts_with("$argon2id$") && !hash.contains(PASSWORD),
+        "{hash}"
+    );
+    let value = cookie.split(['=', ';']).nth(1).expect("value");
+    let sessions = zuis_store::auth::sessions(&db).await.expect("sessions");
+    assert_eq!(sessions.len(), 1);
+    assert!(
+        zuis_store::auth::session(&db, value)
+            .await
+            .expect("read")
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn t40_five_wrong_tries_void_the_code() {
+    let s = serve().await;
+    let real = s.code().await;
+    for _ in 0..5 {
+        let body = json!({"code": "WRONG000", "password": PASSWORD}).to_string();
+        let (status, _, _) = s.page(Method::POST, "/v1/auth/setup", None, &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let body = json!({"code": real, "password": PASSWORD}).to_string();
+    let (status, answer, _) = s.page(Method::POST, "/v1/auth/setup", None, &body).await;
+    assert_eq!(
+        (status.as_u16(), code(&answer)),
+        (400, Some("setup_code_invalid"))
+    );
+    assert_eq!(
+        zuis_store::auth::password_hash(&s.store())
+            .await
+            .expect("hash"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn t40_a_session_reads_and_a_write_needs_the_csrf_value_and_an_own_origin() {
+    let s = serve().await;
+    let who = s.sign_up().await;
+    let (status, body, _) = s
+        .page(Method::GET, "/v1/auth/session", Some(&who), "")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["via"].as_str(), body["csrf"].as_str()),
+        (Some("web-password"), Some(who.csrf.as_str()))
+    );
+    let (status, _, _) = s.page(Method::GET, "/v1/bots", Some(&who), "").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let make = json!({"name": "a", "profile": "claude"}).to_string();
+    let cookie = who.cookie.as_str();
+    let wrong = ["not-it", ""];
+    for (headers, why) in [
+        (
+            vec![ANON, JSON, ("cookie", cookie), ("origin", s.url.as_str())],
+            "no csrf",
+        ),
+        (
+            vec![
+                ANON,
+                JSON,
+                ("cookie", cookie),
+                ("origin", s.url.as_str()),
+                ("x-zuis-csrf", wrong[0]),
+            ],
+            "wrong csrf",
+        ),
+        (
+            vec![
+                ANON,
+                JSON,
+                ("cookie", cookie),
+                ("x-zuis-csrf", who.csrf.as_str()),
+            ],
+            "no origin",
+        ),
+        (
+            vec![
+                ANON,
+                JSON,
+                ("cookie", cookie),
+                ("origin", "http://evil.example"),
+                ("x-zuis-csrf", who.csrf.as_str()),
+            ],
+            "other origin",
+        ),
+        (
+            vec![
+                ANON,
+                JSON,
+                ("cookie", cookie),
+                ("origin", "null"),
+                ("x-zuis-csrf", who.csrf.as_str()),
+            ],
+            "null origin",
+        ),
+    ] {
+        let (status, body, _) = s.raw(Method::POST, "/v1/bots", &headers, &make).await;
+        assert_eq!(
+            (status.as_u16(), code(&body)),
+            (403, Some("csrf_failed")),
+            "{why}"
+        );
+    }
+    assert!(
+        s.client
+            .bots(None, None, None)
+            .await
+            .expect("bots")
+            .items
+            .is_empty()
+    );
+    let (status, body, _) = s.page(Method::POST, "/v1/bots", Some(&who), &make).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // A token needs neither.
+    let (status, _, _) = s.raw(Method::DELETE, "/v1/bots/a", &[], "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn t40_login_checks_the_password_and_waits_longer_after_each_failure() {
+    let s = serve().await;
+    // No password yet.
+    let (status, body, _) = s.log_in(PASSWORD).await;
+    assert_eq!((status.as_u16(), code(&body)), (401, Some("setup_needed")));
+    s.sign_up().await;
+    let (status, body, headers) = s.log_in("not the password!").await;
+    assert_eq!(
+        (status.as_u16(), code(&body)),
+        (401, Some("unauthenticated"))
+    );
+    assert!(headers.get("set-cookie").is_none());
+    // The next try waits, also with the right password.
+    let (status, body, headers) = s.log_in(PASSWORD).await;
+    assert_eq!(
+        (status.as_u16(), code(&body)),
+        (429, Some("too_many_attempts"))
+    );
+    assert_eq!(headers["retry-after"], "1");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (status, body, headers) = s.log_in(PASSWORD).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        headers["set-cookie"]
+            .to_str()
+            .expect("cookie")
+            .starts_with("__Host-zuis_session=")
+    );
+    // Every login is a session of its own.
+    assert_eq!(
+        zuis_store::auth::sessions(&s.store())
+            .await
+            .expect("all")
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn t40_a_session_ends_after_12_hours_idle_and_7_days_in_all() {
+    let s = serve().await;
+    s.sign_up().await;
+    let db = s.store();
+    let now = now();
+    let make = |name: &'static str, created: i64, used: i64| {
+        let db = &db;
+        async move {
+            let cookie = format!("{name}-cookie-value");
+            zuis_store::auth::add_session(db, &cookie, "csrf", "web-password", None, created)
+                .await
+                .expect("session");
+            zuis_store::auth::touch_session(db, &cookie, used)
+                .await
+                .expect("touch");
+            Browser {
+                cookie: format!("__Host-zuis_session={cookie}"),
+                csrf: "csrf".into(),
+            }
+        }
+    };
+    let fresh = make("fresh", now - 100, now - 100).await;
+    let near_idle = make("near-idle", now - 3600, now - (12 * 3600 - 30)).await;
+    let idle = make("idle", now - 3600, now - 12 * 3600).await;
+    let near_old = make("near-old", now - (7 * 86400 - 30), now - 10).await;
+    let old = make("old", now - 7 * 86400, now - 10).await;
+    for (who, alive, why) in [
+        (&fresh, true, "fresh"),
+        (&near_idle, true, "just under 12 h idle"),
+        (&idle, false, "12 h idle"),
+        (&near_old, true, "just under 7 d"),
+        (&old, false, "7 d"),
+    ] {
+        let (status, body, _) = s.page(Method::GET, "/v1/bots", Some(who), "").await;
+        assert_eq!(status == StatusCode::OK, alive, "{why}: {body}");
+        if !alive {
+            assert_eq!(code(&body), Some("unauthenticated"), "{why}");
+        }
+    }
+    // An ended session is removed, not only refused.
+    let cookie = idle.cookie.split('=').nth(1).expect("value");
+    assert!(
+        zuis_store::auth::session(&db, cookie)
+            .await
+            .expect("read")
+            .is_none()
+    );
+    // Use keeps a session going: its last use moved up.
+    let value = near_idle.cookie.split('=').nth(1).expect("value");
+    let seen = zuis_store::auth::session(&db, value)
+        .await
+        .expect("read")
+        .expect("there");
+    assert!(seen.last_used_at >= now - 5, "{}", seen.last_used_at - now);
+}
+
+#[tokio::test]
+async fn t40_logout_sign_out_all_and_a_password_change() {
+    let s = serve().await;
+    let first = s.sign_up().await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (_, body, headers) = s.log_in(PASSWORD).await;
+    let second = browser_of(&body, &headers);
+    let alive = |who: &Browser| {
+        let who = Browser {
+            cookie: who.cookie.clone(),
+            csrf: who.csrf.clone(),
+        };
+        let s = &s;
+        async move { s.page(Method::GET, "/v1/bots", Some(&who), "").await.0 == StatusCode::OK }
+    };
+    // A password change ends the others but not the one that made it.
+    let change = json!({"current": PASSWORD, "new": "another long password"}).to_string();
+    let (status, body, _) = s
+        .page(Method::POST, "/v1/auth/password", Some(&first), &change)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(alive(&first).await);
+    assert!(!alive(&second).await);
+    // The old password is gone, the new one is the password.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(s.log_in(PASSWORD).await.0, StatusCode::UNAUTHORIZED);
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let (status, body, headers) = s.log_in("another long password").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let third = browser_of(&body, &headers);
+
+    // A wrong current password changes nothing.
+    let bad = json!({"current": "not the password", "new": "yet another password"}).to_string();
+    let (status, body, _) = s
+        .page(Method::POST, "/v1/auth/password", Some(&first), &bad)
+        .await;
+    assert_eq!(
+        (status.as_u16(), code(&body)),
+        (400, Some("invalid_request"))
+    );
+
+    let (status, _, headers) = s
+        .page(Method::POST, "/v1/auth/logout", Some(&third), "{}")
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(
+        headers["set-cookie"]
+            .to_str()
+            .expect("cookie")
+            .contains("Max-Age=0")
+    );
+    assert!(!alive(&third).await);
+    assert!(alive(&first).await, "logout ends one session only");
+
+    let (status, _, _) = s
+        .page(Method::POST, "/v1/auth/sign-out-all", Some(&first), "{}")
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!alive(&first).await);
+    assert!(
+        zuis_store::auth::sessions(&s.store())
+            .await
+            .expect("all")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn t40_a_new_setup_code_resets_the_password_and_ends_every_session() {
+    let s = serve().await;
+    let old = s.sign_up().await;
+    // A browser cannot ask: it needs a credential, and the cookie holds.
+    let (status, body, _) = s
+        .page(Method::POST, "/v1/auth/setup-code", Some(&old), "{}")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // With no code in play, and a password set, there is nothing to set up.
+    let (status, body, _) = s
+        .page(
+            Method::POST,
+            "/v1/auth/setup",
+            None,
+            &json!({"code": "ABCDEFGH", "password": PASSWORD}).to_string(),
+        )
+        .await;
+    assert_eq!(
+        (status.as_u16(), code(&body)),
+        (400, Some("setup_code_invalid"))
+    );
+    let new = json!({"code": body_code(&s).await, "password": "brand new password"}).to_string();
+    let (status, answer, headers) = s.page(Method::POST, "/v1/auth/setup", None, &new).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let fresh = browser_of(&answer, &headers);
+    let (status, _, _) = s.page(Method::GET, "/v1/bots", Some(&old), "").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = s.page(Method::GET, "/v1/bots", Some(&fresh), "").await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+async fn body_code(s: &Server) -> String {
+    s.code().await
+}
+
+#[tokio::test]
+async fn t40_a_cookie_and_a_token_are_not_mixed() {
+    let s = serve().await;
+    let who = s.sign_up().await;
+    // A token that does not hold is refused, though the cookie would hold.
+    let headers = [
+        ("authorization", "Bearer nope"),
+        ("cookie", who.cookie.as_str()),
+    ];
+    let (status, body, _) = s.raw(Method::GET, "/v1/bots", &headers, "").await;
+    assert_eq!(
+        (status.as_u16(), code(&body)),
+        (401, Some("unauthenticated"))
+    );
+    // The cookie of a made-up session, and one under another name, are not read.
+    for cookie in ["__Host-zuis_session=made-up", "zuis_session=made-up"] {
+        let (status, body, _) = s
+            .raw(Method::GET, "/v1/bots", &[ANON, ("cookie", cookie)], "")
+            .await;
+        assert_eq!(
+            (status.as_u16(), code(&body)),
+            (401, Some("unauthenticated")),
+            "{cookie}"
+        );
+    }
+    let value = who.cookie.replace("__Host-zuis_session", "zuis_session");
+    let (status, _, _) = s
+        .raw(
+            Method::GET,
+            "/v1/bots",
+            &[ANON, ("cookie", value.as_str())],
+            "",
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "the plain name is for the insecure opt-in"
+    );
+}
+
+#[tokio::test]
+async fn t40_the_log_is_read_newest_first_and_holds_no_password() {
+    let s = serve().await;
+    let who = s.sign_up().await;
+    s.log_in("this is wrong!!").await;
+    let (status, body, _) = s
+        .page(Method::GET, "/v1/auth/log?limit=3", Some(&who), "")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = body["items"].as_array().expect("items");
+    assert_eq!(rows.len(), 3, "{body}");
+    assert_eq!(rows[0]["action"], "POST /v1/auth/login");
+    assert_eq!(
+        (rows[0]["via"].as_str(), rows[0]["outcome"].as_str()),
+        (Some("web-password"), Some("failed:401"))
+    );
+    // The first of the three: the setup that made the password.
+    let (_, all, _) = s.raw(Method::GET, "/v1/auth/log", &[], "").await;
+    let all = all["items"].as_array().expect("items");
+    let setup = all
+        .iter()
+        .find(|r| r["action"] == "POST /v1/auth/setup")
+        .expect("setup row");
+    assert_eq!(
+        (setup["via"].as_str(), setup["outcome"].as_str()),
+        (Some("setup"), Some("ok"))
+    );
+    let text = all_text(all);
+    for secret in [PASSWORD, "this is wrong!!", who.csrf.as_str()] {
+        assert!(!text.contains(secret), "{secret} is in the log");
+    }
+    assert!(all[0]["at"].as_str().is_some_and(|t| t.ends_with('Z')));
+    for query in ["limit=0", "limit=1001", "limit=x"] {
+        let (status, _, _) = s
+            .raw(Method::GET, &format!("/v1/auth/log?{query}"), &[], "")
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+    }
+}
+
+fn all_text(rows: &[Value]) -> String {
+    serde_json::to_string(rows).expect("json")
+}
+
+#[tokio::test]
+async fn t40_the_events_socket_takes_the_cookie_with_an_origin_and_ends_with_the_session() {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::{Error, client::IntoClientRequest};
+    let s = serve().await;
+    s.create("a").await;
+    let who = s.sign_up().await;
+    let url = format!("{}/v1/bots/a/events", s.url.replace("http", "ws"));
+    let connect = |origin: Option<String>| {
+        let mut request = url.clone().into_client_request().expect("request");
+        request
+            .headers_mut()
+            .insert("cookie", who.cookie.parse().expect("cookie"));
+        if let Some(origin) = origin {
+            request
+                .headers_mut()
+                .insert("origin", origin.parse().expect("origin"));
+        }
+        tokio_tungstenite::connect_async(request)
+    };
+    // The cookie without an Origin, or with another one, is a page of another site.
+    for origin in [None, Some("http://evil.example".to_owned())] {
+        match connect(origin).await {
+            Err(Error::Http(answer)) => assert_eq!(answer.status(), 403),
+            other => panic!("{other:?}"),
+        }
+    }
+    let (mut socket, _) = connect(Some(s.url.clone())).await.expect("open");
+    let (status, _, _) = s
+        .page(Method::POST, "/v1/auth/logout", Some(&who), "{}")
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let closed = tokio::time::timeout(Duration::from_secs(4), async {
+        while let Some(Ok(message)) = socket.next().await {
+            if message.is_close() {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the socket stayed open");
+}
+
+#[tokio::test]
+async fn t40_an_open_events_socket_does_not_count_as_use_of_the_session() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let s = serve().await;
+    s.create("a").await;
+    let who = s.sign_up().await;
+    let cookie = who.cookie.split('=').nth(1).expect("value").to_owned();
+    let db = s.store();
+    let url = format!("{}/v1/bots/a/events", s.url.replace("http", "ws"));
+    let mut request = url.into_client_request().expect("request");
+    request
+        .headers_mut()
+        .insert("cookie", who.cookie.parse().expect("cookie"));
+    request
+        .headers_mut()
+        .insert("origin", s.url.parse().expect("origin"));
+    let (_socket, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .expect("open");
+    // The upgrade itself is a request. What follows is only the socket's looks.
+    let long_ago = now() - 3600;
+    zuis_store::auth::touch_session(&db, &cookie, long_ago)
+        .await
+        .expect("touch");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let row = zuis_store::auth::session(&db, &cookie)
+        .await
+        .expect("read")
+        .expect("still there");
+    assert_eq!(row.last_used_at, long_ago);
 }

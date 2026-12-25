@@ -1,25 +1,35 @@
 import { useEffect } from 'react'
 import { Navigate, Outlet, Route, Routes, useMatch } from 'react-router'
+import { AuthGate } from '@/components/AuthGate'
+import { SettingsLink } from '@/components/SettingsLink'
+import { SignOut } from '@/components/SignOut'
 import { TopBar } from '@/components/TopBar'
 import { useIsDesktop } from '@/lib/useMediaQuery'
 import { BotsDetail } from '@/pages/BotsDetail'
 import { BotsIndex } from '@/pages/BotsIndex'
 import { BotsLayout } from '@/pages/BotsLayout'
 import { Profiles } from '@/pages/Profiles'
+import { Settings } from '@/pages/Settings'
 
 function Layout() {
   const bot = useMatch('/bots/:name')?.params.name
   const profiles = useMatch('/profiles')
+  const settings = useMatch('/settings')
   const desktop = useIsDesktop()
   useEffect(() => {
-    const page = bot ?? (profiles ? 'Profiles' : 'Bots')
+    const page = bot ?? (profiles ? 'Profiles' : settings ? 'Settings' : 'Bots')
     document.title = `${page} · zuis`
-  }, [bot, profiles])
+  }, [bot, profiles, settings])
 
   return (
     <div className="flex h-dvh flex-col bg-background text-foreground">
       {/* On a phone an open bot has its own header with a way back. */}
-      {(desktop || !bot) && <TopBar />}
+      {(desktop || !bot) && (
+        <TopBar>
+          <SettingsLink />
+          <SignOut />
+        </TopBar>
+      )}
       <div className="flex min-h-0 flex-1 flex-col">
         <Outlet />
       </div>
@@ -29,6 +39,14 @@ function Layout() {
 
 export function App() {
   return (
+    <AuthGate>
+      <Pages />
+    </AuthGate>
+  )
+}
+
+function Pages() {
+  return (
     <Routes>
       <Route element={<Layout />}>
         <Route path="/bots" element={<BotsLayout />}>
@@ -36,6 +54,7 @@ export function App() {
           <Route path=":name" element={<BotsDetail />} />
         </Route>
         <Route path="/profiles" element={<Profiles />} />
+        <Route path="/settings" element={<Settings />} />
         <Route path="*" element={<Navigate replace to="/bots" />} />
       </Route>
     </Routes>

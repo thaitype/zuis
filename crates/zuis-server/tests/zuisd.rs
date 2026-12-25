@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -26,10 +27,15 @@ impl Drop for Zuisd {
 }
 
 fn zuisd(dir: &tempfile::TempDir, args: &[&str]) -> Zuisd {
+    zuisd_with(dir, args, &[])
+}
+
+fn zuisd_with(dir: &tempfile::TempDir, args: &[&str], env: &[(&str, &str)]) -> Zuisd {
     let child = Command::new(env!("CARGO_BIN_EXE_zuisd"))
         .args(["--herdr-socket", "/nonexistent/herdr.sock"])
         .args(args)
         .env_clear()
+        .envs(env.iter().copied())
         .env("HOME", dir.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -65,16 +71,57 @@ fn started(child: &mut Zuisd) -> Result<String, String> {
     Err(error)
 }
 
-fn stop(mut zuisd: Zuisd) {
+fn stop(zuisd: Zuisd) {
+    stopped(zuisd);
+}
+
+/// Stops it and returns what it said on standard error.
+fn stopped(mut zuisd: Zuisd) -> String {
     let child = &mut zuisd.0;
     let pid = child.id().to_string();
     let kill = Command::new("kill").args(["-TERM", &pid]).status();
     assert!(kill.expect("kill").success());
     assert!(child.wait().expect("wait").success(), "clean exit");
+    let mut said = String::new();
+    if let Some(stderr) = child.stderr.as_mut() {
+        stderr.read_to_string(&mut said).expect("stderr");
+    }
+    said
+}
+
+/// A token of the client `local`, from the client file zuisd wrote.
+async fn bearer(url: &str, dir: &tempfile::TempDir) -> String {
+    let file = fs::read_to_string(dir.path().join(".config/zuis/client")).expect("client file");
+    let value = |key: &str| {
+        let prefix = format!("{key}=");
+        file.lines()
+            .find_map(|l| l.strip_prefix(&prefix))
+            .expect(key)
+            .to_owned()
+    };
+    let form = format!(
+        "grant_type=client_credentials&client_id={}&client_secret={}",
+        value("client_id"),
+        value("client_secret")
+    );
+    let answer = zuis_api::tls::client()
+        .post(format!("{url}/v1/auth/token"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(form)
+        .send()
+        .await
+        .expect("token");
+    assert_eq!(answer.status(), 200);
+    let body: serde_json::Value = answer.json().await.expect("json");
+    body["access_token"].as_str().expect("token").to_owned()
 }
 
 fn refused(dir: &tempfile::TempDir, args: &[&str]) -> String {
-    let mut child = zuisd(dir, args);
+    refused_with(dir, args, &[])
+}
+
+fn refused_with(dir: &tempfile::TempDir, args: &[&str], env: &[(&str, &str)]) -> String {
+    let mut child = zuisd_with(dir, args, env);
     match started(&mut child) {
         Err(error) => error,
         Ok(url) => {
@@ -83,19 +130,58 @@ fn refused(dir: &tempfile::TempDir, args: &[&str]) -> String {
     }
 }
 
-#[tokio::test]
-async fn t10_leaving_loopback_needs_the_flag() {
+#[test]
+fn t10_there_is_no_flag_to_listen_without_auth() {
     let dir = tempfile::tempdir().expect("dir");
-    let error = refused(&dir, &["--listen", "0.0.0.0:0"]);
-    assert!(error.contains("--allow-remote-without-auth"), "{error}");
-
-    let mut child = zuisd(
+    let error = refused(
         &dir,
-        &["--listen", "0.0.0.0:0", "--allow-remote-without-auth"],
+        &["--listen", "127.0.0.1:0", "--allow-remote-without-auth"],
     );
-    let url = started(&mut child).expect("with the flag");
-    stop(child);
+    assert!(error.contains("--allow-remote-without-auth"), "{error}");
+}
+
+#[test]
+fn t10_auth_off_is_for_a_loopback_address_and_is_warned_of_at_every_start() {
+    let dir = tempfile::tempdir().expect("dir");
+    let off = [("ZUIS_AUTH", "false")];
+    let error = refused_with(&dir, &["--listen", "0.0.0.0:0"], &off);
+    assert!(
+        error.contains("ZUIS_AUTH") && error.contains("loopback"),
+        "{error}"
+    );
+    for _ in 0..2 {
+        let env = [("ZUIS_AUTH", "false"), ("ZUIS_AUTH_LOCAL", "false")];
+        let mut child = zuisd_with(&dir, &["--listen", "127.0.0.1:0"], &env);
+        started(&mut child).expect("auth off on loopback");
+        let said = stopped(child);
+        assert!(said.contains("auth is off"), "{said}");
+        assert!(said.contains("ignoring ZUIS_AUTH_LOCAL"), "{said}");
+    }
+}
+
+#[test]
+fn t10_a_bad_auth_variable_stops_the_start_before_anything_is_made() {
+    let dir = tempfile::tempdir().expect("dir");
+    for (name, value) in [
+        ("ZUIS_AUTH", "no"),
+        ("ZUIS_AUTH_NOPE", "1"),
+        ("ZUIS_PUBLIC_URL", "http://z.example.com"),
+    ] {
+        let error = refused_with(&dir, &["--listen", "127.0.0.1:0"], &[(name, value)]);
+        assert!(error.contains(name), "{error}");
+    }
+    assert!(!dir.path().join(".local/state/zuis").exists());
+    assert!(!dir.path().join(".config/zuis/client").exists());
+}
+
+#[tokio::test]
+async fn t10_leaving_loopback_is_allowed_with_auth_and_a_warning() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut child = zuisd(&dir, &["--listen", "0.0.0.0:0"]);
+    let url = started(&mut child).expect("started");
     assert!(url.starts_with("http://0.0.0.0:"));
+    let said = stopped(child);
+    assert!(said.contains("ZUIS_PUBLIC_URL"), "{said}");
 }
 
 #[tokio::test]
@@ -103,7 +189,10 @@ async fn t12_it_serves_keeps_state_and_leaves_cleanly() {
     let dir = tempfile::tempdir().expect("dir");
     let mut child = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
     let url = started(&mut child).expect("start");
-    let client = Client::new(&url).expect("client");
+    let anonymous = Client::new(&url).expect("client");
+    let anon = anonymous.bots(None, None, None).await;
+    assert!(anon.is_err(), "no token, no bots");
+    let client = anonymous.with_bearer(bearer(&url, &dir).await);
     let health = client.health().await.expect("health");
     assert!(!health.engines[0].available);
     let bot = CreateBot {
@@ -124,6 +213,7 @@ async fn t12_it_serves_keeps_state_and_leaves_cleanly() {
     let mut again = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
     let url = started(&mut again).expect("start again");
     let client = Client::new(&url).expect("client");
+    let client = client.with_bearer(bearer(&url, &dir).await);
     assert_eq!(client.bot("a").await.expect("kept").name, "a");
     stop(again);
 }
@@ -197,8 +287,9 @@ async fn t12_an_unfinished_request_does_not_hold_it_open() {
     let mut half = tokio::net::TcpStream::connect(address)
         .await
         .expect("connect");
+    let token = bearer(&format!("http://{address}"), &dir).await;
     let head = format!(
-        "POST /v1/bots HTTP/1.1\r\nhost: {address}\r\n\
+        "POST /v1/bots HTTP/1.1\r\nhost: {address}\r\nauthorization: Bearer {token}\r\n\
          content-type: application/json\r\ncontent-length: 100\r\n\r\n{{"
     );
     half.write_all(head.as_bytes()).await.expect("half");
@@ -219,4 +310,525 @@ async fn t21_a_web_dir_without_a_page_is_refused() {
     };
     let refused = prepare(&options, &dirs).await;
     assert!(matches!(refused, Err(StartError::WebDir(_))));
+}
+
+fn mode(path: &std::path::Path) -> u32 {
+    fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+}
+
+fn client_file(dir: &tempfile::TempDir) -> PathBuf {
+    dir.path().join(".config/zuis/client")
+}
+
+#[tokio::test]
+async fn t31_the_first_start_makes_the_key_and_the_client_file_and_later_starts_keep_them() {
+    let dir = tempfile::tempdir().expect("dir");
+    let key = dir.path().join(".local/state/zuis/token-key");
+    let mut child = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut child).expect("start");
+    assert_eq!(fs::read(&key).expect("key").len(), 32);
+    assert_eq!(mode(&key), 0o600);
+    assert_eq!(mode(&client_file(&dir)), 0o600);
+    assert_eq!(mode(client_file(&dir).parent().expect("dir")), 0o700);
+    let file = fs::read_to_string(client_file(&dir)).expect("file");
+    let lines: Vec<_> = file.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0], "client_id=local");
+    assert!(
+        lines[1].starts_with("client_secret=") && lines[1].len() > 30,
+        "{file}"
+    );
+    let token = bearer(&url, &dir).await;
+    let first_key = fs::read(&key).expect("key");
+    stop(child);
+
+    let mut again = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut again).expect("start again");
+    assert_eq!(fs::read(&key).expect("key"), first_key, "the key is kept");
+    assert_eq!(
+        fs::read_to_string(client_file(&dir)).expect("file"),
+        file,
+        "so is the file"
+    );
+    let client = Client::new(&url).expect("client").with_bearer(token);
+    client.health().await.expect("the old token still holds");
+    stop(again);
+}
+
+#[tokio::test]
+async fn t31_a_lost_client_file_rotates_local_at_start() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut child = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut child).expect("start");
+    let old_file = fs::read_to_string(client_file(&dir)).expect("file");
+    let old_token = bearer(&url, &dir).await;
+    stop(child);
+    fs::remove_file(client_file(&dir)).expect("lose it");
+
+    let mut again = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut again).expect("start again");
+    let new_file = fs::read_to_string(client_file(&dir)).expect("a new file");
+    assert_ne!(new_file, old_file);
+    assert_eq!(mode(&client_file(&dir)), 0o600);
+    let old = Client::new(&url).expect("client").with_bearer(old_token);
+    assert!(
+        old.health().await.is_err(),
+        "the old token ended with the old secret"
+    );
+    let fresh = Client::new(&url)
+        .expect("client")
+        .with_bearer(bearer(&url, &dir).await);
+    fresh.health().await.expect("the new one works");
+    // The old secret does not.
+    let old_secret = old_file
+        .lines()
+        .nth(1)
+        .and_then(|l| l.strip_prefix("client_secret="))
+        .expect("old");
+    let answer = zuis_api::tls::client()
+        .post(format!("{url}/v1/auth/token"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(format!(
+            "grant_type=client_credentials&client_id=local&client_secret={old_secret}"
+        ))
+        .send()
+        .await
+        .expect("answer");
+    assert_eq!(answer.status(), 401);
+    let said = stopped(again);
+    assert!(said.contains("client file was gone"), "{said}");
+}
+
+#[test]
+fn t31_a_client_file_that_is_a_link_is_refused_and_not_written_through() {
+    let dir = tempfile::tempdir().expect("dir");
+    let config = dir.path().join(".config/zuis");
+    fs::create_dir_all(&config).expect("dir");
+    let target = dir.path().join("target");
+    fs::write(&target, "keep").expect("target");
+    std::os::unix::fs::symlink(&target, config.join("client")).expect("link");
+    let error = refused(&dir, &["--listen", "127.0.0.1:0"]);
+    assert!(
+        error.contains("client") && error.contains("is a link"),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(&target).expect("target"), "keep");
+}
+
+#[test]
+fn t31_an_open_config_directory_of_ours_is_tightened_and_said_once() {
+    let dir = tempfile::tempdir().expect("dir");
+    let config = dir.path().join(".config/zuis");
+    fs::create_dir_all(&config).expect("dir");
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let mut child = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    started(&mut child).expect("start");
+    let said = stopped(child);
+    assert_eq!(said.matches("it is now 700").count(), 1, "{said}");
+    assert_eq!(mode(&config), 0o700);
+}
+
+#[tokio::test]
+async fn t31_the_public_url_host_is_served_and_named_in_the_token_url() {
+    let dir = tempfile::tempdir().expect("dir");
+    let env = [("ZUIS_PUBLIC_URL", "https://zuis.example.com")];
+    let mut child = zuisd_with(&dir, &["--listen", "127.0.0.1:0"], &env);
+    let url = started(&mut child).expect("start");
+    let get = |host: &'static str| {
+        zuis_api::tls::client()
+            .get(format!("{url}/v1/auth/status"))
+            .header("host", host)
+            .send()
+    };
+    let answer = get("zuis.example.com").await.expect("answer");
+    assert_eq!(answer.status(), 200);
+    let body: serde_json::Value = answer.json().await.expect("json");
+    assert_eq!(body["token_url"], "https://zuis.example.com/v1/auth/token");
+    assert_eq!(
+        get("other.example.com").await.expect("answer").status(),
+        403
+    );
+    assert_eq!(
+        get("zuis.example.com:7420").await.expect("answer").status(),
+        403
+    );
+    stop(child);
+}
+
+#[tokio::test]
+async fn t31_with_auth_off_every_route_is_open_and_writes_are_audited_with_via_none() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut child = zuisd_with(
+        &dir,
+        &["--listen", "127.0.0.1:0"],
+        &[("ZUIS_AUTH", "false")],
+    );
+    let url = started(&mut child).expect("start");
+    let client = Client::new(&url).expect("client");
+    let bot = CreateBot {
+        name: "a".into(),
+        profile: "claude".into(),
+        home: None,
+    };
+    client.create(&bot).await.expect("no credential needed");
+    let status: serde_json::Value = reqwest::get(format!("{url}/v1/auth/status"))
+        .await
+        .expect("status")
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(status["auth"], false);
+    assert_eq!(status["token_url"], serde_json::Value::Null);
+    // A token is not needed and so is not given.
+    let answer = zuis_api::tls::client()
+        .post(format!("{url}/v1/auth/token"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("grant_type=client_credentials&client_id=local&client_secret=x")
+        .send()
+        .await
+        .expect("answer");
+    assert_eq!(answer.status(), 401);
+    stop(child);
+    let db = zuis_store::SqliteDb::open(&dir.path().join(".local/state/zuis/zuis.db")).expect("db");
+    let rows = zuis_store::auth::audit_newest(&db, 10).await.expect("log");
+    let line = |r: &zuis_store::auth::Audit| {
+        format!(
+            "{} {:?} {} {:?} {}",
+            r.via, r.actor, r.action, r.target, r.outcome
+        )
+    };
+    let got: Vec<_> = rows.iter().rev().map(line).collect();
+    assert_eq!(
+        got,
+        [
+            "none None POST /v1/bots None ok",
+            "none None POST /v1/auth/token None failed:401",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn t31_a_home_over_the_secrets_is_refused_and_an_older_bot_with_one_is_warned_of() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut child = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut child).expect("start");
+    let client = Client::new(&url)
+        .expect("client")
+        .with_bearer(bearer(&url, &dir).await);
+    let home = |path: PathBuf| CreateBot {
+        name: "x".into(),
+        profile: "claude".into(),
+        home: Some(path.to_string_lossy().into_owned()),
+    };
+    let refused = [
+        dir.path().to_owned(),
+        dir.path().join(".config"),
+        dir.path().join(".config/zuis"),
+        dir.path().join(".config/zuis/inside"),
+        dir.path().join(".local/state/zuis"),
+        dir.path().join(".local/state/zuis/sessions"),
+        dir.path().join(".local/state"),
+        PathBuf::from("/"),
+    ];
+    for path in refused {
+        let failed = client.create(&home(path.clone())).await;
+        let (status, code) = match failed {
+            Err(zuis_api::ClientError::Api { status, error, .. }) => (status, error.code),
+            other => panic!("{path:?}: {other:?}"),
+        };
+        assert_eq!(
+            (status, code.as_str()),
+            (409, "home_not_allowed"),
+            "{path:?}"
+        );
+    }
+    assert!(
+        !dir.path().join(".config/zuis/inside").exists(),
+        "nothing was written"
+    );
+    // A link into the config directory is no way round it.
+    std::os::unix::fs::symlink(dir.path().join(".config/zuis"), dir.path().join("sneaky"))
+        .expect("link");
+    let failed = client.create(&home(dir.path().join("sneaky"))).await;
+    assert!(
+        matches!(failed, Err(zuis_api::ClientError::Api { status: 409, .. })),
+        "{failed:?}"
+    );
+    let fine = home(dir.path().join("work/x"));
+    client.create(&fine).await.expect("an ordinary home");
+    stop(child);
+
+    // A bot of an older zuis with such a home is kept, and said so at each start.
+    let db = zuis_store::SqliteDb::open(&dir.path().join(".local/state/zuis/zuis.db")).expect("db");
+    use zuis_store::Db;
+    let move_home = zuis_store::Stmt::new("UPDATE bots SET home = ? WHERE name = 'x'").bind(
+        dir.path()
+            .join(".config/zuis")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    db.batch(vec![move_home]).await.expect("update");
+    drop(db);
+    for _ in 0..2 {
+        let mut again = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+        let url = started(&mut again).expect("it starts");
+        let client = Client::new(&url)
+            .expect("client")
+            .with_bearer(bearer(&url, &dir).await);
+        assert_eq!(client.bot("x").await.expect("kept").name, "x");
+        let said = stopped(again);
+        assert!(
+            said.contains("bot x") && said.contains(".config/zuis"),
+            "{said}"
+        );
+    }
+}
+
+/// The lines zuisd writes to standard error from now on.
+fn stderr_lines(child: &mut Zuisd) -> mpsc::Receiver<String> {
+    let stderr = child.0.stderr.take().expect("stderr");
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    receiver
+}
+
+/// The setup code zuisd printed at start.
+fn printed_code(lines: &mpsc::Receiver<String>) -> Option<String> {
+    while let Ok(line) = lines.recv_timeout(Duration::from_secs(1)) {
+        if let Some((_, rest)) = line.split_once("The setup code is ") {
+            return rest.split(';').next().map(str::to_owned);
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn t41_the_setup_code_is_printed_until_a_password_is_set() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut first = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut first).expect("start");
+    let lines = stderr_lines(&mut first);
+    let code = printed_code(&lines).expect("a setup code on standard error");
+    assert_eq!(code.len(), 8, "{code}");
+    let http = zuis_api::tls::client();
+    // A browser is told to set up.
+    let answer = http
+        .get(format!("{url}/v1/bots"))
+        .send()
+        .await
+        .expect("get");
+    assert_eq!(answer.status(), 401);
+    let body: serde_json::Value = answer.json().await.expect("json");
+    assert_eq!(body["error"]["code"], "setup_needed");
+    // The printed code sets the password and signs the browser in.
+    let setup = http
+        .post(format!("{url}/v1/auth/setup"))
+        .header("content-type", "application/json")
+        .body(format!(
+            r#"{{"code":"{code}","password":"a long enough password"}}"#
+        ))
+        .send()
+        .await
+        .expect("setup");
+    assert_eq!(setup.status(), 200);
+    let cookie = setup.headers()["set-cookie"].to_str().expect("cookie");
+    let pair = cookie.split(';').next().expect("pair").to_owned();
+    assert!(pair.starts_with("__Host-zuis_session="), "{pair}");
+    let bots = http
+        .get(format!("{url}/v1/bots"))
+        .header("cookie", pair)
+        .send()
+        .await
+        .expect("bots");
+    assert_eq!(bots.status(), 200);
+    stop(first);
+
+    // The password is kept, and so no code is printed again; and the session,
+    // which is in the database, outlives the restart.
+    let mut again = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut again).expect("start again");
+    let lines = stderr_lines(&mut again);
+    assert_eq!(printed_code(&lines), None);
+    let kept = http
+        .get(format!("{url}/v1/bots"))
+        .header("cookie", cookie.split(';').next().expect("pair"))
+        .send()
+        .await
+        .expect("bots");
+    assert_eq!(kept.status(), 200, "a session outlives a restart");
+    stop(again);
+}
+
+#[tokio::test]
+async fn t41_with_the_insecure_opt_in_the_cookie_is_plain() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut child = zuisd_with(
+        &dir,
+        &["--listen", "127.0.0.1:0"],
+        &[("ZUIS_AUTH_ALLOW_INSECURE_HTTP", "true")],
+    );
+    let url = started(&mut child).expect("start");
+    let lines = stderr_lines(&mut child);
+    let code = printed_code(&lines).expect("code");
+    let setup = zuis_api::tls::client()
+        .post(format!("{url}/v1/auth/setup"))
+        .header("content-type", "application/json")
+        .body(format!(
+            r#"{{"code":"{code}","password":"a long enough password"}}"#
+        ))
+        .send()
+        .await
+        .expect("setup");
+    assert_eq!(setup.status(), 200);
+    let cookie = setup.headers()["set-cookie"].to_str().expect("cookie");
+    assert!(cookie.starts_with("zuis_session="), "{cookie}");
+    assert!(!cookie.contains("Secure"), "{cookie}");
+    assert!(
+        cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"),
+        "{cookie}"
+    );
+    stop(child);
+}
+
+#[tokio::test]
+async fn t41_with_auth_off_there_is_no_session_to_make() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut child = zuisd_with(
+        &dir,
+        &["--listen", "127.0.0.1:0"],
+        &[("ZUIS_AUTH", "false")],
+    );
+    let url = started(&mut child).expect("start");
+    let lines = stderr_lines(&mut child);
+    assert_eq!(printed_code(&lines), None, "no password is asked for");
+    let http = zuis_api::tls::client();
+    for path in ["login", "setup"] {
+        let answer = http
+            .post(format!("{url}/v1/auth/{path}"))
+            .header("content-type", "application/json")
+            .body(r#"{"password":"a long enough password","code":"ABCDEFGH"}"#)
+            .send()
+            .await
+            .expect("answer");
+        assert_eq!(answer.status(), 400, "{path}");
+    }
+    let session: serde_json::Value = http
+        .get(format!("{url}/v1/auth/session"))
+        .send()
+        .await
+        .expect("session")
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(session["via"], "none");
+    assert_eq!(session["csrf"], serde_json::Value::Null);
+    stop(child);
+}
+
+fn oidc_env<'a>(issuer: &'a str, secret_file: &'a str) -> Vec<(&'a str, &'a str)> {
+    vec![
+        ("ZUIS_AUTH_OIDC_ISSUER", issuer),
+        ("ZUIS_AUTH_OIDC_CLIENT_ID", "zuis-web"),
+        ("ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE", secret_file),
+        ("ZUIS_AUTH_OIDC_AUDIENCE", "zuis"),
+        ("ZUIS_PUBLIC_URL", "http://localhost:7420"),
+        ("ZUIS_AUTH_ALLOW_INSECURE_HTTP", "true"),
+    ]
+}
+
+#[tokio::test]
+async fn t55_zuisd_starts_with_oidc_when_the_provider_does_not_answer() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let secret = dir.path().join("secret");
+    std::fs::write(&secret, "web-secret\n").expect("secret");
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600)).expect("mode");
+    // An address that nothing listens on.
+    let gone = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        format!("http://{}", l.local_addr().expect("address"))
+    };
+    let secret = secret.to_str().expect("utf8");
+    let mut child = zuisd_with(&dir, &["--listen", "127.0.0.1:0"], &oidc_env(&gone, secret));
+    let url = started(&mut child).expect("it starts without the provider");
+    let lines = stderr_lines(&mut child);
+    let mut said = String::new();
+    while let Ok(line) = lines.recv_timeout(Duration::from_secs(1)) {
+        said.push_str(&line);
+        said.push('\n');
+    }
+    assert!(
+        said.contains("the identity provider does not answer"),
+        "{said}"
+    );
+    assert!(!said.contains("web-secret"), "{said}");
+    let http = zuis_api::tls::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("client");
+    let status: serde_json::Value = http
+        .get(format!("{url}/v1/auth/status"))
+        .send()
+        .await
+        .expect("status")
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(
+        status["ways"],
+        serde_json::json!(["token", "password", "oidc"])
+    );
+    assert!(status["oidc"].is_null());
+    let start = http
+        .get(format!("{url}/v1/auth/oidc/start"))
+        .send()
+        .await
+        .expect("start");
+    assert_eq!(start.status(), 503);
+    let body: serde_json::Value = start.json().await.expect("json");
+    assert_eq!(body["error"]["code"], "idp_unavailable");
+    // The password still works: a browser is told to set it up.
+    assert_eq!(
+        http.get(format!("{url}/v1/bots"))
+            .send()
+            .await
+            .expect("get")
+            .status(),
+        401
+    );
+    stop(child);
+}
+
+#[test]
+fn t55_oidc_refuses_a_bad_start_naming_the_variable() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let secret = dir.path().join("secret");
+    std::fs::write(&secret, "web-secret\n").expect("secret");
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o644)).expect("mode");
+    let secret = secret.to_str().expect("utf8");
+    let issuer = "http://127.0.0.1:9";
+    let args = ["--listen", "127.0.0.1:0"];
+    // Others can read the secret file.
+    let said = refused_with(&dir, &args, &oidc_env(issuer, secret));
+    assert!(said.contains("ZUIS_AUTH_OIDC_CLIENT_SECRET_FILE"), "{said}");
+    assert!(said.contains("others can read"), "{said}");
+    assert!(!said.contains("web-secret"), "{said}");
+    // No public address to return to.
+    let mut env = oidc_env(issuer, secret);
+    env.retain(|(k, _)| *k != "ZUIS_PUBLIC_URL");
+    assert!(refused_with(&dir, &args, &env).contains("ZUIS_PUBLIC_URL"));
+    // The audience is the client.
+    let mut env = oidc_env(issuer, secret);
+    env.retain(|(k, _)| *k != "ZUIS_AUTH_OIDC_AUDIENCE");
+    env.push(("ZUIS_AUTH_OIDC_AUDIENCE", "zuis-web"));
+    assert!(refused_with(&dir, &args, &env).contains("ZUIS_AUTH_OIDC_AUDIENCE"));
+    // The local ways off without OIDC.
+    assert!(refused_with(&dir, &args, &[("ZUIS_AUTH_LOCAL", "false")]).contains("ZUIS_AUTH_LOCAL"));
 }

@@ -52,8 +52,7 @@ The statuses are listed in the order of what needs a person first.
 | `created` | `created` |
 | `stopped` | `stopped`, `not_running`, `missing` |
 
-One function in the core holds this table. It has no wildcard, so a new reason added for an agent
-kind or an engine does not build until it has a status.
+The mapping has no wildcard: a new reason needs a status to build.
 
 A status does not allow or refuse anything. Two bots with the status `stopped` can differ: one
 was stopped by the user, the other has lost its agent.

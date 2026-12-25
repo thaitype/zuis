@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import { createApi, EVERYTHING, ZUISD } from '@/api/client'
 import { ApiContext } from '@/api/context'
+import { createQueries } from '@/api/session'
 import { applyTheme, getTheme } from '@/lib/theme'
 import { App } from './App'
 import './index.css'
@@ -13,7 +14,7 @@ const api =
   import.meta.env.VITE_API === 'mock'
     ? createApi((await import('@/mock/server')).createMock().fetch, window.location.origin, EVERYTHING)
     : createApi((request) => window.fetch(request), window.location.origin, ZUISD)
-const queries = new QueryClient({ defaultOptions: { queries: { retry: 1 } } })
+const queries = createQueries()
 
 applyTheme(getTheme())
 

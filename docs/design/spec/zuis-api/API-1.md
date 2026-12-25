@@ -14,7 +14,7 @@ Answers may carry new fields. Request bodies refuse unknown fields.
 A profile is created from the fields of a `config.toml` profile and a `name`. No answer holds its
 command, errors included. `source` is `builtin`, `config` or `stored`, open like the values above.
 
-A bot carries `provider`, how it runs (`terminal`), and `kind`, the agent program (`claude-code`),
+A bot carries `provider`, how it runs (`terminal`), and `kind`, the agent program (`claude-code` or `grok`, `CORE-8`),
 both open like the values above. `agent` has the details of the provider.
 
 A bot also carries `last_active_at` (RFC 3339, or `null`; `CORE-2`) and `machine`, the host name
@@ -39,7 +39,6 @@ when there is none.
 
 `api/openapi.json` is what `zuisd openapi` prints, and a test fails if the committed file
 differs. `api/schema.d.ts` is generated from it. `api/types.d.ts` is what a TypeScript client
-should use: it leaves status, reason and outcome open. `api/types.test-d.ts` checks with `tsc` that values
-the schema does not list fit.
+should use: it leaves status, reason and outcome open.
 
 An API change regenerates these files in the same commit.

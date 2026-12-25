@@ -1,6 +1,7 @@
 ---
 title: Loopback by default
-status: active
+status: superseded
+superseded_by: PRN-11
 ---
 
 **Without auth, zuisd serves only this machine unless the user asks for more.**

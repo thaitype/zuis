@@ -27,13 +27,33 @@ class Refused {
   }
 }
 
+/** With this, the mock wants a sign-in, as zuisd does with auth on. */
+export interface MockAuth {
+  /** The password there is; none means the setup code is wanted first. */
+  password?: string
+  /** The setup code. */
+  code?: string
+  /** Sign-in through an identity provider is on. */
+  oidc?: boolean
+  /** `false`: no password, as with ZUIS_AUTH_LOCAL=false. */
+  local?: boolean
+  /** Already signed in (as by the provider), with or without a password. */
+  signedIn?: boolean
+}
+
 export interface MockOptions {
   /** Milliseconds a start or a reply takes. */
   delay?: number
   bots?: BotInfo[]
+  auth?: MockAuth
 }
 
-export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOptions = {}) {
+/** What a session of the mock sends back, and wants with each write. */
+export const MOCK_CSRF = 'mock-csrf-value'
+
+export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: MockOptions = {}) {
+  let password = auth?.password
+  let signedIn = auth?.signedIn ?? false
   const byName = new Map(bots.map((bot) => [bot.name, bot]))
   const turns = new Map<string, Turn[]>()
   const sizes = new Map<string, { cols: number; rows: number }>()
@@ -145,9 +165,62 @@ export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOption
     throw new Refused(404, 'invalid_request', 'No such route.')
   }
 
-  function route(method: string, url: URL, body: unknown): unknown {
+  function authRoute(method: string, action: string, body: unknown): unknown {
+    const session = { via: 'web-password', actor: null, csrf: MOCK_CSRF, password_set: password !== undefined }
+    switch (`${method} ${action}`) {
+      case 'GET session':
+        if (!auth) return { via: 'none', actor: null, csrf: null, password_set: null }
+        if (signedIn) return session
+        throw password === undefined && auth.local !== false
+          ? new Refused(401, 'setup_needed', 'No password is set: use the setup code.')
+          : new Refused(401, 'unauthenticated', 'No valid credential.')
+      case 'POST login': {
+        if (password === undefined) throw new Refused(401, 'setup_needed', 'No password is set: use the setup code.')
+        if ((body as { password: string }).password !== password) throw new Refused(401, 'unauthenticated', 'The password is wrong.')
+        signedIn = true
+        return session
+      }
+      case 'POST setup': {
+        const { code, password: wanted } = body as { code: string; password: string }
+        if (code !== auth?.code) throw new Refused(400, 'setup_code_invalid', 'This is not the setup code.')
+        if (wanted.length < 12) throw new Refused(400, 'invalid_request', 'The password is at least 12 characters.')
+        password = wanted
+        signedIn = true
+        return session
+      }
+      case 'POST password': {
+        const { current, new: wanted } = body as { current?: string; new: string }
+        if (wanted.length < 12) throw new Refused(400, 'invalid_request', 'The password is at least 12 characters.')
+        if (password !== undefined) {
+          if (current === undefined) throw new Refused(400, 'invalid_request', 'The current password is needed.')
+          if (current !== password) throw new Refused(400, 'invalid_request', 'The current password is wrong.')
+        }
+        password = wanted
+        return undefined
+      }
+      case 'POST logout':
+        signedIn = false
+        return undefined
+    }
+    throw new Refused(404, 'invalid_request', 'No such route.')
+  }
+
+  function route(method: string, url: URL, body: unknown, csrf: string | null): unknown {
     const parts = url.pathname.split('/').slice(2).map(decodeURIComponent)
     const [root, name, action = ''] = parts
+    if (root === 'auth' && name === 'status') {
+      const ways = auth ? [...(auth.local === false ? [] : ['token', 'password']), ...(auth.oidc ? ['oidc'] : [])] : []
+      return { auth: !!auth, ways, token_url: null, oidc: null }
+    }
+    const open = root === 'auth' && (name === 'login' || name === 'setup')
+    if (auth && !open && !(root === 'auth' && name === 'session') && !signedIn) {
+      throw password === undefined
+        ? new Refused(401, 'setup_needed', 'No password is set: use the setup code.')
+        : new Refused(401, 'unauthenticated', 'No valid credential.')
+    }
+    // A write with a session needs the value that the session gave.
+    if (auth && !open && method !== 'GET' && csrf !== MOCK_CSRF) throw new Refused(403, 'csrf_failed', 'Send X-Zuis-CSRF.')
+    if (root === 'auth') return authRoute(method, name, body)
     if (root === 'health') {
       return { version: '0.2.0', engines: [{ kind: 'herdr', available: true, engine_version: '0.9.5' }] }
     }
@@ -205,7 +278,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOption
     const json = (status: number, value: unknown) =>
       new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
     try {
-      const value = route(request.method, url, text ? JSON.parse(text) : {})
+      const value = route(request.method, url, text ? JSON.parse(text) : {}, request.headers.get('X-Zuis-CSRF'))
       // A copy, so that what a caller holds does not change under it.
       if (value instanceof Made) return json(201, value.value)
       return value === undefined ? new Response(null, { status: 204 }) : json(200, value)
@@ -215,5 +288,13 @@ export function createMock({ delay = 3_000, bots = fixtures.bots() }: MockOption
     }
   }
 
-  return { fetch, calls, bot: find }
+  return {
+    fetch,
+    calls,
+    bot: find,
+    /** The session ends, as it does after 12 hours idle. */
+    expire: () => {
+      signedIn = false
+    },
+  }
 }

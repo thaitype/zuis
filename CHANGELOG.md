@@ -7,6 +7,56 @@ the HTTP API or the web UI.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
+### Added
+
+- The database gets a second schema file for authentication: the instance password, machine
+  clients, web sessions and an audit log. A 0.4 database upgrades and keeps its bots, profiles and
+  teams; a database that `zuisd` cannot read stops it, naming the file.
+- Every call to `zuisd` needs a token, except the web UI's files, `/openapi.json` and a few routes
+  that hand out credentials. `zuisd` makes a client `local` at its first start and writes its name
+  and secret to `~/.config/zuis/client`; `POST /v1/auth/token` is the OAuth client credentials
+  grant. Machine clients are made, disabled, enabled and rotated by name under `/v1/auth/clients`.
+  Writes and token requests go to an audit log. `ZUIS_AUTH=false` turns auth off on a loopback
+  address.
+- `ZUIS_PUBLIC_URL` and the other `ZUIS_AUTH_*` variables, read once at start.
+- `zuis` gets a token before each command, from the client file that `zuisd` wrote or from
+  `ZUIS_CLIENT_ID` with `ZUIS_CLIENT_SECRET_FILE` or `ZUIS_CLIENT_SECRET`, and keeps it in memory.
+  It never falls back to another client. New commands: `zuis auth status` and `zuis client add`,
+  `ls`, `disable`, `enable` and `rotate`.
+- The web UI asks for a password. While none is set, `zuisd` prints a setup code (8 characters, once,
+  for 30 minutes) and the UI sets the password with it; after that it is a login. The password is
+  kept as an argon2id hash. A session lasts 12 hours after its last use and 7 days at most, lives in
+  `zuis.db`, and a write made with it needs an `X-Zuis-CSRF` value and an own `Origin`. New routes
+  `/v1/auth/setup`, `login`, `logout`, `sign-out-all`, `password`, `setup-code`, `session` and `log`,
+  and the commands `zuis auth setup-code`, `password`, `sign-out-all` and `log`.
+- OIDC. With `ZUIS_AUTH_OIDC_ISSUER` (and the client id, its secret, the audience and
+  `ZUIS_PUBLIC_URL`) the web UI offers "Sign in with SSO" (authorization code with PKCE; zuisd keeps no
+  token of the identity provider), and bearer JWTs of the provider (RS256 or ES256, checked against its
+  JWKS, `iss` and `aud`) let machines in; `ZUIS_CLIENT_ISSUER=oidc` makes `zuis` get its token from
+  the provider. `ZUIS_AUTH_LOCAL=false` turns off the password and zuisd's own tokens. The keys are
+  kept in `oidc-jwks.json` in the state directory, so that tokens still check while the provider is
+  down. `zuisd` and `zuis` now speak https (rustls, with the system's root certificates).
+
+- With OIDC on and no password set, the web UI's first page is "Sign in with SSO", with a small
+  link to the setup form. A browser that is signed in may set the first password in Settings (the key
+  button in the top bar) without a setup code; `POST /v1/auth/password` takes no `current` for that,
+  and only from a session, not a token. `GET /v1/auth/session` tells whether a password is set.
+- `pnpm --filter web e2e:oidc` runs the single sign-on flow in a browser against Hydra in docker,
+  and `pnpm --filter web dev:oidc` starts that provider to try it by hand.
+
+### Changed
+
+- `--allow-remote-without-auth` is gone: a non-loopback address is allowed, with a warning when
+  there is no `ZUIS_PUBLIC_URL`.
+- A bot's home may not be the user's home directory or hold or lie inside the config or state
+  directory of `zuisd` (`home_not_allowed`). Bots made before keep their homes, and `zuisd` warns.
+- No `herdr` process that `zuisd` starts gets the `HERDR_`, `ZUIS_AUTH_` or `ZUIS_CLIENT_`
+  variables.
+- The principle "Every call to `zuisd` is authenticated" replaces "Loopback by default". A 0.4
+  `zuis.db` is upgraded when 0.5 starts: copy it first, since an upgraded one cannot go back.
+
 ## [0.4.0] - 2026-12-21
 
 The first tagged release.
@@ -41,5 +91,6 @@ The first tagged release.
   is kept.
 - Interrupt sends the key of the bot's own kind.
 
-[Unreleased]: https://github.com/thaitype/zuis/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/thaitype/zuis/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/thaitype/zuis/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/thaitype/zuis/tree/v0.4.0

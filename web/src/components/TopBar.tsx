@@ -1,9 +1,10 @@
 import { Moon, Settings, Sun } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { toggleTheme, useTheme } from '@/lib/theme'
 
-export function TopBar() {
+export function TopBar({ children }: { children?: ReactNode }) {
   const theme = useTheme()
   return (
     <header className="brand-line relative flex h-13 flex-none items-center justify-between bg-surface px-3.5">
@@ -26,6 +27,7 @@ export function TopBar() {
         >
           {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </Button>
+        {children}
       </div>
     </header>
   )

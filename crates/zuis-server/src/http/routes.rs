@@ -28,7 +28,7 @@ type Shared = State<Arc<App>>;
 type Answer<T> = Result<Json<T>, Failure>;
 
 /// A JSON body, with failures in the same shape as every other error.
-struct Body<T>(T);
+pub(super) struct Body<T>(pub(super) T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
     type Rejection = Failure;
@@ -48,7 +48,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
 }
 
 /// Query parameters, with the same error shape.
-struct Params<T>(T);
+pub(super) struct Params<T>(pub(super) T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Params<T> {
     type Rejection = Failure;
@@ -400,6 +400,7 @@ async fn send(
     Name(bot): Name,
     Body(body): Body<SendMessage>,
 ) -> Answer<SendResult> {
+    super::audit::note_size(body.text.len());
     let command = Command::SendMessage {
         bot,
         text: body.text,
@@ -418,6 +419,15 @@ async fn keys(
     Name(bot): Name,
     Body(body): Body<SendKeys>,
 ) -> Result<StatusCode, Failure> {
+    super::audit::note_size(
+        body.keys
+            .iter()
+            .map(|item| match item {
+                KeyItem::Name(name) => name.len(),
+                KeyItem::Text(text) => text.text.len(),
+            })
+            .sum(),
+    );
     let keys = body
         .keys
         .into_iter()
@@ -653,6 +663,23 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
     info(title = "zuisd", description = "Run and talk to agent bots."),
     paths(
         health,
+        super::token::status,
+        super::token::token,
+        super::clients::list_clients,
+        super::clients::add_client,
+        super::clients::disable_client,
+        super::clients::enable_client,
+        super::clients::rotate_client,
+        super::session::setup,
+        super::session::login,
+        super::session::logout,
+        super::session::sign_out_all,
+        super::session::change_password,
+        super::session::setup_code,
+        super::session::get_session,
+        super::oidc::oidc_start,
+        super::oidc::oidc_callback,
+        super::session::audit_log,
         profiles,
         create_profile,
         remove_profile,
@@ -731,8 +758,59 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bots/{name}/screen", routing::get(screen))
         .route("/v1/bots/{name}/events", routing::get(events))
         .route("/openapi.json", routing::get(document))
+        .route("/v1/auth/status", routing::get(super::token::status))
+        .route("/v1/auth/token", routing::post(super::token::token))
+        .route(
+            "/v1/auth/clients",
+            routing::get(super::clients::list_clients).post(super::clients::add_client),
+        )
+        .route(
+            "/v1/auth/clients/{name}/disable",
+            routing::post(super::clients::disable_client),
+        )
+        .route(
+            "/v1/auth/clients/{name}/enable",
+            routing::post(super::clients::enable_client),
+        )
+        .route(
+            "/v1/auth/clients/{name}/rotate",
+            routing::post(super::clients::rotate_client),
+        )
+        .route("/v1/auth/setup", routing::post(super::session::setup))
+        .route("/v1/auth/login", routing::post(super::session::login))
+        .route("/v1/auth/logout", routing::post(super::session::logout))
+        .route(
+            "/v1/auth/sign-out-all",
+            routing::post(super::session::sign_out_all),
+        )
+        .route(
+            "/v1/auth/password",
+            routing::post(super::session::change_password),
+        )
+        .route(
+            "/v1/auth/setup-code",
+            routing::post(super::session::setup_code),
+        )
+        .route(
+            "/v1/auth/session",
+            routing::get(super::session::get_session),
+        )
+        .route("/v1/auth/log", routing::get(super::session::audit_log))
+        .route("/v1/auth/oidc/start", routing::get(super::oidc::oidc_start))
+        .route(
+            "/v1/auth/oidc/callback",
+            routing::get(super::oidc::oidc_callback),
+        )
         .fallback(elsewhere)
         .method_not_allowed_fallback(no_method)
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&app),
+            super::audit::audit,
+        ))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&app),
+            super::guard::authenticate,
+        ))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&app),

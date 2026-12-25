@@ -1,5 +1,6 @@
 //! The file-backed parts of the zuis daemon.
 
+pub mod auth;
 pub mod config;
 pub mod daemon;
 pub mod home;

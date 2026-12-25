@@ -118,6 +118,164 @@ open_enum! {
     }
 }
 
+/// How to authenticate to this zuisd (`GET /v1/auth/status`). Open on the same
+/// terms as the status of a bot (API-1): a client keeps a way it does not know.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AuthStatus {
+    /// `false` when auth is off and no route needs a credential.
+    pub auth: bool,
+    /// The ways that are on. Today `token`: a bearer token from `token_url`.
+    pub ways: Vec<String>,
+    /// Where `POST` gets a token of zuisd. `null` while auth is off.
+    pub token_url: Option<String>,
+    /// The identity provider, when OIDC is on.
+    pub oidc: Option<OidcStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OidcStatus {
+    /// Where the identity provider gives a token to a machine client.
+    pub token_url: String,
+    /// The audience zuis wants in that token.
+    pub audience: String,
+}
+
+/// The client credentials grant, form-encoded (`POST /v1/auth/token`). The
+/// client may send its name and secret in HTTP Basic auth instead.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TokenRequest {
+    /// Must be `client_credentials`.
+    pub grant_type: String,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TokenResponse {
+    pub access_token: String,
+    /// `Bearer`.
+    pub token_type: String,
+    /// Seconds.
+    pub expires_in: u64,
+}
+
+/// A machine client, without its secret.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ClientInfo {
+    /// What the user called it: 1 to 32 characters of `[a-z][a-z0-9-]*`. It is
+    /// the client's id too.
+    pub name: String,
+    /// Added to at each rotation; a token of an older generation ends.
+    pub generation: u32,
+    /// A client is turned off, never deleted.
+    pub disabled: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ClientList {
+    pub items: Vec<ClientInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateClient {
+    pub name: String,
+}
+
+/// A client made or rotated, with its secret. The secret is shown this once.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ClientWithSecret {
+    #[serde(flatten)]
+    pub client: ClientInfo,
+    pub secret: String,
+}
+
+/// `POST /v1/auth/setup`: the setup code that zuisd printed, and the password
+/// to set: 12 characters to 1024 bytes.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetupRequest {
+    pub code: String,
+    pub password: String,
+}
+
+/// `POST /v1/auth/login`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LoginRequest {
+    pub password: String,
+}
+
+/// `POST /v1/auth/password`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PasswordChange {
+    /// The password there is. Left out only by a signed-in browser while no
+    /// password is set: it then sets the first one without a setup code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+    /// The one to set: 12 characters to 1024 bytes.
+    pub new: String,
+}
+
+// A password must not show up in a log by `{:?}`.
+macro_rules! hide {
+    ($($t:ty),*) => {$(
+        impl std::fmt::Debug for $t {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(stringify!($t))
+            }
+        }
+    )*};
+}
+hide!(SetupRequest, LoginRequest, PasswordChange);
+
+/// Who the request is (`GET /v1/auth/session`), and what a login answers with.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AuthSession {
+    /// `web-password`, `client-local`, ..., or `none` while auth is off.
+    pub via: String,
+    /// The client's name; none for a browser signed in by password.
+    pub actor: Option<String>,
+    /// For a session of a browser: the value to send in `X-Zuis-CSRF` with each
+    /// write. `null` for a request that came in with a token, or with no auth.
+    pub csrf: Option<String>,
+    /// For a session of a browser, while the password way is on: whether a
+    /// password is set. `null` otherwise.
+    #[serde(default)]
+    pub password_set: Option<bool>,
+}
+
+/// A new setup code (`POST /v1/auth/setup-code`).
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct SetupCode {
+    pub code: String,
+}
+hide!(SetupCode);
+
+/// One row of the audit log. Never holds the text of a message or keys.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AuditRow {
+    pub at: String,
+    pub via: String,
+    pub actor: Option<String>,
+    /// The method and route, such as `POST /v1/bots/{name}/messages`.
+    pub action: String,
+    /// The bot, profile or client.
+    pub target: Option<String>,
+    /// Bytes of a message or keys.
+    pub size: Option<u64>,
+    /// `ok`, or `failed:<status>`.
+    pub outcome: String,
+}
+
+/// The newest rows first.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AuditList {
+    pub items: Vec<AuditRow>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Health {
     pub version: String,

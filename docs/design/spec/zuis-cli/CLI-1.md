@@ -18,13 +18,22 @@ default `http://127.0.0.1:7420`.
 | `peek <name> [-n <lines>]` | shows the screen, 80 lines by default |
 | `keys <name> <key>... [--epoch <n>]` | presses keys; without `--epoch` it reads the current one first |
 | `profiles` | lists profiles |
+| `auth status` | whether auth is on, which ways, and which client this is (`CLI-3`) |
+| `auth setup-code` | prints a new setup code, which sets a password in the browser |
+| `auth password [--current-file <f>] [--new-file <f>]` | changes the password; the two come from the files, or from standard input, one line each |
+| `auth sign-out-all` | ends every browser session |
+| `auth log [-n <rows>]` | prints the audit log, newest first |
+| `client add <name>` | makes a machine client and prints its secret once |
+| `client ls` | lists the clients, without secrets |
+| `client disable <name>`, `client enable <name>` | turns a client off or on |
+| `client rotate <name>` | gives a client a new secret, printed once; its old tokens stop working |
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | done |
-| 1 | zuisd refused |
-| 2 | bad arguments, address or bot name |
-| 3 | zuisd not reached, or its answer was lost on a command that types nothing |
+| 1 | zuisd refused, or refused the credential of the client (`CLI-3`) |
+| 2 | bad arguments, address, bot or client name, or `ZUIS_CLIENT_*` variables that do not make one client |
+| 3 | zuisd or the token issuer not reached (`CLI-3`), or zuisd's answer was lost on a command that types nothing |
 | 4 | a message or keys may or may not have arrived |
 
 A start with a message exits 0 if it was delivered, 4 if it may or may not have arrived, and 1
@@ -46,3 +55,5 @@ For some refusals a hint names the next command.
 | `bot_not_running`, `bot_missing` | `zuis start <name> --continue` |
 | `bot_blocked`, `bot_not_ready`, `start_timeout` | `zuis peek <name>` |
 | `bot_working` | wait, then try again |
+| `client_not_found` | `zuis client ls` |
+| `client_in_use` | `zuis client add <name>`, or enable another client |

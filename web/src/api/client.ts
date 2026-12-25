@@ -1,7 +1,7 @@
 import createClient from 'openapi-fetch'
 import type { paths } from '../../../api/schema'
 import type { ErrorEnvelope, KeyItem, TeamsDoc, Transcript } from './types'
-import type { BotInfo, Health, NewProfile, Screen, SendResult, StartBot } from './types'
+import type { AuthSession, AuthStatus, BotInfo, Health, NewProfile, Screen, SendResult, StartBot } from './types'
 
 export class ApiError extends Error {
   readonly code: string
@@ -32,9 +32,12 @@ export const EVERYTHING: Served = { events: false }
 export const ZUISD: Served = { events: true }
 
 export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYTHING) {
-  // zuisd refuses a POST that is not labelled as JSON, with or without a body.
+  // The CSRF value of the session (SERVER-5): in memory only, and sent with every write.
+  let csrf: string | null = null
   const send: Fetch = (request) => {
+    // zuisd refuses a POST that is not labelled as JSON, with or without a body.
     if (request.method === 'POST') request.headers.set('Content-Type', 'application/json')
+    if (csrf && request.method !== 'GET' && request.method !== 'HEAD') request.headers.set('X-Zuis-CSRF', csrf)
     return fetch(request)
   }
   const client = createClient<paths>({ baseUrl, fetch: send })
@@ -47,9 +50,30 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
 
   const at = (name: string) => ({ path: { name } })
 
+  /** Takes the session that an answer says the browser has. */
+  const taking = (session: AuthSession): AuthSession => {
+    csrf = session.csrf ?? null
+    return session
+  }
+
   return {
     served,
     health: () => unwrap<Health>(client.GET('/v1/health')),
+    /** Who this browser is. Refused with `setup_needed` or `unauthenticated` when nobody. */
+    authStatus: () => unwrap<AuthStatus>(client.GET('/v1/auth/status')),
+    session: async () => taking(await unwrap<AuthSession>(client.GET('/v1/auth/session'))),
+    login: async (password: string) =>
+      taking(await unwrap<AuthSession>(client.POST('/v1/auth/login', { body: { password } }))),
+    setup: async (code: string, password: string) =>
+      taking(await unwrap<AuthSession>(client.POST('/v1/auth/setup', { body: { code, password } }))),
+    /** The first password (no `current`, a signed-in browser), or a new one. */
+    setPassword: async (next: string, current?: string) => {
+      await unwrap<void>(client.POST('/v1/auth/password', { body: { new: next, ...(current ? { current } : {}) } }))
+    },
+    logout: async () => {
+      await unwrap<void>(client.POST('/v1/auth/logout', { body: undefined }))
+      csrf = null
+    },
     /** Every page of the list. */
     async bots(): Promise<BotInfo[]> {
       const all: BotInfo[] = []

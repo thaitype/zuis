@@ -108,9 +108,7 @@ impl Sandbox {
         );
         let core = Core::new(
             registry.clone(),
-            Arc::new(HomeDirs {
-                base: base.join("homes"),
-            }),
+            Arc::new(HomeDirs::in_dir(base.join("homes"))),
             registry,
             vec![Arc::new(
                 TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {

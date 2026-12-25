@@ -36,6 +36,32 @@ pub enum ErrorCode {
     StartFailed,
     ContinueFailed,
     StartTimeout,
+    /// No credential, or one that does not hold (SERVER-5).
+    Unauthenticated,
+    /// The client name or secret of a token request is wrong, or the client is off.
+    InvalidClient,
+    /// A browser that has no session, while no password is set (SERVER-5).
+    SetupNeeded,
+    /// A write made with the session cookie that lacks the CSRF value or an
+    /// `Origin` of zuisd's own.
+    CsrfFailed,
+    /// The setup code is not the live one: wrong, used, expired or void.
+    SetupCodeInvalid,
+    /// There is no setup code in play, and a password is set.
+    SetupDone,
+    /// The identity provider refused or sent something that does not check.
+    OidcFailed,
+    /// The identity provider does not answer (SERVER-5).
+    IdpUnavailable,
+    /// Too many tries of a secret (SERVER-5).
+    TooManyAttempts,
+    /// A client of that name is there already.
+    ClientExists,
+    ClientNotFound,
+    /// The client is the last one that lets anyone in.
+    ClientInUse,
+    /// The home of a bot would hold, or lie inside, what zuisd keeps secret.
+    HomeNotAllowed,
     Internal,
 }
 
@@ -75,6 +101,19 @@ impl ErrorCode {
             Self::StartFailed => "start_failed",
             Self::ContinueFailed => "continue_failed",
             Self::StartTimeout => "start_timeout",
+            Self::Unauthenticated => "unauthenticated",
+            Self::InvalidClient => "invalid_client",
+            Self::SetupNeeded => "setup_needed",
+            Self::CsrfFailed => "csrf_failed",
+            Self::SetupCodeInvalid => "setup_code_invalid",
+            Self::SetupDone => "setup_done",
+            Self::OidcFailed => "oidc_failed",
+            Self::IdpUnavailable => "idp_unavailable",
+            Self::TooManyAttempts => "too_many_attempts",
+            Self::HomeNotAllowed => "home_not_allowed",
+            Self::ClientExists => "client_exists",
+            Self::ClientNotFound => "client_not_found",
+            Self::ClientInUse => "client_in_use",
             Self::Internal => "internal",
         }
     }
@@ -92,9 +131,11 @@ impl ErrorCode {
                 | Self::BotBusy
                 | Self::EngineFailed
                 | Self::EngineUnavailable
+                | Self::IdpUnavailable
                 | Self::BotNotReady
                 | Self::BotWorking
                 | Self::TranscriptUnreadable
+                | Self::TooManyAttempts
         )
     }
 }

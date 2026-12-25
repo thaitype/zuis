@@ -13,6 +13,12 @@ const TEXT: Record<string, string> = {
   profile_in_use: 'A bot still uses this profile.',
   profile_not_found: 'There is no profile with this name.',
   profile_unknown_kind: 'zuisd does not know this kind of agent.',
+  unauthenticated: 'The password is wrong, or the session ended.',
+  setup_code_invalid:
+    'This is not the setup code, or it ended. Get a new one with zuis auth setup-code, or look at what zuisd printed when it started.',
+  setup_done: 'The password is set already. Sign in.',
+  csrf_failed: 'This page lost its session. Load it again.',
+  too_many_attempts: 'Too many tries. Wait a little, then try again.',
   stale_rev: STALE_TEAMS,
   stale_epoch: 'The bot was started again. Look at it before pressing keys.',
 }

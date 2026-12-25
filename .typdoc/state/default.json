@@ -1,12 +1,12 @@
 {
   "principles": {
-    "last": 10
+    "last": 11
   },
   "spec-api": {
     "last": 2
   },
   "spec-cli": {
-    "last": 2
+    "last": 3
   },
   "spec-core": {
     "last": 10
@@ -15,6 +15,6 @@
     "last": 3
   },
   "spec-server": {
-    "last": 4
+    "last": 5
   }
 }

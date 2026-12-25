@@ -4,7 +4,9 @@
 //! Exit codes: CLI-1.
 
 mod output;
+mod prompt;
 mod run;
+mod token;
 
 use std::process::ExitCode;
 
@@ -95,6 +97,55 @@ pub enum Action {
     },
     /// List the profiles a bot can be made from.
     Profiles,
+    /// How zuisd authenticates.
+    #[command(subcommand)]
+    Auth(AuthAction),
+    /// Machine clients of zuisd, such as scripts and this command.
+    #[command(subcommand)]
+    Client(ClientAction),
+}
+
+#[derive(Subcommand)]
+pub enum AuthAction {
+    /// Whether auth is on, which ways, and which client this is.
+    Status,
+    /// Get a new setup code from zuisd: it sets a new password in the browser.
+    SetupCode,
+    /// Change the instance password. The current and the new one are read from
+    /// standard input, one line each, or from files.
+    Password {
+        /// A file whose first line is the current password.
+        #[arg(long, value_name = "FILE")]
+        current_file: Option<std::path::PathBuf>,
+        /// A file whose first line is the new password.
+        #[arg(long, value_name = "FILE")]
+        new_file: Option<std::path::PathBuf>,
+    },
+    /// End every browser session.
+    SignOutAll,
+    /// Print the audit log, newest first.
+    Log {
+        /// How many rows, 1 to 1000. The default is 50.
+        #[arg(short = 'n', value_name = "ROWS")]
+        rows: Option<u32>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ClientAction {
+    /// Make a client. Its secret is shown once.
+    Add {
+        /// 1 to 32 characters of a-z, 0-9 and -, starting with a letter.
+        name: String,
+    },
+    /// List clients, without their secrets.
+    Ls,
+    /// Turn a client off. Its tokens stop working.
+    Disable { name: String },
+    /// Turn a client on.
+    Enable { name: String },
+    /// Give a client a new secret, shown once. Its old tokens stop working.
+    Rotate { name: String },
 }
 
 #[tokio::main(flavor = "current_thread")]

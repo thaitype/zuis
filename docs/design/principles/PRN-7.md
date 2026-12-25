@@ -4,7 +4,7 @@ status: active
 ---
 
 **The layer every bot shares knows bots, profiles, locks and limits, and nothing about where an
-agent runs.** Only an engine's own crate knows that engine's words.
+agent runs.**
 
 ## Why
 
@@ -13,8 +13,7 @@ fit without rewriting the rules.
 
 ## What follows
 
-- The shared layer drives agents through the `AgentProvider` trait.
-- Everything about terminals sits in the `terminal` module of the core, behind `TerminalEngine`.
+- Only an engine's own crate knows that engine's words.
 - Key names are zuis's own. Each engine maps them.
 - Status values carry no engine term.
 

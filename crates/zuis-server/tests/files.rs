@@ -50,9 +50,7 @@ fn binding(bot: &str) -> Binding {
 #[test]
 fn t9_home_is_a_fresh_repository() {
     let tmp = tempfile::tempdir().expect("tmp");
-    let homes = HomeDirs {
-        base: tmp.path().join("bots"),
-    };
+    let homes = HomeDirs::in_dir(tmp.path().join("bots"));
     for (bot, file) in [("a", "CLAUDE.md"), ("b", "AGENTS.md")] {
         let home = homes.create(&name(bot), None, file).expect("create");
         assert_eq!(home, tmp.path().join("bots").join(bot));
@@ -228,7 +226,7 @@ async fn a_database_that_cannot_be_used_stops_the_start() {
         ("UPDATE bots SET name = 'Not A Name'", ""),
         (
             "UPDATE schema_migrations SET sha256 = 'x'",
-            "delete this file",
+            "leaves the file as it is",
         ),
     ] {
         let tmp = tempfile::tempdir().expect("tmp");
@@ -237,7 +235,7 @@ async fn a_database_that_cannot_be_used_stops_the_start() {
         let failed = reopen(tmp.path()).await.map(|_| ());
         let error = failed.expect_err(sql).to_string();
         assert!(
-            error.contains("zuis.db") && error.contains(expected),
+            error.contains("zuis.db") && error.contains(expected) && !error.contains("delete"),
             "{error}"
         );
     }

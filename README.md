@@ -36,7 +36,7 @@ Grok works in its minimal mode only; see the [limitations](docs/limitations.md#g
 ## Build from source
 
 There are no prebuilt binaries yet. Build from a clone of this repository (check out a tag such as
-`v0.4.0` for a release):
+`v0.5.0` for a release):
 
 ```sh
 pnpm install && pnpm --filter web build   # the web UI; leave it out for none
@@ -65,12 +65,19 @@ zuisd listening on http://127.0.0.1:7420
 A line saying that Herdr is not reachable yet is fine. `zuisd` starts it when the first bot needs
 it.
 
-> **There is no authentication.** `zuisd` listens on loopback only, so other machines cannot reach
-> it. But every program and every user on this machine can: they can create bots, type into them
-> and read their screens, which amounts to running commands as you. They can also store a profile
-> with any command and start a bot with it, which runs that command directly. Do not run it on a shared
-> machine, and do not forward or proxy the port. Listening on any other address needs
-> `--allow-remote-without-auth`, which opens all of this to the network.
+> **Every call needs a token.** At its first start `zuisd` makes a client `local` and writes its name
+> and secret to `~/.config/zuis/client` (mode 0600). A program gets a token with
+> `POST /v1/auth/token` (the OAuth client credentials grant) and sends it as
+> `Authorization: Bearer`. `zuis` does this by itself with the client file, or with the client in
+> `ZUIS_CLIENT_ID` and `ZUIS_CLIENT_SECRET_FILE`. The web UI asks for a password: the first time, with
+> the setup code that `zuisd` prints to standard error when it starts, and `zuis auth setup-code`
+> makes a new one.
+> With an identity provider (`ZUIS_AUTH_OIDC_ISSUER` and the variables of `SERVER-3`) the web UI also
+> offers single sign-on, and `zuis` can get its token from the provider (`ZUIS_CLIENT_ISSUER=oidc`).
+> `ZUIS_AUTH_LOCAL=false` leaves the provider as the only way in.
+> `ZUIS_AUTH=false` turns auth off, only on a loopback address, and `zuisd` warns at every start.
+> `zuisd` serves no TLS: from another machine, put it behind an HTTPS proxy and set
+> `ZUIS_PUBLIC_URL`. Upgrading from 0.4 keeps your bots, but copy `zuis.db` first.
 
 Before you rely on it, read the [limitations](docs/limitations.md).
 
