@@ -14,7 +14,8 @@ default `http://127.0.0.1:7420`.
 | `stop <name>` | stops |
 | `rm <name> [--force]` | removes the record; the home is kept |
 | `ls [--search <text>]` | lists every page |
-| `send <name> <text>` | sends; `-` reads the text from standard input, up to 5 MiB |
+| `send <name> <text> [--ref <r>]` | sends; `-` reads the text from standard input, up to 5 MiB |
+| `messages [--bot <name>] [-n <rows>] [--follow]` | prints the newest messages of the ledger, 50 by default (`SERVER-6`); `--follow` then polls every 500 ms until stopped |
 | `peek <name> [-n <lines>]` | shows the screen, 80 lines by default |
 | `keys <name> <key>... [--epoch <n>]` | presses keys; without `--epoch` it reads the current one first |
 | `profiles` | lists profiles |

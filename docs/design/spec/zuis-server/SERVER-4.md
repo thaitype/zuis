@@ -4,11 +4,12 @@ status: active
 follows: [PRN-10]
 ---
 
-A home is `<bots directory>/<name>` unless create names another path, which must be absolute and
+A home is `<bots directory>/<name>` (`SERVER-3`) unless create names another path, which must be absolute and
 have no control character. A path that is a file, or a directory with anything in it, is refused
 with `home_not_empty`, and nothing is written. A home that is the user's home directory, or that
-is, holds or lies inside the zuis config or state directory, is refused with `home_not_allowed`,
-so a bot is never given the client file or the signing key (`SERVER-5`). The check uses the
+is, holds or lies inside `node/config/` or `node/state/` (`SERVER-3`), is refused with
+`home_not_allowed`, so a bot is never given the client file or the signing key (`SERVER-5`). The
+bots directory, `node/bots/`, is outside both. The check uses the
 resolved paths. A bot made before 0.5 with such a home is kept, and zuisd warns at every start,
 naming it.
 

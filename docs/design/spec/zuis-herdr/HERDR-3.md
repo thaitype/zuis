@@ -16,7 +16,8 @@ gives, so no auth secret reaches a bot (`SERVER-5`). A server that was already r
 the environment it was started with. zuis waits up to 5 seconds for it to
 answer.
 
-The socket of the session `default` is `herdr/herdr.sock` under the config directory. The socket
+The socket of the session `default` is `herdr/herdr.sock` under `$XDG_CONFIG_HOME`, by default
+`~/.config`. The socket
 of another session is `herdr/sessions/<name>/herdr.sock`.
 
 zuis never stops a server, because that ends every agent inside.

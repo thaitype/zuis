@@ -24,3 +24,6 @@ removed and how many bytes were written.
 
 If step 7 ends in a timeout or a lost connection, the send succeeds with the outcome
 `uncertain`. It is not sent again.
+
+A send that passes step 2 is recorded in the message ledger with its outcome or its error
+(`SERVER-6`).

@@ -6,7 +6,8 @@ follows: [PRN-6, PRN-11]
 
 | Route | Command | Success |
 | --- | --- | --- |
-| `GET /v1/health` | asks each engine | 200 |
+| `GET /v1/health` | `{"status": "ok"}` while zuisd serves; nothing else, and no credential | 200 |
+| `GET /v1/health/engines` | the version of zuisd, and asks each engine | 200 |
 | `GET /v1/profiles` | list profiles | 200 |
 | `POST /v1/profiles` | store a profile | 201 |
 | `DELETE /v1/profiles/{name}` | remove a stored profile | 204 |
@@ -16,7 +17,7 @@ follows: [PRN-6, PRN-11]
 | `DELETE /v1/bots/{name}` | remove, with `force` | 204 |
 | `POST /v1/bots/{name}/start` | start; `continue`, `session` and `message` are optional | 200 |
 | `POST /v1/bots/{name}/stop` | stop | 200 |
-| `POST /v1/bots/{name}/messages` | send | 200 |
+| `POST /v1/bots/{name}/messages` | send, with an optional `ref` (`SERVER-6`) | 200 |
 | `POST /v1/bots/{name}/keys` | keys | 204 |
 | `POST /v1/bots/{name}/interrupt` | end the turn under way (`CORE-5`) | 204 |
 | `POST /v1/bots/{name}/resize` | resize, `{cols, rows}` | 204 |
@@ -24,6 +25,7 @@ follows: [PRN-6, PRN-11]
 | `GET /v1/bots/{name}/screen` | peek, `lines` 1 to 1000, 80 by default | 200 |
 | `GET /v1/bots/{name}/transcript` | read the conversation, with `limit`, `offset`, `since` | 200 |
 | `GET /v1/bots/{name}/sessions` | list the conversations of the home | 200 |
+| `GET /v1/messages` | read the message ledger (`SERVER-6`) | 200 |
 | `GET /v1/teams` | read the teams | 200 |
 | `PUT /v1/teams` | replace them | 200 |
 | `GET /openapi.json` | the API document | 200 |
@@ -52,7 +54,7 @@ follows: [PRN-6, PRN-11]
 | 403 | `forbidden_host`, `forbidden_origin`, `csrf_failed` |
 | 404 | `bot_not_found`, `profile_not_found`, `client_not_found`, `not_found` |
 | 405 | `method_not_allowed` |
-| 409 | `setup_done`, `home_not_allowed`, `client_exists`, `client_in_use`, `bot_exists`, `profile_exists`, `profile_read_only`, `profile_in_use`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `stale_rev`, `key_not_allowed`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found` |
+| 409 | `setup_done`, `home_not_allowed`, `client_exists`, `client_in_use`, `bot_exists`, `profile_exists`, `profile_read_only`, `profile_in_use`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `stale_rev`, `messages_reset`, `key_not_allowed`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found` |
 | 413 | `message_too_large` |
 | 415 | `unsupported_media_type` |
 | 422 | `profile_unknown`, `profile_unknown_kind`, `unsupported`, `transcript_unreadable` |
@@ -64,14 +66,14 @@ follows: [PRN-6, PRN-11]
 
 Every error uses the same body, also for a bad query, a bad body or an unknown route.
 
-The `Host` header must name the served port and be `localhost`, a loopback address or the listen
-address. A server opened to a network also accepts any IP address, but no other name, which stops
-DNS rebinding. The host of `ZUIS_PUBLIC_URL` is also accepted (`SERVER-3`). Every `POST` needs
+With `ZUIS_AUTH=false`, the `Host` header must name the served port and be `localhost` or a
+loopback address, which stops DNS rebinding. With auth on, every `Host` is accepted and the
+credential decides. There is no list of allowed hosts. Every `POST` needs
 `content-type: application/json`, with or without a body, except `POST /v1/auth/token`, which
 takes `application/x-www-form-urlencoded` as OAuth clients send it. No CORS headers are sent.
 
 These checks come first. Then every route needs a credential (`SERVER-5`), except the web UI's
-files, `GET /openapi.json`, `GET /v1/auth/status`, `POST /v1/auth/token`, `POST /v1/auth/setup`,
+files, `GET /openapi.json`, `GET /v1/health`, `GET /v1/auth/status`, `POST /v1/auth/token`, `POST /v1/auth/setup`,
 `POST /v1/auth/login` and the two OIDC routes. Without one the answer is 401 `unauthenticated`,
 or `setup_needed` to a browser while no password is set. A write made with the session cookie
 also needs `X-Zuis-CSRF`. With `ZUIS_AUTH=false` no route needs a credential.

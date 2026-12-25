@@ -26,7 +26,11 @@ print nothing on success. `client add` prints `made client <name>` and `client r
 `new secret for client <name>`, then `secret: <secret>`; both say on standard error that the secret
 is shown once. `auth setup-code` prints `setup code: <code>`, and says on standard error how long it works. `auth log`
 prints `AT`, `VIA`, `ACTOR`, `ACTION`, `TARGET`, `SIZE` and `OUTCOME`, with `-` for what a row has not.
-`auth password` and `auth sign-out-all` print one line. `auth status` prints `auth: on` with `ways:`, `token url:` and `client:` (the client
+`auth password` and `auth sign-out-all` print one line. `messages` prints `ID`, `AT`, `FROM`
+(`via/actor`, or `via` alone), `BOT`, `STATE`, `REF` and `TEXT`, with `-` for what a row has not;
+`TEXT` is one line, without control characters, and each newline is shown as `⏎`. With `--json` it
+prints one entry per line, also with `--follow`. When the ledger was reset (`messages_reset`), it
+starts again from the newest page. `auth status` prints `auth: on` with `ways:`, `token url:` and `client:` (the client
 and where its secret comes from), or `auth: off`.
 
 A reader that closes the output early, as with `| head`, is not an error.

@@ -34,6 +34,10 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **`ZUIS_AUTH_LOCAL=false` leaves no way in but the provider.** If the provider is down and has
   never been reached from this state directory, nobody gets in until it is back; start `zuisd`
   once without the variable to get in with the password or a local token.
+- **Messages are kept as they were sent.** The ledger holds the text of every message in
+  `zuis.db`, a secret pasted into one included; nothing is masked. A bot can read `zuis.db`.
+- **With auth on, any `Host` is accepted.** The credential decides. The `Host` check that stops DNS
+  rebinding runs only with `ZUIS_AUTH=false`.
 - **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
   bot can drive another. Keep your agents asking before they act.
 
@@ -105,11 +109,16 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 
 ## Data
 
-- **A `zuis.db` is upgraded, never downgraded.** A 0.4 database is upgraded when 0.5 starts and keeps
-  its bots, profiles and teams. One from a newer `zuisd`, or one that has been changed by hand,
-  stops `zuisd`, naming the file. Copy `zuis.db` before you upgrade, because you cannot go back.
+- **A `zuis.db` is upgraded, never downgraded.** An older database is upgraded at start and keeps
+  its bots, profiles and teams; 0.6 adds the message ledger. One from a newer `zuisd`, or one
+  that has been changed by hand, stops `zuisd`, naming the file. Copy `zuis.db` before you upgrade, because you cannot go back.
 - **Stop your bots before you upgrade.** A bot whose record is lost (a deleted database) keeps its
   pane running in Herdr, unknown to `zuis`.
+- **The message ledger is never emptied.** `zuis.db` grows with every message. Past
+  `ZUIS_MESSAGES_WARN_SIZE` (1 GiB by default) zuisd logs a warning for each new message, and still
+  deletes nothing.
+- **The move from 0.5 is one way.** zuisd 0.6 moves the files of 0.5 into `~/.zuis` at its first
+  start; 0.5 does not find them there. Bot homes stay where they were. The move code goes at 1.0.
 - **A new bot does not take an old home.** A directory with files in it is refused, so move the
   old home away or use another name.
 

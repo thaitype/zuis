@@ -49,8 +49,8 @@ build in the repository instead, run `cargo build --release`: the binaries are t
 `target/release/zuisd` and `target/release/zuis`. Build the web UI first either way, because
 `zuisd` takes `web/dist` in when it is compiled.
 
-`zuis --version` and `zuisd --version` print the version; so do `/v1/health` and the top bar of the
-web UI. Releases are described in [docs/releasing.md](docs/releasing.md).
+`zuis --version` and `zuisd --version` print the version; so do `/v1/health/engines` and the top bar
+of the web UI. Releases are described in [docs/releasing.md](docs/releasing.md).
 
 ## Start the daemon
 
@@ -66,7 +66,7 @@ A line saying that Herdr is not reachable yet is fine. `zuisd` starts it when th
 it.
 
 > **Every call needs a token.** At its first start `zuisd` makes a client `local` and writes its name
-> and secret to `~/.config/zuis/client` (mode 0600). A program gets a token with
+> and secret to `~/.zuis/node/state/client` (mode 0600). A program gets a token with
 > `POST /v1/auth/token` (the OAuth client credentials grant) and sends it as
 > `Authorization: Bearer`. `zuis` does this by itself with the client file, or with the client in
 > `ZUIS_CLIENT_ID` and `ZUIS_CLIENT_SECRET_FILE`. The web UI asks for a password: the first time, with
@@ -99,7 +99,7 @@ grok    grok         builtin  -      Grok
 
 $ zuis create a --profile claude
 created a (profile claude)
-home: ~/.local/share/zuis/bots/a
+home: ~/.zuis/node/bots/a
 ```
 
 Start it with a first message. A new home is a folder Claude Code has not seen, so it asks
@@ -126,7 +126,7 @@ $ zuis keys a Down Enter
 
 $ zuis ls
 NAME  STATUS  REASON  PROFILE  KIND         HOME
-a     idle    ready   claude   claude-code  ~/.local/share/zuis/bots/a
+a     idle    ready   claude   claude-code  ~/.zuis/node/bots/a
 
 $ zuis send a "What is 2 + 2? Answer with the number only."
 delivered (43 bytes)
@@ -181,7 +181,7 @@ Left key cannot move a conversation to a background process that zuis does not s
 
 ## Configuration
 
-`~/.config/zuis/config.toml` is optional. It adds profiles, for example one for a second Claude
+`~/.zuis/node/config/config.toml` is optional. It adds profiles, for example one for a second Claude
 account:
 
 ```toml
@@ -219,11 +219,12 @@ and add it again. If `config.toml` has the same name as a stored profile, `confi
 
 | What | Where |
 | --- | --- |
-| Bot homes | `~/.local/share/zuis/bots/` |
-| Bot records and stored profiles | `~/.local/state/zuis/zuis.db` (SQLite) |
+| Bot homes | `~/.zuis/node/bots/` |
+| Bot records, stored profiles and messages | `~/.zuis/node/state/zuis.db` (SQLite) |
 
-The `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` variables move these. `rm` never
-deletes a home.
+`ZUIS_HOME` moves `~/.zuis`. zuisd 0.6 moves the files of 0.5 from `~/.config/zuis` and
+`~/.local/state/zuis` there at its first start; bot homes stay where they are. `rm` never deletes a
+home.
 
 ## More
 

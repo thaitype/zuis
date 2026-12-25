@@ -7,6 +7,33 @@ the HTTP API or the web UI.
 
 ## [Unreleased]
 
+### Added
+
+- The message ledger. Every message sent to a bot, also with a start, is kept in `zuis.db` with the
+  time, the sender (as in the audit log), the bot, the text, what became of it (`delivered`,
+  `uncertain` or `failed`) and an optional `ref` (`zuis send --ref`), which only ties messages
+  together. Keys, resizes and interrupts are not kept. `GET /v1/messages` reads it by cursor
+  (`after`, `before`, `before=latest`, `limit` up to 1000), with the filters `bot`, `state`, `ref`,
+  `q`, `since` and `until`, and an `epoch` that a new database changes (409 `messages_reset`). The
+  bot page gets a third view, Messages, and `zuis messages [--bot <name>] [-n <rows>] [--follow]`
+  prints them. Nothing is deleted; `ZUIS_MESSAGES_WARN_SIZE` (default `1G`, `0` off) logs a warning
+  for each new message while `zuis.db` is bigger.
+- `GET /v1/health` answers `{"status": "ok"}` without a credential, to tell that zuisd is up.
+
+### Changed
+
+- zuisd keeps its files under `ZUIS_HOME`, by default `~/.zuis`: `node/config/config.toml`, and
+  `zuis.db`, the lock, the logs, the signing key, the JWKS file and the client file in
+  `node/state/`. New bots get their homes in `node/bots/`. At its first start zuisd 0.6 moves the
+  files of 0.5 from `$XDG_CONFIG_HOME/zuis` and `$XDG_STATE_HOME/zuis` by itself, and stops,
+  naming both paths, if a file is in both places. Bot homes are not moved. `zuis` reads the client
+  file there too. A relative `ZUIS_HOME` stops zuisd.
+- The version and the engines moved to `GET /v1/health/engines`, which needs a credential.
+- The `Host` header is checked only with `ZUIS_AUTH=false`, where it must be `localhost` or a
+  loopback address. With auth on every `Host` is accepted, and `ZUIS_PUBLIC_URL` no longer joins
+  the `Host` rule; it is the base of the OIDC `redirect_uri` and stays an own `Origin` for the
+  CSRF check.
+
 ## [0.5.0] - 2026-12-25
 
 ### Added

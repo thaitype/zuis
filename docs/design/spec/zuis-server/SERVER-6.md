@@ -1,0 +1,89 @@
+---
+title: The message ledger
+status: draft
+follows: [PRN-11]
+---
+
+The ledger `messages` records every message zuisd is asked to give a bot, with who sent it and
+what became of it. It is one append-only table in `zuis.db`, made by its own numbered schema file
+(`SERVER-2`). No code changes or removes a row.
+
+## What is recorded
+
+A row is written for a send (`POST /v1/bots/{name}/messages`) and for a start that carries a
+message, once the bot exists and the text passes step 2 of the send gate (`CORE-4`). A refusal
+before that writes no row. Keys, resizes and interrupts write none; `audit_log` keeps them as
+before, and it still never holds text (`SERVER-5`).
+
+There is one row per message, written when its state is known. A ledger write that fails is
+logged, and the delivery goes on as if it had not been tried.
+
+| Column | Holds |
+| --- | --- |
+| `id` | `AUTOINCREMENT`, never reused; there may be gaps |
+| `ts` | the time in UTC, RFC 3339 with 9 decimals, such as `2026-12-25T10:00:00.000000000Z` |
+| `via`, `actor` | the sender, as in `audit_log` (`SERVER-5`) |
+| `bot` | the bot's name |
+| `text` | the text as it came, before cleaning |
+| `state` | what became of it |
+| `error` | the error code of a `failed` message, else none |
+| `ref` | the sender's `ref`, or none |
+
+| State | Means |
+| --- | --- |
+| `delivered` | the outcome `delivered` of `CORE-4` |
+| `uncertain` | the outcome `uncertain` of `CORE-4` |
+| `failed` | refused after step 2, or the engine failed; `error` says how |
+| `queued` | known, and never written by 0.6 |
+
+`state` has no `CHECK` constraint. A reader skips a row whose state it does not know, and logs that
+once.
+
+`ref` is optional on a send and on a start's message. It matches
+`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$`, else the request is `invalid_request`. It only ties
+messages together: it grants nothing and is not checked against anything.
+
+The table has a random UUID epoch in a table of one row, `messages_epoch`, made by the same schema
+file. A new database, or one upgraded from 0.5, gets a new epoch. The epoch tells a reader that the
+ids it holds belong to another ledger.
+
+## Size
+
+A row is never deleted. `ZUIS_MESSAGES_WARN_SIZE` (`SERVER-3`) sets a size for `zuis.db`. At each
+insert zuisd computes the size of the database as `page_count` times `page_size`; while it is over
+the size, zuisd logs one warning line per insert, with the size and the limit. Nothing is deleted.
+
+## Reading
+
+`GET /v1/messages` reads the ledger. Every reader pages through it the same way.
+
+| Parameter | Meaning |
+| --- | --- |
+| `after` | rows after this cursor, the oldest first; a cursor is a `next` |
+| `before` | the newest rows before this `id`, or `latest` for the newest page |
+| `limit` | 1 to 1000, 50 by default |
+| `epoch` | the epoch the reader holds; a wrong one is 409 `messages_reset` |
+| `bot`, `state`, `ref` | that value exactly |
+| `q` | a part of the text; ASCII letters match in either case |
+| `since`, `until` | RFC 3339 times; `since` is included, `until` is not |
+
+`after` and `before` together are `invalid_request`.
+The filters are joined with AND. A 409 has the current epoch in `detail`.
+
+The answer is `{"epoch", "entries", "has_more", "next"}`. `entries` are in ascending `id`, always,
+also for `before`. `has_more` says whether more rows match in the direction asked. `next` is the
+cursor to pass as `after` for what comes after the last entry. It is there on an empty page too,
+and a reader does not take it apart. An entry has the columns of its row; `error` and `ref` are
+`null` when the row has none.
+
+Rows are written one at a time, so the order of `id` is the order in which they become readable,
+and a reader that keeps passing `after` misses none.
+
+Readers:
+
+- The web UI has a third view on the bot page, Messages, filtered to that bot. It reads
+  `before=latest`, then polls with `after` every 10 seconds.
+- `zuis messages` (`CLI-1`) does the same across bots, and polls every 500 ms with `--follow`.
+- On 409 both start again from `before=latest` with the new epoch.
+
+Text is stored as it was sent. Nothing in it is masked.
