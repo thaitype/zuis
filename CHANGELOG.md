@@ -7,6 +7,12 @@ the HTTP API or the web UI.
 
 ## [Unreleased]
 
+### Added
+
+- The database gets a second schema file for authentication: the instance password, machine
+  clients, web sessions and an audit log. A 0.4 database upgrades and keeps its bots, profiles and
+  teams; a database that `zuisd` cannot read stops it, naming the file.
+
 ## [0.4.0] - 2026-12-21
 
 The first tagged release.

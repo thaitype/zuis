@@ -31,10 +31,7 @@ pub enum RegistryError {
     Locked(PathBuf),
     #[error("{path}: {reason}")]
     Invalid { path: PathBuf, reason: String },
-    #[error(
-        "{path}: {reason}; zuis is not launched and moves no data, so delete this file \
-         (the bots and stored profiles in it are forgotten; bot homes stay)"
-    )]
+    #[error("{path}: {reason}; zuisd stops and leaves the file as it is")]
     Schema { path: PathBuf, reason: String },
 }
 

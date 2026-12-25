@@ -228,7 +228,7 @@ async fn a_database_that_cannot_be_used_stops_the_start() {
         ("UPDATE bots SET name = 'Not A Name'", ""),
         (
             "UPDATE schema_migrations SET sha256 = 'x'",
-            "delete this file",
+            "leaves the file as it is",
         ),
     ] {
         let tmp = tempfile::tempdir().expect("tmp");
@@ -237,7 +237,7 @@ async fn a_database_that_cannot_be_used_stops_the_start() {
         let failed = reopen(tmp.path()).await.map(|_| ());
         let error = failed.expect_err(sql).to_string();
         assert!(
-            error.contains("zuis.db") && error.contains(expected),
+            error.contains("zuis.db") && error.contains(expected) && !error.contains("delete"),
             "{error}"
         );
     }
