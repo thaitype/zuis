@@ -8,18 +8,15 @@
 // The login and the consent page are the test's own, a few lines below: they
 // show a button each, and accept through Hydra's admin API.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
 import path from 'node:path'
 import { openBrowser, sleep, until } from './browser.mjs'
+import { AUDIENCE, admin, browserClient, containerName, docker, freePort, hydraReady, loginPages, startHydra } from './hydra.mjs'
 import { build, createStack } from './stack.mjs'
 
-const HYDRA_IMAGE = 'oryd/hydra:v2.3.0'
 const CLIENT = 'zuis-web'
 const SECRET = `web-${randomBytes(12).toString('hex')}`
-const AUDIENCE = 'zuis'
 const WHO = 'ann@example'
 
 const shots = process.env.SHOTS
@@ -30,19 +27,7 @@ const begin = (name) => {
   console.log(`- ${name}`)
 }
 
-const docker = (...args) => spawnSync('docker', args, { encoding: 'utf8' })
-
-/** A port that is free now. */
-function freePort() {
-  return new Promise((ok) => {
-    const probe = createServer().listen(0, '127.0.0.1', () => {
-      const { port } = probe.address()
-      probe.close(() => ok(port))
-    })
-  })
-}
-
-const name = `zuis-test-${randomBytes(4).toString('hex')}`
+const name = containerName()
 let started = false
 let accepting
 let stack
@@ -61,81 +46,18 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => cleanup().finally(() => process.exit(130)))
 }
 
-async function admin(url, method, body) {
-  const answer = await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-  const text = await answer.text()
-  assert.ok(answer.ok, `${method} ${url}: ${answer.status} ${text}`)
-  return JSON.parse(text)
-}
-
 build()
 try {
   const [hydraPort, adminPort, loginPort, zuisdPort] = await Promise.all([freePort(), freePort(), freePort(), freePort()])
-  const issuer = `http://127.0.0.1:${hydraPort}`
-  const adminUrl = `http://127.0.0.1:${adminPort}`
   const home = `http://localhost:${zuisdPort}`
 
   begin('start Hydra in docker, and the login and consent pages of this test')
-  const run = docker(
-    'run', '-d', '--name', name,
-    '-p', `127.0.0.1:${hydraPort}:4444`, '-p', `127.0.0.1:${adminPort}:4445`,
-    '-e', 'DSN=memory',
-    '-e', `URLS_SELF_ISSUER=${issuer}`,
-    '-e', `URLS_LOGIN=http://127.0.0.1:${loginPort}/login`,
-    '-e', `URLS_CONSENT=http://127.0.0.1:${loginPort}/consent`,
-    '-e', `SECRETS_SYSTEM=${randomBytes(16).toString('hex')}`,
-    HYDRA_IMAGE, 'serve', 'all', '--dev',
-  )
-  if (run.status !== 0) throw new Error(`docker run: ${run.stderr}`)
+  const { issuer, adminUrl } = await startHydra({ name, hydraPort, adminPort, loginPort })
   started = true
   console.log(`  container ${name}, issuer ${issuer}`)
-
-  // One button per page; its press accepts the request at Hydra and goes on.
-  const page_of = (title, text, challenge, field) =>
-    `<!doctype html><meta charset=utf-8><title>${title}</title>
-<body style="font:20px sans-serif;margin:4em"><div id=root><h1>${title}</h1><p>${text}</p>
-<form method=post><input type=hidden name=${field} value="${challenge}"><button type=submit style="font-size:20px;padding:.4em 1em">${title === 'Test login' ? `Log in as ${WHO}` : 'Allow'}</button></form></div>`
-  accepting = createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://x')
-    const login = url.pathname === '/login'
-    const field = login ? 'login_challenge' : 'consent_challenge'
-    const kind = login ? 'login' : 'consent'
-    try {
-      if (req.method === 'GET') {
-        const title = login ? 'Test login' : 'Test consent'
-        const text = login ? 'The identity provider of this test asks who you are.' : 'The identity provider of this test asks whether zuis may read who you are.'
-        res.setHeader('content-type', 'text/html; charset=utf-8').end(page_of(title, text, url.searchParams.get(field), field))
-        return
-      }
-      let form = ''
-      for await (const chunk of req) form += chunk
-      const challenge = new URLSearchParams(form).get(field)
-      const body = login
-        ? { subject: WHO, remember: false }
-        : { grant_scope: ['openid'], grant_access_token_audience: [AUDIENCE] }
-      const accepted = await admin(`${adminUrl}/admin/oauth2/auth/requests/${kind}/accept?${field}=${challenge}`, 'PUT', body)
-      res.writeHead(303, { location: accepted.redirect_to }).end()
-    } catch (error) {
-      res.writeHead(500).end(String(error))
-    }
-  }).listen(loginPort, '127.0.0.1')
-
-  await until(
-    () => fetch(`${issuer}/.well-known/openid-configuration`).then((r) => r.ok, () => false),
-    'Hydra to answer',
-    60_000,
-  )
-  await admin(`${adminUrl}/admin/clients`, 'POST', {
-    client_id: CLIENT,
-    client_secret: SECRET,
-    grant_types: ['authorization_code'],
-    response_types: ['code'],
-    scope: 'openid',
-    redirect_uris: [`${home}/v1/auth/oidc/callback`],
-    audience: [AUDIENCE],
-    token_endpoint_auth_method: 'client_secret_basic',
-    access_token_strategy: 'jwt',
-  })
+  accepting = loginPages({ adminUrl, port: loginPort, subject: WHO })
+  await hydraReady(issuer)
+  await admin(`${adminUrl}/admin/clients`, 'POST', browserClient({ id: CLIENT, secret: SECRET, callback: `${home}/v1/auth/oidc/callback` }))
 
   begin('start zuisd with OIDC on and the local ways off')
   // The secret file lives in the directory of the stack, which is made first.
