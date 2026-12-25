@@ -25,7 +25,8 @@ export function build() {
   }
 }
 
-export function createStack() {
+/** `env` adds variables for zuisd; `listen` is the port it asks for (0: any). */
+export function createStack({ env: more = {}, listen = 0 } = {}) {
   const herdr = findHerdr()
   // Under /tmp: a socket path may only be about 100 bytes long.
   const base = mkdtempSync('/tmp/zt.')
@@ -59,7 +60,7 @@ export function createStack() {
   chmodSync(grok, 0o755)
 
   let daemon
-  let port = 0
+  let port = listen
   const log = []
 
   const stack = {
@@ -71,7 +72,7 @@ export function createStack() {
     bots: path.join(base, 'd/zuis/bots'),
     read: (name) => (existsSync(path.join(base, name)) ? readFileSync(path.join(base, name), 'utf8') : ''),
     async startDaemon() {
-      daemon = spawn(path.join(repo, 'target/debug/zuisd'), ['--listen', `127.0.0.1:${port}`, '--herdr-session', session], { env })
+      daemon = spawn(path.join(repo, 'target/debug/zuisd'), ['--listen', `127.0.0.1:${port}`, '--herdr-session', session], { env: { ...env, ...more } })
       daemon.stderr.on('data', (d) => log.push(String(d)))
       const line = await new Promise((ok, fail) => {
         createInterface({ input: daemon.stdout }).once('line', ok)

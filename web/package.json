@@ -12,7 +12,8 @@
     "test": "vitest run",
     "notices": "node scripts/notices.mjs",
     "notices:check": "node scripts/notices.mjs --check",
-    "e2e": "node e2e/run.mjs"
+    "e2e": "node e2e/run.mjs",
+    "e2e:oidc": "node e2e/oidc.mjs"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "^1.1.15",

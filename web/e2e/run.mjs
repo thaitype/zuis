@@ -126,8 +126,10 @@ try {
   await begin('0: set the password with the code zuisd printed, and sign in')
   await page.goto(`${stack.url}/bots`)
   await see('Set a password')
+  if (shots) await page.shot(`${shots}/login-1-setup.png`)
   const code = await until(() => /The setup code is (\w{8});/.exec(stack.log.join(''))?.[1], 'the setup code on standard error')
   const focus = (selector, index = 0) => page.js(`document.querySelectorAll(${JSON.stringify(selector)})[${index}].focus()`)
+  console.log(`  setup code printed by zuisd: ${code}`)
   const password = 'an e2e password, long enough'
   await focus('input[autocomplete=off]')
   await page.type(code.toLowerCase())
@@ -135,8 +137,22 @@ try {
   await page.type(password)
   await focus('input[autocomplete=new-password]', 1)
   await page.type(password)
+  if (shots) await page.shot(`${shots}/login-2-setup-filled.png`)
   await page.click('=Set the password and sign in')
   await see('No bots yet')
+  if (shots) await page.shot(`${shots}/login-3-signed-in.png`)
+
+  // Sign out ends this browser's session; the password signs in again.
+  await begin('0: sign out, and sign in again with the password')
+  await page.click('[aria-label="Sign out"]')
+  await see('Sign in')
+  assert.equal(await page.js(`fetch('/v1/bots').then((r) => r.status)`), 401, 'no session, no bots')
+  if (shots) await page.shot(`${shots}/login-4-signed-out.png`)
+  await focus('input[type=password]')
+  await page.type(password)
+  await page.click('button[type=submit]')
+  await see('No bots yet')
+  if (shots) await page.shot(`${shots}/login-5-signed-in-again.png`)
 
   await begin('add a profile for the stand-in, and one that cannot start')
   await page.goto(`${stack.url}/profiles`)
