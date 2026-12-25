@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createApi } from '@/api/client'
 import { ApiContext } from '@/api/context'
 import { createMock } from '@/mock/server'
@@ -18,6 +18,17 @@ beforeEach(() => {
     unobserve() {}
     disconnect() {}
   }
+})
+
+// The panel group saves its sizes a moment after they change. A save that
+// is still waiting when the next test starts lands after its localStorage.clear()
+// and opens that test with the panel already hidden (its menu then says
+// "Show bot panel"). So each test ends by unmounting, letting that save happen
+// (timers fire in order, so a later one is enough), and only then clearing.
+afterEach(async () => {
+  cleanup()
+  await new Promise((ok) => setTimeout(ok, 300))
+  localStorage.clear()
 })
 
 async function open() {
