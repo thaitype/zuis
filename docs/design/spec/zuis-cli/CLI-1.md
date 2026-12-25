@@ -15,7 +15,7 @@ default `http://127.0.0.1:7420`.
 | `rm <name> [--force]` | removes the record; the home is kept |
 | `ls [--search <text>]` | lists every page |
 | `send <name> <text> [--ref <r>]` | sends; `-` reads the text from standard input, up to 5 MiB |
-| `messages [--bot <name>] [-n <rows>] [--follow]` | prints the newest messages of the ledger, 50 by default (`SERVER-6`); `--follow` then polls every 500 ms until stopped |
+| `logs [--bot <name>] [-n <rows>] [--follow] [--json]` | prints the newest entries of the send log, 50 by default (`SERVER-6`); `--follow` then polls every 500 ms until stopped |
 | `peek <name> [-n <lines>]` | shows the screen, 80 lines by default |
 | `keys <name> <key>... [--epoch <n>]` | presses keys; without `--epoch` it reads the current one first |
 | `profiles` | lists profiles |
@@ -36,6 +36,8 @@ default `http://127.0.0.1:7420`.
 | 2 | bad arguments, address, bot or client name, or `ZUIS_CLIENT_*` variables that do not make one client |
 | 3 | zuisd or the token issuer not reached (`CLI-3`), or zuisd's answer was lost on a command that types nothing |
 | 4 | a message or keys may or may not have arrived |
+
+`--ref` on a start without a message is exit 2.
 
 A start with a message exits 0 if it was delivered, 4 if it may or may not have arrived, and 1
 if the bot was started but the message was not sent.

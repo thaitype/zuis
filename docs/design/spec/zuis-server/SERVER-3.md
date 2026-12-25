@@ -62,7 +62,7 @@ Two more variables, read once:
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `ZUIS_HOME` | where zuisd keeps its files; absolute | `~/.zuis` |
-| `ZUIS_MESSAGES_WARN_SIZE` | the size of `zuis.db` above which each new message logs a warning (`SERVER-6`): a whole number with an optional `K`, `M` or `G` (times 1024; `KB`, `KiB` and the like read the same); `0` turns it off | `1G` |
+| `ZUIS_LOGS_WARN_SIZE` | the size of `zuis.db` above which each new message logs a warning (`SERVER-6`): a whole number with an optional `K`, `M` or `G` (times 1024; `KB`, `KiB` and the like read the same); `0` turns it off | `1G` |
 
 A bad value of either stops zuisd, naming the variable.
 

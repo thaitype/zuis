@@ -1,10 +1,10 @@
 ---
-title: The message ledger
+title: The send log
 status: draft
 follows: [PRN-11]
 ---
 
-The ledger `messages` records every message zuisd is asked to give a bot, with who sent it and
+The send log `logs` records every message zuisd is asked to give a bot, with who sent it and
 what became of it. It is one append-only table in `zuis.db`, made by its own numbered schema file
 (`SERVER-2`). No code changes or removes a row.
 
@@ -15,7 +15,7 @@ message, once the bot exists and the text passes step 2 of the send gate (`CORE-
 before that writes no row. Keys, resizes and interrupts write none; `audit_log` keeps them as
 before, and it still never holds text (`SERVER-5`).
 
-There is one row per message, written when its state is known. A ledger write that fails is
+There is one row per message, written when its state is known. A write to the log that fails is
 logged, and the delivery goes on as if it had not been tried.
 
 | Column | Holds |
@@ -23,6 +23,7 @@ logged, and the delivery goes on as if it had not been tried.
 | `id` | `AUTOINCREMENT`, never reused; there may be gaps |
 | `ts` | the time in UTC, RFC 3339 with 9 decimals, such as `2026-12-25T10:00:00.000000000Z` |
 | `via`, `actor` | the sender, as in `audit_log` (`SERVER-5`) |
+| `from_bot` | the name of the bot that sent it, or none |
 | `bot` | the bot's name |
 | `text` | the text after cleaning (`CORE-4`), which is what the bot is given |
 | `state` | what became of it |
@@ -43,48 +44,52 @@ once.
 `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$`, else the request is `invalid_request`. It only ties
 messages together: it grants nothing and is not checked against anything.
 
-The table has a random UUID epoch in a table of one row, `messages_epoch`, made by the same schema
+`from_bot` is in the table from the start, but 0.6 always writes none: a bot has no way yet to
+prove who it is. That way is designed later, with the inbox and events.
+
+The table has a random UUID epoch in a table of one row, `logs_epoch`, made by the same schema
 file. A new database, or one upgraded from 0.5, gets a new epoch. The epoch tells a reader that the
-ids it holds belong to another ledger.
+ids it holds belong to another log.
 
 ## Size
 
-A row is never deleted. `ZUIS_MESSAGES_WARN_SIZE` (`SERVER-3`) sets a size for `zuis.db`. At each
+A row is never deleted. `ZUIS_LOGS_WARN_SIZE` (`SERVER-3`) sets a size for `zuis.db`. At each
 insert zuisd computes the size of the database as `page_count` times `page_size`; while it is over
 the size, zuisd logs one warning line per insert, with the size and the limit. Nothing is deleted.
 
 ## Reading
 
-`GET /v1/messages` reads the ledger. Every reader pages through it the same way.
+`GET /v1/logs` reads the send log. Every reader pages through it the same way.
 
 | Parameter | Meaning |
 | --- | --- |
 | `after` | rows after this cursor, the oldest first; a cursor is a `next` |
 | `before` | the newest rows before this `id`, or `latest` for the newest page |
 | `limit` | 1 to 1000, 50 by default |
-| `epoch` | the epoch the reader holds; a wrong one is 409 `messages_reset` |
-| `bot`, `state`, `ref` | that value exactly |
+| `epoch` | the epoch the reader holds; a wrong one is 409 `logs_reset` |
+| `bot`, `from_bot`, `state`, `ref` | that value exactly |
+| `sender` | `bot`: only rows whose `from_bot` is set; any other value is `invalid_request` |
 | `q` | a part of the text; ASCII letters match in either case |
 | `since`, `until` | RFC 3339 times; `since` is included, `until` is not |
 
 `after` and `before` together are `invalid_request`. Without either the answer is that of
-`before=latest`.
-The filters are joined with AND. A 409 has the current epoch in `detail`.
+`before=latest`. The filters are joined with AND. A 409 has the current epoch in `detail`.
 
 The answer is `{"epoch", "entries", "has_more", "next"}`. `entries` are in ascending `id`, always,
 also for `before`. `has_more` says whether more rows match in the direction asked. `next` is the
 cursor to pass as `after` for what comes after the last entry. It is there on an empty page too,
-and a reader does not take it apart. An entry has the columns of its row; `error` and `ref` are
-`null` when the row has none.
+and a reader does not take it apart. An entry has the columns of its row; `from_bot`, `error` and
+`ref` are `null` when the row has none.
 
 Rows are written one at a time, so the order of `id` is the order in which they become readable,
 and a reader that keeps passing `after` misses none.
 
 Readers:
 
-- The web UI has a third view on the bot page, Messages, filtered to that bot. It reads
-  `before=latest`, then polls with `after` every 10 seconds.
-- `zuis messages` (`CLI-1`) does the same across bots, and polls every 500 ms with `--follow`.
+- The web UI has a page `/logs` across bots, with a bot filter. It is opened from the account
+  menu, and from a bot page filtered to that bot. It reads `before=latest`, then polls with `after`
+  every 10 seconds, and shows the newest entry first.
+- `zuis logs` (`CLI-1`) reads the same way, and polls every 500 ms with `--follow`.
 - On 409 both start again from `before=latest` with the new epoch.
 
 Text is stored as the bot is given it. Nothing in it is masked.

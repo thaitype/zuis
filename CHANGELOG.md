@@ -9,15 +9,18 @@ the HTTP API or the web UI.
 
 ### Added
 
-- The message ledger. Every message sent to a bot, also with a start, is kept in `zuis.db` with the
-  time, the sender (as in the audit log), the bot, the text, what became of it (`delivered`,
-  `uncertain` or `failed`) and an optional `ref` (`--ref` on `zuis send` and `zuis start`), which only ties messages
-  together. Keys, resizes and interrupts are not kept. `GET /v1/messages` reads it by cursor
-  (`after`, `before`, `before=latest`, `limit` up to 1000), with the filters `bot`, `state`, `ref`,
-  `q`, `since` and `until`, and an `epoch` that a new database changes (409 `messages_reset`). The
-  bot page gets a third view, Messages, and `zuis messages [--bot <name>] [-n <rows>] [--follow]`
-  prints them. Nothing is deleted; `ZUIS_MESSAGES_WARN_SIZE` (default `1G`, `0` off) logs a warning
-  for each new message while `zuis.db` is bigger.
+- The send log. Every message sent to a bot, also with a start, is kept in `zuis.db` with the time,
+  the sender (as in the audit log), the bot, the text, what became of it (`delivered`, `uncertain`
+  or `failed`) and an optional `ref` (`--ref` on `zuis send` and `zuis start`), which only ties
+  messages together. A `from_bot` column will name a bot that sent a message; 0.6 always leaves
+  it empty, since a bot cannot yet prove who it is. Keys, resizes and interrupts are not kept.
+  `GET /v1/logs` reads it by cursor (`after`, `before`, `before=latest`, `limit` up to 1000), with
+  the filters `bot`, `from_bot`, `sender=bot`, `state`, `ref`, `q`, `since` and `until`, and an
+  `epoch` that a new database changes (409 `logs_reset`). The web UI gets a page `/logs`, from the
+  account menu or filtered from a bot page, newest first, and
+  `zuis logs [--bot <name>] [-n <rows>] [--follow] [--json]` prints them. Nothing is deleted;
+  `ZUIS_LOGS_WARN_SIZE` (default `1G`, `0` off) logs a warning for each new message while
+  `zuis.db` is bigger.
 - `GET /v1/health` answers `{"status": "ok"}` without a credential, to tell that zuisd is up.
 
 ### Changed

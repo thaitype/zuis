@@ -4,7 +4,7 @@ status: active
 follows: [PRN-2, PRN-10]
 ---
 
-Everything zuisd writes about bots, profiles, auth and messages is in `zuis.db`, a SQLite database in `node/state/` (`SERVER-3`). The
+Everything zuisd writes about bots, profiles, auth and sent messages is in `zuis.db`, a SQLite database in `node/state/` (`SERVER-3`). The
 table `bots` has one row per bot with every field of its record (`CORE-2`), the session id and the
 config directory included. There is no pane id.
 
@@ -22,8 +22,8 @@ The tables `instance_password`, `machine_clients`, `web_sessions` and `audit_log
 value are stored only as their sha256, the password only as an argon2id hash. No code changes or
 removes a row of `audit_log`.
 
-The tables `messages` and `messages_epoch` hold the message ledger (`SERVER-6`). No code changes
-or removes a row of `messages`, and the ledger is not held in memory: it is read from the
+The tables `logs` and `logs_epoch` hold the send log (`SERVER-6`). No code changes or removes a
+row of `logs`, and the send log is not held in memory: it is read from the
 database.
 
 All records are also held in memory, which answers every read. Memory changes only after the

@@ -220,7 +220,7 @@ and add it again. If `config.toml` has the same name as a stored profile, `confi
 | What | Where |
 | --- | --- |
 | Bot homes | `~/.zuis/node/bots/` |
-| Bot records, stored profiles and messages | `~/.zuis/node/state/zuis.db` (SQLite) |
+| Bot records, stored profiles and the send log | `~/.zuis/node/state/zuis.db` (SQLite) |
 
 `ZUIS_HOME` moves `~/.zuis`. zuisd 0.6 moves the files of 0.5 from `~/.config/zuis` and
 `~/.local/state/zuis` there at its first start; bot homes stay where they are. `rm` never deletes a
