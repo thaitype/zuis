@@ -69,7 +69,7 @@ also needs `X-Zuis-CSRF`. With `ZUIS_AUTH=false` no route needs a credential.
 The events socket sends `{"channel": "terminal"}` or `{"channel": "transcript"}` when that part
 of the bot changed, and nothing of what it holds: the page then reads it over HTTP. zuisd looks
 every 250 ms. A request with an `Origin` that is not zuisd's own is refused with
-`forbidden_origin`; a program that sends no `Origin` is let in. The socket closes when zuisd stops.
+`forbidden_origin`; a program that sends no `Origin` is let in (with a credential, `SERVER-5`). The socket closes when zuisd stops.
 
 A request body is at most 4 MiB. Each command runs in its own task, so a client that goes away
 does not cut it off.
