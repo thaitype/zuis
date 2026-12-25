@@ -36,7 +36,7 @@ Grok works in its minimal mode only; see the [limitations](docs/limitations.md#g
 ## Build from source
 
 There are no prebuilt binaries yet. Build from a clone of this repository (check out a tag such as
-`v0.4.0` for a release):
+`v0.5.0` for a release):
 
 ```sh
 pnpm install && pnpm --filter web build   # the web UI; leave it out for none
@@ -74,8 +74,10 @@ it.
 > makes a new one.
 > With an identity provider (`ZUIS_AUTH_OIDC_ISSUER` and the variables of `SERVER-3`) the web UI also
 > offers single sign-on, and `zuis` can get its token from the provider (`ZUIS_CLIENT_ISSUER=oidc`).
+> `ZUIS_AUTH_LOCAL=false` leaves the provider as the only way in.
 > `ZUIS_AUTH=false` turns auth off, only on a loopback address, and `zuisd` warns at every start.
-> `zuisd` does no TLS: from another machine, put it behind an HTTPS proxy and set `ZUIS_PUBLIC_URL`.
+> `zuisd` serves no TLS: from another machine, put it behind an HTTPS proxy and set
+> `ZUIS_PUBLIC_URL`. Upgrading from 0.4 keeps your bots, but copy `zuis.db` first.
 
 Before you rely on it, read the [limitations](docs/limitations.md).
 

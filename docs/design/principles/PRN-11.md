@@ -1,6 +1,6 @@
 ---
 title: Every call to zuisd is authenticated
-status: draft
+status: active
 ---
 
 **zuisd serves no call that has not proved itself, unless the user turns auth off on a loopback

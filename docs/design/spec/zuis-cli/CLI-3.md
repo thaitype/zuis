@@ -1,6 +1,6 @@
 ---
 title: Getting a token
-status: draft
+status: active
 follows: [PRN-11]
 ---
 

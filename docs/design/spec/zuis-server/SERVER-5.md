@@ -1,6 +1,6 @@
 ---
 title: Authentication
-status: draft
+status: active
 follows: [PRN-11]
 ---
 

@@ -37,6 +37,9 @@ the HTTP API or the web UI.
   kept in `oidc-jwks.json` in the state directory, so that tokens still check while the provider is
   down. `zuisd` and `zuis` now speak https (rustls, with the system's root certificates).
 
+- `pnpm --filter web e2e:oidc` runs the single sign-on flow in a browser against Hydra in docker,
+  and `pnpm --filter web dev:oidc` starts that provider to try it by hand.
+
 ### Changed
 
 - `--allow-remote-without-auth` is gone: a non-loopback address is allowed, with a warning when
@@ -45,6 +48,8 @@ the HTTP API or the web UI.
   directory of `zuisd` (`home_not_allowed`). Bots made before keep their homes, and `zuisd` warns.
 - No `herdr` process that `zuisd` starts gets the `HERDR_`, `ZUIS_AUTH_` or `ZUIS_CLIENT_`
   variables.
+- The principle "Every call to `zuisd` is authenticated" replaces "Loopback by default". A 0.4
+  `zuis.db` is upgraded when 0.5 starts: copy it first, since an upgraded one cannot go back.
 
 ## [0.4.0] - 2026-12-21
 

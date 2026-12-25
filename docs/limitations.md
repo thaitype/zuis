@@ -7,12 +7,29 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 ## Security
 
 - **Every call needs a token,** but a bot is not kept from asking for one. A bot runs as the same
-  user as `zuisd` and can read the client file, the signing key and `zuis.db`, so it can drive the
-  API. Auth tells callers from non-callers, not people from each other: there is one password and
-  no user names, and everyone who is in has the same rights. A bot can also read `zuis.db`, where
-  the password hash and the hashes of sessions are.
-- **`zuisd` does no TLS.** From another machine, put it behind an HTTPS proxy and set
-  `ZUIS_PUBLIC_URL`. `ZUIS_AUTH=false` turns auth off and is accepted only on a loopback address.
+  user as `zuisd` and can read the client file, the signing key, `zuis.db` and the file with the
+  OIDC client secret, so it can drive the API. Auth tells callers from non-callers, not people from
+  each other: everyone who is in has the same rights. With the password there is one password and
+  no user names; with OIDC the audit log names the person (the provider's `sub`), but a person the
+  provider lets in is not told from another by what they may do. A bot can also read `zuis.db`,
+  where the password hash and the hashes of sessions are.
+- **`zuisd` does no TLS of its own.** From another machine, put it behind an HTTPS proxy and set
+  `ZUIS_PUBLIC_URL`. (It does speak https to an identity provider, with the system's root
+  certificates.) `ZUIS_AUTH=false` turns auth off and is accepted only on a loopback address.
+- **OIDC: a session outlives the provider's.** `zuisd` keeps no token of the provider, so signing
+  out there, or removing the user there, does not end a web session here: it ends at 12 hours idle
+  or 7 days, or with Sign out or `zuis auth sign-out-all`. A bearer token of the provider is
+  checked by its signature and its expiry only, so one stays good until it expires (ask the
+  provider for short ones). A key the provider takes away is dropped at the next refresh, within
+  5 minutes. Only RS256 and ES256 JWTs are read; an opaque token is refused. The access token of
+  the provider must carry the audience in `ZUIS_AUTH_OIDC_AUDIENCE`, which must not be the client
+  id.
+- **OIDC: only one provider,** set at start; changing it needs a restart. With it down at start,
+  `zuisd` starts, tokens are checked with the keys it saved in `oidc-jwks.json`, and a browser
+  login answers 503 until the provider is back. A failed login shows a plain error, not a page.
+- **`ZUIS_AUTH_LOCAL=false` leaves no way in but the provider.** If the provider is down and has
+  never been reached from this state directory, nobody gets in until it is back; start `zuisd`
+  once without the variable to get in with the password or a local token.
 - **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
   bot can drive another. Keep your agents asking before they act.
 
@@ -84,10 +101,11 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 
 ## Data
 
-- **There are no migrations before 1.0.** A `zuis.db` from another schema is refused. Delete it:
-  bot records, teams and stored profiles are forgotten, bot homes are kept.
-- **Stop your bots before you upgrade.** Deleting the database leaves their panes running in
-  Herdr, unknown to `zuis`.
+- **A `zuis.db` is upgraded, never downgraded.** A 0.4 database is upgraded when 0.5 starts and keeps
+  its bots, profiles and teams. One from a newer `zuisd`, or one that has been changed by hand,
+  stops `zuisd`, naming the file. Copy `zuis.db` before you upgrade, because you cannot go back.
+- **Stop your bots before you upgrade.** A bot whose record is lost (a deleted database) keeps its
+  pane running in Herdr, unknown to `zuis`.
 - **A new bot does not take an old home.** A directory with files in it is refused, so move the
   old home away or use another name.
 
