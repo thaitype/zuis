@@ -8,7 +8,7 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use common::{Ran, zuis};
+use common::{Ran, zuis, zuis_env};
 use serde_json::{Value, json};
 use support::{FakeEngine, agent, stale_idle};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -18,18 +18,29 @@ use zuis_core::Core;
 use zuis_core::terminal::{
     EngineError, EngineKind, KindTable, StateHint, TerminalAgent, builtin_profiles,
 };
-use zuis_server::auth::Auth;
+use zuis_server::auth::{Auth, start_local};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, router};
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
 
 struct Server {
     dir: tempfile::TempDir,
+    /// `$XDG_CONFIG_HOME` of the CLI: the client file is in it.
+    config: std::path::PathBuf,
     engine: Arc<FakeEngine>,
     url: String,
 }
 
 async fn serve() -> Server {
+    serve_with(false).await
+}
+
+/// With auth on, as `zuisd` starts it: the client `local` and its file.
+async fn serve_auth() -> Server {
+    serve_with(true).await
+}
+
+async fn serve_with(auth_on: bool) -> Server {
     let dir = tempfile::tempdir().expect("dir");
     let engine = Arc::new(FakeEngine::default());
     let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new(dir.path().join("logs")))]);
@@ -58,15 +69,20 @@ async fn serve() -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let address = listener.local_addr().expect("address");
     let hosts = HostRule::new(address.ip(), address.port(), false);
-    let routes = router(Arc::new(App::new(
-        core,
-        vec![engine.clone()],
-        hosts,
-        Auth::off(db),
-    )));
+    let config = dir.path().join("config");
+    let auth = if auth_on {
+        let local = start_local(&db, &dir.path().join("state"), &config)
+            .await
+            .expect("local");
+        Auth::on(local.key, db).with_config_home(config.clone())
+    } else {
+        Auth::off(db)
+    };
+    let routes = router(Arc::new(App::new(core, vec![engine.clone()], hosts, auth)));
     tokio::spawn(async move { axum::serve(listener, routes).await });
     Server {
         dir,
+        config,
         engine,
         url: format!("http://{address}"),
     }
@@ -74,7 +90,15 @@ async fn serve() -> Server {
 
 impl Server {
     async fn run(&self, args: &[&str]) -> Ran {
-        zuis(&self.url, args, "").await
+        self.with(args, &[]).await
+    }
+
+    /// With more variables than the config home.
+    async fn with(&self, args: &[&str], env: &[(&str, &str)]) -> Ran {
+        let config = self.config.to_str().expect("utf8");
+        let mut all = vec![("XDG_CONFIG_HOME", config)];
+        all.extend_from_slice(env);
+        zuis_env(&self.url, args, "", &all).await
     }
 
     async fn ok(&self, args: &[&str]) -> String {
@@ -255,12 +279,24 @@ async fn t14_ls_shows_every_page() {
 /// What the stub was asked: the first line of each request.
 type Asked = Arc<Mutex<Vec<String>>>;
 
-/// Answers each request with `reply(first line)`; `None` hangs up.
+const AUTH_OFF: &str = r#"{"auth":false,"ways":[],"token_url":null,"oidc":null}"#;
+
+/// Answers each request with `reply(first line)`; `None` hangs up. It says that
+/// auth is off, and the question is not in `Asked`.
 async fn stub(reply: impl Fn(&str) -> Option<String> + Send + 'static) -> (String, Asked) {
+    stub_with(|_| AUTH_OFF.to_owned(), reply).await
+}
+
+/// `status(url)` is the answer to `GET /v1/auth/status`, given the stub's own URL.
+async fn stub_with(
+    status: impl Fn(&str) -> String + Send + 'static,
+    reply: impl Fn(&str) -> Option<String> + Send + 'static,
+) -> (String, Asked) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let url = format!("http://{}", listener.local_addr().expect("address"));
     let asked = Asked::default();
     let seen = Arc::clone(&asked);
+    let own = url.clone();
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             // The requests here are small enough to arrive at once.
@@ -268,10 +304,20 @@ async fn stub(reply: impl Fn(&str) -> Option<String> + Send + 'static) -> (Strin
             let n = stream.read(&mut request).await.expect("read");
             let request = String::from_utf8_lossy(&request[..n]);
             let line = request.lines().next().unwrap_or_default().to_owned();
-            seen.lock().expect("lock").push(line.clone());
-            if let Some(body) = reply(&line) {
+            let body = if line.starts_with("GET /v1/auth/status ") {
+                Some(status(&own))
+            } else {
+                seen.lock().expect("lock").push(line.clone());
+                reply(&line)
+            };
+            if let Some(body) = body {
+                // `!401 <body>` is an answer with that status.
+                let (status, body) = match body.strip_prefix('!').and_then(|b| b.split_once(' ')) {
+                    Some((code, rest)) => (code.to_owned(), rest.to_owned()),
+                    None => ("200".to_owned(), body),
+                };
                 let answer = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n\
                      content-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
@@ -505,4 +551,402 @@ async fn a_lost_answer_to_a_start_with_a_message_is_exit_4() {
     let (url, _) = stub(move |_| Some(found.clone())).await;
     let ran = zuis(&url, &["start", "a", "task"], "").await;
     assert_eq!(ran.code, 4, "{}", ran.err);
+}
+
+// ---- CLI-3: which client, and getting a token ----
+
+fn client_file(s: &Server) -> (String, String) {
+    let text = std::fs::read_to_string(s.config.join("zuis/client")).expect("client file");
+    let value = |key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(&format!("{key}=")))
+            .expect(key)
+            .to_owned()
+    };
+    (value("client_id"), value("client_secret"))
+}
+
+/// Makes a client as the CLI does, and returns its secret.
+async fn add(s: &Server, name: &str) -> String {
+    let out = s.ok(&["client", "add", name]).await;
+    out.lines()
+        .find_map(|l| l.strip_prefix("secret: "))
+        .expect("secret line")
+        .to_owned()
+}
+
+#[tokio::test]
+async fn t21_with_auth_on_the_client_file_is_used_and_no_token_is_written() {
+    let s = serve_auth().await;
+    assert_eq!(s.ok(&["ls"]).await.lines().count(), 1);
+    s.ok(&["create", "a", "--profile", "claude"]).await;
+    assert_eq!(s.ok(&["ls"]).await.lines().count(), 2);
+    // Only zuisd's own files: the CLI keeps its token in memory.
+    let mut files: Vec<String> = walk(&s.config);
+    files.sort();
+    assert_eq!(files, ["zuis/client"]);
+}
+
+fn walk(dir: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut todo = vec![dir.to_owned()];
+    while let Some(next) = todo.pop() {
+        for entry in std::fs::read_dir(next).expect("dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                let relative = path.strip_prefix(dir).expect("inside");
+                found.push(relative.to_str().expect("utf8").to_owned());
+            }
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn t21_without_a_client_file_or_client_id_it_is_exit_2() {
+    let s = serve_auth().await;
+    let nowhere = s.dir.path().join("nowhere");
+    let missing = zuis_env(
+        &s.url,
+        &["ls"],
+        "",
+        &[("XDG_CONFIG_HOME", nowhere.to_str().expect("utf8"))],
+    )
+    .await;
+    assert_eq!(missing.code, 2, "{}", missing.err);
+    assert!(missing.err.contains("client file"), "{}", missing.err);
+    let no_home = zuis_env(&s.url, &["ls"], "", &[]).await;
+    assert_eq!(no_home.code, 2, "{}", no_home.err);
+    assert!(no_home.err.contains("HOME"), "{}", no_home.err);
+}
+
+#[tokio::test]
+async fn t21_zuis_client_variables_choose_the_client() {
+    let s = serve_auth().await;
+    let secret = add(&s, "ci").await;
+    let dir = s.dir.path();
+    let file = dir.join("ci-secret");
+    std::fs::write(&file, format!("{secret}\n")).expect("secret file");
+    let file = file.to_str().expect("utf8");
+
+    let by_file = s
+        .with(
+            &["ls"],
+            &[("ZUIS_CLIENT_ID", "ci"), ("ZUIS_CLIENT_SECRET_FILE", file)],
+        )
+        .await;
+    assert_eq!(by_file.code, 0, "{}", by_file.err);
+    assert_eq!(by_file.err, "");
+
+    let by_variable = s
+        .with(
+            &["ls"],
+            &[
+                ("ZUIS_CLIENT_ID", "ci"),
+                ("ZUIS_CLIENT_SECRET", &secret),
+                ("ZUIS_CLIENT_ISSUER", "zuisd"),
+            ],
+        )
+        .await;
+    assert_eq!(by_variable.code, 0, "{}", by_variable.err);
+    assert!(
+        by_variable.err.contains("ZUIS_CLIENT_SECRET"),
+        "{}",
+        by_variable.err
+    );
+    assert!(
+        !by_variable.err.contains(&secret),
+        "the secret is not echoed"
+    );
+}
+
+#[tokio::test]
+async fn t21_a_wrong_secret_is_exit_1_and_never_falls_back_to_local() {
+    let s = serve_auth().await;
+    add(&s, "ci").await;
+    // The client file is right, and is not tried.
+    let ran = s
+        .with(
+            &["ls"],
+            &[
+                ("ZUIS_CLIENT_ID", "ci"),
+                ("ZUIS_CLIENT_SECRET", "not-the-secret"),
+            ],
+        )
+        .await;
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert!(ran.err.contains("invalid_client"), "{}", ran.err);
+    assert!(ran.err.contains("ci"), "{}", ran.err);
+    assert!(ran.err.contains("ZUIS_CLIENT_SECRET"), "{}", ran.err);
+    assert!(ran.err.contains("unset ZUIS_CLIENT_ID"), "{}", ran.err);
+    assert!(!ran.err.contains("not-the-secret"), "{}", ran.err);
+}
+
+#[tokio::test]
+async fn t21_a_client_that_was_turned_off_is_refused_with_exit_1() {
+    let s = serve_auth().await;
+    let secret = add(&s, "ci").await;
+    s.ok(&["client", "disable", "ci"]).await;
+    let ran = s
+        .with(
+            &["ls"],
+            &[("ZUIS_CLIENT_ID", "ci"), ("ZUIS_CLIENT_SECRET", &secret)],
+        )
+        .await;
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert!(ran.err.contains("ci"), "{}", ran.err);
+    s.ok(&["client", "enable", "ci"]).await;
+    let again = s
+        .with(
+            &["ls"],
+            &[("ZUIS_CLIENT_ID", "ci"), ("ZUIS_CLIENT_SECRET", &secret)],
+        )
+        .await;
+    assert_eq!(again.code, 0, "{}", again.err);
+}
+
+#[tokio::test]
+async fn t21_variables_that_do_not_make_one_client_are_exit_2() {
+    let s = serve_auth().await;
+    let cases: [(&[(&str, &str)], &str); 5] = [
+        (&[("ZUIS_CLIENT_ID", "ci")], "neither"),
+        (
+            &[
+                ("ZUIS_CLIENT_ID", "ci"),
+                ("ZUIS_CLIENT_SECRET", "s"),
+                ("ZUIS_CLIENT_SECRET_FILE", "/f"),
+            ],
+            "both set",
+        ),
+        (
+            &[
+                ("ZUIS_CLIENT_ID", "ci"),
+                ("ZUIS_CLIENT_SECRET", "s"),
+                ("ZUIS_CLIENT_ISSUER", "oidc"),
+            ],
+            "not supported",
+        ),
+        (
+            &[
+                ("ZUIS_CLIENT_ID", "ci"),
+                ("ZUIS_CLIENT_SECRET", "s"),
+                ("ZUIS_CLIENT_ISSUER", "other"),
+            ],
+            "must be zuisd or oidc",
+        ),
+        (
+            &[
+                ("ZUIS_CLIENT_ID", "ci"),
+                ("ZUIS_CLIENT_SECRET_FILE", "/does/not/exist"),
+            ],
+            "cannot read",
+        ),
+    ];
+    for (env, said) in cases {
+        let ran = s.with(&["ls"], env).await;
+        assert_eq!(ran.code, 2, "{env:?}: {}", ran.err);
+        assert!(ran.err.contains(said), "{env:?}: {}", ran.err);
+    }
+    // Read only with a client id: the client file is used.
+    let ran = s.with(&["ls"], &[("ZUIS_CLIENT_ISSUER", "other")]).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+}
+
+#[tokio::test]
+async fn t21_with_auth_off_no_token_is_asked_for() {
+    let s = serve().await;
+    // A secret that would be refused, and no client file: neither is looked at.
+    let ran = s
+        .with(
+            &["ls"],
+            &[("ZUIS_CLIENT_ID", "ci"), ("ZUIS_CLIENT_SECRET", "wrong")],
+        )
+        .await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(s.ok(&["auth", "status"]).await, "auth: off\n");
+}
+
+#[tokio::test]
+async fn t21_auth_status_says_which_client_this_is() {
+    let s = serve_auth().await;
+    let out = s.ok(&["auth", "status"]).await;
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "auth: on");
+    assert_eq!(lines[1], "ways: token");
+    assert!(
+        lines[2].starts_with("token url: http://127.0.0.1:"),
+        "{out}"
+    );
+    assert!(lines[3].starts_with("client: local (secret from "), "{out}");
+    let chosen = s
+        .with(
+            &["auth", "status"],
+            &[("ZUIS_CLIENT_ID", "ci"), ("ZUIS_CLIENT_SECRET_FILE", "/s")],
+        )
+        .await;
+    assert_eq!(chosen.code, 0, "{}", chosen.err);
+    assert!(
+        chosen
+            .out
+            .contains("client: ci (secret from ZUIS_CLIENT_SECRET_FILE /s"),
+        "{}",
+        chosen.out
+    );
+    let json = Server::json(&s.ok(&["--json", "auth", "status"]).await);
+    assert_eq!(json["auth"], true);
+}
+
+/// The first three cells of a row of `client ls`.
+async fn state_of(s: &Server, name: &str) -> Vec<String> {
+    let listed = s.ok(&["client", "ls"]).await;
+    let row = listed.lines().find(|l| l.starts_with(&format!("{name} ")));
+    row.expect("row")
+        .split_whitespace()
+        .take(3)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn t21_clients_are_made_listed_turned_off_and_rotated() {
+    let s = serve_auth().await;
+    let made = s.ok(&["client", "add", "ci"]).await;
+    assert!(made.starts_with("made client ci\nsecret: "), "{made}");
+    let secret = made.lines().nth(1).and_then(|l| l.strip_prefix("secret: "));
+    assert!(secret.is_some_and(|s| s.len() >= 32), "{made}");
+    let listed = s.ok(&["client", "ls"]).await;
+    let rows: Vec<Vec<&str>> = listed
+        .lines()
+        .map(|l| l.split_whitespace().take(3).collect())
+        .collect();
+    assert_eq!(rows[0], ["NAME", "STATE", "GENERATION"]);
+    assert_eq!(rows[1], ["ci", "enabled", "1"]);
+    assert_eq!(rows[2], ["local", "enabled", "1"]);
+    assert!(!listed.contains(secret.expect("secret")), "no secret in ls");
+
+    assert_eq!(s.ok(&["client", "disable", "ci"]).await, "ci: disabled\n");
+    assert_eq!(state_of(&s, "ci").await, ["ci", "disabled", "1"]);
+    assert_eq!(s.ok(&["client", "enable", "ci"]).await, "ci: enabled\n");
+    let rotated = s.run(&["client", "rotate", "ci"]).await;
+    assert_eq!(rotated.code, 0, "{}", rotated.err);
+    assert!(
+        rotated
+            .out
+            .starts_with("new secret for client ci\nsecret: ")
+    );
+    assert!(rotated.err.contains("old tokens stop working"));
+    assert_eq!(state_of(&s, "ci").await, ["ci", "enabled", "2"]);
+    let json = Server::json(&s.ok(&["--json", "client", "ls"]).await);
+    assert_eq!(json["items"].as_array().expect("items").len(), 2);
+}
+
+#[tokio::test]
+async fn t21_client_commands_say_what_went_wrong() {
+    let s = serve_auth().await;
+    s.ok(&["client", "add", "ci"]).await;
+    let taken = s.run(&["client", "add", "ci"]).await;
+    assert_eq!(taken.code, 1);
+    assert!(taken.err.contains("client_exists"), "{}", taken.err);
+    let bad = s.run(&["client", "add", "Not Ok"]).await;
+    assert_eq!(bad.code, 1);
+    assert!(bad.err.contains("invalid_request"), "{}", bad.err);
+    let unknown = s.run(&["client", "rotate", "nobody"]).await;
+    assert_eq!(unknown.code, 1);
+    assert!(unknown.err.contains("client_not_found"), "{}", unknown.err);
+    assert!(
+        unknown.err.contains("hint: zuis client ls"),
+        "{}",
+        unknown.err
+    );
+    let json = s.run(&["--json", "client", "add", "ci"]).await;
+    assert_eq!(json.code, 1);
+    assert_eq!(Server::json(&json.err)["error"]["code"], "client_exists");
+    let dots = s.run(&["client", "disable", ".."]).await;
+    assert_eq!(dots.code, 2, "{}", dots.err);
+}
+
+#[tokio::test]
+async fn t21_rotating_local_leaves_the_client_file_right() {
+    let s = serve_auth().await;
+    let before = client_file(&s);
+    // The token that did this ends with it; the file zuisd wrote does not.
+    s.ok(&["client", "rotate", "local"]).await;
+    let after = client_file(&s);
+    assert_eq!(before.0, after.0);
+    assert_ne!(before.1, after.1);
+    assert_eq!(s.ok(&["ls"]).await.lines().count(), 1);
+}
+
+#[tokio::test]
+async fn t21_local_stays_while_it_is_the_only_way_in() {
+    let s = serve_auth().await;
+    let ran = s.run(&["client", "disable", "local"]).await;
+    assert_eq!(ran.code, 1);
+    assert!(ran.err.contains("client_in_use"), "{}", ran.err);
+    assert!(
+        ran.err.contains("hint: make or enable another client"),
+        "{}",
+        ran.err
+    );
+}
+
+#[tokio::test]
+async fn t21_an_issuer_that_does_not_answer_is_exit_3() {
+    let (url, _) = stub_with(
+        |_| {
+            // Nothing listens at port 1.
+            r#"{"auth":true,"ways":["token"],"token_url":"http://127.0.0.1:1/v1/auth/token","oidc":null}"#
+                .to_owned()
+        },
+        |_| None,
+    )
+    .await;
+    let ran = zuis_env(
+        &url,
+        &["ls"],
+        "",
+        &[("ZUIS_CLIENT_ID", "ci"), ("ZUIS_CLIENT_SECRET", "s")],
+    )
+    .await;
+    assert_eq!(ran.code, 3, "{}", ran.err);
+}
+
+#[tokio::test]
+async fn t21_a_401_later_is_exit_1_and_names_the_client() {
+    let (url, asked) = stub_with(
+        |own| {
+            format!(
+                r#"{{"auth":true,"ways":["token"],"token_url":"{own}/v1/auth/token","oidc":null}}"#
+            )
+        },
+        |line| {
+            Some(if line.starts_with("POST /v1/auth/token") {
+                json!({"access_token": "t", "token_type": "Bearer", "expires_in": 900}).to_string()
+            } else {
+                let error =
+                    json!({"code": "unauthenticated", "message": "no", "retry_safe": false});
+                format!("!401 {}", json!({ "error": error }))
+            })
+        },
+    )
+    .await;
+    let ran = zuis_env(
+        &url,
+        &["ls"],
+        "",
+        &[("ZUIS_CLIENT_ID", "ci"), ("ZUIS_CLIENT_SECRET", "s")],
+    )
+    .await;
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert!(ran.err.contains("unauthenticated"), "{}", ran.err);
+    assert!(
+        ran.err.contains("ci (secret from ZUIS_CLIENT_SECRET"),
+        "{}",
+        ran.err
+    );
+    let seen = asked.lock().expect("lock").clone();
+    assert!(seen[0].starts_with("POST /v1/auth/token"), "{seen:?}");
+    assert!(seen[1].starts_with("GET /v1/bots"), "{seen:?}");
 }

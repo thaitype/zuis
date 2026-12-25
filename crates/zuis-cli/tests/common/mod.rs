@@ -12,6 +12,15 @@ pub struct Ran {
 }
 
 pub async fn zuis(url: &str, args: &[&str], input: &str) -> Ran {
+    zuis_env(url, args, input, &[]).await
+}
+
+/// With these variables, and no others.
+pub async fn zuis_env(url: &str, args: &[&str], input: &str, env: &[(&str, &str)]) -> Ran {
+    let env: Vec<(String, String)> = env
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
     let url = url.to_owned();
     let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
     let input = input.to_owned();
@@ -20,6 +29,7 @@ pub async fn zuis(url: &str, args: &[&str], input: &str) -> Ran {
             .args(["--url", &url])
             .args(args)
             .env_clear()
+            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

@@ -5,6 +5,7 @@
 
 mod output;
 mod run;
+mod token;
 
 use std::process::ExitCode;
 
@@ -95,6 +96,35 @@ pub enum Action {
     },
     /// List the profiles a bot can be made from.
     Profiles,
+    /// How zuisd authenticates.
+    #[command(subcommand)]
+    Auth(AuthAction),
+    /// Machine clients of zuisd, such as scripts and this command.
+    #[command(subcommand)]
+    Client(ClientAction),
+}
+
+#[derive(Subcommand)]
+pub enum AuthAction {
+    /// Whether auth is on, which ways, and which client this is.
+    Status,
+}
+
+#[derive(Subcommand)]
+pub enum ClientAction {
+    /// Make a client. Its secret is shown once.
+    Add {
+        /// 1 to 32 characters of a-z, 0-9 and -, starting with a letter.
+        name: String,
+    },
+    /// List clients, without their secrets.
+    Ls,
+    /// Turn a client off. Its tokens stop working.
+    Disable { name: String },
+    /// Turn a client on.
+    Enable { name: String },
+    /// Give a client a new secret, shown once. Its old tokens stop working.
+    Rotate { name: String },
 }
 
 #[tokio::main(flavor = "current_thread")]

@@ -18,8 +18,13 @@ the token as `Authorization: Bearer` on every request of that command.
 
 With `ZUIS_CLIENT_ID` set, `zuis` uses that client, and its secret from `ZUIS_CLIENT_SECRET_FILE`
 or `ZUIS_CLIENT_SECRET`. Both set, or neither, is exit 2. Without `ZUIS_CLIENT_ID`, it reads the
-client file that zuisd wrote (`SERVER-3`), which is always the client `local` of zuisd's own
-issuer. `ZUIS_CLIENT_ISSUER` is read only with `ZUIS_CLIENT_ID`. Any other value is exit 2.
+client file that zuisd wrote (`SERVER-3`), `$XDG_CONFIG_HOME/zuis/client` or `~/.config/zuis/client`,
+which is always the client `local` of zuisd's own issuer. Auth on and no client file is exit 2,
+with a message that says where zuis looked. `ZUIS_CLIENT_ISSUER` is read only with `ZUIS_CLIENT_ID`. Any other value is exit 2. Until `oidc`
+is supported, `ZUIS_CLIENT_ISSUER=oidc` is exit 2 as well, with a message that says so.
+
+These variables are checked before zuisd is asked anything. With auth off the secret is not
+read, and no token is asked for.
 
 ## Getting it
 

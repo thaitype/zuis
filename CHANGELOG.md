@@ -19,6 +19,10 @@ the HTTP API or the web UI.
   Writes and token requests go to an audit log. `ZUIS_AUTH=false` turns auth off on a loopback
   address.
 - `ZUIS_PUBLIC_URL` and the other `ZUIS_AUTH_*` variables, read once at start.
+- `zuis` gets a token before each command, from the client file that `zuisd` wrote or from
+  `ZUIS_CLIENT_ID` with `ZUIS_CLIENT_SECRET_FILE` or `ZUIS_CLIENT_SECRET`, and keeps it in memory.
+  It never falls back to another client. New commands: `zuis auth status` and `zuis client add`,
+  `ls`, `disable`, `enable` and `rotate`.
 
 ### Changed
 
