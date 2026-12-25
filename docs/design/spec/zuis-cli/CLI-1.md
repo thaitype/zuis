@@ -19,6 +19,10 @@ default `http://127.0.0.1:7420`.
 | `keys <name> <key>... [--epoch <n>]` | presses keys; without `--epoch` it reads the current one first |
 | `profiles` | lists profiles |
 | `auth status` | whether auth is on, which ways, and which client this is (`CLI-3`) |
+| `auth setup-code` | prints a new setup code, which sets a password in the browser |
+| `auth password [--current-file <f>] [--new-file <f>]` | changes the password; the two come from the files, or from standard input, one line each |
+| `auth sign-out-all` | ends every browser session |
+| `auth log [-n <rows>]` | prints the audit log, newest first |
 | `client add <name>` | makes a machine client and prints its secret once |
 | `client ls` | lists the clients, without secrets |
 | `client disable <name>`, `client enable <name>` | turns a client off or on |

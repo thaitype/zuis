@@ -23,6 +23,12 @@ the HTTP API or the web UI.
   `ZUIS_CLIENT_ID` with `ZUIS_CLIENT_SECRET_FILE` or `ZUIS_CLIENT_SECRET`, and keeps it in memory.
   It never falls back to another client. New commands: `zuis auth status` and `zuis client add`,
   `ls`, `disable`, `enable` and `rotate`.
+- The web UI asks for a password. While none is set, `zuisd` prints a setup code (8 characters, once,
+  for 30 minutes) and the UI sets the password with it; after that it is a login. The password is
+  kept as an argon2id hash. A session lasts 12 hours after its last use and 7 days at most, lives in
+  `zuis.db`, and a write made with it needs an `X-Zuis-CSRF` value and an own `Origin`. New routes
+  `/v1/auth/setup`, `login`, `logout`, `sign-out-all`, `password`, `setup-code`, `session` and `log`,
+  and the commands `zuis auth setup-code`, `password`, `sign-out-all` and `log`.
 
 ### Changed
 

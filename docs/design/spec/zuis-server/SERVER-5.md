@@ -32,10 +32,22 @@ with OIDC on.
 and at most 1024 bytes. While none is set, zuisd prints a setup code to standard error at start:
 8 characters of Crockford base32, kept in memory as a hash. A code works once, ends after 30
 minutes or a restart, and is void after 5 wrong tries, when a new one is printed.
-`POST /v1/auth/setup` takes a code and a password, sets the password and signs the browser in. A
-new code from `POST /v1/auth/setup-code`, which answers 200 with the code, sets a new password
-the same way. Until a password is set,
-a browser gets 401 `setup_needed`.
+`POST /v1/auth/setup` takes a code and a password, sets the password and signs the browser in.
+Only one code is live at a time, and a wrong password costs no try of the code. The code is
+accepted in any case, and without dashes or spaces, with `O` read as 0 and `I` and `L` as 1.
+A wrong code is 400 `setup_code_invalid`. When a code ends, by its 30 minutes or by 5 wrong tries,
+and no password is set, zuisd makes a new one and prints it; with a password set it makes none, and
+a setup with no code in play is 409 `setup_done`.
+
+A new code from `POST /v1/auth/setup-code`, which needs a credential and answers 200 with the code,
+sets a new password the same way. A successful setup ends every session that was made before it.
+Until a password is set, a browser gets 401 `setup_needed`; a browser is a request with no
+`Authorization` header.
+
+`POST /v1/auth/login` takes the password and starts a session; a wrong one is 401
+`unauthenticated`. `POST /v1/auth/password` takes `current` and `new`, and needs the current
+password even from a caller with a token. It ends every session but the one that made it; a token
+has none, so it ends them all.
 
 **Machine clients.** A client has a name, a secret and a `generation`. The name is its id: the user chooses it, it is
 unique, and it is 1 to 32 characters of `[a-z][a-z0-9-]*`. zuisd stores the
@@ -113,16 +125,25 @@ A session ends 12 hours after its last use, and 7 days after it began. Sessions 
 and outlive a restart. Every login makes a new session. `POST /v1/auth/logout` ends one,
 `POST /v1/auth/sign-out-all` ends all, and a password change ends all but the one that made it.
 
-**CSRF.** `GET /v1/auth/session` gives the session's CSRF value. A `POST`, `PUT` or `DELETE`
-made with the cookie needs it in `X-Zuis-CSRF`, and an `Origin` of zuisd's own; otherwise it gets
-403 `csrf_failed`. A bearer request needs neither.
+A session is the row in `web_sessions`: `via` is `web-password` and there is no actor, since
+the password has no user name. A request that has an `Authorization` header is judged by it alone,
+also when it sends the cookie too. The last use of a session is written at most once a minute.
 
-**The WebSocket.** The events socket takes the session cookie, with the `Origin` check, or a
-bearer token in `Authorization`. A token is never taken from the URL. zuisd closes the socket when
-its session or token ends.
+**CSRF.** `GET /v1/auth/session` gives the session's CSRF value. A `POST`, `PUT` or `DELETE`
+made with the cookie needs it in `X-Zuis-CSRF`, and an `Origin` of zuisd's own (the host of the
+request, or `ZUIS_PUBLIC_URL`); otherwise it gets 403 `csrf_failed`. A bearer request needs
+neither. The setup and the login refuse an `Origin` that is not zuisd's own the same way.
+
+**The WebSocket.** The events socket takes the session cookie, with an `Origin` of zuisd's own
+that it must send, or a bearer token in `Authorization`, which needs no `Origin`. A token is never
+taken from the URL. zuisd looks again at the credential of an open socket at each look, and closes
+it when the session or token ends. A socket does not count as use of the session: the page reads
+what changed over HTTP, which keeps the session alive.
 
 **Attempts.** Each failed password or client secret makes the next try of the same wait longer,
-from 1 second doubling to 60 seconds, and there are at most 30 tries a minute in all. Answers in
+from 1 second doubling to 60 seconds, and there are at most 30 tries a minute in all. The
+password counts as one name for this: a try of `POST /v1/auth/login` or `/v1/auth/password` is a
+try, whoever sends it, and the answer in the wait is 429 with `Retry-After`. Answers in
 that time are 429 `too_many_attempts`. Addresses are not used: behind a proxy they are all the
 proxy's.
 
@@ -133,7 +154,10 @@ fails, and so do failed logins and token requests. A row has the time, `via` (`w
 `web-oidc`, `client-local`, `client-oidc`, `setup`, `none`), the actor, the action, the target, the
 size of a message or keys, and the outcome. Message text and keys are never written: only the
 action, the bot and the size. zuis
-has no code that changes or removes a row. `GET /v1/auth/log` reads them, newest first.
+has no code that changes or removes a row. `GET /v1/auth/log` reads them, newest first, `limit`
+rows (1 to 1000, 50 by default). A login has `via` `web-password` and a setup `setup`; both have
+no actor, and a failed login is a row with outcome `failed:401`. The password, the code and the
+CSRF value are never written.
 
 ## Auth off
 

@@ -69,7 +69,9 @@ it.
 > and secret to `~/.config/zuis/client` (mode 0600). A program gets a token with
 > `POST /v1/auth/token` (the OAuth client credentials grant) and sends it as
 > `Authorization: Bearer`. `zuis` does this by itself with the client file, or with the client in
-> `ZUIS_CLIENT_ID` and `ZUIS_CLIENT_SECRET_FILE`. The web UI does not get a token yet in this build.
+> `ZUIS_CLIENT_ID` and `ZUIS_CLIENT_SECRET_FILE`. The web UI asks for a password: the first time, with
+> the setup code that `zuisd` prints to standard error when it starts, and `zuis auth setup-code`
+> makes a new one.
 > `ZUIS_AUTH=false` turns auth off, only on a loopback address, and `zuisd` warns at every start.
 > `zuisd` does no TLS: from another machine, put it behind an HTTPS proxy and set `ZUIS_PUBLIC_URL`.
 

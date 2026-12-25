@@ -8,7 +8,9 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 
 - **Every call needs a token,** but a bot is not kept from asking for one. A bot runs as the same
   user as `zuisd` and can read the client file, the signing key and `zuis.db`, so it can drive the
-  API. Auth tells callers from non-callers, not people from each other.
+  API. Auth tells callers from non-callers, not people from each other: there is one password and
+  no user names, and everyone who is in has the same rights. A bot can also read `zuis.db`, where
+  the password hash and the hashes of sessions are.
 - **`zuisd` does no TLS.** From another machine, put it behind an HTTPS proxy and set
   `ZUIS_PUBLIC_URL`. `ZUIS_AUTH=false` turns auth off and is accepted only on a loopback address.
 - **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
