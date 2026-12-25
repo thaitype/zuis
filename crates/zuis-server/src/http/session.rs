@@ -237,8 +237,8 @@ pub(super) async fn audit_log(
     let mut items = Vec::new();
     for row in app.auth.log(limit).await? {
         let at = OffsetDateTime::from_unix_timestamp(row.at)
-            .and_then(|t| Ok(t.format(&Rfc3339)))
             .map_err(|e| internal(e.to_string()))?
+            .format(&Rfc3339)
             .map_err(|e| internal(e.to_string()))?;
         items.push(AuditRow {
             at,

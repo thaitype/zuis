@@ -141,7 +141,7 @@ mod tests {
         let mut setup = Setup::default();
         let t = Instant::now();
         let code = setup.issue(t).expect("code");
-        let typed = format!("{}-{}", &code[..4].to_lowercase(), &code[4..]);
+        let typed = format!("{}-{}", code[..4].to_lowercase(), &code[4..]);
         assert_eq!(setup.take(&typed, t, false), Ok(()));
     }
 

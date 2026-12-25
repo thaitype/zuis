@@ -2306,7 +2306,7 @@ async fn t40_the_log_is_read_newest_first_and_holds_no_password() {
         (setup["via"].as_str(), setup["outcome"].as_str()),
         (Some("setup"), Some("ok"))
     );
-    let text = all_text(&all);
+    let text = all_text(all);
     for secret in [PASSWORD, "this is wrong!!", who.csrf.as_str()] {
         assert!(!text.contains(secret), "{secret} is in the log");
     }
