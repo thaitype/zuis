@@ -28,7 +28,6 @@ logged, and the delivery goes on as if it had not been tried.
 | `text` | the text after cleaning (`CORE-4`), without the sender tag |
 | `state` | what became of it |
 | `error` | the error code of a `failed` message, else none |
-| `ref` | the sender's `ref`, or none |
 
 | State | Means |
 | --- | --- |
@@ -39,10 +38,6 @@ logged, and the delivery goes on as if it had not been tried.
 
 `state` has no `CHECK` constraint. A reader skips a row whose state it does not know, and logs that
 once.
-
-`ref` is optional on a send and on a start's message. It matches
-`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$`, else the request is `invalid_request`. It only ties
-messages together: it grants nothing and is not checked against anything.
 
 `from_bot` is a label: zuisd puts the bot's name in the bot's environment, the CLI sends it, and
 zuisd records it as given. It is not proof of who sent the message. A later version may add a
@@ -80,7 +75,7 @@ the size, zuisd logs one warning line per insert, with the size and the limit. N
 | `before` | the newest rows before this `id`, or `latest` for the newest page |
 | `limit` | 1 to 1000, 50 by default |
 | `epoch` | the epoch the reader holds; a wrong one is 409 `logs_reset` |
-| `bot`, `from_bot`, `state`, `ref` | that value exactly |
+| `bot`, `from_bot`, `state` | that value exactly |
 | `sender` | one or more kinds of sender, `person`, `program` and `bot`, joined by commas; a row of any of them matches; an empty or unknown kind is `invalid_request` |
 | `q` | a part of the text; ASCII letters match in either case |
 | `since`, `until` | RFC 3339 times; `since` is included, `until` is not |
@@ -91,8 +86,8 @@ the size, zuisd logs one warning line per insert, with the size and the limit. N
 The answer is `{"epoch", "entries", "has_more", "next"}`. `entries` are in ascending `id`, always,
 also for `before`. `has_more` says whether more rows match in the direction asked. `next` is the
 cursor to pass as `after` for what comes after the last entry. It is there on an empty page too,
-and a reader does not take it apart. An entry has the columns of its row; `from_bot`, `error` and
-`ref` are `null` when the row has none.
+and a reader does not take it apart. An entry has the columns of its row; `from_bot` and `error`
+are `null` when the row has none.
 
 Rows are written one at a time, so the order of `id` is the order in which they become readable,
 and a reader that keeps passing `after` misses none.

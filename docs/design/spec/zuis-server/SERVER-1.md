@@ -17,7 +17,7 @@ follows: [PRN-6, PRN-11]
 | `DELETE /v1/bots/{name}` | remove, with `force` | 204 |
 | `POST /v1/bots/{name}/start` | start; `continue`, `session` and `message` are optional | 200 |
 | `POST /v1/bots/{name}/stop` | stop | 200 |
-| `POST /v1/bots/{name}/messages` | send, with an optional `ref` and `from_bot` (`SERVER-6`) | 200 |
+| `POST /v1/bots/{name}/messages` | send, with an optional `from_bot` (`SERVER-6`) | 200 |
 | `POST /v1/bots/{name}/keys` | keys | 204 |
 | `POST /v1/bots/{name}/interrupt` | end the turn under way (`CORE-5`) | 204 |
 | `POST /v1/bots/{name}/resize` | resize, `{cols, rows}` | 204 |

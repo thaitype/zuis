@@ -11,18 +11,17 @@ the HTTP API or the web UI.
 
 - The send log. Every message sent to a bot, also with a start, is kept in `zuis.db` with the
   time, the sender (as in the audit log), the bot, the text, what became of it (`delivered`,
-  `uncertain` or `failed`) and an optional `ref` (`--ref` on `zuis send` and `zuis start`), which
-  only ties messages together. `from_bot` names the bot that sent a message: every bot is started
+  `uncertain` or `failed`) and the bot that sent it, if one did (`from_bot`): every bot is started
   with `ZUIS_BOT=<name>`, which `zuis send` and `zuis start` send. It is a label, not proof of who
   sent it. A message with `from_bot` reaches the bot as `<sender>NAME</sender>`, a newline, then
   the text, and a `<sender>` tag in the text of any message is escaped; the log keeps the text
   without the tag, and the instruction file of a new bot says how to answer. Keys, resizes and
   interrupts are not kept. `GET /v1/logs` reads it by cursor (`after`, `before`, `before=latest`,
   `limit` up to 1000), with the filters `bot`, `from_bot`, `sender` (one or more of `person`,
-  `program` and `bot`), `state`, `ref`, `q`, `since` and `until`, and an `epoch` that a new
-  database changes (409 `logs_reset`). The web UI gets a page `/logs`, from the account menu or
-  filtered from a bot page, newest first, with the same filters, "Bot messages only", and a switch
-  that folds or hides messages from bot to bot.
+  `program` and `bot`), `state`, `q`, `since` and `until`, and an `epoch` that a new database
+  changes (409 `logs_reset`). The web UI gets a page `/logs`, from the account menu or filtered
+  from a bot page, newest first, with the same filters, "Bot messages only", and a switch that
+  folds or hides messages from bot to bot.
   `zuis logs [--bot <name>] [--from-bot <name>] [--sender <kinds>] [-n <rows>] [--follow] [--json]`
   prints them. Nothing is deleted; `ZUIS_LOGS_WARN_SIZE` (default `1G`, `0` off) logs a warning
   for each new message while `zuis.db` is bigger.

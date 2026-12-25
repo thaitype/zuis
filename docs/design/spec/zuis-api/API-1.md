@@ -29,7 +29,7 @@ turn and the `name` of a tool are strings, and a client should show one it does 
 A start takes `continue`, `session` and `message`, each optional; `continue` and `session`
 exclude each other. With a message, the answer is the bot with either `sent`, the send result, or
 `not_sent`, the error that kept it back. The status is 200 in both cases. A send and the message
-of a start may carry `ref` and `from_bot` (`SERVER-6`).
+of a start may carry `from_bot` (`SERVER-6`).
 
 A send log entry's `state` (`SERVER-6`) is a string, open like the values above.
 

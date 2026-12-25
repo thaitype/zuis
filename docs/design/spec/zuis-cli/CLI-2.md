@@ -27,7 +27,7 @@ print nothing on success. `client add` prints `made client <name>` and `client r
 is shown once. `auth setup-code` prints `setup code: <code>`, and says on standard error how long it works. `auth log`
 prints `AT`, `VIA`, `ACTOR`, `ACTION`, `TARGET`, `SIZE` and `OUTCOME`, with `-` for what a row has not.
 `auth password` and `auth sign-out-all` print one line. `logs` prints `ID`, `AT`, `FROM`
-(`bot:<name>` when `from_bot` is set, else `via/actor`, or `via` alone), `BOT`, `STATE`, `REF` and `TEXT`, with `-` for what a row has not;
+(`bot:<name>` when `from_bot` is set, else `via/actor`, or `via` alone), `BOT`, `STATE` and `TEXT`, with `-` for what a row has not;
 `TEXT` is one line, without control characters, and each newline is shown as `⏎`. With `--json` it
 prints one entry per line, also with `--follow`. When the send log was reset (`logs_reset`), it
 starts again from the newest page. `auth status` prints `auth: on` with `ways:`, `token url:` and `client:` (the client

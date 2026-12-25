@@ -35,8 +35,7 @@ either case, has its `<` replaced by `&lt;`, so that `<sender>` becomes `&lt;sen
 is changed, and no text can hold a tag that passes for the real one. The escape does not count toward the
 size limit either.
 
-The send log keeps the cleaned text, without the tag and without the escape. There is no tag for
-`ref`.
+The send log keeps the cleaned text, without the tag and without the escape.
 
 If step 7 ends in a timeout or a lost connection, the send succeeds with the outcome
 `uncertain`. It is not sent again.

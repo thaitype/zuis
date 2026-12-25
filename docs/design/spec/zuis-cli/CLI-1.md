@@ -10,11 +10,11 @@ default `http://127.0.0.1:7420`.
 | Command | Does |
 | --- | --- |
 | `create <name> --profile <p> [--home <dir>]` | creates a bot; a relative home is made absolute here |
-| `start <name> [<message>] [--ref <r>] [--continue \| --session <id>]` | starts, continues or resumes; `-` reads the message from standard input |
+| `start <name> [<message>] [--continue \| --session <id>]` | starts, continues or resumes; `-` reads the message from standard input |
 | `stop <name>` | stops |
 | `rm <name> [--force]` | removes the record; the home is kept |
 | `ls [--search <text>]` | lists every page |
-| `send <name> <text> [--ref <r>]` | sends; `-` reads the text from standard input, up to 5 MiB |
+| `send <name> <text>` | sends; `-` reads the text from standard input, up to 5 MiB |
 | `logs [--bot <name>] [--from-bot <name>] [--sender <kinds>] [-n <rows>] [--follow] [--json]` | prints the newest entries of the send log, with the filters of `GET /v1/logs`, 50 by default (`SERVER-6`); `--follow` then polls every 500 ms until stopped |
 | `peek <name> [-n <lines>]` | shows the screen, 80 lines by default |
 | `keys <name> <key>... [--epoch <n>]` | presses keys; without `--epoch` it reads the current one first |
@@ -37,8 +37,8 @@ default `http://127.0.0.1:7420`.
 | 3 | zuisd or the token issuer not reached (`CLI-3`), or zuisd's answer was lost on a command that types nothing |
 | 4 | a message or keys may or may not have arrived |
 
-`--ref` on a start without a message is exit 2. With `ZUIS_BOT` set and not empty, `send` and a
-start with a message send it as `from_bot`, as it is; zuisd refuses a bad one (exit 1).
+With `ZUIS_BOT` set and not empty, `send` and a start with a message send it as `from_bot`, as it
+is; zuisd refuses a bad one (exit 1).
 
 A start with a message exits 0 if it was delivered, 4 if it may or may not have arrived, and 1
 if the bot was started but the message was not sent.
