@@ -895,6 +895,7 @@ async fn t51_a_file_of_another_issuer_is_not_read() {
     .await;
     let token = issuer.bearer(issuer.claims());
     first.stop().await;
+    let old_key = issuer.with(|p| p.signing.clone());
     // Another issuer that does not answer, with the old file in the state.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dead = format!("http://{}", listener.local_addr().unwrap());
@@ -908,6 +909,13 @@ async fn t51_a_file_of_another_issuer_is_not_read() {
     )
     .await;
     assert_eq!(z.reads(&token).await, StatusCode::UNAUTHORIZED);
+    // A token that names the new issuer but is signed with a key of the old
+    // one's file: the file is not for this issuer, so its keys are not used.
+    let forged = old_key.sign(
+        json!({"alg": "ES256", "typ": "at+jwt"}),
+        &json!({"iss": dead, "aud": AUDIENCE, "sub": "x", "exp": now() + 300}),
+    );
+    assert_eq!(z.reads(&forged).await, StatusCode::UNAUTHORIZED);
     let status = z.get("/v1/auth/status", None).await;
     assert!(
         status.body["oidc"].is_null(),
@@ -1119,6 +1127,31 @@ async fn t51_a_callback_that_is_not_the_login_of_this_browser_is_refused() {
         z.get("/v1/auth/oidc/callback", None).await.code(),
         "oidc_failed"
     );
+    // An error from the provider ends the login even when a code comes with it.
+    let started = z.start_login(None).await;
+    let (loc, cookie) = (
+        started.location(),
+        started.cookie("__Host-zuis_oidc").unwrap(),
+    );
+    let code = issuer.code_for(&loc, "u");
+    let path = format!(
+        "/v1/auth/oidc/callback?error=access_denied&code={code}&state={}",
+        Url::of(&loc).get("state")
+    );
+    let both = z
+        .send(Req {
+            method: Method::GET,
+            path: &path,
+            bearer: None,
+            cookie: Some(format!("__Host-zuis_oidc={cookie}")),
+            csrf: None,
+        })
+        .await;
+    assert_eq!(
+        (both.status, both.code()),
+        (StatusCode::BAD_GATEWAY, "oidc_failed")
+    );
+    assert!(both.cookie("__Host-zuis_session").is_none());
     let _ = (state_b, issuer.hits());
 }
 

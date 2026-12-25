@@ -278,6 +278,47 @@ mod tests {
         assert!(e.0.contains("another user"), "{e}");
         assert!(said.is_empty());
     }
+
+    #[test]
+    fn t54_a_secret_file_is_read_when_it_is_a_plain_file_that_only_we_can_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secret");
+        let write = |text: &str, mode: u32| {
+            let _ = fs::remove_file(&path);
+            fs::write(&path, text).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        write("s3cret-value\nsecond line\n", 0o600);
+        assert_eq!(read_secret_file(&path).unwrap(), "s3cret-value");
+        write("s3cret-value\r\n", 0o400);
+        assert_eq!(read_secret_file(&path).unwrap(), "s3cret-value");
+        // Others can read it, or the group can.
+        for mode in [0o644, 0o640, 0o604, 0o660] {
+            write("s3cret-value\n", mode);
+            let e = read_secret_file(&path).unwrap_err().to_string();
+            assert!(e.contains("others can read"), "{mode:o}: {e}");
+        }
+        // Nothing in it.
+        write("\n", 0o600);
+        assert!(
+            read_secret_file(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("empty")
+        );
+        // A link, also to a good file; a directory; a file that is not there.
+        write("s3cret-value\n", 0o600);
+        let link = dir.path().join("link");
+        symlink(&path, &link).unwrap();
+        assert!(
+            read_secret_file(&link)
+                .unwrap_err()
+                .to_string()
+                .contains("not a plain file")
+        );
+        assert!(read_secret_file(dir.path()).is_err());
+        assert!(read_secret_file(&dir.path().join("none")).is_err());
+    }
 }
 
 /// A secret from a file: the first line, without its line end. A file that is
