@@ -281,6 +281,10 @@ impl RunnerLink for RunnerHub {
         lock(&self.off).clone()
     }
 
+    fn refusal(&self, bot: &BotName) -> Option<String> {
+        self.unavailable(bot)
+    }
+
     fn arm(&self, bot: &BotName) {
         self.slot(bot).helloed.send_replace(false);
     }

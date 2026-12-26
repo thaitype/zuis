@@ -17,6 +17,11 @@ pub trait RunnerLink: Send + Sync {
     fn runner_unavailable(&self) -> Option<String> {
         None
     }
+    /// Why the runner of this bot was refused, if it was, such as for another protocol or
+    /// version: a start that gets no hello says it.
+    fn refusal(&self, _bot: &BotName) -> Option<String> {
+        None
+    }
     /// Starts watching for the `bot.hello` of this bot's next runner. Called before the container
     /// starts, so that a hello that comes at once is not missed.
     fn arm(&self, bot: &BotName);

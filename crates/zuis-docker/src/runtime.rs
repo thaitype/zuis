@@ -334,10 +334,15 @@ impl Runtime for DockerRuntime {
         r.engine.container_start(&id).await.map_err(docker_error)?;
         if !self.link.wait_hello(bot.bot, self.hello_wait).await {
             let _ = r.engine.container_stop(&id, 10).await;
+            let why = self
+                .link
+                .refusal(bot.bot)
+                .map(|why| format!(": {why}"))
+                .unwrap_or_default();
             return Err(CoreError::new(
                 ErrorCode::StartTimeout,
                 format!(
-                    "the runner of {} did not say hello in {} s",
+                    "the runner of {} did not say hello in {} s{why}",
                     bot.bot,
                     self.hello_wait.as_secs_f32()
                 ),

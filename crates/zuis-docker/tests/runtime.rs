@@ -24,6 +24,7 @@ const ME: u32 = 1000;
 /// A runner link that records what it is asked, and whether the runner says hello.
 struct FakeLink {
     hello: Mutex<bool>,
+    refused: Mutex<Option<String>>,
     calls: Mutex<Vec<String>>,
     /// The number of container starts the fake Docker had seen when `arm` was called.
     starts_at_arm: Mutex<Option<usize>>,
@@ -38,6 +39,7 @@ impl FakeLink {
     fn new(docker: &FakeDocker) -> Arc<Self> {
         Arc::new(Self {
             hello: Mutex::new(true),
+            refused: Mutex::default(),
             calls: Mutex::default(),
             starts_at_arm: Mutex::default(),
             docker: docker.model.clone(),
@@ -55,6 +57,9 @@ impl FakeLink {
 impl RunnerLink for FakeLink {
     fn runner_unavailable(&self) -> Option<String> {
         self.off.lock().unwrap().clone()
+    }
+    fn refusal(&self, _bot: &BotName) -> Option<String> {
+        self.refused.lock().unwrap().clone()
     }
     fn arm(&self, _bot: &BotName) {
         let n = self
@@ -957,4 +962,20 @@ async fn a_failed_probe_is_asked_again_only_after_ten_seconds() {
         "Docker was not asked within the ten seconds"
     );
     assert!(matches!(rt.availability(), Availability::Unavailable(_)));
+}
+
+#[tokio::test]
+async fn a_refused_runner_is_named_in_the_start_error() {
+    let w = world().await;
+    let boxed = create(&w).await;
+    *w.link.hello.lock().unwrap() = false;
+    *w.link.refused.lock().unwrap() =
+        Some("the runner speaks another protocol than the node's 1 (0.6.0)".into());
+    let e = start(&w, &boxed).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::StartTimeout);
+    assert!(e.message.contains("another protocol"), "{}", e.message);
+    // With no refusal the text is the plain one.
+    *w.link.refused.lock().unwrap() = None;
+    let e = start(&w, &boxed).await.unwrap_err();
+    assert!(e.message.ends_with(" s"), "{}", e.message);
 }

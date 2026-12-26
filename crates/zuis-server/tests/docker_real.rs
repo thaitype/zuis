@@ -338,6 +338,11 @@ async fn a_runner_of_another_version_is_refused_and_the_start_fails() {
         .await
         .expect_err("the runner of another version");
     assert_eq!(e.code, ErrorCode::StartTimeout, "{e:?}");
+    assert!(
+        e.message.contains("another protocol"),
+        "the start error names the reason: {}",
+        e.message
+    );
     assert!(!n.hub.connected(&alice()));
     let why = n.hub.unavailable(&alice()).expect("the node noted why");
     assert!(why.contains("another protocol"), "{why}");
