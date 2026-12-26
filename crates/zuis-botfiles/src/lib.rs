@@ -1,6 +1,10 @@
 //! The files of a bot on a disk (CORE-11): the node's own for the Local runtime,
 //! and the runner's inside a container. Written once for both.
 
+mod home;
+
+pub use home::{instructions, make_home};
+
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt, PermissionsExt};
