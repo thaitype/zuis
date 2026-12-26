@@ -64,9 +64,9 @@ impl Runtime for LocalRuntime {
 
     fn run_as(&self) -> RunAs {
         RunAs {
-            uid: rustix::process::geteuid().as_raw(),
+            uid: Some(rustix::process::geteuid().as_raw()),
             same_user: Some(true),
-            user_namespace: None,
+            user_namespace: zuis_core::UserNamespace::None,
         }
     }
 

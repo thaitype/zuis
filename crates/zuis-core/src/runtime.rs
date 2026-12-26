@@ -53,20 +53,29 @@ pub enum RuntimeStatus {
     Unavailable,
 }
 
-/// The ids an agent runs as inside a user namespace, when there is one.
+/// Whether the agent's user is mapped away from the host's users (CORE-11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UserNamespace {
-    pub inside: u32,
-    pub outside: u32,
+pub enum UserNamespace {
+    None,
+    UsernsRemap,
+    Rootless,
+}
+
+/// Whether a runtime can be used now, and why not (`GET /v1/runtimes`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Availability {
+    Available,
+    Unavailable(String),
 }
 
 /// Who the agent runs as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunAs {
-    pub uid: u32,
+    /// `None` while it is not known, such as an image whose user is a name.
+    pub uid: Option<u32>,
     /// Whether it is the user of zuisd; `None` if that is not known.
     pub same_user: Option<bool>,
-    pub user_namespace: Option<UserNamespace>,
+    pub user_namespace: UserNamespace,
 }
 
 /// A secret a runner proves itself with. It is never printed.
@@ -130,6 +139,11 @@ pub trait Runtime: Send + Sync {
     /// Fixed for the runtime.
     fn sandboxed(&self) -> bool;
     fn run_as(&self) -> RunAs;
+    /// Whether the runtime can be used now. A runtime that cannot stays in the set: its
+    /// status is `Unavailable`, and a start or a provision says why.
+    fn availability(&self) -> Availability {
+        Availability::Available
+    }
     /// What a binding needs before the bot exists.
     fn engine_kind(&self) -> Option<EngineKind>;
 

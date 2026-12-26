@@ -543,9 +543,9 @@ impl zuis_core::Runtime for TestLocal {
     }
     fn run_as(&self) -> zuis_core::RunAs {
         zuis_core::RunAs {
-            uid: 0,
+            uid: Some(0),
             same_user: Some(true),
-            user_namespace: None,
+            user_namespace: zuis_core::UserNamespace::None,
         }
     }
     fn engine_kind(&self) -> Option<zuis_core::terminal::EngineKind> {

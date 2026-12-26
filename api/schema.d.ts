@@ -944,7 +944,7 @@ export interface components {
          *     a value you do not know the same way.
          * @enum {string}
          */
-        StatusReason: "created" | "stopped" | "ready" | "working" | "blocked" | "unknown" | "not_running" | "missing" | "ambiguous" | "unavailable";
+        StatusReason: "created" | "stopped" | "ready" | "working" | "blocked" | "unknown" | "not_running" | "missing" | "ambiguous" | "unavailable" | "gone";
         Team: {
             /** @description Made by the client, up to 64 characters. */
             id: string;

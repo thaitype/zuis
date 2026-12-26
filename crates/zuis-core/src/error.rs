@@ -36,6 +36,12 @@ pub enum ErrorCode {
     StartFailed,
     ContinueFailed,
     StartTimeout,
+    /// The place a bot ran in was removed outside zuis (CORE-11).
+    RuntimeGone,
+    /// The runtime cannot be used now, such as Docker that does not answer.
+    RuntimeUnavailable,
+    /// No runtime of that name.
+    RuntimeUnknown,
     /// No credential, or one that does not hold (SERVER-5).
     Unauthenticated,
     /// The client name or secret of a token request is wrong, or the client is off.
@@ -103,6 +109,9 @@ impl ErrorCode {
             Self::StartFailed => "start_failed",
             Self::ContinueFailed => "continue_failed",
             Self::StartTimeout => "start_timeout",
+            Self::RuntimeGone => "runtime_gone",
+            Self::RuntimeUnavailable => "runtime_unavailable",
+            Self::RuntimeUnknown => "runtime_unknown",
             Self::Unauthenticated => "unauthenticated",
             Self::InvalidClient => "invalid_client",
             Self::SetupNeeded => "setup_needed",
@@ -134,6 +143,7 @@ impl ErrorCode {
                 | Self::BotBusy
                 | Self::EngineFailed
                 | Self::EngineUnavailable
+                | Self::RuntimeUnavailable
                 | Self::IdpUnavailable
                 | Self::BotNotReady
                 | Self::BotWorking

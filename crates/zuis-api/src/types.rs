@@ -105,6 +105,7 @@ open_enum! {
         Missing => "missing",
         Ambiguous => "ambiguous",
         Unavailable => "unavailable",
+        Gone => "gone",
     }
 }
 

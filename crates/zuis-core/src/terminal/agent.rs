@@ -880,10 +880,8 @@ impl AgentProvider for TerminalAgent {
         };
         match status {
             RuntimeStatus::Running => {}
-            // `gone` has a reason of its own once the API says it (R4a).
-            RuntimeStatus::Exited | RuntimeStatus::Missing | RuntimeStatus::Gone => {
-                return StatusReason::Missing;
-            }
+            RuntimeStatus::Exited | RuntimeStatus::Missing => return StatusReason::Missing,
+            RuntimeStatus::Gone => return StatusReason::Gone,
             RuntimeStatus::Unavailable => return StatusReason::Unavailable,
         }
         match engine.find(&terminal.label).await.as_deref() {

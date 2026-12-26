@@ -2649,7 +2649,8 @@
           "not_running",
           "missing",
           "ambiguous",
-          "unavailable"
+          "unavailable",
+          "gone"
         ]
       },
       "Team": {

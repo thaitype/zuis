@@ -32,17 +32,22 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
         | C::SessionNotFound
         | C::BotNotReady
         | C::LogsReset
+        | C::RuntimeGone
         | C::BotWorking => StatusCode::CONFLICT,
         C::MessageTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-        C::ProfileUnknown | C::ProfileUnknownKind | C::Unsupported | C::TranscriptUnreadable => {
-            StatusCode::UNPROCESSABLE_ENTITY
-        }
+        C::ProfileUnknown
+        | C::ProfileUnknownKind
+        | C::RuntimeUnknown
+        | C::Unsupported
+        | C::TranscriptUnreadable => StatusCode::UNPROCESSABLE_ENTITY,
         C::BotBusy | C::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
         C::Unauthenticated | C::InvalidClient | C::SetupNeeded => StatusCode::UNAUTHORIZED,
         C::EngineFailed | C::StartFailed | C::ContinueFailed | C::OidcFailed => {
             StatusCode::BAD_GATEWAY
         }
-        C::EngineUnavailable | C::IdpUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+        C::EngineUnavailable | C::IdpUnavailable | C::RuntimeUnavailable => {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
         C::StartTimeout => StatusCode::GATEWAY_TIMEOUT,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
