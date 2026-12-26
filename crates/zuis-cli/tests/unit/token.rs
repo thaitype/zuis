@@ -102,6 +102,13 @@ fn t20_the_client_file_is_two_lines() {
 }
 
 #[test]
+fn t20_an_empty_id_or_an_empty_secret_is_no_client_file() {
+    assert_eq!(parse_client_file("client_id=\nclient_secret=x\n"), None);
+    assert_eq!(parse_client_file("client_id=local\nclient_secret=\n"), None);
+    assert_eq!(parse_client_file("client_id=\nclient_secret=\n"), None);
+}
+
+#[test]
 fn t20_a_message_names_the_client_and_where_its_secret_is() {
     let set = identity(&env(&[
         ("ZUIS_CLIENT_ID", "ci"),
