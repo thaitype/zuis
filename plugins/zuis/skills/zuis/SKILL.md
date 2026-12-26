@@ -104,7 +104,7 @@ you do.
 | `bot_not_started`, `bot_not_running` | no agent runs | the person decides to start it (section 5) |
 | `bot_busy` | another send to it is in progress | send again after a moment |
 | `message_too_large` | over 32 KiB | send less: a file path instead of the file |
-| `too_many_attempts` | `zuisd` limits the requests of a client; the message says for how long | wait that long and try once more; with more of them, tell the person |
+| `too_many_attempts` | `zuisd` makes this client wait, after a wrong secret or because of a cap the person set; the message says for how long | wait that long and try once more; with more of them, tell the person |
 
 More in [references/messaging.md](references/messaging.md).
 

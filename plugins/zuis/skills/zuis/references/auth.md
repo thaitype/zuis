@@ -24,7 +24,7 @@ the path of the client file, never its content.
 | exit 2, "cannot read the client file" | `zuis` is not on the machine of `zuisd`, or `ZUIS_HOME` is not set | tell the person |
 | exit 1 `invalid_client` | the client is off, or its secret changed | tell the person; do not try other clients |
 | exit 3 | `zuisd` or the token issuer is not reached | tell the person; it is not yours to start |
-| exit 1 `too_many_attempts` | too many requests, or wrong secrets: the message says how many seconds to wait | wait that long |
+| exit 1 `too_many_attempts` | a wrong secret, or the cap of tries a minute that the person set (there is none by default): the message says how many seconds to wait | wait that long |
 
 ## What belongs to the person
 

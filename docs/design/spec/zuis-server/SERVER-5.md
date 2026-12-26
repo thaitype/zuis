@@ -196,7 +196,9 @@ it when the session or token ends. A socket does not count as use of the session
 what changed over HTTP, which keeps the session alive.
 
 **Attempts.** Each failed password or client secret makes the next try of the same wait longer,
-from 1 second doubling to 60 seconds, and there are at most 30 tries a minute in all. The
+from 1 second doubling to 60 seconds; this wait is always on. By default there is no other limit.
+`[auth] tries_per_minute = N` in `config.toml` (`SERVER-3`) adds one: at most N tries a minute in
+all, N a whole number of 1 or more. The
 password counts as one name for this: a try of `POST /v1/auth/login` or `/v1/auth/password` is a
 try, whoever sends it, and the answer in the wait is 429 with `Retry-After`. Answers in
 that time are 429 `too_many_attempts`. Addresses are not used: behind a proxy they are all the

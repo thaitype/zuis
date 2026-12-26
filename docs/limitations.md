@@ -44,8 +44,15 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **A bot made before 0.6 has no word about the sender tag in its instruction file,** which was
   written when it was made. It learns what `<sender>NAME</sender>` means from the start text that
   zuisd gives at each start, so at its next start.
+- **`zuisd` does not find the `zuis` command for a bot.** It sets `ZUIS_URL` and `ZUIS_HOME` in each
+  bot, but `zuis` must be on the `PATH` of the Herdr server, which `zuisd` starts with its own
+  environment.
 - **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
   bot can drive another. Keep your agents asking before they act.
+
+- **There is no cap on tries by default.** A wrong secret makes the next try of that client wait
+  longer (1 to 60 seconds), but a client with the right secret may ask for tokens as often as it
+  likes. `[auth] tries_per_minute` in `config.toml` sets a cap for all clients together.
 
 ## Terminal
 

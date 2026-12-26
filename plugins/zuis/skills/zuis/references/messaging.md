@@ -43,9 +43,10 @@ Two bots in turn can answer each other for ever, each message prompting the othe
 - `bot_working`: it is in a turn. Wait a few seconds, send once more. After some tries tell the
   person which bot did not take the message. Never a tight loop.
 - `bot_blocked`: it waits at a question. Sending does not help; the person answers it.
-- `too_many_attempts`: `zuisd` limits how many requests a client makes in a minute, and the answer
-  says how many seconds to wait. Wait that long and go on; do not retry in a loop. If you meet it
-  often, tell the person: the limit is theirs to change.
+- `too_many_attempts`: after a wrong secret `zuisd` makes the same client wait (1 to 60 seconds), and
+  the person may have set a cap of tries a minute for all clients (off by default, `tries_per_minute`
+  in `config.toml`). The answer says how many seconds to wait. Wait that long and go on; do not
+  retry in a loop. If you meet it often, tell the person: the cap is theirs to change.
 
 ## The send log
 

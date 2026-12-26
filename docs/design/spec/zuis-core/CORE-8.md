@@ -32,6 +32,14 @@ Every start of every kind sets `ZUIS_BOT=<bot name>` as a leading `KEY=VALUE` wo
 CLI run by the agent names the bot it runs in (`SERVER-6`). A profile command that sets `ZUIS_BOT`
 is refused.
 
+Every start of every kind also sets `ZUIS_URL` and `ZUIS_HOME`, so that `zuis` in the pane reaches
+this zuisd whatever the environment of the engine's server is. `ZUIS_URL` is `http://` and the
+address zuisd listens on, as the machine itself reaches it: `0.0.0.0` is said as `127.0.0.1` and
+`[::]` as `[::1]`, any other address as it is, and with port 0 the port that was really bound.
+The address is known before any bot can start. `ZUIS_HOME` is the home of zuisd (`SERVER-3`), also
+when it was given with `--herdr-socket`. A profile that already sets one of the two keeps its
+value for that one.
+
 A command is split into words as a POSIX shell quotes them, but no shell runs it, so nothing is
 expanded. Leading `KEY=VALUE` words are the environment. A value that starts with `~/` gets the
 user's home. A profile is refused if it has a control character, no program, an unknown kind, a

@@ -68,7 +68,7 @@ Two more variables, read once:
 
 A bad value of either stops zuisd, naming the variable.
 
-Auth is set by environment variables only, read once:
+Auth is set by these environment variables, read once, and one entry of `config.toml` (below):
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
@@ -83,6 +83,16 @@ Auth is set by environment variables only, read once:
 
 A boolean is `true` or `false`.
 
+`config.toml` (`node/config`) has one more setting for auth, read once:
+
+```toml
+[auth]
+tries_per_minute = 30
+```
+
+It is the number of tries a minute that zuisd takes in all, whoever tries (`SERVER-5`). Left out,
+there is no such limit. The growing wait after wrong secrets does not depend on it.
+
 zuisd stops before it listens, naming the variable, on:
 
 - a bad value;
@@ -93,7 +103,8 @@ zuisd stops before it listens, naming the variable, on:
 - a `ZUIS_PUBLIC_URL` with a path or query, or without `https` unless the insecure opt-in is set;
 - `ZUIS_AUTH_LOCAL=false` without OIDC;
 - `ZUIS_AUTH=false` with an address that is not loopback;
-- an unknown `ZUIS_AUTH_*` name.
+- an unknown `ZUIS_AUTH_*` name;
+- `tries_per_minute` in `config.toml` that is not a whole number of 1 or more, naming `auth.tries_per_minute`.
 
 It warns at start:
 

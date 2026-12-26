@@ -65,6 +65,11 @@ zuisd listening on http://127.0.0.1:7420
 A line saying that Herdr is not reachable yet is fine. `zuisd` starts it when the first bot needs
 it.
 
+Every bot is started with `ZUIS_URL` and `ZUIS_HOME` of this `zuisd`, next to `ZUIS_BOT`, so the
+`zuis` command in its pane finds it. `zuis` itself must be on the `PATH` of the Herdr server: put
+it in a folder that is on the `PATH` of the shell that starts `zuisd`, as `zuisd` starts Herdr with
+its own environment, or start Herdr yourself with that `PATH`.
+
 > **Every call needs a token,** except `GET /v1/health`, which says only that `zuisd` is up, and a
 > few routes that hand out credentials. At its first start `zuisd` makes a client `local` and writes its name
 > and secret to `~/.zuis/node/state/client` (mode 0600). A program gets a token with
@@ -196,6 +201,14 @@ kind = "claude-code"
 command = "CLAUDE_CONFIG_DIR=~/.claude-work claude"
 model = "haiku"
 description = "Claude Code, work account"
+```
+
+It can also cap the tries a minute that `zuisd` takes for tokens and passwords, in all. There is no
+cap by default; the wait that grows after each wrong secret is always on:
+
+```toml
+[auth]
+tries_per_minute = 30
 ```
 
 A profile takes `kind` and `command`, and optionally `description`, `model` and
