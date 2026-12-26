@@ -1205,3 +1205,40 @@ async fn t21_when_only_the_file_of_0_5_is_there_the_message_says_to_start_zuisd_
     assert_eq!(ran.code, 2, "{}", ran.err);
     assert!(!ran.err.contains("start zuisd 0.6"), "{}", ran.err);
 }
+
+/// With auth off nobody proved anything: the way is `none`, which is a person.
+#[tokio::test]
+async fn a_send_with_auth_off_is_a_row_of_a_person_with_via_none() {
+    let s = serve().await;
+    s.ready("a").await;
+    s.ok(&["send", "a", "hello"]).await;
+    let client = zuis_api::Client::new(&s.url).expect("client");
+    let all = client
+        .logs(&zuis_api::LogsQuery::default())
+        .await
+        .expect("logs");
+    assert_eq!(all.entries.len(), 1);
+    let entry = &all.entries[0];
+    assert_eq!(
+        (
+            entry.via.as_str(),
+            entry.actor.as_deref(),
+            entry.from_bot.as_deref()
+        ),
+        ("none", None, None)
+    );
+    assert_eq!((entry.bot.as_str(), entry.text.as_str()), ("a", "hello"));
+    let by = |sender: &str| zuis_api::LogsQuery {
+        sender: Some(sender.into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        client.logs(&by("person")).await.expect("p").entries.len(),
+        1
+    );
+    assert_eq!(
+        client.logs(&by("program")).await.expect("p").entries.len(),
+        0
+    );
+    assert_eq!(client.logs(&by("bot")).await.expect("p").entries.len(), 0);
+}

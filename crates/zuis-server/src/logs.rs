@@ -23,6 +23,8 @@ pub struct Logs {
     warn_size: u64,
     /// The states already said to be unknown, so that each is said once.
     said: Mutex<HashSet<String>>,
+    /// Where a line for the operator goes: the error output of zuisd.
+    say: Box<dyn Fn(&str) + Send + Sync>,
 }
 
 impl Logs {
@@ -31,7 +33,14 @@ impl Logs {
             db,
             warn_size,
             said: Mutex::default(),
+            say: Box::new(|line| eprintln!("zuisd: {line}")),
         }
+    }
+
+    /// Sends the lines for the operator somewhere else than the error output.
+    pub fn with_say(mut self, say: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.say = Box::new(say);
+        self
     }
 
     /// One page, or `logs_reset` with the epoch there is in `detail`.
@@ -81,7 +90,9 @@ impl Logs {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(state.to_owned());
         if first {
-            eprintln!("zuisd: the send log has a row of state {state:?}, which this zuisd skips");
+            (self.say)(&format!(
+                "the send log has a row of state {state:?}, which this zuisd skips"
+            ));
         }
         false
     }
@@ -92,13 +103,13 @@ impl Logs {
             return;
         }
         match store::db_size(&*self.db).await {
-            Ok(size) if size > self.warn_size => eprintln!(
-                "zuisd: warning: zuis.db is {size} bytes, over ZUIS_LOGS_WARN_SIZE of {} bytes; \
+            Ok(size) if size > self.warn_size => (self.say)(&format!(
+                "warning: zuis.db is {size} bytes, over ZUIS_LOGS_WARN_SIZE of {} bytes; \
                  the send log is never deleted",
                 self.warn_size
-            ),
+            )),
             Ok(_) => {}
-            Err(e) => eprintln!("zuisd: cannot read the size of zuis.db: {e}"),
+            Err(e) => (self.say)(&format!("cannot read the size of zuis.db: {e}")),
         }
     }
 }
@@ -117,7 +128,7 @@ impl SendLog for Logs {
             error: record.error,
         };
         if let Err(e) = store::insert(&*self.db, &row).await {
-            eprintln!("zuisd: cannot write the send log: {e}");
+            (self.say)(&format!("cannot write the send log: {e}"));
         }
         self.warn_if_large().await;
     }

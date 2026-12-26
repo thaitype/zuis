@@ -30,6 +30,8 @@ struct Server {
     engine: Arc<FakeEngine>,
     app: Arc<App>,
     db: Arc<SqliteDb>,
+    /// The lines zuisd would say on its error output about the send log.
+    said: Arc<std::sync::Mutex<Vec<String>>>,
     url: String,
     client: Client,
     /// A token of the client `local`, which every call carries.
@@ -92,7 +94,12 @@ async fn serve_all(
     let token = zuis_server::auth::jwt::sign(&local.key, &claims);
     let auth = Auth::on(local.key, registry.db()).with_state(dir.path().join("state"));
     let db = registry.db();
-    let logs = Arc::new(Logs::new(registry.db(), warn_size));
+    let said = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let lines = Arc::clone(&said);
+    let logs = Arc::new(
+        Logs::new(registry.db(), warn_size)
+            .with_say(move |line| lines.lock().expect("lines").push(line.to_owned())),
+    );
     let core = Core::new(
         registry.clone(),
         Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
@@ -134,6 +141,7 @@ async fn serve_all(
         engine,
         app,
         db,
+        said,
         url,
         client,
         token,
@@ -221,6 +229,7 @@ fn t10_every_code_has_its_status() {
         (C::BotNotStarted, 409),
         (C::StaleEpoch, 409),
         (C::StaleRev, 409),
+        (C::LogsReset, 409),
         (C::BotMissing, 409),
         (C::BotAmbiguous, 409),
         (C::BotNotRunning, 409),
@@ -2549,4 +2558,540 @@ async fn t40_an_open_events_socket_does_not_count_as_use_of_the_session() {
         .expect("read")
         .expect("still there");
     assert_eq!(row.last_used_at, long_ago);
+}
+
+// ---- the send log (SERVER-6) ----
+
+fn is_ts(ts: &str) -> bool {
+    // 2026-12-25T10:00:00.000000000Z
+    let b = ts.as_bytes();
+    b.len() == 30
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[10] == b'T'
+        && b[13] == b':'
+        && b[16] == b':'
+        && b[19] == b'.'
+        && b[29] == b'Z'
+        && ts[20..29].bytes().all(|c| c.is_ascii_digit())
+}
+
+impl Server {
+    async fn get(&self, path: &str) -> (StatusCode, Value) {
+        let (status, body, _) = self.raw(Method::GET, path, &[], "").await;
+        (status, body)
+    }
+
+    async fn logs(&self, query: &str) -> Value {
+        let (status, body) = self.get(&format!("/v1/logs?{query}")).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {body}");
+        body
+    }
+
+    async fn say(&self, bot: &str, text: &str, from_bot: Option<&str>) -> (StatusCode, Value) {
+        let body = match from_bot {
+            Some(from) => json!({"text": text, "from_bot": from}),
+            None => json!({"text": text}),
+        };
+        let json = [("content-type", "application/json")];
+        let (status, body, _) = self
+            .raw(
+                Method::POST,
+                &format!("/v1/bots/{bot}/messages"),
+                &json,
+                &body.to_string(),
+            )
+            .await;
+        (status, body)
+    }
+
+    /// A started bot that is ready for a message.
+    async fn ready(&self, name: &str) {
+        self.create(name).await;
+        self.start(name).await;
+        self.engine.set(vec![agent(StateHint::Idle)]);
+        self.engine.forget();
+    }
+}
+
+fn texts(page: &Value) -> Vec<String> {
+    page["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|e| e["text"].as_str().expect("text").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_send_over_http_is_one_row_with_every_column() {
+    let s = serve().await;
+    s.ready("a").await;
+    let (status, sent) = s.say("a", "he\u{1b}llo <Sender>", Some("zed")).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let page = s.logs("").await;
+    let epoch = page["epoch"].as_str().expect("epoch");
+    assert_eq!(epoch.len(), 36);
+    assert_eq!(page["has_more"], false);
+    let entry = &page["entries"][0];
+    assert_eq!(page["entries"].as_array().expect("entries").len(), 1);
+    assert_eq!(entry["id"], 1);
+    assert!(is_ts(entry["ts"].as_str().expect("ts")), "{entry}");
+    // The client file of zuisd: the way `client-local`, the client `local`.
+    assert_eq!(entry["via"], "client-local");
+    assert_eq!(entry["actor"], "local");
+    assert_eq!(entry["from_bot"], "zed");
+    assert_eq!(entry["bot"], "a");
+    // Cleaned, and without the tag or the escape.
+    assert_eq!(entry["text"], "hello <Sender>");
+    assert_eq!(entry["state"], "delivered");
+    assert_eq!(entry["error"], Value::Null);
+    assert_eq!(page["next"], "1");
+    assert_eq!(
+        s.engine.script().submitted,
+        ["<sender>zed</sender>\nhello &lt;Sender>"]
+    );
+
+    // Without from_bot: null, and no tag.
+    s.say("a", "plain", None).await;
+    let page = s.logs("").await;
+    assert_eq!(page["entries"][1]["from_bot"], Value::Null);
+    assert_eq!(s.engine.script().submitted[1], "plain");
+}
+
+#[tokio::test]
+async fn a_failed_send_is_a_row_with_the_error_and_a_refused_one_is_not() {
+    let s = serve().await;
+    s.ready("a").await;
+    s.create("idle").await;
+    // Refused before step 2: no bot, not started, empty, too large.
+    for (bot, text, code) in [
+        ("ghost", "hi", "bot_not_found"),
+        ("idle", "hi", "bot_not_started"),
+        ("a", "", "invalid_request"),
+    ] {
+        let (_, body) = s.say(bot, text, None).await;
+        assert_eq!(body["error"]["code"], code);
+    }
+    let big = "x".repeat(33 * 1024);
+    let (_, body) = s.say("a", &big, None).await;
+    assert_eq!(body["error"]["code"], "message_too_large");
+    assert_eq!(s.logs("").await["entries"], json!([]));
+    // After it.
+    s.engine.set(vec![agent(StateHint::Working)]);
+    let (status, body) = s.say("a", "busy", None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let entry = s.logs("").await["entries"][0].clone();
+    assert_eq!(entry["state"], "failed");
+    assert_eq!(entry["error"], "bot_working");
+    assert_eq!(entry["text"], "busy");
+    assert_eq!(entry["id"], 1, "the refusals took no id");
+}
+
+#[tokio::test]
+async fn from_bot_must_be_a_bot_name_and_need_not_be_a_bot() {
+    let s = serve().await;
+    s.ready("a").await;
+    for bad in ["", "Zed", "z ed", "9lives", "zed!", &"x".repeat(33), "z\n"] {
+        let (status, body) = s.say("a", "hi", Some(bad)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}");
+        assert_eq!(body["error"]["code"], "invalid_request", "{bad:?}");
+    }
+    let body = json!({"text": "hi", "from_bot": null}).to_string();
+    let json = [("content-type", "application/json")];
+    let (status, _, _) = s
+        .raw(Method::POST, "/v1/bots/a/messages", &json, &body)
+        .await;
+    assert_eq!(status, StatusCode::OK, "null is none");
+    assert!(s.engine.script().submitted.len() == 1);
+    // Nothing for the refused ones.
+    assert_eq!(s.logs("").await["entries"].as_array().expect("e").len(), 1);
+    // A name nobody has, and the longest one.
+    let longest = "z".repeat(32);
+    for ok in ["nobody", longest.as_str()] {
+        let (status, body) = s.say("a", "hi", Some(ok)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    assert_eq!(
+        s.logs("from_bot=nobody").await["entries"][0]["from_bot"],
+        "nobody"
+    );
+}
+
+#[tokio::test]
+async fn a_start_with_a_message_takes_from_bot_and_writes_a_row() {
+    let s = serve().await;
+    s.create("a").await;
+    s.engine.play([vec![], vec![agent(StateHint::Idle)]]);
+    let json = [("content-type", "application/json")];
+    let bad = json!({"message": "go", "from_bot": "NO"}).to_string();
+    let (status, body, _) = s.raw(Method::POST, "/v1/bots/a/start", &json, &bad).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(s.engine.script().specs.is_empty(), "nothing was started");
+    let ok = json!({"message": "go", "from_bot": "zed"}).to_string();
+    let (status, body, _) = s.raw(Method::POST, "/v1/bots/a/start", &json, &ok).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let entry = s.logs("").await["entries"][0].clone();
+    assert_eq!(
+        (
+            entry["bot"].as_str(),
+            entry["from_bot"].as_str(),
+            entry["text"].as_str()
+        ),
+        (Some("a"), Some("zed"), Some("go"))
+    );
+    assert_eq!(entry["state"], "delivered");
+    assert_eq!(s.engine.script().submitted, ["<sender>zed</sender>\ngo"]);
+}
+
+#[tokio::test]
+async fn pages_go_both_ways_and_next_continues_where_the_last_page_ended() {
+    let s = serve().await;
+    s.ready("a").await;
+    for i in 1..=7 {
+        s.say("a", &format!("m{i}"), None).await;
+    }
+    // Neither cursor, and `before=latest`, are the newest page.
+    for query in ["limit=3", "limit=3&before=latest"] {
+        let page = s.logs(query).await;
+        assert_eq!(texts(&page), ["m5", "m6", "m7"], "{query}");
+        assert_eq!(page["has_more"], true);
+        assert_eq!(page["next"], "7");
+    }
+    // Back in time, ascending in every page.
+    let page = s.logs("limit=3&before=5").await;
+    assert_eq!(texts(&page), ["m2", "m3", "m4"]);
+    assert_eq!(page["has_more"], true);
+    let page = s.logs("limit=3&before=2").await;
+    assert_eq!(texts(&page), ["m1"]);
+    assert_eq!(page["has_more"], false);
+    // Forward from the start, by `next`.
+    let mut cursor = "0".to_owned();
+    let mut got = Vec::new();
+    loop {
+        let page = s.logs(&format!("limit=3&after={cursor}")).await;
+        got.extend(texts(&page));
+        cursor = page["next"].as_str().expect("next").to_owned();
+        if page["has_more"] == false {
+            break;
+        }
+    }
+    assert_eq!(got, ["m1", "m2", "m3", "m4", "m5", "m6", "m7"]);
+    // Empty pages have a next, and it still works once a row comes.
+    let page = s.logs(&format!("after={cursor}")).await;
+    assert_eq!(
+        (texts(&page).len(), page["has_more"].clone()),
+        (0, json!(false))
+    );
+    assert_eq!(page["next"], cursor.as_str());
+    s.say("a", "m8", None).await;
+    assert_eq!(texts(&s.logs(&format!("after={cursor}")).await), ["m8"]);
+    // The default is 50 rows; the limit is 1 to 1000.
+    assert_eq!(texts(&s.logs("").await).len(), 8);
+    assert_eq!(texts(&s.logs("limit=1").await), ["m8"]);
+    // A gap: the ids of rows that were removed by hand are not given again.
+    s.db.batch(vec![Stmt::new("DELETE FROM logs WHERE id IN (2, 3)")])
+        .await
+        .expect("delete");
+    let page = s.logs("after=1&limit=2").await;
+    assert_eq!(texts(&page), ["m4", "m5"]);
+    assert_eq!(page["entries"][0]["id"], 4);
+}
+
+#[tokio::test]
+async fn a_default_page_is_50_rows_and_a_limit_of_1000_is_the_most() {
+    let s = serve().await;
+    s.ready("a").await;
+    for i in 0..51 {
+        s.db.batch(vec![
+            Stmt::new(
+                "INSERT INTO logs (ts, via, bot, text, state) VALUES (?, 'none', 'a', ?, 'delivered')",
+            )
+            .bind(format!("2026-12-25T10:00:00.{i:09}Z"))
+            .bind(format!("r{i}")),
+        ])
+        .await
+        .expect("row");
+    }
+    let page = s.logs("").await;
+    assert_eq!(texts(&page).len(), 50);
+    assert_eq!(page["has_more"], true);
+    assert_eq!(texts(&s.logs("limit=1000").await).len(), 51);
+    assert_eq!(texts(&s.logs("limit=1").await).len(), 1);
+}
+
+#[tokio::test]
+async fn a_wrong_epoch_is_409_with_the_one_there_is_and_the_right_one_reads() {
+    let s = serve().await;
+    s.ready("a").await;
+    let epoch = s.logs("").await["epoch"]
+        .as_str()
+        .expect("epoch")
+        .to_owned();
+    let (status, body) = s
+        .get("/v1/logs?epoch=00000000-0000-4000-8000-000000000000")
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["code"], "logs_reset");
+    assert_eq!(body["error"]["detail"], epoch.as_str());
+    assert_eq!(body["error"]["retry_safe"], false);
+    for query in [
+        "after=1&epoch=x",
+        "before=latest&epoch=x",
+        "before=3&epoch=x",
+    ] {
+        let (status, body) = s.get(&format!("/v1/logs?{query}")).await;
+        assert_eq!(
+            (status, body["error"]["code"].as_str()),
+            (StatusCode::CONFLICT, Some("logs_reset")),
+            "{query}"
+        );
+    }
+    let page = s.logs(&format!("epoch={epoch}")).await;
+    assert_eq!(page["epoch"], epoch.as_str());
+    // A reset: the table of the epoch is changed, as a restore would.
+    s.db.batch(vec![Stmt::new("UPDATE logs_epoch SET epoch = 'another'")])
+        .await
+        .expect("reset");
+    let (status, body) = s.get(&format!("/v1/logs?epoch={epoch}")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["detail"], "another");
+}
+
+#[tokio::test]
+async fn bad_queries_are_invalid_request() {
+    let s = serve().await;
+    s.ready("a").await;
+    for query in [
+        "after=1&before=2",
+        "after=1&before=latest",
+        "after=x",
+        "after=-1",
+        "before=x",
+        "before=0",
+        "before=-3",
+        "limit=0",
+        "limit=1001",
+        "limit=x",
+        "limit=-1",
+        "sender=",
+        "sender=robot",
+        "sender=person,",
+        "sender=,bot",
+        "sender=person,robot",
+        "sender=Person",
+        "since=yesterday",
+        "until=2026-12-25",
+        "since=2026-12-25T10:00:00",
+    ] {
+        let (status, body) = s.get(&format!("/v1/logs?{query}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+        assert_eq!(body["error"]["code"], "invalid_request", "{query}");
+    }
+    // The reading needs a credential like the rest.
+    let (status, _, _) = s.raw(Method::GET, "/v1/logs", &[ANON], "").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let json = [("content-type", "application/json")];
+    let (status, _, _) = s.raw(Method::POST, "/v1/logs", &json, "{}").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn every_filter_works_over_http() {
+    let s = serve().await;
+    s.ready("a").await;
+    s.ready("b").await;
+    s.say("a", "Deploy now", Some("zed")).await; // 1
+    s.say("a", "plain one", None).await; // 2
+    s.say("b", "plain two 100%", None).await; // 3
+    s.say("b", "from amy", Some("amy")).await; // 4
+    s.engine.set(vec![agent(StateHint::Blocked)]);
+    s.say("b", "stuck", Some("zed")).await; // 5, failed
+    let ids = |page: &Value| -> Vec<i64> {
+        page["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .map(|e| e["id"].as_i64().expect("id"))
+            .collect()
+    };
+    assert_eq!(ids(&s.logs("bot=b").await), [3, 4, 5]);
+    assert_eq!(ids(&s.logs("from_bot=zed").await), [1, 5]);
+    assert_eq!(ids(&s.logs("state=failed").await), [5]);
+    assert_eq!(ids(&s.logs("state=delivered&bot=a").await), [1, 2]);
+    // This server is the browser or the client: here, a client of the program kind.
+    assert_eq!(ids(&s.logs("sender=program").await), [2, 3]);
+    assert_eq!(ids(&s.logs("sender=bot").await), [1, 4, 5]);
+    assert_eq!(ids(&s.logs("sender=person").await), Vec::<i64>::new());
+    assert_eq!(ids(&s.logs("sender=program,bot").await), [1, 2, 3, 4, 5]);
+    assert_eq!(ids(&s.logs("sender=person,bot").await), [1, 4, 5]);
+    assert_eq!(ids(&s.logs("q=DEPLOY").await), [1]);
+    assert_eq!(ids(&s.logs("q=100%25").await), [3]);
+    assert_eq!(ids(&s.logs("q=%25").await), [3]);
+    // The times: the second row's own time is `since`, and `until` leaves it out.
+    let all = s.logs("").await;
+    let ts = |n: usize| all["entries"][n]["ts"].as_str().expect("ts").to_owned();
+    let enc = |t: String| t.replace(':', "%3A");
+    assert_eq!(
+        ids(&s.logs(&format!("since={}", enc(ts(1)))).await),
+        [2, 3, 4, 5]
+    );
+    assert_eq!(ids(&s.logs(&format!("until={}", enc(ts(1)))).await), [1]);
+    // An offset is read as the instant it is.
+    assert_eq!(
+        ids(&s.logs("since=2999-01-01T00%3A00%3A00%2B07%3A00").await),
+        Vec::<i64>::new()
+    );
+    assert_eq!(
+        ids(&s.logs("until=2999-01-01T00%3A00%3A00%2B07%3A00").await).len(),
+        5
+    );
+}
+
+#[tokio::test]
+async fn a_row_of_a_state_this_zuisd_does_not_know_is_skipped_and_said_once() {
+    let s = serve().await;
+    s.ready("a").await;
+    s.say("a", "one", None).await;
+    let row = |state: &str, text: &str| {
+        Stmt::new("INSERT INTO logs (ts, via, bot, text, state) VALUES ('2026-12-25T10:00:00.000000000Z', 'none', 'a', ?, ?)")
+            .bind(text.to_owned())
+            .bind(state.to_owned())
+    };
+    s.db.batch(vec![
+        row("sleeping", "x"),
+        row("queued", "q"),
+        row("sleeping", "y"),
+    ])
+    .await
+    .expect("rows");
+    s.say("a", "two", None).await;
+    let page = s.logs("").await;
+    assert_eq!(texts(&page), ["one", "q", "two"]);
+    // The skipped rows are passed: the cursor is at the end.
+    assert_eq!(page["next"], "5");
+    s.logs("").await;
+    s.logs("sender=program").await;
+    let said = s.said.lock().expect("said").clone();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("sleeping"), "{said:?}");
+    // A reader at the end of a page of unknown rows only still moves on.
+    let page = s.logs("after=1&limit=1").await;
+    assert_eq!(texts(&page), Vec::<String>::new());
+    assert_eq!(page["next"], "2");
+}
+
+#[tokio::test]
+async fn a_log_that_cannot_be_written_does_not_stop_the_delivery() {
+    let s = serve().await;
+    s.ready("a").await;
+    s.db.batch(vec![Stmt::new("DROP TABLE logs")])
+        .await
+        .expect("drop");
+    let (status, body) = s.say("a", "still sent", Some("zed")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["outcome"], "delivered");
+    assert_eq!(
+        s.engine.script().submitted,
+        ["<sender>zed</sender>\nstill sent"]
+    );
+    let said = s.said.lock().expect("said").clone();
+    assert!(
+        said.iter().any(|l| l.contains("cannot write the send log")),
+        "{said:?}"
+    );
+}
+
+#[tokio::test]
+async fn zuisd_warns_once_per_insert_while_the_database_is_over_the_size() {
+    let dir = tempfile::tempdir().expect("dir");
+    // 1 byte: always over. A second server with 0 (off) and one far above are silent.
+    let over = serve_all(dir, None, None, 1).await;
+    over.ready("a").await;
+    for i in 0..3 {
+        over.say("a", &format!("m{i}"), None).await;
+        let said = over.said.lock().expect("said").clone();
+        assert_eq!(said.len(), i + 1, "one line per insert: {said:?}");
+    }
+    let said = over.said.lock().expect("said").clone();
+    let line = &said[0];
+    assert!(
+        line.contains("ZUIS_LOGS_WARN_SIZE") && line.contains(" 1 bytes"),
+        "{line}"
+    );
+    assert!(line.contains("zuis.db is "), "{line}");
+    // A refused message writes no row, so says nothing.
+    over.say("a", "", None).await;
+    assert_eq!(over.said.lock().expect("said").len(), 3);
+    // Nothing was deleted.
+    assert_eq!(texts(&over.logs("").await).len(), 3);
+
+    for warn_size in [0, 1 << 30] {
+        let quiet = serve_all(tempfile::tempdir().expect("dir"), None, None, warn_size).await;
+        quiet.ready("a").await;
+        for _ in 0..3 {
+            quiet.say("a", "m", None).await;
+        }
+        assert!(quiet.said.lock().expect("said").is_empty(), "{warn_size}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sends_from_many_bots_at_once_are_readable_in_the_order_of_their_ids() {
+    let s = serve().await;
+    for bot in ["a", "b", "c", "d"] {
+        s.ready(bot).await;
+    }
+    s.engine.set(vec![agent(StateHint::Idle)]);
+    let s = Arc::new(s);
+    let senders: Vec<_> = ["a", "b", "c", "d"]
+        .into_iter()
+        .map(|bot| {
+            let s = Arc::clone(&s);
+            tokio::spawn(async move {
+                for i in 0..10 {
+                    let (status, _) = s.say(bot, &format!("{bot}{i}"), None).await;
+                    assert_eq!(status, StatusCode::OK);
+                }
+            })
+        })
+        .collect();
+    // A reader that only passes `after`, at the same time.
+    let reader = {
+        let s = Arc::clone(&s);
+        tokio::spawn(async move {
+            let (mut cursor, mut seen) = ("0".to_owned(), Vec::new());
+            while seen.len() < 40 {
+                let page = s.logs(&format!("limit=6&after={cursor}")).await;
+                for e in page["entries"].as_array().expect("entries") {
+                    seen.push((
+                        e["id"].as_i64().expect("id"),
+                        e["text"].as_str().expect("t").to_owned(),
+                    ));
+                }
+                cursor = page["next"].as_str().expect("next").to_owned();
+            }
+            seen
+        })
+    };
+    for sender in senders {
+        sender.await.expect("sender");
+    }
+    let seen = reader.await.expect("reader");
+    assert_eq!(
+        seen.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        (1..=40).collect::<Vec<i64>>()
+    );
+    // Each bot's messages are in the order they were sent.
+    for bot in ["a", "b", "c", "d"] {
+        let mine: Vec<_> = seen
+            .iter()
+            .filter(|(_, t)| t.starts_with(bot))
+            .map(|(_, t)| t.clone())
+            .collect();
+        assert_eq!(
+            mine,
+            (0..10).map(|i| format!("{bot}{i}")).collect::<Vec<_>>()
+        );
+    }
 }
