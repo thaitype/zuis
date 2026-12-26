@@ -106,9 +106,27 @@ fn the_docker_socket_is_never_mounted() {
 #[test]
 fn no_credential_or_token_in_the_spec() {
     let l = labels();
-    let v = container_spec(&plan(&l)).unwrap().to_string();
-    for word in ["TOKEN", "API_KEY", "SECRET", "PASSWORD"] {
-        assert!(!v.contains(word), "{word}");
+    let v = container_spec(&plan(&l)).unwrap();
+    // The environment names where things are, never a credential or a token itself.
+    let names: Vec<&str> = v["Env"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|e| e.split_once('=').map(|(k, _)| k))
+        .collect();
+    assert_eq!(
+        names,
+        ["ZUIS_NODE_URL", "ZUIS_TOKEN_FILE", "ZUIS_BOT", "ZUIS_HOME"]
+    );
+    let text = v.to_string();
+    for word in [
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "XAI_API_KEY",
+        "SECRET",
+        "PASSWORD",
+    ] {
+        assert!(!text.contains(word), "{word}");
     }
 }
 
