@@ -1,6 +1,6 @@
 ---
 title: The send log
-status: draft
+status: active
 follows: [PRN-11]
 ---
 
@@ -95,10 +95,12 @@ and a reader that keeps passing `after` misses none.
 Readers:
 
 - The web UI has a page `/logs` across bots, with the filters `bot`, `from_bot`, the kinds of
-  sender, and "Bot messages only" (`sender=person,bot`). A switch folds or hides the messages from
-  bot to bot among the rows it has loaded; the server has no filter for it. It is opened from the account menu, and from a bot page filtered to that
-  bot. It reads `before=latest`, then polls with `after` every 10 seconds, and shows the newest
-  entry first.
+  sender, `state` and a text search (`q`), and "Bot messages only" (`sender=person,bot`). It has no
+  `since` and `until`. A switch, offered only while no filter other than "Bot messages only" is on,
+  folds a run of messages from bot to bot into one row among the rows it has loaded; the server has
+  no filter for it. It is opened from the account menu, and from a bot page filtered to that bot.
+  It reads `before=latest`, then polls with `after` every 10 seconds, and shows the newest entry
+  first.
 - `zuis logs` (`CLI-1`) reads the same way, and polls every 500 ms with `--follow`.
 - On 409 both start again from `before=latest` with the new epoch.
 

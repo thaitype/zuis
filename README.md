@@ -36,7 +36,7 @@ Grok works in its minimal mode only; see the [limitations](docs/limitations.md#g
 ## Build from source
 
 There are no prebuilt binaries yet. Build from a clone of this repository (check out a tag such as
-`v0.5.0` for a release):
+`v0.6.0` for a release):
 
 ```sh
 pnpm install && pnpm --filter web build   # the web UI; leave it out for none
@@ -65,7 +65,8 @@ zuisd listening on http://127.0.0.1:7420
 A line saying that Herdr is not reachable yet is fine. `zuisd` starts it when the first bot needs
 it.
 
-> **Every call needs a token.** At its first start `zuisd` makes a client `local` and writes its name
+> **Every call needs a token,** except `GET /v1/health`, which says only that `zuisd` is up, and a
+> few routes that hand out credentials. At its first start `zuisd` makes a client `local` and writes its name
 > and secret to `~/.zuis/node/state/client` (mode 0600). A program gets a token with
 > `POST /v1/auth/token` (the OAuth client credentials grant) and sends it as
 > `Authorization: Bearer`. `zuis` does this by itself with the client file, or with the client in
@@ -77,7 +78,8 @@ it.
 > `ZUIS_AUTH_LOCAL=false` leaves the provider as the only way in.
 > `ZUIS_AUTH=false` turns auth off, only on a loopback address, and `zuisd` warns at every start.
 > `zuisd` serves no TLS: from another machine, put it behind an HTTPS proxy and set
-> `ZUIS_PUBLIC_URL`. Upgrading from 0.4 keeps your bots, but copy `zuis.db` first.
+> `ZUIS_PUBLIC_URL`. Upgrading from 0.5 keeps your bots, but stop them and copy `zuis.db` first:
+> zuisd 0.6 moves its files into `~/.zuis` at its first start, and you cannot go back.
 
 Before you rely on it, read the [limitations](docs/limitations.md).
 
@@ -142,6 +144,10 @@ $ zuis peek a -n 12
 is `ready`. Bots start in Claude Code's `manual` permission mode, so it asks before it acts.
 Answer those questions with `peek` and `keys` too.
 
+Every message sent to a bot is kept in the send log, with who sent it and what became of it.
+`zuis logs` prints it (`--follow` keeps printing new messages), and the web UI shows it at `/logs`,
+from the account menu.
+
 Stop it, and later continue the same conversation:
 
 ```console
@@ -198,10 +204,18 @@ once, so restart it after a change. A Claude Code command cannot have `--setting
 passes its own, to be told when the agent moves to another conversation.
 
 A profile can also be stored in `zuisd` over HTTP, with the same fields and a `name`. It works at
-once. The command is never sent back:
+once. The command is never sent back. A call needs a token. This gets one from the client file
+without printing the secret or putting it on a command line (the token lasts 15 minutes):
+
+```sh
+TOKEN=$(awk -F= '{a[$1]=$2} END{printf "user = \"%s:%s\"\n", a["client_id"], a["client_secret"]}' \
+    ~/.zuis/node/state/client |
+  curl -s -K - -d grant_type=client_credentials http://127.0.0.1:7420/v1/auth/token |
+  sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+```
 
 ```console
-$ curl -s -H 'content-type: application/json' -d '{"name":"haiku","kind":"claude-code","command":"claude","model":"haiku"}' http://127.0.0.1:7420/v1/profiles
+$ curl -s -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"name":"haiku","kind":"claude-code","command":"claude","model":"haiku"}' http://127.0.0.1:7420/v1/profiles
 {"name":"haiku","kind":"claude-code","description":null,"model":"haiku","source":"stored"}
 
 $ zuis profiles
@@ -211,7 +225,7 @@ grok    grok         builtin  -      Grok
 haiku   claude-code  stored   haiku
 work    claude-code  config   haiku  Claude Code, work account
 
-$ curl -s -X DELETE http://127.0.0.1:7420/v1/profiles/haiku
+$ curl -s -H "Authorization: Bearer $TOKEN" -X DELETE http://127.0.0.1:7420/v1/profiles/haiku
 ```
 
 Only a stored profile can be removed, and only when no bot uses it. There is no edit: remove it
@@ -229,7 +243,7 @@ home.
 ## More
 
 - [Limitations](docs/limitations.md): what `zuis` does not do, and what has not been tried
-- [Security](SECURITY.md): how to report a problem
+- [Security](SECURITY.md): how to report a problem, and what `zuisd` protects
 - [Design documents](docs/design/README.md): what zuis keeps true and how each part behaves
 - [HTTP API](api/openapi.json) (OpenAPI), with TypeScript types in [`api/`](api/)
 

@@ -20,8 +20,10 @@ the HTTP API or the web UI.
   `limit` up to 1000), with the filters `bot`, `from_bot`, `sender` (one or more of `person`,
   `program` and `bot`), `state`, `q`, `since` and `until`, and an `epoch` that a new database
   changes (409 `logs_reset`). The web UI gets a page `/logs`, from the account menu or filtered
-  from a bot page, newest first, with the same filters, "Bot messages only", and a switch that
-  folds or hides messages from bot to bot.
+  from a bot page, newest first, with the filters `bot`, `from_bot`, `sender`, `state` and a text
+  search (it has no `since` and `until`), a "Bot messages only" switch (`sender=person,bot`), and a
+  switch that folds a run of messages from bot to bot into one row, which is offered only while no
+  filter other than "Bot messages only" is on.
   `zuis logs [--bot <name>] [--from-bot <name>] [--sender <kinds>] [-n <rows>] [--follow] [--json]`
   prints them. Nothing is deleted; `ZUIS_LOGS_WARN_SIZE` (default `1G`, `0` off) logs a warning
   for each new message while `zuis.db` is bigger.

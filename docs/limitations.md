@@ -6,13 +6,13 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 
 ## Security
 
-- **Every call needs a token,** but a bot is not kept from asking for one. A bot runs as the same
-  user as `zuisd` and can read the client file, the signing key, `zuis.db` and the file with the
-  OIDC client secret, so it can drive the API. Auth tells callers from non-callers, not people from
-  each other: everyone who is in has the same rights. With the password there is one password and
-  no user names; with OIDC the audit log names the person (the provider's `sub`), but a person the
-  provider lets in is not told from another by what they may do. A bot can also read `zuis.db`,
-  where the password hash and the hashes of sessions are.
+- **Every call needs a credential,** a few public routes aside, but a bot is not kept from asking
+  for one. A bot runs as the same user as `zuisd` and can read the client file, the signing key,
+  `zuis.db` and the file with the OIDC client secret, so it can drive the API. Auth tells callers
+  from non-callers, not people from each other: everyone who is in has the same rights. With the
+  password there is one password and no user names; with OIDC the audit log names the person (the
+  provider's `sub`), but a person the provider lets in is not told from another by what they may do.
+  A bot can also read `zuis.db`, where the password hash and the hashes of sessions are.
 - **`zuisd` does no TLS of its own.** From another machine, put it behind an HTTPS proxy and set
   `ZUIS_PUBLIC_URL`. (It does speak https to an identity provider, with the system's root
   certificates.) `ZUIS_AUTH=false` turns auth off and is accepted only on a loopback address.
