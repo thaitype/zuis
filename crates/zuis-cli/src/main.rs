@@ -75,6 +75,24 @@ pub enum Action {
         /// The message, or `-` to read it from standard input.
         text: String,
     },
+    /// Print the send log: the messages sent to bots, the newest last.
+    Logs {
+        /// Only messages to this bot.
+        #[arg(long)]
+        bot: Option<String>,
+        /// Only messages from this bot.
+        #[arg(long)]
+        from_bot: Option<String>,
+        /// Only these kinds of sender: person, program and bot, joined by commas.
+        #[arg(long, value_name = "KINDS")]
+        sender: Option<String>,
+        /// How many rows, 1 to 1000. The default is 50.
+        #[arg(short = 'n', value_name = "ROWS")]
+        rows: Option<u32>,
+        /// Then keep printing new messages, until stopped.
+        #[arg(long)]
+        follow: bool,
+    },
     /// Show the screen of a bot.
     Peek {
         name: String,

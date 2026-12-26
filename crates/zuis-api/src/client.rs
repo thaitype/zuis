@@ -436,10 +436,15 @@ impl Client {
     }
 
     pub fn send(&self, name: &str, text: &str) -> Call<SendResult> {
+        self.send_from(name, text, None)
+    }
+
+    /// A send that says which bot it is from (SERVER-6).
+    pub fn send_from(&self, name: &str, text: &str, from_bot: Option<&str>) -> Call<SendResult> {
         let request = self.request(Method::POST, &["v1", "bots", name, "messages"]);
         let message = SendMessage {
             text: text.into(),
-            from_bot: None,
+            from_bot: from_bot.map(str::to_owned),
         };
         Call::new(request.map(|r| r.json(&message)))
     }

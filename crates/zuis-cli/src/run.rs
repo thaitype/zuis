@@ -7,8 +7,9 @@ use zuis_api::{
     ClientWithSecret, CreateBot, CreateClient, KeyItem, PasswordChange, SendKeys, SendOutcome,
     SendResult, StartBot,
 };
+use zuis_api::{LogPage, LogsQuery};
 
-use crate::output::{self, clean, print, warn, word};
+use crate::output::{self, clean, print, print_open, warn, word};
 use crate::prompt::Passwords;
 use crate::token::{self, Failed, Identity, Problem};
 use crate::{Action, Args, AuthAction, ClientAction};
@@ -211,8 +212,14 @@ fn message(text: String) -> Result<String, Failure> {
     Ok(text)
 }
 
-async fn send(client: &Client, name: &str, text: &str, json: bool) -> Result<u8, ClientError> {
-    let body = client.send(name, text).body().await?;
+async fn send(
+    client: &Client,
+    name: &str,
+    text: &str,
+    from_bot: Option<&str>,
+    json: bool,
+) -> Result<u8, ClientError> {
+    let body = client.send_from(name, text, from_bot).body().await?;
     let sent = Call::<SendResult>::parse(&body)?;
     if json {
         print(&body);
@@ -287,7 +294,91 @@ fn absolute(home: &Path) -> Result<String, Failure> {
         .ok_or_else(|| Failure::Usage("--home is not a usable path".into()))
 }
 
-async fn perform(client: &Client, command: Action, json: bool) -> Result<u8, Failure> {
+/// `ZUIS_BOT`, when set and not empty, names the bot this program runs in. It
+/// is sent as it is: zuisd refuses a bad one (CLI-1).
+fn from_bot(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    env("ZUIS_BOT").filter(|name| !name.is_empty())
+}
+
+/// Entries of one page, as lines: a table, or one JSON object each as zuisd
+/// sent it. Says whether the reader is still there.
+fn show_page(body: &str, page: &LogPage, json: bool, header: bool) -> Result<bool, ClientError> {
+    if page.entries.is_empty() && !(header && !json) {
+        return Ok(true);
+    }
+    if json {
+        let whole: Value = Call::parse(body)?;
+        for entry in whole["entries"].as_array().into_iter().flatten() {
+            if !print_open(&entry.to_string()) {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    let text = output::logs(&page.entries, header);
+    Ok(text.is_empty() || print_open(&text))
+}
+
+const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The newest rows, and with `follow` what comes after them, by `next`.
+async fn logs(
+    client: &Client,
+    mut query: LogsQuery,
+    follow: bool,
+    json: bool,
+) -> Result<(), ClientError> {
+    let filters = query.clone();
+    let newest = |filters: &LogsQuery| LogsQuery {
+        epoch: None,
+        after: None,
+        before: None,
+        ..filters.clone()
+    };
+    let body = client.logs(&query).body().await?;
+    let mut page = Call::<LogPage>::parse(&body)?;
+    let mut header = true;
+    if !show_page(&body, &page, json, header)? || !follow {
+        return Ok(());
+    }
+    header = false;
+    // Only the first request has the number of rows the person asked for.
+    query = LogsQuery {
+        limit: Some(1000),
+        ..filters.clone()
+    };
+    loop {
+        let mut next = LogsQuery {
+            after: Some(page.next.clone()),
+            epoch: Some(page.epoch.clone()),
+            ..query.clone()
+        };
+        // Rows that were already there are read at once, not after a pause.
+        if !page.has_more {
+            tokio::time::sleep(FOLLOW_EVERY).await;
+        }
+        let body = match client.logs(&next).body().await {
+            Ok(body) => body,
+            // Another log: start again from the newest page.
+            Err(ClientError::Api { error, .. }) if error.code == "logs_reset" => {
+                next = newest(&filters);
+                client.logs(&next).body().await?
+            }
+            Err(e) => return Err(e),
+        };
+        page = Call::<LogPage>::parse(&body)?;
+        if !show_page(&body, &page, json, header)? {
+            return Ok(());
+        }
+    }
+}
+
+async fn perform(
+    client: &Client,
+    command: Action,
+    json: bool,
+    bot: Option<String>,
+) -> Result<u8, Failure> {
     match command {
         Action::Create {
             name,
@@ -316,11 +407,12 @@ async fn perform(client: &Client, command: Action, json: bool) -> Result<u8, Fai
             resume,
             session,
         } => {
+            let has_message = text.is_some();
             let how = StartBot {
                 resume,
                 session,
                 message: text.map(message).transpose()?,
-                from_bot: None,
+                from_bot: bot.filter(|_| has_message),
             };
             return Ok(start(client, &name, &how, json).await?);
         }
@@ -334,7 +426,23 @@ async fn perform(client: &Client, command: Action, json: bool) -> Result<u8, Fai
         Action::Ls { search } => list(client, search.as_deref(), json).await?,
         Action::Send { name, text } => {
             let text = message(text)?;
-            return Ok(send(client, &name, &text, json).await?);
+            return Ok(send(client, &name, &text, bot.as_deref(), json).await?);
+        }
+        Action::Logs {
+            bot,
+            from_bot,
+            sender,
+            rows,
+            follow,
+        } => {
+            let query = LogsQuery {
+                limit: Some(rows.unwrap_or(50)),
+                bot,
+                from_bot,
+                sender,
+                ..LogsQuery::default()
+            };
+            logs(client, query, follow, json).await?;
         }
         Action::Peek { name, lines } => {
             show(client.screen(&name, lines), json, |screen| {
@@ -499,9 +607,11 @@ fn target(command: &Action) -> (String, bool) {
             | ClientAction::Enable { name }
             | ClientAction::Rotate { name },
         ) => (name.clone(), false),
-        Action::Ls { .. } | Action::Profiles | Action::Auth(_) | Action::Client(_) => {
-            (String::new(), false)
-        }
+        Action::Ls { .. }
+        | Action::Logs { .. }
+        | Action::Profiles
+        | Action::Auth(_)
+        | Action::Client(_) => (String::new(), false),
     }
 }
 
@@ -557,7 +667,7 @@ pub async fn run(args: Args) -> u8 {
         }
         Err(Failed::Issuer(error)) => return fail(error.into(), Some(&identity)),
     };
-    match perform(&client, command, json).await {
+    match perform(&client, command, json, from_bot(&env)).await {
         Ok(code) => code,
         Err(failure) => fail(failure, Some(&identity)),
     }
