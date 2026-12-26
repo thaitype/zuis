@@ -146,6 +146,10 @@ frame. It adds:
   have get the same `unknown_bot` error.
 - **Timeouts on the real clock**: the 5 seconds a request waits are measured on the wall clock, not
   on a clock that tests can pause.
+- **Engine types on the wire**: the engine kind travels as an owned value (or a closed list), and
+  each `Key` has a wire name, so that the `TerminalEngine` calls can cross the connection.
+- **An alternative to several stats**: `files.stamp(paths)` gives the sizes and times of several
+  files in one request, in place of one `files.stat` each, for the status tick (`CORE-11`).
 
 Still Proposed: the names of the messages in each group, the fields beside the frame, the uid in
 `bot.hello` (`CORE-11`), and what the node does with a gap. The frame and the groups are decided

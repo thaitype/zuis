@@ -165,6 +165,7 @@ The core picks the implementation by the runtime in the bot's record.
 | | `status` | `running`, `exited`, `missing`, `gone` or `unavailable`; it only reads (see the lifecycle rules) |
 | | `sandboxed` | true or false, fixed for the runtime |
 | | `run_as` | the uid the agent runs as, and whether it is zuisd's user (see above) |
+| | `engine_kind` | the engine kind of the runtime, which binding a bot needs before the bot exists |
 | Terminal | `engine` | the bot's `TerminalEngine`, with the contract of `CORE-9` |
 | Files | `files` | the bot's `BotFiles` (see what `BotFiles` gives below) |
 | | `hook_log_dir` | the folder of the bot's hook log, as a path in the runtime, asked before the agent is launched |
@@ -226,7 +227,8 @@ A throwaway spike before R2 measured, through a fake runner on a socket pair, re
   WebSocket and a container network were not measured.
 
 What to do about the first two is open: the copy is fine for small sessions; the round trips can be
-cut by keeping the realpath of a home, which does not move.
+cut by keeping the realpath of a home, which does not move, or by one call `files.stamp(paths)` that
+gives the sizes and times of several files at once (`RUNNER-1`).
 
 ## Proposed: what moves behind it
 
