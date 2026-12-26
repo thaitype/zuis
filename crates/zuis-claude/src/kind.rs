@@ -104,7 +104,7 @@ impl AgentKind for ClaudeCode {
         if let Some((flag, id)) = session {
             argv.extend([flag.to_owned(), id.to_owned()]);
         }
-        // CORE-6.
+        // CLAUDE-1.
         if let Some(log) = self.sessions.files.log_path(input.label)
             && let Some(log) = log.to_str()
         {

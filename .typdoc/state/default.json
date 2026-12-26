@@ -5,11 +5,17 @@
   "spec-api": {
     "last": 2
   },
+  "spec-claude": {
+    "last": 3
+  },
   "spec-cli": {
     "last": 3
   },
   "spec-core": {
     "last": 10
+  },
+  "spec-grok": {
+    "last": 2
   },
   "spec-herdr": {
     "last": 3

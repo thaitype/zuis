@@ -1,7 +1,7 @@
 # Releasing
 
-A release is a version in the code and a tag on `main`. There are no prebuilt binaries and no
-GitHub Release yet: people build from source (see the README).
+A release is a version in the code and a tag on `main`. There are no prebuilt binaries: people
+build from source (see the README). Each tag has a GitHub Release with a note for users (step 5).
 
 The version lives in `[workspace.package]` in `Cargo.toml`. `scripts/bump-version.sh` writes it
 everywhere else, and `scripts/check-version.sh` (run by CI) fails when anything disagrees.
@@ -28,5 +28,20 @@ everywhere else, and `scripts/check-version.sh` (run by CI) fails when anything 
    ```sh
    git tag vX.Y.Z && git push origin vX.Y.Z
    ```
+5. Write the GitHub Release for the tag, for users. `CHANGELOG.md` stays technical; the note is
+   short and in plain words. Create it with
+   `gh release create vX.Y.Z --title "zuis X.Y.Z" --notes-file <file>` (the note of v0.5.0 is the
+   model). Its parts, in order:
+   - One or two sentences on what changes for a person, and that there are no prebuilt binaries,
+     with the link to the README build steps at that tag.
+   - `## What's new`: a few bold headings, each with one to three short bullets. Say what a person
+     can do now; name a variable or a route only when they have to type it.
+   - `## Before you upgrade from X.Y`: what to do first (copy a database, have something ready),
+     what stops working, what a bot or a setting does differently. Leave it out when nothing
+     applies.
+   - `## More`: a link to that version's section of `CHANGELOG.md` and one to
+     `docs/limitations.md`, both on the tag (`blob/vX.Y.Z/...`), not on `main`.
+
+   Do not paste the `CHANGELOG`. Open the links before publishing.
 
 Tests for the scripts: `scripts/test-version.sh`.

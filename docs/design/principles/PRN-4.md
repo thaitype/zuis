@@ -16,7 +16,7 @@ move to a new conversation on its own, as after `/clear`, and then the old one i
 
 - A fresh start makes a new session id and passes it to the agent.
 - For a supported kind, zuis reads the agent's session files to show the conversation and to
-  follow the latest one of the bot (`CORE-10`). The stored id moves with it.
+  follow the latest one of the bot (`CORE-10`, `CLAUDE-1`, `GROK-1`). The stored id moves with it.
 - Continue passes the stored or a reported id. Without one that was saved, it fails.
 - A start may name a session id, also to go back to an older one. It must be a UUID, and the
   agent's saved file for it must be in the directory of this bot's home. Otherwise nothing is

@@ -21,7 +21,7 @@ A bot also carries `last_active_at` (RFC 3339, or `null`; `CORE-2`) and `machine
 zuisd runs on, which is the same for every bot.
 
 After the first start a bot also carries `agent_session`, the conversation its agent is in
-(`CORE-10`). An agent saves a conversation only once something is said in it (`CORE-6`).
+(`CORE-10`). Without a saved conversation, `continue` fails with `no_session` (`CORE-6`).
 
 A transcript is `{"session_id", "turns", "total"}` and a session list `{"items"}`. The `role` of a
 turn and the `name` of a tool are strings, and a client should show one it does not know.
