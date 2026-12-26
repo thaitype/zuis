@@ -22,7 +22,7 @@ pub use boxstate::BoxState;
 pub use link::RunnerLink;
 pub use names::{LABEL_BOT, LABEL_BOX, LABEL_LABEL, LABEL_PREFIX, Names, NamesError};
 pub use probe::{DockerConfig, Ready, probe};
-pub use runas::{ImageUser, image_user, log_line, namespace_name, run_as, user_namespace};
+pub use runas::{ImageUser, image_user, namespace_name, run_as, user_namespace};
 pub use runtime::DockerRuntime;
 pub use runtime::REPROBE_AFTER;
 pub use secrets::{Credential, Secret, Secrets, SecretsError};

@@ -66,19 +66,3 @@ pub fn run_as(uid: Option<u32>, ns: UserNamespace, zuisd_uid: u32) -> RunAs {
         user_namespace: ns,
     }
 }
-
-/// The line zuisd logs at every start (CORE-11).
-pub fn log_line(r: &RunAs) -> String {
-    let uid = r
-        .uid
-        .map_or_else(|| "unknown".to_owned(), |u| u.to_string());
-    let same = match r.same_user {
-        Some(true) => "yes",
-        Some(false) => "no",
-        None => "unknown",
-    };
-    format!(
-        "docker: bots run as uid {uid} in the container, user namespace {}, same user as zuisd: {same}",
-        namespace_name(r.user_namespace)
-    )
-}
