@@ -319,6 +319,47 @@ fn show_page(body: &str, page: &LogPage, json: bool, header: bool) -> Result<boo
     Ok(text.is_empty() || print_open(&text))
 }
 
+/// What it takes to get a token again (CLI-3).
+struct Renew<'a> {
+    /// The client as it was before it had a token.
+    base: Client,
+    identity: &'a Identity,
+    status: &'a AuthStatus,
+}
+
+impl Renew<'_> {
+    /// A client with a fresh token, or none when auth is off.
+    async fn client(&self) -> Result<Option<Client>, ClientError> {
+        match token::get(self.identity, self.status).await {
+            Ok(None) => Ok(None),
+            Ok(Some(token)) => Ok(Some(self.base.clone().with_bearer(token))),
+            Err(Failed::Issuer(error)) => Err(error),
+            Err(Failed::Problem(Problem::Usage(m) | Problem::Refused(m))) => {
+                Err(ClientError::Issuer(m))
+            }
+        }
+    }
+}
+
+/// One page. A token that ran out while following is got again, once for this
+/// request: a second refusal in a row is the answer.
+async fn fetch(
+    client: &mut Client,
+    query: &LogsQuery,
+    renew: &Renew<'_>,
+) -> Result<String, ClientError> {
+    match client.logs(query).body().await {
+        Err(ClientError::Api { status: 401, .. }) => {
+            let Some(fresh) = renew.client().await? else {
+                return client.logs(query).body().await;
+            };
+            *client = fresh;
+            client.logs(query).body().await
+        }
+        other => other,
+    }
+}
+
 const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// The newest rows, and with `follow` what comes after them, by `next`.
@@ -327,7 +368,10 @@ async fn logs(
     mut query: LogsQuery,
     follow: bool,
     json: bool,
+    renew: &Renew<'_>,
 ) -> Result<(), ClientError> {
+    let mut client = client.clone();
+    let client = &mut client;
     let filters = query.clone();
     let newest = |filters: &LogsQuery| LogsQuery {
         epoch: None,
@@ -335,7 +379,7 @@ async fn logs(
         before: None,
         ..filters.clone()
     };
-    let body = client.logs(&query).body().await?;
+    let body = fetch(client, &query, renew).await?;
     let mut page = Call::<LogPage>::parse(&body)?;
     let mut header = true;
     if !show_page(&body, &page, json, header)? || !follow {
@@ -357,12 +401,12 @@ async fn logs(
         if !page.has_more {
             tokio::time::sleep(FOLLOW_EVERY).await;
         }
-        let body = match client.logs(&next).body().await {
+        let body = match fetch(client, &next, renew).await {
             Ok(body) => body,
             // Another log: start again from the newest page.
             Err(ClientError::Api { error, .. }) if error.code == "logs_reset" => {
                 next = newest(&filters);
-                client.logs(&next).body().await?
+                fetch(client, &next, renew).await?
             }
             Err(e) => return Err(e),
         };
@@ -378,6 +422,7 @@ async fn perform(
     command: Action,
     json: bool,
     bot: Option<String>,
+    renew: &Renew<'_>,
 ) -> Result<u8, Failure> {
     match command {
         Action::Create {
@@ -442,7 +487,7 @@ async fn perform(
                 sender,
                 ..LogsQuery::default()
             };
-            logs(client, query, follow, json).await?;
+            logs(client, query, follow, json, renew).await?;
         }
         Action::Peek { name, lines } => {
             show(client.screen(&name, lines), json, |screen| {
@@ -651,6 +696,11 @@ pub async fn run(args: Args) -> u8 {
         say_status(&status, &identity, &body, json);
         return OK;
     }
+    let renew = Renew {
+        base: client.clone(),
+        identity: &identity,
+        status: &status,
+    };
     let client = match token::get(&identity, &status).await {
         Ok(None) => client,
         Ok(Some(token)) => {
@@ -667,7 +717,7 @@ pub async fn run(args: Args) -> u8 {
         }
         Err(Failed::Issuer(error)) => return fail(error.into(), Some(&identity)),
     };
-    match perform(&client, command, json, from_bot(&env)).await {
+    match perform(&client, command, json, from_bot(&env), &renew).await {
         Ok(code) => code,
         Err(failure) => fail(failure, Some(&identity)),
     }

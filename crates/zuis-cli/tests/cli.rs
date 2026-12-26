@@ -300,6 +300,14 @@ async fn stub_with(
     status: impl Fn(&str) -> String + Send + 'static,
     reply: impl Fn(&str) -> Option<String> + Send + 'static,
 ) -> (String, Asked) {
+    stub_full(status, move |line, _| reply(line)).await
+}
+
+/// `reply` also gets the `Authorization` header of the request, or "".
+async fn stub_full(
+    status: impl Fn(&str) -> String + Send + 'static,
+    reply: impl Fn(&str, &str) -> Option<String> + Send + 'static,
+) -> (String, Asked) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let url = format!("http://{}", listener.local_addr().expect("address"));
     let asked = Asked::default();
@@ -316,7 +324,11 @@ async fn stub_with(
                 Some(status(&own))
             } else {
                 seen.lock().expect("lock").push(line.clone());
-                reply(&line)
+                let auth = request
+                    .lines()
+                    .find_map(|l| l.strip_prefix("authorization: "))
+                    .unwrap_or_default();
+                reply(&line, auth)
             };
             if let Some(body) = body {
                 // `!401 <body>` is an answer with that status.
@@ -1740,4 +1752,136 @@ async fn logs_against_a_real_server_prints_what_was_sent() {
 async fn run(s: &Server, args: &[&str], bot: Option<&str>) -> Ran {
     let env: Vec<(&str, &str)> = bot.map(|b| ("ZUIS_BOT", b)).into_iter().collect();
     s.with(args, &env).await
+}
+
+/// A stub with auth on: the token URL is its own, and each token it gives is
+/// numbered. `logs` is answered by `reply(number of the logs request)`.
+async fn expiring(reply: impl Fn(usize) -> String + Send + 'static) -> (String, Asked) {
+    expiring_by(move |n, _| reply(n)).await
+}
+
+/// `reply(number of the logs request, its Authorization header)`. A token is
+/// valid for one request: a request with the one before is refused.
+async fn expiring_by(reply: impl Fn(usize, &str) -> String + Send + 'static) -> (String, Asked) {
+    let logs = Arc::new(Mutex::new(0));
+    let tokens = Arc::new(Mutex::new(0));
+    stub_full(
+        |own| {
+            format!(
+                r#"{{"auth":true,"ways":["token"],"token_url":"{own}/v1/auth/token","oidc":null}}"#
+            )
+        },
+        move |line, auth| {
+            Some(if line.starts_with("POST /v1/auth/token") {
+                let mut n = tokens.lock().expect("lock");
+                *n += 1;
+                json!({"access_token": format!("t{n}"), "token_type": "Bearer", "expires_in": 1})
+                    .to_string()
+            } else {
+                let mut n = logs.lock().expect("lock");
+                *n += 1;
+                reply(*n, auth)
+            })
+        },
+    )
+    .await
+}
+
+const EXPIRED: &str = r#"!401 {"error":{"code":"unauthenticated","message":"no valid credential","retry_safe":false}}"#;
+const CLIENT: [(&str, &str); 2] = [("ZUIS_CLIENT_ID", "ci"), ("ZUIS_CLIENT_SECRET", "s")];
+
+fn tokens_asked(asked: &Asked) -> usize {
+    let asked = asked.lock().expect("lock");
+    asked
+        .iter()
+        .filter(|l| l.starts_with("POST /v1/auth/token"))
+        .count()
+}
+
+#[tokio::test]
+async fn follow_gets_a_new_token_when_it_runs_out_and_keeps_printing() {
+    let (url, asked) = expiring(|n| match n {
+        1 => page("e1", &[entry(1, None, "none", None, "one")], false, 1),
+        // The token has run out.
+        2 => EXPIRED.to_owned(),
+        3 => page("e1", &[entry(2, None, "none", None, "two")], false, 2),
+        // And again, later.
+        4 => EXPIRED.to_owned(),
+        5 => page("e1", &[entry(3, None, "none", None, "three")], false, 3),
+        _ => page("e1", &[], false, 3),
+    })
+    .await;
+    let child = common::spawn(&url, &["--json", "logs", "--follow"], &CLIENT);
+    let (lines, _) = tokio::task::spawn_blocking(move || follow_lines(child, 3))
+        .await
+        .expect("join");
+    let texts: Vec<String> = lines
+        .iter()
+        .map(|l| {
+            serde_json::from_str::<Value>(l).expect("json")["text"]
+                .as_str()
+                .expect("t")
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(texts, ["one", "two", "three"], "{lines:?}");
+    // One token to begin with and one for each time it ran out.
+    assert_eq!(tokens_asked(&asked), 3);
+}
+
+#[tokio::test]
+async fn a_second_refusal_in_a_row_ends_follow_as_before_with_one_new_token() {
+    let (url, asked) = expiring(|n| {
+        if n == 1 {
+            page("e1", &[], false, 0)
+        } else {
+            EXPIRED.to_owned()
+        }
+    })
+    .await;
+    let ran = zuis_env(&url, &["logs", "--follow"], "", &CLIENT).await;
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert!(ran.err.contains("unauthenticated"), "{}", ran.err);
+    assert_eq!(tokens_asked(&asked), 2, "one new token, not a loop");
+}
+
+#[tokio::test]
+async fn without_follow_a_first_refusal_is_also_tried_once_more() {
+    let (url, asked) = expiring(|n| {
+        if n == 1 {
+            EXPIRED.to_owned()
+        } else {
+            page("e1", &[entry(1, None, "none", None, "x")], false, 1)
+        }
+    })
+    .await;
+    let ran = zuis_env(&url, &["logs"], "", &CLIENT).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(tokens_asked(&asked), 2);
+}
+
+#[tokio::test]
+async fn the_request_that_is_tried_again_carries_the_new_token() {
+    // A token is good for one request. The old one is refused; only the one
+    // that was got after it passes.
+    let used = Mutex::new(std::collections::HashSet::new());
+    let (url, _) = expiring_by(move |n, auth| {
+        if !used.lock().expect("lock").insert(auth.trim().to_owned()) {
+            return EXPIRED.to_owned();
+        }
+        page(
+            "e1",
+            &[entry(n as i64, None, "none", None, &format!("row{n}"))],
+            false,
+            n as i64,
+        )
+    })
+    .await;
+    let child = common::spawn(&url, &["--json", "logs", "--follow"], &CLIENT);
+    let (lines, code) = tokio::task::spawn_blocking(move || follow_lines(child, 3))
+        .await
+        .expect("join");
+    assert!(lines.len() >= 3, "{lines:?}");
+    // It was still running: only the test ended it.
+    assert_ne!(code, Some(1), "{lines:?}");
 }
