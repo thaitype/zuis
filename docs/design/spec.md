@@ -15,6 +15,8 @@ a spec.
 | `zuis-cli` | `spec/zuis-cli/` | `CLI-<n>` |
 | `zuis-claude` | `spec/zuis-claude/` | `CLAUDE-<n>` |
 | `zuis-grok` | `spec/zuis-grok/` | `GROK-<n>` |
+| `zuis-runner` (proposed for 0.7) | `spec/zuis-runner/` | `RUNNER-<n>` |
+| `zuis-docker` (proposed for 0.7) | `spec/zuis-docker/` | `DOCKER-<n>` |
 
 `zuis-store`, the database, has no folder of its own: it is in `SERVER-2`.
 
