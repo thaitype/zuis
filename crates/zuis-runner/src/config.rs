@@ -13,15 +13,19 @@ pub struct Config {
     pub bot: String,
     pub node: NodeUrl,
     pub token_file: PathBuf,
-    pub runner_socket: PathBuf,
-    /// The home of the bot inside the runtime.
+    /// The zuis home of the runtime: the volume.
+    pub zuis_home: PathBuf,
+    /// The home of the bot: `<zuis_home>/node/bots/<bot>`.
     pub home: PathBuf,
+    /// The hook logs: `<zuis_home>/node/state/sessions`.
     pub hook_dir: PathBuf,
-    /// Where Herdr's own files go, and the runner's.
-    pub state_dir: PathBuf,
+    /// The runtime folder: the sockets of the runner and of Herdr.
+    pub runtime_dir: PathBuf,
+    pub runner_socket: PathBuf,
+    /// Where the user's config is, which Herdr reads.
     pub config_home: PathBuf,
-    pub herdr_session: String,
     pub user_home: Option<PathBuf>,
+    pub herdr_session: String,
     pub backoff: Backoff,
     /// How long the runner waits for the node to answer a send.
     pub send_wait: Duration,
@@ -35,33 +39,34 @@ fn var(env: &dyn Fn(&str) -> Option<String>, name: &str) -> Result<String, Strin
 
 impl Config {
     pub fn from_env(env: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let bot = var(env, "ZUIS_BOT")?;
+        let bot = var(env, paths::BOT_VAR)?;
         let node = NodeUrl::parse(&var(env, paths::NODE_URL_VAR)?)?;
+        let token_file = PathBuf::from(var(env, paths::TOKEN_FILE_VAR)?);
+        let zuis_home = PathBuf::from(var(env, paths::HOME_VAR)?);
+        if !zuis_home.is_absolute() {
+            return Err(format!("{} must be an absolute path", paths::HOME_VAR));
+        }
         let user_home = env("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
-        let state_dir =
-            env("ZUIS_RUNNER_STATE").map_or_else(|| "/var/lib/zuis".into(), PathBuf::from);
         let config_home = env("XDG_CONFIG_HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .or_else(|| user_home.as_ref().map(|h| h.join(".config")))
             .ok_or("neither XDG_CONFIG_HOME nor HOME is set")?;
+        let runtime_dir = env(paths::RUNTIME_DIR_VAR)
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| paths::RUNTIME_DIR.into(), PathBuf::from);
         Ok(Self {
+            home: paths::home_of(&zuis_home, &bot),
+            hook_dir: paths::hook_dir(&zuis_home),
+            runner_socket: runtime_dir.join("runner.sock"),
             bot,
             node,
-            token_file: PathBuf::from(var(env, paths::TOKEN_FILE_VAR)?),
-            runner_socket: env(paths::RUNNER_SOCKET_VAR)
-                .filter(|v| !v.is_empty())
-                .map_or_else(|| paths::RUNNER_SOCKET.into(), PathBuf::from),
-            home: PathBuf::from(var(env, "ZUIS_HOME_DIR")?),
-            hook_dir: env("ZUIS_HOOK_DIR")
-                .filter(|v| !v.is_empty())
-                .map_or_else(|| state_dir.join("hooks"), PathBuf::from),
-            state_dir,
+            token_file,
+            zuis_home,
+            runtime_dir,
             config_home,
-            herdr_session: env("ZUIS_HERDR_SESSION")
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "zuis".into()),
             user_home,
+            herdr_session: paths::HERDR_SESSION.into(),
             backoff: Backoff::standard(),
             send_wait: Duration::from_secs(60),
         })

@@ -14,10 +14,8 @@ fn runner(dir: &std::path::Path) -> Command {
         .env("HOME", dir.join("user"))
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("ZUIS_BOT", "bot-a")
-        .env("ZUIS_HOME_DIR", dir.join("home"))
-        .env("ZUIS_HOOK_DIR", dir.join("hooks"))
-        .env("ZUIS_RUNNER_STATE", dir.join("state"))
-        .env("ZUIS_RUNNER_SOCKET", dir.join("runner.sock"))
+        .env("ZUIS_HOME", dir.join("zuis-home"))
+        .env("ZUIS_RUNTIME_DIR", dir.join("run"))
         .env("ZUIS_TOKEN_FILE", dir.join("token"))
         .env(
             "ZUIS_NODE_URL",
@@ -32,12 +30,7 @@ fn runner(dir: &std::path::Path) -> Command {
 #[test]
 fn a_missing_setting_stops_it_with_the_name_of_the_setting() {
     let dir = tempfile::tempdir().unwrap();
-    for missing in [
-        "ZUIS_BOT",
-        "ZUIS_NODE_URL",
-        "ZUIS_TOKEN_FILE",
-        "ZUIS_HOME_DIR",
-    ] {
+    for missing in ["ZUIS_BOT", "ZUIS_NODE_URL", "ZUIS_TOKEN_FILE", "ZUIS_HOME"] {
         let out = runner(dir.path()).env_remove(missing).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{missing}");
         assert!(
@@ -99,7 +92,7 @@ async fn the_program_connects_says_hello_and_keeps_its_token_out_of_sight() {
     }
     // The send socket is up, and only its user may use it.
     use std::os::unix::fs::PermissionsExt;
-    let mode = std::fs::metadata(dir.path().join("runner.sock"))
+    let mode = std::fs::metadata(dir.path().join("run").join("runner.sock"))
         .unwrap()
         .permissions()
         .mode();

@@ -230,6 +230,15 @@ async fn bot_provision_makes_the_home_once_and_refuses_a_home_with_files() {
         std::fs::read_to_string(p.home.join(".gitignore")).unwrap(),
         ".env\n*.log\n"
     );
+    // The path the node names is the derived one, or nothing.
+    let named = ProvisionReq {
+        home: Some(text(&p.home)),
+        instruction_file: "CLAUDE.md".into(),
+    };
+    assert_eq!(
+        ask::<BotProvision>(&p, &named).await.unwrap_err().code,
+        Code::FilesDenied
+    );
     // A second time: the home has files now (PRN-10), and they are left alone.
     std::fs::write(p.home.join("work.txt"), "mine").unwrap();
     let error = ask::<BotProvision>(&p, &req).await.unwrap_err();

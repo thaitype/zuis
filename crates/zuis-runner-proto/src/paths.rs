@@ -14,21 +14,58 @@ pub const NODE_SOCKET: &str = "node.sock";
 /// Where the folder is mounted inside a runtime.
 pub const NODE_MOUNT: &str = "/run/zuis/node";
 
+/// The folder in a runtime for what must not outlive it: the sockets of the
+/// runner and of Herdr, the tokens. It is a tmpfs; no socket lives under the
+/// home (DOCKER-1).
+pub const RUNTIME_DIR: &str = "/run/zuis";
+
 /// The send-only socket of the runner inside a runtime, given to the bot's
-/// `zuis` in `ZUIS_URL`.
+/// `zuis` in `ZUIS_URL` as `unix:/run/zuis/runner.sock`.
 pub const RUNNER_SOCKET: &str = "/run/zuis/runner.sock";
 
 /// The route on the node's socket that a runner connects to, as a WebSocket.
 pub const RUNNER_ROUTE: &str = "/v1/runner";
 
-/// The environment variable that names the node's address.
+/// The settings of a runner, all in its environment. The first four are
+/// required; the token is read from the file, never from the environment.
+pub const BOT_VAR: &str = "ZUIS_BOT";
 pub const NODE_URL_VAR: &str = "ZUIS_NODE_URL";
-
-/// The environment variable that names the file the token is in.
 pub const TOKEN_FILE_VAR: &str = "ZUIS_TOKEN_FILE";
+/// The zuis home in the runtime, such as `/home/zuis/.zuis`: the volume.
+pub const HOME_VAR: &str = "ZUIS_HOME";
+/// Optional, for tests: where the runtime folder is. The default is
+/// [`RUNTIME_DIR`].
+pub const RUNTIME_DIR_VAR: &str = "ZUIS_RUNTIME_DIR";
 
-/// The environment variable that overrides the send-only socket's path.
-pub const RUNNER_SOCKET_VAR: &str = "ZUIS_RUNNER_SOCKET";
+/// The one Herdr session of a runtime.
+pub const HERDR_SESSION: &str = "zuis";
+
+/// Where a runner reads its token: a file for each bot in a folder.
+pub fn token_file(label: &str) -> PathBuf {
+    Path::new(RUNTIME_DIR).join("tokens").join(label)
+}
+
+/// The home of a bot, under the zuis home of the runtime:
+/// `<zuis_home>/node/bots/<bot>` (DOCKER-1).
+pub fn home_of(zuis_home: &Path, bot: &str) -> PathBuf {
+    zuis_home.join("node").join("bots").join(bot)
+}
+
+/// The folder of the hook logs: `<zuis_home>/node/state/sessions`.
+pub fn hook_dir(zuis_home: &Path) -> PathBuf {
+    zuis_home.join("node").join("state").join("sessions")
+}
+
+/// The log of the Herdr server of the runtime.
+pub fn herdr_log(zuis_home: &Path) -> PathBuf {
+    zuis_home.join("node").join("state").join("herdr.log")
+}
+
+/// Where the folder of Herdr's session lives: its sockets are under the
+/// runtime folder and never under the home.
+pub fn herdr_session_dir(runtime_dir: &Path, session: &str) -> PathBuf {
+    runtime_dir.join("herdr").join(session)
+}
 
 /// The folder zuisd listens in, for runners only: `<state>/runner`.
 pub fn node_folder(state: &Path) -> PathBuf {

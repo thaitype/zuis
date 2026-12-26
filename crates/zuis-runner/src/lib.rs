@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod dispatcher;
+pub mod herdr;
 pub mod link;
 pub mod prepare;
 pub mod send_socket;
