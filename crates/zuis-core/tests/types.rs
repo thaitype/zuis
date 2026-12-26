@@ -110,7 +110,7 @@ fn t22_command_line_survives_a_real_shell() {
     .map(String::from)
     .to_vec();
     let env = [("A".to_owned(), "1 '2".to_owned())];
-    let line = command_line(&env, &argv).expect("line");
+    let line = command_line(&env, &[], &argv).expect("line");
     assert!(line.starts_with(r"A='1 '\''2' 'printf'"), "{line}");
     let out = Command::new("bash")
         .args(["-c", &line])
@@ -120,10 +120,10 @@ fn t22_command_line_survives_a_real_shell() {
     assert_eq!(printed.lines().collect::<Vec<_>>(), &argv[2..]);
 
     for bad in ["a\nb", "a\tb", "a\x1bb"] {
-        assert!(command_line(&[], &[bad.to_owned()]).is_err());
-        assert!(command_line(&[("A".into(), bad.into())], &argv).is_err());
+        assert!(command_line(&[], &[], &[bad.to_owned()]).is_err());
+        assert!(command_line(&[("A".into(), bad.into())], &[], &argv).is_err());
     }
-    assert!(command_line(&[("A;x".into(), "1".into())], &argv).is_err());
+    assert!(command_line(&[("A;x".into(), "1".into())], &[], &argv).is_err());
     assert!(resolve(spec("claude-code", "claude\nrm")).is_err());
 }
 
@@ -214,4 +214,28 @@ fn a_profile_that_sets_zuis_bot_is_refused_and_one_that_mentions_it_is_not() {
     ] {
         resolve(spec("claude-code", command)).expect(command);
     }
+}
+
+#[test]
+fn a_variable_read_from_a_file_is_never_in_the_line() {
+    let dir = tempfile::tempdir().expect("dir");
+    // A name with a quote and a space, and a value with a newline at its end.
+    let file = dir.path().join("it's a token");
+    std::fs::write(&file, "S3CRET value\n").expect("file");
+    let path = file.to_str().expect("path").to_owned();
+    let argv = ["sh", "-c", "printf %s \"$T\""].map(String::from).to_vec();
+    let line = command_line(&[], &[("T".into(), path)], &argv).expect("line");
+    assert!(!line.contains("S3CRET"), "{line}");
+    let out = Command::new("bash")
+        .args(["-c", &line])
+        .output()
+        .expect("bash");
+    assert_eq!(String::from_utf8(out.stdout).expect("utf8"), "S3CRET value");
+    for bad in ["relative/x", "/a\nb", "/a\x1bb", ""] {
+        assert!(
+            command_line(&[], &[("T".into(), bad.into())], &argv).is_err(),
+            "{bad:?}"
+        );
+    }
+    assert!(command_line(&[], &[("T;x".into(), "/f".into())], &argv).is_err());
 }

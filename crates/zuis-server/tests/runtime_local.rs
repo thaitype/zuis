@@ -83,6 +83,7 @@ fn the_token_is_ignored_when_it_runs_in_a_program_of_its_own() {
     let token = RunnerToken::new("a-secret-token-that-must-not-show");
     let context = StartContext {
         runner_token: Some(token),
+        profile: None,
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

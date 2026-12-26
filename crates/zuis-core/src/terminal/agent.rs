@@ -529,10 +529,18 @@ impl AgentProvider for TerminalAgent {
             }
             config
         });
-        command_line(&env, &argv)?;
-
         let bot = bot_ref(binding, &terminal, dir.as_deref());
         let runtime = self.runtime(binding)?;
+        // What the runtime puts in the environment: its own values, and credentials as files.
+        let extra = runtime.agent_env(&bot, &binding.profile)?;
+        for (key, value) in extra.set {
+            env.retain(|(set, _)| *set != key);
+            env.push((key, value));
+        }
+        let env_from_file = extra.from_files;
+        env.retain(|(key, _)| !env_from_file.iter().any(|(file, _)| file == key));
+        command_line(&env, &env_from_file, &argv)?;
+
         // A new token at every start: the one the runner of an earlier start had is void.
         let ctx = if runtime.has_runner() {
             let tokens = self.tokens.as_ref().ok_or_else(|| {
@@ -540,9 +548,13 @@ impl AgentProvider for TerminalAgent {
             })?;
             StartContext {
                 runner_token: Some(tokens.issue(&binding.bot).await?),
+                profile: Some(binding.profile.clone()),
             }
         } else {
-            StartContext::default()
+            StartContext {
+                profile: Some(binding.profile.clone()),
+                ..StartContext::default()
+            }
         };
         runtime.start(&bot, &ctx).await?;
         let panes = engine.find(&terminal.label).await.map_err(engine_error)?;
@@ -575,6 +587,7 @@ impl AgentProvider for TerminalAgent {
             label: terminal.label.clone(),
             cwd: binding.home.clone(),
             env,
+            env_from_file,
             argv,
         };
         let store = kind.sessions();
@@ -891,6 +904,15 @@ impl AgentProvider for TerminalAgent {
             removed_chars: cleaned.removed,
             detail,
         })
+    }
+
+    async fn runtime_gone(&self, binding: &Binding) -> bool {
+        let AgentBinding::Terminal(terminal) = &binding.agent;
+        let Ok(runtime) = self.runtime(binding) else {
+            return false;
+        };
+        let bot = bot_ref(binding, terminal, config_path(terminal));
+        runtime.status(&bot).await == RuntimeStatus::Gone
     }
 
     async fn reason(&self, binding: &Binding) -> StatusReason {

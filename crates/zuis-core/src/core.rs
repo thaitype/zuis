@@ -238,6 +238,12 @@ impl Core {
 
     async fn view(&self, binding: Binding) -> Result<BotView, CoreError> {
         let reason = match binding.lifecycle {
+            // A bot whose container or volume was removed outside zuis is `gone`, started or not.
+            Lifecycle::Created | Lifecycle::Stopped
+                if self.provider(&binding)?.runtime_gone(&binding).await =>
+            {
+                StatusReason::Gone
+            }
             Lifecycle::Created => StatusReason::Created,
             Lifecycle::Stopped => StatusReason::Stopped,
             Lifecycle::Started => self.provider(&binding)?.reason(&binding).await,

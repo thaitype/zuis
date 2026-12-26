@@ -13,6 +13,7 @@ zuis-botfiles.workspace = true
 zuis-claude.workspace = true
 zuis-grok.workspace = true
 zuis-core.workspace = true
+zuis-docker.workspace = true
 zuis-herdr.workspace = true
 zuis-store.workspace = true
 argon2.workspace = true

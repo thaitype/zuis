@@ -62,6 +62,13 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         max_message: args.max_message,
         logs_warn_size: logs_warn_size(std::env::var("ZUIS_LOGS_WARN_SIZE").ok().as_deref())?,
         web_dir: args.web_dir,
+        docker: zuis_docker::DockerConfig {
+            host: std::env::var("DOCKER_HOST").ok(),
+            prefix: std::env::var("ZUIS_DOCKER_PREFIX").ok(),
+            image: std::env::var("ZUIS_DOCKER_IMAGE").ok(),
+            docker_runtime: std::env::var("ZUIS_DOCKER_RUNTIME").ok(),
+            timeout: None,
+        },
     };
     let dirs = Dirs::from_env(|name| std::env::var_os(name))?;
     let daemon = prepare(&options, &dirs).await?;

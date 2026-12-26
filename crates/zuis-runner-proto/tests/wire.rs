@@ -95,6 +95,7 @@ fn every_kind_has_a_request_and_a_good_answer_that_round_trip() {
         label: "l".into(),
         cwd: "/h".into(),
         env: vec![("A".into(), "b".into())],
+        env_from_file: vec![("T".into(), "/run/secrets/t".into())],
         argv: vec!["claude".into(), "--x".into()],
     };
     round::<TermStartSession>(&StartSessionReq { spec: spec.clone() });
@@ -634,6 +635,7 @@ fn the_types_of_core_cross_and_come_back_equal() {
         label: BotLabel("l".into()),
         cwd: "/h".into(),
         env: vec![("K".into(), "v".into())],
+        env_from_file: vec![("T".into(), "/run/secrets/t".into())],
         argv: vec!["a".into()],
     };
     assert_eq!(SessionSpec::from(WireSpec::from(&spec)), spec);

@@ -46,6 +46,8 @@ pub struct Options {
     pub logs_warn_size: u64,
     /// Serve the web UI from here, not the one built into the program.
     pub web_dir: Option<PathBuf>,
+    /// `DOCKER_HOST` and `ZUIS_DOCKER_*` (SERVER-3).
+    pub docker: zuis_docker::DockerConfig,
 }
 
 impl Default for Options {
@@ -59,6 +61,7 @@ impl Default for Options {
             max_message: DEFAULT_MAX_MESSAGE,
             logs_warn_size: DEFAULT_LOGS_WARN_SIZE,
             web_dir: None,
+            docker: zuis_docker::DockerConfig::default(),
         }
     }
 }
@@ -412,11 +415,29 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
     let address = listener.local_addr().map_err(listen)?;
 
     let logs = Arc::new(Logs::new(registry.db(), options.logs_warn_size));
-    let runtimes = Arc::new(RuntimeSet::new(vec![Arc::new(LocalRuntime::new(
+    let local_runtime = LocalRuntime::new(
         vec![engine.clone()],
         Arc::new(homes),
         dirs.state.join("sessions"),
-    ))]));
+    );
+    // Docker that does not answer, or no image, make the runtime unavailable; zuisd starts.
+    let docker_runtime = zuis_docker::DockerRuntime::new(
+        options.docker.clone(),
+        rustix::process::geteuid().as_raw(),
+        dirs.state.clone(),
+        Arc::new(zuis_docker::NoRunners),
+    )
+    .await;
+    // One line per runtime, always, at the normal level: how a node is set up decides what it
+    // says (CORE-11).
+    if let Some(uid) = zuis_core::Runtime::run_as(&local_runtime).uid {
+        eprintln!("zuisd: local: bots run as uid {uid}, same user as zuisd");
+    }
+    eprintln!("zuisd: {}", docker_runtime.start_line());
+    let runtimes = Arc::new(RuntimeSet::new(vec![
+        Arc::new(local_runtime),
+        Arc::new(docker_runtime),
+    ]));
     let core = Core::new(
         registry.clone(),
         runtimes.clone(),

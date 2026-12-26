@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use zuis_core::terminal::{AgentKind, EngineError, EngineKind, SessionStore, TerminalEngine};
 use zuis_core::{
-    Availability, BotFiles, BotRef, CoreError, ErrorCode, NewBot, Provisioned, RunAs, Runtime,
-    RuntimeName, RuntimeStatus, StartContext, UserNamespace,
+    AgentEnv, Availability, BotFiles, BotRef, CoreError, ErrorCode, NewBot, Provisioned, RunAs,
+    Runtime, RuntimeName, RuntimeStatus, StartContext, UserNamespace,
 };
 use zuis_runner_proto::calls::{PrepareReq, ProvisionReq};
 
@@ -20,6 +20,8 @@ use crate::find::{FoundBox, find};
 use crate::link::RunnerLink;
 use crate::modes::mount_modes;
 use crate::probe::{DockerConfig, Ready, probe};
+use crate::runas::log_line;
+use crate::secrets::{Secrets, SecretsError};
 use crate::socket::DockerError;
 use crate::spec::{HOME, Plan, container_spec};
 
@@ -37,6 +39,10 @@ fn docker_error(e: DockerError) -> CoreError {
 
 fn unavailable(why: &str) -> CoreError {
     CoreError::new(ErrorCode::RuntimeUnavailable, why.to_owned())
+}
+
+fn secrets_error(e: SecretsError) -> CoreError {
+    CoreError::new(ErrorCode::StartFailed, e.to_string())
 }
 
 fn internal(what: impl std::fmt::Display) -> CoreError {
@@ -58,6 +64,7 @@ pub struct DockerRuntime {
     cfg: DockerConfig,
     zuisd_uid: u32,
     boxes: Boxes,
+    secrets: Secrets,
     /// The host folder that holds zuisd's runner socket (`node/state/runner`).
     node_dir: PathBuf,
     link: Arc<dyn RunnerLink>,
@@ -81,6 +88,7 @@ impl DockerRuntime {
         let rt = Self {
             cfg,
             zuisd_uid,
+            secrets: Secrets::new(state.join("secrets")),
             boxes: Boxes::new(state),
             node_dir,
             link,
@@ -102,6 +110,14 @@ impl DockerRuntime {
         rt.record(&result);
         rt.probed.lock().await.result = result;
         rt
+    }
+
+    /// The line zuisd logs at every start (CORE-11).
+    pub fn start_line(&self) -> String {
+        match self.availability() {
+            Availability::Available => log_line(&self.run_as()),
+            Availability::Unavailable(why) => format!("docker: unavailable, {why}"),
+        }
     }
 
     /// How long a start waits for the runner's `bot.hello` (30 s).
@@ -254,10 +270,19 @@ impl Runtime for DockerRuntime {
             .as_ref()
             .ok_or_else(|| internal("a docker bot starts with a runner token"))?;
         let state = self.state_of(&box_name)?;
+        let profile = ctx
+            .profile
+            .as_ref()
+            .ok_or_else(|| internal("a start names the profile of the bot"))?;
+        let creds = self
+            .secrets
+            .resolve(profile.as_str(), &bot.label.0)
+            .map_err(secrets_error)?;
+        let seed = creds.iter().any(|c| c.file == "claude-oauth-token");
         let modes = mount_modes(r.run_as.user_namespace, r.run_as.uid, self.zuisd_uid);
         let paths = self
             .boxes
-            .prepare(&box_name, &bot.label.0, token.expose(), &[], modes)
+            .prepare(&box_name, &bot.label.0, token.expose(), &creds, modes)
             .map_err(internal)?;
         // The image may have been built again under the same name.
         let image = r
@@ -335,7 +360,7 @@ impl Runtime for DockerRuntime {
                 bot.bot,
                 PrepareReq {
                     config_dir: bot.config_dir.map(|p| p.to_string_lossy().into_owned()),
-                    seed_claude_onboarding: false,
+                    seed_claude_onboarding: seed,
                 },
             )
             .await
@@ -405,6 +430,31 @@ impl Runtime for DockerRuntime {
             .hook_log_dir(bot)
             .join(format!("{}.jsonl", bot.label.0));
         Ok(self.link.sessions(bot.bot, kind, log))
+    }
+
+    /// Credentials are files the shell reads right before the agent starts (DOCKER-1), never
+    /// values in the line that is typed.
+    fn agent_env(
+        &self,
+        bot: &BotRef<'_>,
+        profile: &zuis_core::ProfileName,
+    ) -> Result<AgentEnv, CoreError> {
+        let creds = self
+            .secrets
+            .resolve(profile.as_str(), &bot.label.0)
+            .map_err(secrets_error)?;
+        Ok(AgentEnv {
+            set: Vec::new(),
+            from_files: creds
+                .iter()
+                .map(|c| {
+                    (
+                        c.var.to_owned(),
+                        format!("{}/{}", crate::spec::SECRETS_DIR, c.file),
+                    )
+                })
+                .collect(),
+        })
     }
 
     fn hook_log_dir(&self, _bot: &BotRef<'_>) -> PathBuf {

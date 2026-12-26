@@ -37,6 +37,9 @@ pub struct SessionSpec {
     pub label: BotLabel,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    /// Variables whose value is read from a file by the shell right before the agent starts
+    /// (variable, absolute path), so that a credential is never in the typed line.
+    pub env_from_file: Vec<(String, String)>,
     pub argv: Vec<String>,
 }
 

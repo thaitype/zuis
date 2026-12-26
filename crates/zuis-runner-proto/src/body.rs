@@ -40,6 +40,8 @@ pub struct WireSpec {
     pub label: String,
     pub cwd: String,
     pub env: Vec<(String, String)>,
+    #[serde(default)]
+    pub env_from_file: Vec<(String, String)>,
     pub argv: Vec<String>,
 }
 

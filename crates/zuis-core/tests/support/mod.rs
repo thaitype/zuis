@@ -530,6 +530,10 @@ impl MemoryLog {
 
 /// The Local runtime of the tests: the world's fake engine, its homes and files.
 pub struct TestLocal {
+    /// What `agent_env` gives.
+    pub agent_env: Mutex<zuis_core::AgentEnv>,
+    /// The profile the last start was given.
+    pub started_with: Mutex<Option<zuis_core::ProfileName>>,
     /// What `status` says; `Running` when unset.
     pub status: Mutex<Option<zuis_core::RuntimeStatus>>,
     pub engine: Arc<FakeEngine>,
@@ -570,11 +574,19 @@ impl zuis_core::Runtime for TestLocal {
             .create(new.bot, new.home.clone(), new.instruction_file)?;
         Ok(zuis_core::Provisioned { home, boxed: None })
     }
+    fn agent_env(
+        &self,
+        _bot: &zuis_core::BotRef<'_>,
+        _profile: &zuis_core::ProfileName,
+    ) -> Result<zuis_core::AgentEnv, CoreError> {
+        Ok(self.agent_env.lock().expect("lock").clone())
+    }
     async fn start(
         &self,
         _bot: &zuis_core::BotRef<'_>,
-        _ctx: &zuis_core::StartContext,
+        ctx: &zuis_core::StartContext,
     ) -> Result<(), CoreError> {
+        *self.started_with.lock().expect("lock") = ctx.profile.clone();
         zuis_core::terminal::TerminalEngine::ensure_running(&*self.engine)
             .await
             .map_err(zuis_core::terminal::engine_error)
@@ -635,6 +647,8 @@ pub fn local_set(
     files: Arc<dyn zuis_core::BotFiles>,
 ) -> (Arc<zuis_core::RuntimeSet>, Arc<TestLocal>) {
     let local = Arc::new(TestLocal {
+        agent_env: Mutex::default(),
+        started_with: Mutex::default(),
         status: Mutex::default(),
         engine: engine.clone(),
         homes,
@@ -662,6 +676,8 @@ impl World {
         logs: PathBuf,
     ) -> Arc<zuis_core::RuntimeSet> {
         let local = Arc::new(TestLocal {
+            agent_env: Mutex::default(),
+            started_with: Mutex::default(),
             status: Mutex::default(),
             engine: self.engine.clone(),
             homes: self.homes.clone(),
@@ -679,6 +695,8 @@ impl World {
         files: Arc<Saved>,
     ) -> (Arc<zuis_core::RuntimeSet>, Arc<TestLocal>) {
         let local = Arc::new(TestLocal {
+            agent_env: Mutex::default(),
+            started_with: Mutex::default(),
             status: Mutex::default(),
             engine: self.engine.clone(),
             homes: self.homes.clone(),

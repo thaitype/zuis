@@ -351,3 +351,68 @@ async fn a_gone_runtime_is_a_stopped_bot_with_the_reason_gone_and_rm_still_works
     .await
     .expect("rm of a gone bot");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_runtime_sets_the_environment_and_hands_credentials_in_as_files() {
+    let s = setup().await;
+    *s.local.agent_env.lock().expect("lock") = zuis_core::AgentEnv {
+        set: vec![("ZUIS_HOME".into(), "/in/the/box".into())],
+        from_files: vec![(
+            "CLAUDE_CODE_OAUTH_TOKEN".into(),
+            "/run/secrets/claude-oauth-token".into(),
+        )],
+    };
+    s.start(StartMode::Fresh).await.expect("start");
+    let spec = s.w.engine.script().specs.last().expect("spec").clone();
+    assert!(
+        spec.env
+            .contains(&("ZUIS_HOME".into(), "/in/the/box".into()))
+    );
+    assert_eq!(spec.env.iter().filter(|(k, _)| k == "ZUIS_HOME").count(), 1);
+    assert_eq!(
+        spec.env_from_file,
+        [(
+            "CLAUDE_CODE_OAUTH_TOKEN".to_owned(),
+            "/run/secrets/claude-oauth-token".to_owned()
+        )]
+    );
+    // The profile reaches the runtime's start, so that it can pick the credentials.
+    assert_eq!(
+        s.local
+            .started_with
+            .lock()
+            .expect("lock")
+            .as_ref()
+            .map(|p| p.to_string()),
+        Some("claude".to_owned())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_created_or_stopped_bot_whose_runtime_is_gone_shows_gone() {
+    let s = setup().await;
+    assert_eq!(reason_of(&s).await, zuis_core::StatusReason::Created);
+    *s.local.status.lock().expect("lock") = Some(zuis_core::RuntimeStatus::Gone);
+    assert_eq!(reason_of(&s).await, zuis_core::StatusReason::Gone);
+    *s.local.status.lock().expect("lock") = None;
+    s.start(StartMode::Fresh).await.expect("start");
+    s.w.engine.set(vec![]);
+    s.w.run(Command::StopBot { bot: name("a") })
+        .await
+        .expect("stop");
+    assert_eq!(reason_of(&s).await, zuis_core::StatusReason::Stopped);
+    *s.local.status.lock().expect("lock") = Some(zuis_core::RuntimeStatus::Gone);
+    assert_eq!(reason_of(&s).await, zuis_core::StatusReason::Gone);
+}
+
+async fn reason_of(s: &Setup) -> zuis_core::StatusReason {
+    match s
+        .w
+        .run(Command::GetBot { bot: name("a") })
+        .await
+        .expect("get")
+    {
+        CommandOutput::Bot(v) => v.reason,
+        other => panic!("{other:?}"),
+    }
+}

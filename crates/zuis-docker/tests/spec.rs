@@ -60,7 +60,7 @@ fn mounts_are_the_volume_and_three_folders() {
         binds,
         [
             "zuis-test-box-aaaaaaaa:/home/zuis",
-            "/state/runner:/run/zuis/node",
+            "/state/runner:/run/zuis/node:ro",
             "/state/boxes/zuis-test-box-aaaaaaaa/tokens:/run/zuis/tokens:ro",
             "/state/boxes/zuis-test-box-aaaaaaaa/secrets:/run/secrets:ro",
         ]

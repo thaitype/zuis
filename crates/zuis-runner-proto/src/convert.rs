@@ -83,6 +83,7 @@ impl From<&SessionSpec> for WireSpec {
             label: spec.label.0.clone(),
             cwd: spec.cwd.to_string_lossy().into_owned(),
             env: spec.env.clone(),
+            env_from_file: spec.env_from_file.clone(),
             argv: spec.argv.clone(),
         }
     }
@@ -94,6 +95,7 @@ impl From<WireSpec> for SessionSpec {
             label: BotLabel(spec.label),
             cwd: PathBuf::from(spec.cwd),
             env: spec.env,
+            env_from_file: spec.env_from_file,
             argv: spec.argv,
         }
     }

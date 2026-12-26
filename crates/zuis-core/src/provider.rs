@@ -73,6 +73,11 @@ pub trait AgentProvider: Send + Sync {
         from_bot: Option<&BotName>,
     ) -> Result<Delivery, CoreError>;
     async fn reason(&self, binding: &Binding) -> StatusReason;
+    /// Whether the place the bot ran in was removed outside zuis (CORE-11). Asked also for a
+    /// bot that is created or stopped, since its start would be refused.
+    async fn runtime_gone(&self, _binding: &Binding) -> bool {
+        false
+    }
     async fn peek(
         &self,
         binding: &Binding,

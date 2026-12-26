@@ -113,8 +113,20 @@ pub trait RunnerTokens: Send + Sync {
 /// What a start gives the runtime besides the bot.
 #[derive(Debug, Clone, Default)]
 pub struct StartContext {
+    /// The profile of the bot, which picks the credentials a runtime hands in.
+    pub profile: Option<crate::ProfileName>,
     /// New at each start, for a runtime with a runner.
     pub runner_token: Option<RunnerToken>,
+}
+
+/// What a runtime sets in the agent's environment, over what zuisd gives.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentEnv {
+    /// Variables with their value; they replace the same variable of the node's own.
+    pub set: Vec<(String, String)>,
+    /// Variables the shell fills from a file right before the agent starts (variable, path in
+    /// the runtime): a credential is never in the line that is typed.
+    pub from_files: Vec<(String, String)>,
 }
 
 /// What a runtime makes for a new bot.
@@ -184,6 +196,15 @@ pub trait Runtime: Send + Sync {
         bot: &BotRef<'_>,
         kind: &Arc<dyn AgentKind>,
     ) -> Result<Option<Arc<dyn SessionStore>>, EngineError>;
+    /// What this runtime puts in the agent's environment (the credential files a container
+    /// holds). Asked right before the agent starts, after `start`'s check of the profile.
+    fn agent_env(
+        &self,
+        _bot: &BotRef<'_>,
+        _profile: &crate::ProfileName,
+    ) -> Result<AgentEnv, CoreError> {
+        Ok(AgentEnv::default())
+    }
     /// The folder of the bot's hook log, as a path in the runtime.
     fn hook_log_dir(&self, bot: &BotRef<'_>) -> PathBuf;
 }

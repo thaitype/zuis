@@ -77,7 +77,7 @@ fn bind(host: &std::path::Path, inside: &str, mode: &str) -> Result<String, Spec
 pub fn container_spec(plan: &Plan<'_>) -> Result<Value, SpecError> {
     let mut binds = vec![
         format!("{}:{HOME}", plan.volume),
-        bind(&plan.node_dir, NODE_DIR, "")?,
+        bind(&plan.node_dir, NODE_DIR, ":ro")?,
         bind(&plan.tokens_dir, TOKENS_DIR, ":ro")?,
     ];
     if let Some(secrets) = &plan.secrets_dir {

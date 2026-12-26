@@ -195,6 +195,7 @@ fn with<R>(boxed: &str, f: impl FnOnce(&BotRef<'_>) -> R) -> R {
 fn ctx() -> StartContext {
     StartContext {
         runner_token: Some(RunnerToken::new("tok-secret-value")),
+        profile: Some(zuis_core::ProfileName::new("claude").unwrap()),
     }
 }
 
@@ -686,4 +687,195 @@ async fn a_node_with_no_socket_for_runners_makes_the_runtime_unavailable_with_th
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::RuntimeUnavailable);
     assert_eq!(e.message, "state/ is not private");
+}
+
+fn put_secret(state: &Path, profile: &str, file: &str, value: &str) {
+    let dir = state.join("secrets").join(profile);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(file);
+    std::fs::write(&path, value).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[tokio::test]
+async fn a_credential_is_a_file_in_a_read_only_folder_never_in_the_create_body() {
+    let w = world().await;
+    put_secret(
+        w.state.path(),
+        "claude",
+        "claude-oauth-token",
+        "CRED-VALUE-1",
+    );
+    let boxed = create(&w).await;
+    start(&w, &boxed).await.unwrap();
+    let secrets = w.state.path().join("boxes").join(&boxed).join("secrets");
+    assert_eq!(
+        std::fs::read_to_string(secrets.join("claude-oauth-token")).unwrap(),
+        "CRED-VALUE-1"
+    );
+    let m = w.docker.model.lock().unwrap();
+    let body = m.containers[0].spec.to_string();
+    assert!(
+        !body.contains("CRED-VALUE-1"),
+        "the value is in the create body"
+    );
+    assert!(body.contains(&format!("{}:/run/secrets:ro", secrets.display())));
+    // Nothing in Docker's own records holds it either: not in any request we made.
+    assert!(
+        m.log
+            .iter()
+            .all(|r| !r.body.to_string().contains("CRED-VALUE-1"))
+    );
+    // The onboarding seed is asked for, since a Claude token is handed in.
+    assert!(
+        w.link
+            .prepared
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .seed_claude_onboarding
+    );
+}
+
+#[tokio::test]
+async fn no_credential_means_no_secrets_mount_and_no_seed() {
+    let w = world().await;
+    let boxed = create(&w).await;
+    start(&w, &boxed).await.unwrap();
+    let m = w.docker.model.lock().unwrap();
+    assert!(!m.containers[0].spec.to_string().contains("/run/secrets"));
+    assert!(
+        !w.link
+            .prepared
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .seed_claude_onboarding
+    );
+}
+
+#[tokio::test]
+async fn a_grok_key_is_handed_in_but_does_not_seed_claude() {
+    let w = world().await;
+    put_secret(w.state.path(), "claude", "xai-api-key", "XAI-VALUE");
+    let boxed = create(&w).await;
+    start(&w, &boxed).await.unwrap();
+    assert!(
+        !w.link
+            .prepared
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .seed_claude_onboarding
+    );
+    let (b, l) = (bot(), label());
+    let home = PathBuf::from("/h");
+    let r = BotRef {
+        bot: &b,
+        label: &l,
+        engine: EngineKind("herdr"),
+        home: &home,
+        config_dir: None,
+        boxed: Some(&boxed),
+    };
+    let env =
+        w.rt.agent_env(&r, &zuis_core::ProfileName::new("claude").unwrap())
+            .unwrap();
+    assert_eq!(
+        env.from_files,
+        [(
+            "XAI_API_KEY".to_owned(),
+            "/run/secrets/xai-api-key".to_owned()
+        )]
+    );
+    assert!(env.set.is_empty());
+}
+
+#[tokio::test]
+async fn agent_env_names_the_files_and_a_bots_own_overrides_the_profiles() {
+    let w = world().await;
+    put_secret(
+        w.state.path(),
+        "claude",
+        "claude-oauth-token",
+        "profile-value",
+    );
+    let boxed = create(&w).await;
+    let own = w.state.path().join("secrets/bots/zuis-alice-abcd1234");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("claude-oauth-token"), "own-value").unwrap();
+    std::fs::set_permissions(
+        own.join("claude-oauth-token"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    start(&w, &boxed).await.unwrap();
+    let secrets = w.state.path().join("boxes").join(&boxed).join("secrets");
+    assert_eq!(
+        std::fs::read_to_string(secrets.join("claude-oauth-token")).unwrap(),
+        "own-value"
+    );
+    let (b, l) = (bot(), label());
+    let home = PathBuf::from("/h");
+    let r = BotRef {
+        bot: &b,
+        label: &l,
+        engine: EngineKind("herdr"),
+        home: &home,
+        config_dir: None,
+        boxed: Some(&boxed),
+    };
+    let env =
+        w.rt.agent_env(&r, &zuis_core::ProfileName::new("claude").unwrap())
+            .unwrap();
+    assert_eq!(
+        env.from_files,
+        [(
+            "CLAUDE_CODE_OAUTH_TOKEN".to_owned(),
+            "/run/secrets/claude-oauth-token".to_owned()
+        )]
+    );
+    assert!(!format!("{env:?}").contains("own-value"));
+}
+
+#[tokio::test]
+async fn a_credential_others_can_read_stops_the_start_without_printing_it() {
+    let w = world().await;
+    put_secret(w.state.path(), "claude", "claude-oauth-token", "OPEN-VALUE");
+    std::fs::set_permissions(
+        w.state.path().join("secrets/claude/claude-oauth-token"),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    let boxed = create(&w).await;
+    let e = start(&w, &boxed).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::StartFailed);
+    assert!(
+        !e.message.contains("OPEN-VALUE") && e.message.contains("0600"),
+        "{}",
+        e.message
+    );
+    assert!(
+        w.docker.model.lock().unwrap().containers.is_empty(),
+        "no container was made"
+    );
+}
+
+#[tokio::test]
+async fn the_start_line_says_what_the_node_is_like() {
+    let w = world().await;
+    assert_eq!(
+        w.rt.start_line(),
+        "docker: bots run as uid 1000 in the container, user namespace none, same user as zuisd: yes"
+    );
+    let docker = FakeDocker::start().await;
+    let state = tempfile::tempdir().unwrap();
+    let rt = make(&docker, state.path(), FakeLink::new(&docker), None).await;
+    assert_eq!(
+        rt.start_line(),
+        "docker: unavailable, ZUIS_DOCKER_IMAGE is not set"
+    );
 }

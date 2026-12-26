@@ -256,7 +256,7 @@ impl TerminalEngine for HerdrEngine {
     }
 
     async fn start_session(&self, spec: &SessionSpec) -> Result<Found, EngineError> {
-        let line = command_line(&spec.env, &spec.argv)
+        let line = command_line(&spec.env, &spec.env_from_file, &spec.argv)
             .map_err(|e| refused("invalid_command", e.message))?;
         let mut panes = self.find(&spec.label).await?;
         let (pane, processes) = match panes.len() {
