@@ -64,9 +64,13 @@ The protocol is two-way from the start.
 - The runner takes the node's address from `ZUIS_NODE_URL`: `unix:<path>` for a socket that the
   runtime puts in the container, or `wss://<host>` for a runtime that can reach the node only
   over a network, such as a later pod.
-- For `docker`, zuisd listens on `node/state/runner.sock` for runners only. This listener serves
-  the runner route and nothing else: a runner token is refused on the API, and an API credential
-  is refused here.
+- For `docker`, zuisd listens on `node/state/runner/node.sock` for runners only. This listener
+  serves the runner route and nothing else: a runner token is refused on the API, and an API
+  credential is refused here.
+- The folder `node/state/runner/` is mounted into the container at `/run/zuis/node/`, and
+  `ZUIS_NODE_URL` is `unix:/run/zuis/node/node.sock`. A folder is mounted, not the socket file: a
+  socket file mounted on its own keeps its old inode, so a runner could never reconnect after zuisd
+  restarts. The folder holds nothing else.
 - Every frame is one JSON text message, framed as above.
 - The runner sends `bot.hello` first. Later it may send `term.changed` unasked.
 - A part of a file (`files.read`) is sent as base64, at most 16 MiB a request, the limit of a Herdr
@@ -84,6 +88,7 @@ Each name is the call it makes, in its group.
 | `files.realpath`, `files.stat`, `files.list`, `files.read` | the `BotFiles` calls (`CORE-11`): a resolved path; an lstat with a type; entries with their stat; a part of a file from an offset, at most 16 MiB |
 | `files.clear_hook_log` | empty the hook log before a start (`CORE-10`) |
 | `bot.provision` | make the home: `git init`, the instruction file, `.gitignore` (`SERVER-4`) |
+| `bot.prepare { seed_claude_onboarding }` | sent by zuisd at every start, before the agent starts; with `seed_claude_onboarding`, merge `hasCompletedOnboarding: true` into the agent's `.claude.json`, keeping every other key; it sets no folder trust (`PRN-3`, `PRN-14`) |
 | `bot.status` | the runner's version, and whether Herdr answers |
 
 The runner also sends one request of its own, `bot.send`: a send of its bot's `zuis send`, which the
@@ -92,7 +97,9 @@ The bot's `zuis` reaches the runner on a socket inside the runtime, `/run/zuis/r
 in `ZUIS_URL`. There the runner takes a send and nothing else; any other command is refused.
 
 A path must lie in the home, the agent's config directory or the hook log, after links are
-resolved; anything else is refused. The runner writes nothing else.
+resolved; anything else is refused. The runner writes only three things: the emptied hook log
+(`files.clear_hook_log`), the home at the first start (`bot.provision`), and the merge of
+`bot.prepare`.
 
 ## The token
 

@@ -19,8 +19,9 @@ the runtime is unavailable: `GET /v1/runtimes` says why, a create with it is
 ## Names
 
 - A container and its volume have their own name, `zuis-box-<8 hex digits>`, made with the bot.
-  Both carry the Docker labels `zuis.box`, `zuis.bot` and `zuis.label`, so the bot's labels find
-  them as the lifecycle rules say (`CORE-11`).
+  Both carry the Docker labels `zuis.box`, `zuis.bot`, `zuis.label` and `zuis.prefix` (the prefix
+  the names were made with, below), so the bot's labels find them as the lifecycle rules say
+  (`CORE-11`).
 - The record keeps the name in the column `box`, added in `0004_runtime.sql` with `runtime`
   (`CORE-11`).
 - zuisd touches no container or volume without these labels.
@@ -37,8 +38,9 @@ the runtime is unavailable: `GET /v1/runtimes` says why, a create with it is
 | Image | `ZUIS_DOCKER_IMAGE`, by default `zuis-runtime:<zuis version>` |
 | Volume | one per container, holding the home folder of the container's user (see the layout below) |
 | User, rights, network | see the hardening below |
-| Node socket | `node/state/runner.sock` mounted at `/run/zuis/node.sock` |
-| Tokens | a folder of token files, one per bot, mounted read-only at `/run/zuis/tokens/` (`RUNNER-1`) |
+| Node socket | the folder `node/state/runner/`, which holds only zuisd's `node.sock`, mounted at `/run/zuis/node/`; `ZUIS_NODE_URL` is `unix:/run/zuis/node/node.sock` (`RUNNER-1`) |
+| Tokens | the container's own folder `node/state/boxes/<box>/tokens/`, with a file per bot of that container, mounted read-only at `/run/zuis/tokens/` (`RUNNER-1`), so no container sees another bot's token |
+| Credentials | the container's own folder `node/state/boxes/<box>/secrets/`, mounted read-only at `/run/secrets/` (below) |
 | The bot's `zuis` | `ZUIS_URL` names the runner's socket, `/run/zuis/runner.sock`, for sends only (`RUNNER-1`) |
 | Limits | none set by zuis in 0.7 |
 
@@ -193,15 +195,16 @@ What was tried in a container:
 - This keeps the credential out of `docker inspect`, not from the bot: the agent can read the
   mounted file and its own environment.
 - When zuis hands Claude Code a token, it also sets `hasCompletedOnboarding` in the agent's
-  `.claude.json`: an option of the provider, which zuis may set (`PRN-14`). Trusting a folder stays
-  the user's answer (`PRN-3`).
+  `.claude.json`, through `bot.prepare` at every start (`RUNNER-1`): an option of the provider,
+  which zuis may set (`PRN-14`). Trusting a folder stays the user's answer (`PRN-3`).
 
 ## Proposed: where the credential is kept
 
 - The files are kept in `ZUIS_HOME/node/state/secrets/<profile>/` (folder `0700`, files `0600`),
   and a bot's own in a folder of the bot.
-- A container gets one folder, mounted read-only at `/run/secrets/`, with a file per credential it
-  needs, so that a later shared container can add a file without a new mount (see above).
+- A container gets its own folder, `node/state/boxes/<box>/secrets/`, mounted read-only at
+  `/run/secrets/`, with a file per credential it needs, so that a later shared container can add a
+  file without a new mount (see above).
 
 ## The image
 
