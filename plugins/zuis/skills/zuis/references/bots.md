@@ -49,7 +49,7 @@ done to a bot the person did not name.
   it ends the agent. "Yes" is the second: `Down`, `Enter`.
 - **A permission card** ("Do you want to proceed?") before a command the agent wants to run, in the
   permission mode `manual`. A bot that runs `zuis send` meets it too, once, unless the person lets
-  the command through for good in the card, or chooses a looser permission mode (section 6).
+  the command through for good in the card, or chooses a looser permission mode (section 6 of SKILL.md).
 
 Do not answer these for another bot, and do not answer your own: tell the person. The choice
 decides what the agent may run, and what a folder may run on their machine.
