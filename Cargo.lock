@@ -2055,6 +2055,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "zuis-docker"
+version = "0.6.0"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tower-service",
+ "uuid",
+]
+
+[[package]]
 name = "zuis-grok"
 version = "0.6.0"
 dependencies = [

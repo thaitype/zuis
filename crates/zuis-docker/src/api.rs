@@ -1,0 +1,316 @@
+//! The small part of the Docker Engine API that zuisd uses. Types read only the fields we
+//! need and ignore the rest, so a newer Docker does not break them. Fields used exist
+//! since API 1.41.
+
+use std::collections::{BTreeMap, HashMap};
+
+use http::Method;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::socket::{DockerError, Engine, Reply};
+
+const NO_BODY: Option<&()> = None;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct VersionInfo {
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub api_version: String,
+    #[serde(default, rename = "MinAPIVersion")]
+    pub min_api_version: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Info {
+    #[serde(default)]
+    pub security_options: Vec<String>,
+    #[serde(default)]
+    pub runtimes: HashMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct ImageInfo {
+    pub id: String,
+    #[serde(default)]
+    pub config: ImageConfig,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct ImageConfig {
+    #[serde(default)]
+    pub user: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct VolumeInfo {
+    pub name: String,
+    #[serde(default)]
+    pub labels: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct ContainerSummary {
+    pub id: String,
+    #[serde(default)]
+    pub names: Vec<String>,
+    #[serde(default)]
+    pub labels: Option<BTreeMap<String, String>>,
+    #[serde(default, rename = "ImageID")]
+    pub image_id: String,
+    #[serde(default)]
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct ContainerInspect {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// The id of the image the container was made from.
+    #[serde(default)]
+    pub image: String,
+    #[serde(default)]
+    pub config: ContainerConfig,
+    #[serde(default)]
+    pub state: ContainerState,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct ContainerConfig {
+    #[serde(default)]
+    pub labels: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct ContainerState {
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub running: bool,
+}
+
+fn read<T: for<'de> Deserialize<'de>>(reply: &Reply) -> Result<T, DockerError> {
+    serde_json::from_slice(&reply.body).map_err(|e| DockerError::Malformed(e.to_string()))
+}
+
+fn fail(reply: &Reply) -> DockerError {
+    #[derive(Deserialize)]
+    struct Msg {
+        message: String,
+    }
+    let message = serde_json::from_slice::<Msg>(&reply.body)
+        .map(|m| m.message)
+        .unwrap_or_else(|_| {
+            String::from_utf8_lossy(&reply.body)
+                .chars()
+                .take(200)
+                .collect()
+        });
+    DockerError::Status {
+        status: reply.status,
+        message,
+    }
+}
+
+/// The `filters` query value: every label must match (`key` or `key=value`).
+pub fn label_filter(labels: &[String]) -> String {
+    json!({ "label": labels }).to_string()
+}
+
+impl Engine {
+    pub async fn version(&self) -> Result<VersionInfo, DockerError> {
+        let r = self.call(Method::GET, "/version", &[], NO_BODY).await?;
+        if r.status != 200 {
+            return Err(fail(&r));
+        }
+        read(&r)
+    }
+
+    pub async fn info(&self) -> Result<Info, DockerError> {
+        let r = self.call(Method::GET, "/info", &[], NO_BODY).await?;
+        if r.status != 200 {
+            return Err(fail(&r));
+        }
+        read(&r)
+    }
+
+    /// `None` when Docker has no such image.
+    pub async fn image_inspect(&self, name: &str) -> Result<Option<ImageInfo>, DockerError> {
+        let r = self
+            .call(
+                Method::GET,
+                &format!("/images/{}/json", crate::socket::encode(name)),
+                &[],
+                NO_BODY,
+            )
+            .await?;
+        match r.status {
+            200 => read(&r).map(Some),
+            404 => Ok(None),
+            _ => Err(fail(&r)),
+        }
+    }
+
+    pub async fn volume_create(
+        &self,
+        name: &str,
+        labels: &BTreeMap<String, String>,
+    ) -> Result<(), DockerError> {
+        let body = json!({ "Name": name, "Labels": labels });
+        let r = self
+            .call(Method::POST, "/volumes/create", &[], Some(&body))
+            .await?;
+        if r.status == 201 || r.status == 200 {
+            Ok(())
+        } else {
+            Err(fail(&r))
+        }
+    }
+
+    pub async fn volume_list(&self, filters: &str) -> Result<Vec<VolumeInfo>, DockerError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct List {
+            #[serde(default)]
+            volumes: Option<Vec<VolumeInfo>>,
+        }
+        let r = self
+            .call(Method::GET, "/volumes", &[("filters", filters)], NO_BODY)
+            .await?;
+        if r.status != 200 {
+            return Err(fail(&r));
+        }
+        Ok(read::<List>(&r)?.volumes.unwrap_or_default())
+    }
+
+    /// Removes a volume. A volume that is already gone is not an error.
+    pub async fn volume_remove(&self, name: &str) -> Result<(), DockerError> {
+        let r = self
+            .call(
+                Method::DELETE,
+                &format!("/volumes/{}", crate::socket::encode(name)),
+                &[],
+                NO_BODY,
+            )
+            .await?;
+        match r.status {
+            204 | 404 => Ok(()),
+            _ => Err(fail(&r)),
+        }
+    }
+
+    pub async fn container_create(&self, name: &str, body: &Value) -> Result<String, DockerError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Created {
+            id: String,
+        }
+        let r = self
+            .call(
+                Method::POST,
+                "/containers/create",
+                &[("name", name)],
+                Some(body),
+            )
+            .await?;
+        if r.status != 201 {
+            return Err(fail(&r));
+        }
+        Ok(read::<Created>(&r)?.id)
+    }
+
+    pub async fn container_start(&self, id: &str) -> Result<(), DockerError> {
+        let r = self
+            .call(
+                Method::POST,
+                &format!("/containers/{id}/start"),
+                &[],
+                NO_BODY,
+            )
+            .await?;
+        // 304: already started.
+        if matches!(r.status, 204 | 304) {
+            Ok(())
+        } else {
+            Err(fail(&r))
+        }
+    }
+
+    pub async fn container_stop(&self, id: &str, seconds: u32) -> Result<(), DockerError> {
+        let t = seconds.to_string();
+        let r = self
+            .call(
+                Method::POST,
+                &format!("/containers/{id}/stop"),
+                &[("t", &t)],
+                NO_BODY,
+            )
+            .await?;
+        // 304: already stopped; 404: gone.
+        if matches!(r.status, 204 | 304 | 404) {
+            Ok(())
+        } else {
+            Err(fail(&r))
+        }
+    }
+
+    pub async fn container_remove(&self, id: &str) -> Result<(), DockerError> {
+        let r = self
+            .call(
+                Method::DELETE,
+                &format!("/containers/{id}"),
+                &[("force", "true")],
+                NO_BODY,
+            )
+            .await?;
+        if matches!(r.status, 204 | 404) {
+            Ok(())
+        } else {
+            Err(fail(&r))
+        }
+    }
+
+    pub async fn container_inspect(
+        &self,
+        id: &str,
+    ) -> Result<Option<ContainerInspect>, DockerError> {
+        let r = self
+            .call(Method::GET, &format!("/containers/{id}/json"), &[], NO_BODY)
+            .await?;
+        match r.status {
+            200 => read(&r).map(Some),
+            404 => Ok(None),
+            _ => Err(fail(&r)),
+        }
+    }
+
+    /// Every container, running or not, that has all the labels in `filters`.
+    pub async fn container_list(
+        &self,
+        filters: &str,
+    ) -> Result<Vec<ContainerSummary>, DockerError> {
+        let r = self
+            .call(
+                Method::GET,
+                "/containers/json",
+                &[("all", "true"), ("filters", filters)],
+                NO_BODY,
+            )
+            .await?;
+        if r.status != 200 {
+            return Err(fail(&r));
+        }
+        read(&r)
+    }
+}
