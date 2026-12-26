@@ -2080,6 +2080,7 @@ dependencies = [
  "tokio",
  "tower-service",
  "uuid",
+ "zuis-claude",
  "zuis-core",
  "zuis-runner-proto",
 ]

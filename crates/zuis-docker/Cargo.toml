@@ -25,6 +25,7 @@ tower-service.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+zuis-claude.workspace = true
 hyper = { workspace = true, features = ["server"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["fs"] }

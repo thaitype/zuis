@@ -9,10 +9,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use fake_docker::FakeDocker;
 use serde_json::json;
-use zuis_core::terminal::{BotLabel, EngineKind};
+use zuis_core::terminal::{
+    AgentKind, BotLabel, EngineKind, NoEngine, SessionStore, TerminalEngine,
+};
 use zuis_core::{
-    Availability, BotName, BotRef, CoreError, ErrorCode, NewBot, RunnerToken, Runtime,
-    RuntimeStatus, StartContext,
+    Availability, BotFiles, BotName, BotRef, CoreError, ErrorCode, NewBot, NoFiles, RunnerToken,
+    Runtime, RuntimeStatus, StartContext,
 };
 use zuis_docker::{DockerConfig, DockerRuntime, RunnerLink};
 use zuis_runner_proto::calls::{PrepareReq, ProvisionReq, ProvisionRes};
@@ -78,6 +80,25 @@ impl RunnerLink for FakeLink {
         self.calls.lock().unwrap().push("prepare".into());
         self.prepared.lock().unwrap().push(req);
         Ok(())
+    }
+    fn engine(&self, _bot: &BotName) -> Arc<dyn TerminalEngine> {
+        Arc::new(NoEngine("a fake link".into()))
+    }
+    fn files(&self, _bot: &BotName) -> Arc<dyn BotFiles> {
+        Arc::new(NoFiles)
+    }
+    fn sessions(
+        &self,
+        bot: &BotName,
+        kind: &Arc<dyn AgentKind>,
+        hook_log: PathBuf,
+    ) -> Option<Arc<dyn SessionStore>> {
+        self.calls.lock().unwrap().push(format!(
+            "sessions {bot} {} {}",
+            kind.name(),
+            hook_log.display()
+        ));
+        None
     }
 }
 
@@ -599,4 +620,34 @@ async fn the_hook_log_is_in_zuiss_own_state_in_the_container() {
     );
     assert_eq!(w.rt.name().as_str(), "docker");
     assert_eq!(w.rt.engine_kind(), Some(EngineKind("herdr")));
+}
+
+/// The terminal, the files and the readers are the link's, bot by bot: the
+/// runtime hands out what the link gives, and tells it where the hook log is.
+#[tokio::test]
+async fn the_terminal_the_files_and_the_readers_are_the_links() {
+    let w = world().await;
+    let boxed = create(&w).await;
+    let kind: Arc<dyn AgentKind> = Arc::new(zuis_claude::ClaudeCode::new());
+    let (b, l) = (bot(), label());
+    let home = PathBuf::from("/home/zuis/.zuis/node/bots/alice");
+    let r = BotRef {
+        bot: &b,
+        label: &l,
+        engine: EngineKind("herdr"),
+        home: &home,
+        config_dir: None,
+        boxed: Some(&boxed),
+    };
+    let engine = w.rt.engine(&r).await.unwrap();
+    assert!(
+        matches!(engine.check().await, Err(zuis_core::terminal::EngineError::Unavailable(m)) if m == "a fake link")
+    );
+    assert!(w.rt.files(&r).await.is_ok());
+    assert!(w.rt.sessions(&r, &kind).await.unwrap().is_none());
+    let want = format!(
+        "sessions alice claude-code /home/zuis/.zuis/node/state/sessions/{}.jsonl",
+        l.0
+    );
+    assert!(w.link.calls().contains(&want), "{:?}", w.link.calls());
 }

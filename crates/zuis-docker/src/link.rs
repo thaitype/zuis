@@ -1,10 +1,13 @@
 //! What the Docker runtime needs of the connection with the runner in a container. The node's
 //! side of the runner protocol (R3c) implements it; the tests use a fake.
 
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use zuis_core::{BotName, CoreError};
+use zuis_core::terminal::{AgentKind, SessionStore, TerminalEngine};
+use zuis_core::{BotFiles, BotName, CoreError};
 use zuis_runner_proto::calls::{PrepareReq, ProvisionReq, ProvisionRes};
 
 #[async_trait]
@@ -19,4 +22,17 @@ pub trait RunnerLink: Send + Sync {
     async fn provision(&self, bot: &BotName, req: ProvisionReq) -> Result<ProvisionRes, CoreError>;
     /// `bot.prepare`: at every start, before the agent.
     async fn prepare(&self, bot: &BotName, req: PrepareReq) -> Result<(), CoreError>;
+    /// The bot's terminal, through its runner. Every call is `Unavailable` while no runner is
+    /// connected.
+    fn engine(&self, bot: &BotName) -> Arc<dyn TerminalEngine>;
+    /// The bot's files, through its runner.
+    fn files(&self, bot: &BotName) -> Arc<dyn BotFiles>;
+    /// The kind's reader of the bot's conversations, run by its runner. `hook_log` is the path of
+    /// the bot's hook log in the container.
+    fn sessions(
+        &self,
+        bot: &BotName,
+        kind: &Arc<dyn AgentKind>,
+        hook_log: PathBuf,
+    ) -> Option<Arc<dyn SessionStore>>;
 }

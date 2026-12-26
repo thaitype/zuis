@@ -100,3 +100,39 @@ pub trait TerminalEngine: Send + Sync {
         request: &ScreenRequest,
     ) -> Result<ScreenText, EngineError>;
 }
+
+/// An engine that cannot be reached: every call is `Unavailable`. What a
+/// runtime has before its runner has joined.
+#[derive(Debug, Clone)]
+pub struct NoEngine(pub String);
+
+#[async_trait]
+impl TerminalEngine for NoEngine {
+    fn kind(&self) -> EngineKind {
+        EngineKind("herdr")
+    }
+    async fn check(&self) -> Result<EngineInfo, EngineError> {
+        Err(EngineError::Unavailable(self.0.clone()))
+    }
+    async fn find(&self, _: &BotLabel) -> Result<Vec<Found>, EngineError> {
+        Err(EngineError::Unavailable(self.0.clone()))
+    }
+    async fn start_session(&self, _: &SessionSpec) -> Result<Found, EngineError> {
+        Err(EngineError::Unavailable(self.0.clone()))
+    }
+    async fn stop_session(&self, _: &SessionRef) -> Result<(), EngineError> {
+        Err(EngineError::Unavailable(self.0.clone()))
+    }
+    async fn submit(&self, _: &SessionRef, _: &str) -> Result<(), EngineError> {
+        Err(EngineError::Unavailable(self.0.clone()))
+    }
+    async fn send_keys(&self, _: &SessionRef, _: &[Input]) -> Result<(), EngineError> {
+        Err(EngineError::Unavailable(self.0.clone()))
+    }
+    async fn resize(&self, _: &SessionRef, _: PaneSize) -> Result<(), EngineError> {
+        Err(EngineError::Unavailable(self.0.clone()))
+    }
+    async fn peek(&self, _: &SessionRef, _: &ScreenRequest) -> Result<ScreenText, EngineError> {
+        Err(EngineError::Unavailable(self.0.clone()))
+    }
+}

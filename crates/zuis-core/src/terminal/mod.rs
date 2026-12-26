@@ -12,7 +12,7 @@ mod typing;
 pub use agent::{Host, TerminalAgent, Timing, engine_error};
 pub use cmdline::{command_line, quote};
 pub use engine::{
-    EngineError, EngineInfo, Found, SessionRef, SessionSpec, StateHint, TerminalEngine,
+    EngineError, EngineInfo, Found, NoEngine, SessionRef, SessionSpec, StateHint, TerminalEngine,
     only_a_shell,
 };
 pub use kind::{

@@ -1,7 +1,6 @@
 //! `DockerRuntime`: a bot in a container of its own, reached through the runner in it
 //! (DOCKER-1, CORE-11). The lifecycle, the status and the facts of the runtime are here; the
-//! terminal, the files and the readers are the runner link's (R3c) and answer `Unavailable`
-//! until it is joined.
+//! terminal, the files and the readers are the runner link's (R3c).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -379,26 +378,23 @@ impl Runtime for DockerRuntime {
         }
     }
 
-    async fn engine(&self, _bot: &BotRef<'_>) -> Result<Arc<dyn TerminalEngine>, EngineError> {
-        Err(EngineError::Unavailable(
-            "the runner link is not joined yet".into(),
-        ))
+    async fn engine(&self, bot: &BotRef<'_>) -> Result<Arc<dyn TerminalEngine>, EngineError> {
+        Ok(self.link.engine(bot.bot))
     }
 
-    async fn files(&self, _bot: &BotRef<'_>) -> Result<Arc<dyn BotFiles>, EngineError> {
-        Err(EngineError::Unavailable(
-            "the runner link is not joined yet".into(),
-        ))
+    async fn files(&self, bot: &BotRef<'_>) -> Result<Arc<dyn BotFiles>, EngineError> {
+        Ok(self.link.files(bot.bot))
     }
 
     async fn sessions(
         &self,
-        _bot: &BotRef<'_>,
-        _kind: &Arc<dyn AgentKind>,
+        bot: &BotRef<'_>,
+        kind: &Arc<dyn AgentKind>,
     ) -> Result<Option<Arc<dyn SessionStore>>, EngineError> {
-        Err(EngineError::Unavailable(
-            "the runner link is not joined yet".into(),
-        ))
+        let log = self
+            .hook_log_dir(bot)
+            .join(format!("{}.jsonl", bot.label.0));
+        Ok(self.link.sessions(bot.bot, kind, log))
     }
 
     fn hook_log_dir(&self, _bot: &BotRef<'_>) -> PathBuf {
