@@ -184,11 +184,15 @@ not connected is `unknown`. `gone` is checked for a `docker` bot also when its s
 | `SessionStore` of `zuis-claude` and `zuis-grok` reads the disk | `files`; the store becomes async |
 | starting the Herdr server (`HERDR-3`) | the Local runtime |
 
-What a kind reads stays in the kind, in the node, over `BotFiles` (above). Grok's `session.sqlite`
-is read from a copy of the database and its WAL file. The send gate, the send log, auth and the
-registry stay where they are.
+The send gate, the send log, auth and the registry stay where they are.
 
-## Proposed: the record
+## Files cross as bytes
+
+What a kind reads stays in the kind, in the node, over `BotFiles` (above). A runner hands over
+bytes, at most 16 MiB a read (`RUNNER-1`). Grok's `session.sqlite` is read from a copy of the
+database and its WAL file.
+
+## The record
 
 A bot's record gains `runtime`, `local` or `docker`, set at create and never changed. The table
 `bots` gets the column `runtime` in the schema file after the one of 0.6; every bot of 0.6 gets
@@ -197,7 +201,7 @@ found by their Docker labels, so nothing else needs to be stored (see the lifecy
 
 A bot cannot change its runtime in 0.7: its home would have to move.
 
-## Proposed: API, CLI and web UI
+## API, CLI and web UI
 
 - `POST /v1/bots` takes an optional `runtime`, `local` by default. An unknown one is 422
   `runtime_unknown`; one that this node does not offer now is 503 `runtime_unavailable`. `home`
@@ -218,7 +222,7 @@ A bot cannot change its runtime in 0.7: its home would have to move.
 - A web UI for approvals.
 - Switching a live bot from one kind to another.
 
-## Proposed: the order of work
+## The order of work
 
 1. R1: these specs.
 2. R2: the Local runtime through the adapter, with no change a user can see.

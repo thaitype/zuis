@@ -49,7 +49,7 @@ The protocol is two-way from the start.
 `zuis-runner` is the binary. The wire types are in `zuis-runner-proto`, which the node uses too
 (`CORE-11`).
 
-## Proposed: transport
+## Transport
 
 - One WebSocket per bot, opened by the runner to the node.
 - The runner takes the node's address from `ZUIS_NODE_URL`: `unix:<path>` for a socket that the
@@ -80,7 +80,7 @@ in `ZUIS_URL`. There the runner takes a send and nothing else; any other command
 A path must lie in the home, the agent's config directory or the hook log, after links are
 resolved; anything else is refused. The runner writes nothing else.
 
-## Proposed: the token
+## The token
 
 - zuisd makes a new token for a bot at each start of its runtime: 32 random bytes.
 - It keeps only their sha256, in a table `runner_tokens` with one row per bot. A new token
@@ -94,7 +94,7 @@ resolved; anything else is refused. The runner writes nothing else.
 The agent runs as the same user as the runner, so it can read the token. With it, it can only be
 its own runner: show the node its own screen and files. This goes in `docs/limitations.md`.
 
-## Proposed: connecting and reconnecting
+## Connecting and reconnecting
 
 - `bot.hello` holds the protocol version, the runner's version, the bot's name and the uid the
   runner runs as (`CORE-11`). On a reconnect, its `resume_from` is the next `seq` the runner will
@@ -113,7 +113,7 @@ While no runner is connected and the runtime runs:
 - A send whose connection breaks after the request was written is `Lost`. Its outcome is
   `uncertain`, and so is its row in the send log (`CORE-4`).
 
-## Proposed: versions
+## Versions
 
 - The protocol has a version, a whole number. The node speaks exactly its own.
 - A `bot.hello` with another protocol version gets a close that names the version wanted. The bot is
@@ -125,11 +125,12 @@ While no runner is connected and the runtime runs:
 - A runner of another zuis version that speaks the same protocol is accepted, and zuisd logs both
   versions.
 
-## Proposed: following the terminal live
+## Following the terminal live
 
 The events socket keeps its contract (`SERVER-1`). For a bot with a runner, zuisd looks every
 250 ms through the runner, as it looks at Herdr today. A `term.changed` message from the runner may
 replace this later; it is not needed in 0.7.
 
-The names of the messages in each group, the fields beside the frame, and what the node does with
-a gap are Proposed; the frame and the groups are decided (above).
+Still Proposed: the names of the messages in each group, the fields beside the frame, the uid in
+`bot.hello` (`CORE-11`), and what the node does with a gap. The frame and the groups are decided
+(above).

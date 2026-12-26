@@ -9,7 +9,7 @@ A draft for 0.7. Sections whose heading starts with "Proposed" are open; the res
 The Docker runtime runs one bot per container. A container image is added for it. The container
 opens no port: the runner inside connects out to the node (`RUNNER-1`).
 
-## Proposed: the crate and Docker
+## The crate and Docker
 
 `zuis-docker` speaks to the Docker Engine API on its socket: `DOCKER_HOST`, else
 `/var/run/docker.sock`. At start zuisd asks Docker for its version. When Docker does not answer,
@@ -21,7 +21,11 @@ the runtime is unavailable: `GET /v1/runtimes` says why, a create with it is
 - A bot's container and its volume are named after its label, `zuis-<bot>-<8 hex digits>`
   (`CORE-2`). Both carry the Docker labels `zuis.bot` and `zuis.label`.
 - zuisd touches no container or volume without both labels.
-- `ZUIS_DOCKER_PREFIX` replaces the leading `zuis-`; the tests use `zuis-test-`.
+
+## The prefix
+
+`ZUIS_DOCKER_PREFIX` replaces the leading `zuis-` of every name zuisd gives in Docker; the tests use
+`zuis-test-`.
 
 ## Proposed: the container
 
@@ -47,6 +51,7 @@ Every container zuisd makes has:
 - no published port, and no Docker socket.
 
 The network is Docker's default network. The container is not limited in what it reaches outside.
+zuis sets no CPU or memory limit in 0.7.
 
 ## What the container keeps apart
 
@@ -144,7 +149,7 @@ Nothing here is needed by the node core: the volume is one claim of storage, the
 and the runner reaches the node by `ZUIS_NODE_URL`. A runtime with one pod per bot can give the
 same three things.
 
-## Proposed: tests
+## Tests
 
 | Runs | Without Docker | With Docker |
 | --- | --- | --- |
