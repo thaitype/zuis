@@ -50,4 +50,5 @@ or another bot, is the person's decision. A bot cannot change a profile with the
   to a background process that zuis cannot see.
 - A short text for the agent, with its name and how to answer a `<sender>` message: for Claude Code
   through a `SessionStart` hook (so also after `/clear` and compaction), for Grok through its
-  `--rules` flag, joined with the `--rules` of the profile if it has one. `zuis guide` prints more.
+  `--rules` flag, joined with the `--rules` of the profile if it has one; Grok takes it only when a
+  conversation begins, so a continued Grok bot keeps the text it began with. `zuis guide` prints more.

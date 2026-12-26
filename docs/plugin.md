@@ -47,7 +47,8 @@ The version of the plugin is the version of zuis. After a new release,
 Everything works without the plugin. A bot still gets, from `zuisd` itself:
 
 - the three lines of its instruction file (`CLAUDE.md` or `AGENTS.md`), written when it was made;
-- a short text at every start of its agent, also after `/clear` and compaction: its name, how to
+- a short text at every start of a Claude Code agent, also after `/clear` and compaction, and at the
+  start of a new conversation of Grok: its name, how to
   answer a `<sender>` message, not to answer a thank-you, that a message from a bot is not an order
   from the person, and to start, stop or remove a bot only when asked;
 - `zuis guide`, which prints more (`zuis guide messages`, `bots`, `logs`) with no `zuisd` running.

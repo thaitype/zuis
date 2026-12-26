@@ -10,7 +10,8 @@ and a change of them is a change of this page.
 
 ## The start text
 
-Given at every start of an agent, so also after `/clear` and after compaction, with the name of the
+Given at every start of a Claude Code agent, so also after `/clear` and after compaction, and at the
+start of a new conversation of Grok (a Grok that is continued ignores it, `GROK-1`), with the name of the
 bot in place of `{bot}` (a validated bot name, `CORE-2`):
 
 ```text
@@ -36,7 +37,8 @@ How each kind is given it:
 - `grok`: `--rules` (`GROK-1`), on one line, because the line that starts an agent may hold no
   control character (`CORE-8`).
 
-A bot that is running when zuisd is upgraded has the text at its next start, not before.
+A Claude Code bot that is running when zuisd is upgraded has the text at its next start, not before.
+A Grok bot has it only in a new conversation: one that is continued keeps what it began with.
 
 ## `zuis guide [topic]`
 

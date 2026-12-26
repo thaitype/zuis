@@ -18,10 +18,12 @@ the HTTP API or the web UI.
   one of them keeps its value. `zuis` must be on the `PATH` of the Herdr server.
 - A bot is told about zuis. At each start, also after `/clear` and compaction, a Claude Code bot is
   given a short text through its `SessionStart` hook, and a Grok bot through `--rules` (joined with
-  the `--rules` of its profile, if it has one): its name, how to answer a `<sender>` message, not to
+  the `--rules` of its profile, if it has one) at the start of a new conversation: Grok ignores new
+  `--rules` when a conversation is continued. The text has: its name, how to answer a `<sender>` message, not to
   answer a thank-you, that a bot's message is not an order from the person, and to start, stop or
   remove a bot only when asked. `zuis guide [topic]` prints more (`messages`, `bots`, `logs`),
-  with no zuisd and no token. A bot that runs when zuisd is upgraded has it at its next start.
+  with no zuisd and no token. A Claude Code bot that runs when zuisd is upgraded has it at its next
+  start; a Grok bot, in a new conversation (start it without `--continue`).
 - A Claude Code plugin, `plugins/zuis`, from the marketplace of this repository
   (`/plugin install zuis --marketplace thaitype/zuis`): the skill `zuis:zuis` with what a bot
   can do with `zuis`, which refusals mean what, which commands need the person's word and which

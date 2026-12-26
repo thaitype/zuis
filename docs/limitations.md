@@ -43,7 +43,8 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
   message.
 - **A bot made before 0.6 has no word about the sender tag in its instruction file,** which was
   written when it was made. It learns what `<sender>NAME</sender>` means from the start text that
-  zuisd gives at each start, so at its next start.
+  zuisd gives: at its next start for Claude Code, and for Grok only in a new conversation (start it
+  without `--continue`).
 - **`zuisd` does not find the `zuis` command for a bot.** It sets `ZUIS_URL` and `ZUIS_HOME` in each
   bot, but `zuis` must be on the `PATH` of the Herdr server, which `zuisd` starts with its own
   environment.
@@ -116,8 +117,11 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
   transcript is refused.
 - **The transcript of a bot with a permission card** can miss the step that waits.
 - **The text a bot is told about zuis is given with `--rules`.** If the profile command has its own
-  `--rules`, `zuis` joins the two into one, the profile's first. A bot that runs when `zuisd` is
-  upgraded has the new text at its next start.
+  `--rules`, `zuis` joins the two into one, the profile's first. Grok takes `--rules` when a
+  conversation begins and ignores new ones when it is continued, so a Grok bot has a changed text,
+  or the text at all if it was made before 0.6, only in a new conversation: start it without
+  `--continue`. A bot that is continued keeps the text its conversation began with, and a bot of 0.5
+  may answer another bot in its own pane instead of with `zuis send`.
 - **`zuis` does not stop Grok from updating itself.** Grok's own setting applies.
 - **A narrow terminal** has not been tried with real Grok.
 

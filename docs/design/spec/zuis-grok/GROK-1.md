@@ -35,8 +35,11 @@ is never the newest one (`crates/zuis-grok/src/sessions.rs`).
 ## The start text
 
 Proposed. Every start of Grok has `--rules` with the start text of `CLI-4` on one line, the sentences
-joined by spaces. Grok adds it to its system prompt, for the session, at each start and each
-continue (measured on 2.0.25). Grok keeps only the last `--rules` it is given, so when the command of
+joined by spaces. Grok takes `--rules` into its system prompt when a conversation begins, and
+ignores new ones when the conversation is continued (measured on 2.0.25: begun with one text and
+continued with another, it knew the first). So a changed start text, or changed `--rules` of the
+profile, reaches a Grok bot only in a new conversation; a start with `--continue` or `--session`
+keeps the text the conversation began with, and a bot of 0.5 that is continued has none. Grok keeps only the last `--rules` it is given, so when the command of
 the profile has one, zuis reads it (as `--rules TEXT` or `--rules=TEXT`; of two the last counts,
 as it does for Grok) and gives one `--rules` that holds the text of the profile, a space, and ours.
 `--rules` of Grok takes text only; its `--help` names no file form.
