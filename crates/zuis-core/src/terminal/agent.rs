@@ -434,6 +434,7 @@ impl AgentProvider for TerminalAgent {
                 (StartMode::Continue, None) => Conversation::Continue,
             },
             label: &terminal.label.0,
+            bot: binding.bot.as_str(),
         })?;
         let (mut argv, mut env, agent_session) = (launch.argv, launch.env, launch.session);
         // So that the CLI the agent runs names the bot it runs in (CORE-8).

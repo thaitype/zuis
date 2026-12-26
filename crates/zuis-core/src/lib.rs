@@ -6,6 +6,7 @@ pub mod binding;
 pub mod command;
 mod core;
 pub mod error;
+pub mod guide;
 pub mod key;
 pub mod name;
 pub mod profile;
