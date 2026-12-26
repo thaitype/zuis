@@ -257,6 +257,7 @@ tries_per_minute = 30
 
 - [The Claude Code plugin](docs/plugin.md): a skill that teaches a bot what it can do with `zuis`;
   install it with `/plugin install zuis --marketplace thaitype/zuis`
+- [The Docker runtime](docs/docker.md): run a bot in a container, with an image of your own;
 - [Limitations](docs/limitations.md): what `zuis` does not do, and what has not been tried
 - [Security](SECURITY.md): how to report a problem, and what `zuisd` protects
 - [Design documents](docs/design/README.md): what zuis keeps true and how each part behaves
