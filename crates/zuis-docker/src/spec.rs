@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
+use zuis_runner_proto::paths;
 
 /// Where the volume is mounted: the home of the container's user.
 pub const HOME: &str = "/home/zuis";
 /// The folder of zuisd's runner socket, mounted from the node (the folder, not the socket
 /// file: zuisd makes its socket again at each start, and a mounted file would go stale).
-pub const NODE_DIR: &str = "/run/zuis/node";
-pub const NODE_URL: &str = "unix:/run/zuis/node/node.sock";
+pub use zuis_runner_proto::paths::NODE_MOUNT as NODE_DIR;
 pub const TOKENS_DIR: &str = "/run/zuis/tokens";
 pub const SECRETS_DIR: &str = "/run/secrets";
 /// A tmpfs: the sockets of the runner and of Herdr live here, outside the volume.
@@ -29,6 +29,10 @@ pub struct Plan<'a> {
     /// The uid and gid of the image's user, for the tmpfs.
     pub image_uid: u32,
     pub image_gid: u32,
+    /// The name of the bot's file in `tokens_dir`; the runner reads its token there.
+    pub token_file: &'a str,
+    /// The bot, which the runner names in its `hello`.
+    pub bot: &'a str,
     /// `ZUIS_DOCKER_RUNTIME`, such as `runsc`.
     pub docker_runtime: Option<&'a str>,
 }
@@ -95,7 +99,9 @@ pub fn container_spec(plan: &Plan<'_>) -> Result<Value, SpecError> {
         "Image": plan.image,
         "Labels": plan.labels,
         "Env": [
-            format!("ZUIS_NODE_URL={NODE_URL}"),
+            format!("{}={}", paths::NODE_URL_VAR, paths::node_url_in_runtime()),
+            format!("{}={TOKENS_DIR}/{}", paths::TOKEN_FILE_VAR, plan.token_file),
+            format!("ZUIS_BOT={}", plan.bot),
             format!("ZUIS_HOME={HOME}/.zuis"),
         ],
         "HostConfig": host,

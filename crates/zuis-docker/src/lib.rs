@@ -3,11 +3,26 @@
 //! is made and hardened (DOCKER-1).
 
 pub mod api;
+pub mod boxes;
+pub mod boxstate;
+pub mod find;
+pub mod link;
 pub mod modes;
 pub mod names;
+pub mod probe;
+pub mod runas;
+pub mod runtime;
+pub mod secrets;
 pub mod socket;
 pub mod spec;
 
 pub use api::{ContainerInspect, ContainerSummary, ImageInfo, Info, VersionInfo, VolumeInfo};
+pub use boxes::{BoxError, BoxPaths, Boxes};
+pub use boxstate::BoxState;
+pub use link::RunnerLink;
 pub use names::{LABEL_BOT, LABEL_BOX, LABEL_LABEL, LABEL_PREFIX, Names, NamesError};
+pub use probe::{DockerConfig, Ready, probe};
+pub use runas::{ImageUser, image_user, log_line, namespace_name, run_as, user_namespace};
+pub use runtime::DockerRuntime;
+pub use secrets::{Credential, Secret, Secrets, SecretsError};
 pub use socket::{DockerError, Engine, parse_host};

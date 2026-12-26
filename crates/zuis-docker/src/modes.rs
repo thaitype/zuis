@@ -2,12 +2,7 @@
 //! credentials). The container's user must be able to read them, and nobody else on the
 //! host may: `node/state` stays `0700`, which keeps other host users out of the folder.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UserNamespace {
-    None,
-    UsernsRemap,
-    Rootless,
-}
+pub use zuis_core::UserNamespace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Modes {

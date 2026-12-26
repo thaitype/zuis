@@ -13,6 +13,8 @@ fn plan<'a>(labels: &'a BTreeMap<String, String>) -> Plan<'a> {
         node_dir: PathBuf::from("/state/runner"),
         tokens_dir: PathBuf::from("/state/boxes/zuis-test-box-aaaaaaaa/tokens"),
         secrets_dir: Some(PathBuf::from("/state/boxes/zuis-test-box-aaaaaaaa/secrets")),
+        token_file: "alice-label",
+        bot: "alice",
         image_uid: 1000,
         image_gid: 1000,
         docker_runtime: None,
@@ -76,13 +78,15 @@ fn mounts_are_the_volume_and_three_folders() {
 fn the_socket_mount_is_the_folder() {
     let l = labels();
     let v = container_spec(&plan(&l)).unwrap();
-    assert!(
-        v["Env"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e == "ZUIS_NODE_URL=unix:/run/zuis/node/node.sock")
-    );
+    let env: Vec<&str> = v["Env"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(env.contains(&"ZUIS_NODE_URL=unix:/run/zuis/node/node.sock"));
+    assert!(env.contains(&"ZUIS_TOKEN_FILE=/run/zuis/tokens/alice-label"));
+    assert!(env.contains(&"ZUIS_BOT=alice"));
 }
 
 #[test]

@@ -95,6 +95,15 @@ pub struct Engine {
     version: Option<String>,
 }
 
+impl std::fmt::Debug for Engine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Engine")
+            .field("socket", &self.socket)
+            .field("version", &self.version)
+            .finish()
+    }
+}
+
 impl Engine {
     pub fn new(socket: &Path, timeout: Duration) -> Self {
         let client = Client::builder(TokioExecutor::new())

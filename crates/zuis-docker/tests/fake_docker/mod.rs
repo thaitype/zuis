@@ -31,6 +31,8 @@ pub struct Container {
     pub name: String,
     pub spec: Value,
     pub running: bool,
+    /// The id of the image when the container was made.
+    pub image_id: String,
 }
 
 #[derive(Default)]
@@ -46,6 +48,8 @@ pub struct Model {
     pub fail: BTreeMap<String, u16>,
     /// A route that never answers.
     pub hang: Option<String>,
+    /// Lists answer with everything, as a Docker that ignores the filters would.
+    pub ignore_filters: bool,
     next: u32,
 }
 
@@ -153,6 +157,7 @@ async fn handle(model: Arc<Mutex<Model>>, req: Request<Incoming>) -> Response<Fu
     }
     let filters: Value = query
         .get("filters")
+        .filter(|_| !m.ignore_filters)
         .and_then(|f| serde_json::from_str(f).ok())
         .unwrap_or(Value::Null);
     let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
@@ -194,11 +199,17 @@ async fn handle(model: Arc<Mutex<Model>>, req: Request<Incoming>) -> Response<Fu
             m.next += 1;
             let id = format!("{:064x}", m.next);
             let name = query.get("name").cloned().unwrap_or_default();
+            let image_id = m
+                .images
+                .get(body["Image"].as_str().unwrap_or(""))
+                .map(|i| i.0.clone())
+                .unwrap_or_default();
             m.containers.push(Container {
                 id: id.clone(),
                 name,
                 spec: body,
                 running: false,
+                image_id,
             });
             reply(201, json!({ "Id": id, "Warnings": [] }))
         }
@@ -207,11 +218,13 @@ async fn handle(model: Arc<Mutex<Model>>, req: Request<Incoming>) -> Response<Fu
                 .containers
                 .iter()
                 .filter(|c| label_match(&labels_of(&c.spec), &filters))
-                .map(|c| json!({
-                    "Id": c.id, "Names": [format!("/{}", c.name)], "Labels": labels_of(&c.spec),
-                    "ImageID": m.images.get(c.spec["Image"].as_str().unwrap_or("")).map(|i| i.0.clone()).unwrap_or_default(),
-                    "State": if c.running { "running" } else { "exited" },
-                }))
+                .map(|c| {
+                    json!({
+                        "Id": c.id, "Names": [format!("/{}", c.name)], "Labels": labels_of(&c.spec),
+                        "ImageID": c.image_id,
+                        "State": if c.running { "running" } else { "exited" },
+                    })
+                })
                 .collect();
             reply(200, json!(list))
         }
@@ -226,7 +239,7 @@ async fn handle(model: Arc<Mutex<Model>>, req: Request<Incoming>) -> Response<Fu
                     200,
                     json!({
                         "Id": c.id, "Name": format!("/{}", c.name),
-                        "Image": m.images.get(c.spec["Image"].as_str().unwrap_or("")).map(|i| i.0.clone()).unwrap_or_default(),
+                        "Image": c.image_id,
                         "Config": { "Labels": labels_of(&c.spec) },
                         "State": { "Status": if c.running { "running" } else { "exited" }, "Running": c.running },
                     }),

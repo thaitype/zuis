@@ -2058,11 +2058,13 @@ dependencies = [
 name = "zuis-docker"
 version = "0.6.0"
 dependencies = [
+ "async-trait",
  "bytes",
  "http",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",
@@ -2070,6 +2072,8 @@ dependencies = [
  "tokio",
  "tower-service",
  "uuid",
+ "zuis-core",
+ "zuis-runner-proto",
 ]
 
 [[package]]
