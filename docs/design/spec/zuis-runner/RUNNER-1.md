@@ -67,9 +67,9 @@ The protocol is two-way from the start.
 
 | Request | Does |
 | --- | --- |
-| `term.find`, `term.start_session`, `term.stop_session`, `term.submit`, `term.send_keys`, `term.resize`, `term.peek` | the `TerminalEngine` call of the same name (`CORE-9`), on the Herdr in the runtime |
+| `term.find`, `term.check`, `term.ensure_running`, `term.start_session`, `term.stop_session`, `term.submit`, `term.send_keys`, `term.resize`, `term.peek` | the `TerminalEngine` call of the same name (`CORE-9`), on the Herdr in the runtime |
 | `bot.provision` | make the home: `git init`, the instruction file, `.gitignore` (`SERVER-4`) |
-| `files.read`, `files.stat`, `files.list` | a file up to a size, its size and time, a folder's entries |
+| `files.realpath`, `files.stat`, `files.list`, `files.read` | the `BotFiles` calls (`CORE-11`): a resolved path; an lstat with a type; entries with their stat; a part of a file from an offset, at most 16 MiB |
 | `files.clear_hook_log` | empty the hook log before a start (`CORE-10`) |
 | `bot.status` | the runner's version, and whether Herdr answers |
 
@@ -131,6 +131,21 @@ While no runner is connected and the runtime runs:
 The events socket keeps its contract (`SERVER-1`). For a bot with a runner, zuisd looks every
 250 ms through the runner, as it looks at Herdr today. A `term.changed` message from the runner may
 replace this later; it is not needed in 0.7.
+
+## Proposed: what the spike before R2 adds
+
+A throwaway spike ran the engine and the files through a dispatcher over a socket pair, with this
+frame. It adds:
+
+- **The body is nested**: `{ bot, kind, id?, seq?, body }`. Fields put flat beside `kind` collided
+  with a field of a stat that is also named `kind`.
+- **The gap rule**: the node sees a gap when `resume_from` is not the last `seq` it saw plus one.
+  This also catches a runner that restarted and counts from 1 again. A node that restarted has no
+  last `seq`, so it treats the first `bot.hello` as a gap. A gap is counted once per connection.
+- **One error for an unknown bot**: a terminal call and a file call for a bot the runner does not
+  have get the same `unknown_bot` error.
+- **Timeouts on the real clock**: the 5 seconds a request waits are measured on the wall clock, not
+  on a clock that tests can pause.
 
 Still Proposed: the names of the messages in each group, the fields beside the frame, the uid in
 `bot.hello` (`CORE-11`), and what the node does with a gap. The frame and the groups are decided

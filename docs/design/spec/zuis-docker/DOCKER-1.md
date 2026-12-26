@@ -60,7 +60,7 @@ volume. Inside it, zuis keeps the layout of a node, with `ZUIS_HOME` at `~/.zuis
 | What | Where in the container |
 | --- | --- |
 | Each bot's home | `~/.zuis/node/bots/<name>`, stored in the record as the absolute path |
-| Each bot's hook log | `~/.zuis/node/state/sessions/<label>.jsonl` (folder `0700`, file `0600`) |
+| Each bot's hook log | `~/.zuis/node/state/sessions/<label>.jsonl` (folder `0700`, file `0600`); the Docker runtime gives this folder as `hook_log_dir` (`CORE-11`) |
 | The agent's config | where the agent puts it by default, or the profile's directory |
 
 ## The hardening of the container

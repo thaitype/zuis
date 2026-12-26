@@ -166,7 +166,8 @@ The core picks the implementation by the runtime in the bot's record.
 | | `sandboxed` | true or false, fixed for the runtime |
 | | `run_as` | the uid the agent runs as, and whether it is zuisd's user (see above) |
 | Terminal | `engine` | the bot's `TerminalEngine`, with the contract of `CORE-9` |
-| Files | `files` | the bot's `BotFiles`: read a file up to a size, its size and time, and a folder's list, inside the home, the agent's config directory and the hook log only |
+| Files | `files` | the bot's `BotFiles` (see what `BotFiles` gives below) |
+| | `hook_log_dir` | the folder of the bot's hook log, as a path in the runtime, asked before the agent is launched |
 
 The Local runtime gives `HerdrEngine` and `DiskFiles`; the Docker runtime gives `RemoteEngine` and
 `RemoteFiles`, whose calls go through the runner to the same `HerdrEngine` and `DiskFiles` inside
@@ -187,6 +188,46 @@ So a bot whose container has exited is `stopped` and can be started again, and o
 not connected is `unknown`. `gone` is checked for a `docker` bot also when its stored lifecycle is
 `created` or `stopped`, since its start would be refused.
 
+## Proposed: what `BotFiles` gives
+
+A throwaway spike before R2 moved the file reads of Claude Code and Grok onto `BotFiles`. They need:
+
+- `realpath(path)`: the path with links resolved (Claude's slug of the resolved home, Grok's
+  roots).
+- `stat(path)`: an lstat, which does not follow a link, with the size, the time and a type: file,
+  folder, link or other.
+- `list(path)`: each entry with its name and its stat.
+- `read(path, offset, max)`: a part of a file. Each read stays within the 16 MiB cap; a larger file
+  is read by a loop of such reads.
+- `clear_hook_log(path)`: empty the hook log before a start, with folder `0700` and file `0600`.
+  It is the only write.
+
+Every path lies in the home, the agent's config directory or the hook log, after links are
+resolved: a link inside them to a file outside is refused, while `stat` of the link itself
+answers.
+
+## Proposed: the hook log belongs to the runtime
+
+The runtime owns the path of the hook log: `Runtime::hook_log_dir(bot)` gives it, as a path in the
+runtime, before the agent is launched, and the kind puts that path in the hook command. The kind
+does not build it. In the spike, a kind that built the path itself and a runtime that read
+another one left hook logs in the wrong place.
+
+## Proposed: known costs
+
+A throwaway spike before R2 measured, through a fake runner on a socket pair, release build:
+
+- Grok's `session.sqlite` is copied whole on every change, since its stamp changes with each write.
+  The WAL must be copied too, or the rows still in it are missing. 338 MB took 1.82 s through the
+  pair, against 0.49 s on disk; 43 MB took 0.29 s against 0.07 s.
+- A status tick makes about 1.4 file round trips per `term.find`, for the realpath of the home and
+  stats.
+- A call over the pair adds about 25 to 30 µs, against 0.2 to 0.3 ms for a Herdr call. A real
+  WebSocket and a container network were not measured.
+
+What to do about the first two is open: the copy is fine for small sessions; the round trips can be
+cut by keeping the realpath of a home, which does not move.
+
 ## Proposed: what moves behind it
 
 | Today | Moves to |
@@ -194,7 +235,7 @@ not connected is `unknown`. `gone` is checked for a `docker` bot also when its s
 | `TerminalAgent` picks its engine by the engine kind in the binding | the engine of the bot's runtime |
 | `HomeMaker` in `zuis-server` makes the home on the node's disk | `provision` |
 | `HookLog` reads `sessions/<label>.jsonl` in `node/state/` | `files` |
-| `SessionStore` of `zuis-claude` and `zuis-grok` reads the disk | `files`; the store becomes async |
+| `SessionStore` of `zuis-claude` and `zuis-grok` reads the disk | `files`; the store becomes async, which the spike before R2 showed is required |
 | starting the Herdr server (`HERDR-3`) | the Local runtime |
 
 The send gate, the send log, auth and the registry stay where they are.
@@ -243,6 +284,9 @@ A bot cannot change its runtime in 0.7: its home would have to move.
 3. R2: the Local runtime through the adapter, with no change a user can see.
 4. R3: the runner and the Docker runtime.
 5. R4: end-to-end tests and the docs.
+
+Step 2 is done: a throwaway spike showed that the three traits are enough, with the additions in the
+Proposed sections on `BotFiles`, the hook log and the costs, and in `RUNNER-1`.
 
 ## Proposed: the active specs that change when this is built
 
