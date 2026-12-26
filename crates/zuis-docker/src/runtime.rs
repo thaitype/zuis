@@ -20,7 +20,6 @@ use crate::find::{FoundBox, find};
 use crate::link::RunnerLink;
 use crate::modes::mount_modes;
 use crate::probe::{DockerConfig, Ready, probe};
-use crate::runas::log_line;
 use crate::secrets::{Secrets, SecretsError};
 use crate::socket::DockerError;
 use crate::spec::{HOME, Plan, container_spec};
@@ -113,14 +112,6 @@ impl DockerRuntime {
         rt.record(&result);
         rt.probed.lock().await.result = result;
         rt
-    }
-
-    /// The line zuisd logs at every start (CORE-11).
-    pub fn start_line(&self) -> String {
-        match self.availability() {
-            Availability::Available => log_line(&self.run_as()),
-            Availability::Unavailable(why) => format!("docker: unavailable, {why}"),
-        }
     }
 
     /// How long a start waits for the runner's `bot.hello` (30 s).

@@ -911,22 +911,6 @@ async fn a_credential_others_can_read_stops_the_start_without_printing_it() {
 }
 
 #[tokio::test]
-async fn the_start_line_says_what_the_node_is_like() {
-    let w = world().await;
-    assert_eq!(
-        w.rt.start_line(),
-        "docker: bots run as uid 1000 in the container, user namespace none, same user as zuisd: yes"
-    );
-    let docker = FakeDocker::start().await;
-    let state = tempfile::tempdir().unwrap();
-    let rt = make(&docker, state.path(), FakeLink::new(&docker), None).await;
-    assert_eq!(
-        rt.start_line(),
-        "docker: unavailable, ZUIS_DOCKER_IMAGE is not set"
-    );
-}
-
-#[tokio::test]
 async fn a_start_whose_agent_is_not_in_the_image_names_the_program_and_the_image() {
     let w = world().await;
     let boxed = create(&w).await;

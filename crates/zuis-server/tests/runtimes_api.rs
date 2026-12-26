@@ -587,3 +587,19 @@ async fn a_gone_bot_names_what_is_missing() {
     assert_eq!(find("b").as_deref(), Some("container"));
     assert_eq!(find("l"), None);
 }
+
+/// The start line is made in one place, for every runtime.
+#[tokio::test]
+async fn the_start_line_of_a_runtime_that_cannot_be_used_says_why() {
+    let s = serve(true).await;
+    let facts = s.boxed.facts();
+    assert_eq!(
+        zuis_server::daemon::runtime_line(&facts),
+        "runtime docker: unavailable (ZUIS_DOCKER_IMAGE is not set), sandboxed, bots run as uid 1000, user namespace rootless, same user as zuisd: no"
+    );
+    *s.boxed.unavailable.lock().unwrap() = None;
+    assert!(
+        zuis_server::daemon::runtime_line(&s.boxed.facts())
+            .starts_with("runtime docker: available, sandboxed")
+    );
+}
