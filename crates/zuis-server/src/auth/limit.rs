@@ -14,6 +14,9 @@ const WINDOW: Duration = Duration::from_secs(60);
 const FORGET: Duration = Duration::from_secs(600);
 /// Failures are kept per name a caller made up, so there must be a bound.
 const MAX_KEPT: usize = 4096;
+/// The name of the password under this limit. It cannot be the name of a
+/// client, which holds only letters, digits and `-`.
+pub const PASSWORD: &str = "\0password";
 
 struct Failures {
     count: u32,
@@ -23,7 +26,14 @@ struct Failures {
 
 #[derive(Default)]
 pub struct Attempts {
+    /// The failures of the password: kept apart, so that no name a caller made
+    /// up can push them out.
+    password: Option<Failures>,
+    /// Clients that exist. Clients are never deleted, and are few.
     clients: HashMap<String, Failures>,
+    /// Names no client has, which a caller made up: they push out only each
+    /// other.
+    made_up: HashMap<String, Failures>,
     /// The tries of the last minute; kept only while there is a `cap`.
     taken: VecDeque<Instant>,
     /// Tries a minute in all, or none.
@@ -38,6 +48,23 @@ impl Attempts {
         }
     }
 
+    fn failures(&self, client: &str) -> Option<&Failures> {
+        if client == PASSWORD {
+            return self.password.as_ref();
+        }
+        self.clients
+            .get(client)
+            .or_else(|| self.made_up.get(client))
+    }
+
+    /// How long `client` must still wait after its failures, if it must. Nothing
+    /// is taken.
+    pub fn wait_left(&self, client: &str, now: Instant) -> Option<Duration> {
+        self.failures(client)
+            .filter(|f| f.wait_until > now)
+            .map(|f| f.wait_until - now)
+    }
+
     /// Asks to try `client`. `Err` holds how long to wait; such an answer is
     /// not a try. `Ok` takes one of the tries of the minute, if there is a cap.
     pub fn take(&mut self, client: &str, now: Instant) -> Result<(), Duration> {
@@ -48,10 +75,8 @@ impl Attempts {
         {
             self.taken.pop_front();
         }
-        if let Some(failures) = self.clients.get(client)
-            && failures.wait_until > now
-        {
-            return Err(failures.wait_until - now);
+        if let Some(wait) = self.wait_left(client, now) {
+            return Err(wait);
         }
         let Some(cap) = self.cap else {
             return Ok(());
@@ -67,24 +92,17 @@ impl Attempts {
         Ok(())
     }
 
-    /// A try that was refused for its secret.
-    pub fn failed(&mut self, client: &str, now: Instant) {
-        if self.clients.len() >= MAX_KEPT && !self.clients.contains_key(client) {
+    /// A try that was refused for its secret. `exists` is whether a client of
+    /// that name exists; it does not matter for the password.
+    pub fn failed(&mut self, client: &str, exists: bool, now: Instant) {
+        let mut entry = if client == PASSWORD {
+            self.password.take()
+        } else {
             self.clients
-                .retain(|_, f| now.duration_since(f.last) < FORGET);
-            if self.clients.len() >= MAX_KEPT {
-                // Still full of live names: drop the one that failed longest ago.
-                let oldest = self
-                    .clients
-                    .iter()
-                    .min_by_key(|(_, f)| f.last)
-                    .map(|(k, _)| k.clone());
-                if let Some(oldest) = oldest {
-                    self.clients.remove(&oldest);
-                }
-            }
+                .remove(client)
+                .or_else(|| self.made_up.remove(client))
         }
-        let entry = self.clients.entry(client.to_owned()).or_insert(Failures {
+        .unwrap_or(Failures {
             count: 0,
             last: now,
             wait_until: now,
@@ -98,11 +116,38 @@ impl Attempts {
             .saturating_mul(1u32 << (entry.count - 1).min(6))
             .min(LONGEST_WAIT);
         entry.wait_until = now + wait;
+        if client == PASSWORD {
+            self.password = Some(entry);
+            return;
+        }
+        let table = if exists {
+            &mut self.clients
+        } else {
+            &mut self.made_up
+        };
+        if table.len() >= MAX_KEPT {
+            table.retain(|_, f| now.duration_since(f.last) < FORGET);
+            if table.len() >= MAX_KEPT {
+                // Still full of live names: drop the one that failed longest ago.
+                let oldest = table
+                    .iter()
+                    .min_by_key(|(_, f)| f.last)
+                    .map(|(k, _)| k.clone());
+                if let Some(oldest) = oldest {
+                    table.remove(&oldest);
+                }
+            }
+        }
+        table.insert(client.to_owned(), entry);
     }
 
     /// A try that was accepted: the client starts again at 1 second.
     pub fn succeeded(&mut self, client: &str) {
+        if client == PASSWORD {
+            self.password = None;
+        }
         self.clients.remove(client);
+        self.made_up.remove(client);
     }
 }
 

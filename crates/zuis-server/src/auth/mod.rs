@@ -74,6 +74,11 @@ struct On {
     sessions: Mutex<HashMap<String, (Instant, Option<store::Session>)>>,
     /// Tries of passwords and of client secrets share the limit of the minute.
     attempts: Mutex<Attempts>,
+    /// One check of the password at a time, from the try to its outcome
+    /// (SERVER-5).
+    password_check: tokio::sync::Mutex<()>,
+    /// How many are waiting for it.
+    password_queue: std::sync::atomic::AtomicUsize,
     setup: Mutex<setup::Setup>,
     /// `ZUIS_AUTH_ALLOW_INSECURE_HTTP`: a cookie without `Secure` and without the
     /// `__Host-` prefix.
@@ -130,6 +135,8 @@ impl Auth {
                 clients: Mutex::default(),
                 sessions: Mutex::default(),
                 attempts: Mutex::default(),
+                password_check: tokio::sync::Mutex::new(()),
+                password_queue: std::sync::atomic::AtomicUsize::new(0),
                 setup: Mutex::default(),
                 insecure: false,
                 local: true,
@@ -318,7 +325,10 @@ impl Auth {
             .await
             .map_err(|e| TokenRefusal::Failed(internal("cannot read the client", e)))?;
         let Some(client) = found else {
-            lock(&on.attempts).failed(id, now);
+            // Only a name that is a client keeps its wait out of the reach of
+            // names made up (SERVER-5).
+            let exists = store::client(&*self.db, id).await.ok().flatten().is_some();
+            lock(&on.attempts).failed(id, exists, now);
             return Err(TokenRefusal::InvalidClient);
         };
         lock(&on.attempts).succeeded(id);
