@@ -84,7 +84,7 @@ Each name is the call it makes, in its group.
 | Request | Does |
 | --- | --- |
 | `term.find`, `term.check`, `term.ensure_running`, `term.start_session`, `term.stop_session`, `term.submit`, `term.send_keys`, `term.resize`, `term.peek` | the `TerminalEngine` call of the same name (`CORE-9`), on the Herdr in the runtime |
-| `session.exists`, `session.list`, `session.transcript`, `session.stamp`, `session.current`, `session.resumable` | the `SessionStore` call of the same name, run in the runtime by the agent's reader (`CORE-11`); the answer is the result |
+| `session.exists`, `session.list`, `session.transcript`, `session.stamp`, `session.current`, `session.resumable` | the `SessionStore` call of the same name, run in the runtime by the agent's reader (`CORE-11`); the answer is the result. `session.current` and `session.resumable` read the hook log in the runtime themselves, and take no log in their body |
 | `files.realpath`, `files.stat`, `files.list`, `files.read` | the `BotFiles` calls (`CORE-11`): a resolved path; an lstat with a type; entries with their stat; a part of a file from an offset, at most 16 MiB |
 | `files.clear_hook_log` | empty the hook log before a start (`CORE-10`) |
 | `bot.provision` | make the home: `git init`, the instruction file, `.gitignore` (`SERVER-4`) |
@@ -124,6 +124,8 @@ its own runner: show the node its own screen and files. This goes in `docs/limit
   runner that restarted and counts from 1 again. A node that restarted has no last `seq`, so it
   treats the first `bot.hello` as a gap. A gap makes the node read the bot's state again, and is
   counted once per connection.
+- After a gap the node reads again `bot.status`, `term.find`, `session.current` and
+  `session.stamp`, and nothing else.
 - zuisd keeps one connection per bot. A new one replaces the old, which is closed.
 - A runner that loses the connection tries again after 1 second, then twice as long each time,
   up to 30 seconds, for as long as it runs.
@@ -159,5 +161,4 @@ replace this later; it is not needed in 0.7.
 
 ## Proposed: still open
 
-The fields in the `body` of each message, the uid in `bot.hello` (`CORE-11`), and what the node
-reads again after a gap.
+The fields in the `body` of each message, and the uid in `bot.hello` (`CORE-11`).

@@ -145,9 +145,14 @@ An agent's files are read where they live, and only the result crosses (see belo
 
 ## One way in, one way to read
 
-- `deliver(bot, Message { from, text })` is the only caller of `submit`, and the only writer of the
-  sender tag (`CORE-4`).
-- `bot_state(bot)` is the only reader of the hook log and of the terminal's text.
+- One module is the only caller of `submit`. Its `message()`, the delivery of a
+  `Message { from, text }`, is the only writer of the sender tag (`CORE-4`). Its `command()` sends
+  the agent's own commands, such as `/exit` and the session query, with no tag.
+- `bot_state(bot)` is the only reader of the hook log and of the terminal's text for deciding a
+  bot's state. `GET /v1/bots/{name}/screen` and the screen of a failed start read the terminal's
+  text for display only, through a `screen()` in the same module.
+- A test scans the source and fails when `submit` is called, or the terminal's text is read,
+  outside that module.
 
 ## No "screen" in public names
 
@@ -209,9 +214,21 @@ not connected is `unknown`. `gone` is checked for a `docker` bot also when its s
   goes through these reader messages (`RUNNER-1`), not through `BotFiles`.
 - On the node, for `local`, a reader reads only what it needs: a transcript from its end for the
   newest turns, then only the bytes added since, as the hook log is read. A JSONL transcript only
-  grows.
+  grows. The first read of a transcript is the exception below.
+- `current` and `resumable` read the hook log themselves, where the reader runs. No hook log text
+  crosses the runner as an argument.
 - `SessionStore` becomes async. The spike before R2 showed that this is required, also for the
   hook log reads on the way to a bot's status.
+
+**The exception for large transcripts.**
+
+- The rule: the first read of a transcript is one streamed pass, with bounded memory, that builds
+  an index of where each turn starts. The index is kept by the file's size and time, and is reset
+  when the file is rotated. Later reads take only the new bytes, and seek to the turns of the window
+  asked for. `total` and `since` keep their meaning.
+- Why: `total` and `since` are absolute turn indices, so the reader must know how many turns come
+  before the window, which reading from the end alone cannot tell.
+- What would end it: an API that pages by a cursor instead of by turn index.
 
 ## What `BotFiles` gives
 
@@ -225,6 +242,9 @@ not connected is `unknown`. `gone` is checked for a `docker` bot also when its s
   is read by a loop of such reads. The hook log is read this way, only the bytes added since.
 - `clear_hook_log(path)`: empty the hook log before a start, with folder `0700` and file `0600`.
   It is the only write.
+- `local_path(path)`: the checked real path, when the file is on this disk, so that a file such as
+  Grok's `session.sqlite` can be opened as a file. `DiskFiles` gives it; `RemoteFiles` gives none,
+  since the runner opens the database in place.
 
 Every path lies in the home, the agent's config directory or the hook log, after links are
 resolved: a link inside them to a file outside is refused, while `stat` of the link itself
