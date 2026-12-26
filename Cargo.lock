@@ -2085,6 +2085,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "zuis-runner-proto"
+version = "0.6.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "time",
+ "zuis-core",
+]
+
+[[package]]
 name = "zuis-server"
 version = "0.6.0"
 dependencies = [
