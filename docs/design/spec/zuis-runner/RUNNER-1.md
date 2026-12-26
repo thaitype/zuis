@@ -6,25 +6,30 @@ follows: [PRN-12]
 
 A draft for 0.7. Sections whose heading starts with "Proposed" are open; the rest is decided.
 
-The runner is a small program that runs inside a runtime, one per bot. It gives the node that
-bot's terminal (submit, keys, peek, resize, and what the web terminal needs to follow it live),
-that bot's files (the transcript, the hook log, the files of its home) and its status (running or
-exited). There is no shared disk between the node and the runtime.
+The runner is a small program that runs inside a runtime, one per container. It serves every bot
+in its container, and gives the node each bot's terminal (submit, keys, peek, resize, and what the
+web terminal needs to follow it live), its files (the transcript, the hook log, the files of its
+home) and its status (running or exited). There is no shared disk between the node and the
+runtime.
 
 The runner has no UI, no user auth, no database and no send log. It only does what the node asks,
-and passes its own bot's sends to the node (below).
+and passes its bots' sends to the node (below).
 
-It connects out to the node, with a token that is good for that one bot only. The container opens
-no port.
+It connects out to the node for each of its bots, with that bot's token, which is good for that
+bot only. The container opens no port.
 
 The Local runtime has no runner (`CORE-11`).
 
 ## A send from the bot
 
 When a bot in a runtime with a runner runs `zuis send` to another bot, the send goes through its
-runner. The node sets `from_bot` to the bot the runner belongs to, and stores it as `from_bot`,
+runner. The node sets `from_bot` to the bot the send comes from, and stores it as `from_bot`,
 as for a bot of the Local runtime (`SERVER-6`). 0.7 adds no column for a verified sender, and
 `from_bot` stays a label for every bot. A later design of who a sender is may use this path.
+
+In a container with several bots, the runner takes a send from the bot named by `ZUIS_BOT`
+(`SERVER-6`), which must be one of its own bots; any other is refused. A bot can name another bot of
+its container, so there `from_bot` is a label only, as everywhere.
 
 ## The code
 
@@ -82,17 +87,19 @@ resolved; anything else is refused. The runner writes nothing else.
 
 ## The token
 
-- zuisd makes a new token for a bot at each start of its runtime: 32 random bytes.
+- zuisd makes a new token for a bot at each start of the bot: 32 random bytes.
 - It keeps only their sha256, in a table `runner_tokens` with one row per bot. A new token
   replaces the old one.
-- The runtime hands the token to the runner as a read-only file, never in the environment or on
-  a command line, so that it is not in `docker inspect`.
+- The runtime hands the token to the runner as a read-only file, one per bot in a folder, never in
+  the environment or on a command line, so that it is not in `docker inspect`.
 - The runner sends it in `Authorization: Bearer` when it connects.
 - zuisd finds the bot by the token. A `bot.hello` that names another bot closes the connection.
 - The token is void when the bot is removed or started again. It is never accepted on the API.
 
-The agent runs as the same user as the runner, so it can read the token. With it, it can only be
-its own runner: show the node its own screen and files. This goes in `docs/limitations.md`.
+The agent runs as the same user as the runner, so it can read the tokens of its container. With
+one, it can only be the runner of that bot: show the node that bot's screen and files. Alone in a
+container, that is its own; in a shared container, it may be another bot's. This goes in
+`docs/limitations.md`.
 
 ## Connecting and reconnecting
 
@@ -120,8 +127,8 @@ While no runner is connected and the runtime runs:
   `unavailable`, with the reason in `detail`.
 - The node starts every container from the image of its own version (`DOCKER-1`). So a version
   gap comes only from a container made before an upgrade.
-- A stop and a start make the container again from the new image. The home is kept, since it is
-  in the volume.
+- A stop and a start make the container again from the new image, once no bot in it is started.
+  The homes are kept, since they are in the volume.
 - A runner of another zuis version that speaks the same protocol is accepted, and zuisd logs both
   versions.
 
