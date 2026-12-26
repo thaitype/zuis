@@ -21,6 +21,23 @@ pub trait SessionFiles: Send + Sync {
     fn present(&self, _config_dir: &Path, _home: &Path, _id: &str) -> bool {
         false
     }
+    /// Up to `max` bytes of a transcript from `offset`; fewer at its end. The
+    /// default reads it whole, for files that are not on a disk.
+    fn read_at(
+        &self,
+        config_dir: &Path,
+        home: &Path,
+        id: &str,
+        offset: u64,
+        max: usize,
+    ) -> io::Result<Vec<u8>> {
+        let raw = self
+            .read(config_dir, home, id)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        let from = usize::try_from(offset).unwrap_or(usize::MAX);
+        let bytes = raw.as_bytes().get(from..).unwrap_or_default();
+        Ok(bytes[..bytes.len().min(max)].to_vec())
+    }
     /// The size of a transcript and when it last changed.
     fn stamp(&self, _config_dir: &Path, _home: &Path, _id: &str) -> Option<(u64, SystemTime)> {
         None
@@ -44,6 +61,15 @@ pub trait SessionFiles: Send + Sync {
     fn log(&self, _label: &str) -> Option<String> {
         None
     }
+    /// The size of the hook log and when it last changed. `None` makes zuis read
+    /// it with [`SessionFiles::log`].
+    fn log_stamp(&self, _label: &str) -> Option<(u64, SystemTime)> {
+        None
+    }
+    /// Up to `max` bytes of the hook log from `offset`.
+    fn log_read_at(&self, _label: &str, _offset: u64, _max: usize) -> io::Result<Vec<u8>> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
     fn remove_log(&self, _label: &str) {}
 }
 
@@ -65,7 +91,7 @@ pub fn slug(path: &str) -> Option<String> {
 }
 
 /// The most of a hook log that is read: the newest lines.
-const MAX_LOG: u64 = 64 * 1024;
+pub(crate) const MAX_LOG: u64 = 64 * 1024;
 /// Enough for the records before the first thing a person says.
 const MAX_HEAD: u64 = 256 * 1024;
 
@@ -90,6 +116,22 @@ fn open(path: &Path) -> Option<File> {
     path.is_file().then(|| File::open(path).ok()).flatten()
 }
 
+/// Up to `max` bytes of `path` from `offset`, fewer only at its end.
+fn read_part(path: &Path, offset: u64, max: usize) -> io::Result<Vec<u8>> {
+    use std::os::unix::fs::FileExt;
+    let file = open(path).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+    let mut bytes = vec![0; max];
+    let mut filled = 0;
+    while filled < max {
+        match file.read_at(&mut bytes[filled..], offset + filled as u64)? {
+            0 => break,
+            n => filled += n,
+        }
+    }
+    bytes.truncate(filled);
+    Ok(bytes)
+}
+
 /// Bytes that are not UTF-8, such as a character cut at a limit, are replaced.
 fn text(mut from: impl Read) -> Option<String> {
     let mut bytes = Vec::new();
@@ -111,6 +153,19 @@ impl SessionFiles for ClaudeSessions {
         transcript(config_dir, home, id).is_some_and(|file| {
             !matches!(file.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
         })
+    }
+
+    fn read_at(
+        &self,
+        config_dir: &Path,
+        home: &Path,
+        id: &str,
+        offset: u64,
+        max: usize,
+    ) -> io::Result<Vec<u8>> {
+        let file = transcript(config_dir, home, id)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        read_part(&file, offset, max)
     }
 
     fn stamp(&self, config_dir: &Path, home: &Path, id: &str) -> Option<(u64, SystemTime)> {
@@ -166,6 +221,19 @@ impl SessionFiles for ClaudeSessions {
         file.seek(SeekFrom::Start(length.saturating_sub(MAX_LOG)))
             .ok()?;
         text(file)
+    }
+
+    fn log_stamp(&self, label: &str) -> Option<(u64, SystemTime)> {
+        let data = fs::metadata(self.log_path(label)?).ok()?;
+        let file = Some(&data).filter(|data| data.is_file())?;
+        Some((file.len(), file.modified().ok()?))
+    }
+
+    fn log_read_at(&self, label: &str, offset: u64, max: usize) -> io::Result<Vec<u8>> {
+        let path = self
+            .log_path(label)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        read_part(&path, offset, max)
     }
 
     fn remove_log(&self, label: &str) {

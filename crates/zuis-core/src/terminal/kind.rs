@@ -123,6 +123,20 @@ pub async fn blocking<T: Send + 'static>(read: impl FnOnce() -> T + Send + 'stat
     }
 }
 
+/// [`blocking`] for a read that can fail: a panic in it is an error of the
+/// caller's, as `Internal`, as it was before reads were async.
+pub async fn try_blocking<T: Send + 'static>(
+    read: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
+) -> Result<T, CoreError> {
+    match tokio::task::spawn_blocking(read).await {
+        Ok(result) => result,
+        Err(e) => Err(CoreError::new(
+            crate::error::ErrorCode::Internal,
+            format!("a read of files failed: {e}"),
+        )),
+    }
+}
+
 /// The log a program's hook appends to, to tell zuis which conversation it is in.
 /// The calls read files: they do not block the thread that makes them.
 #[async_trait]

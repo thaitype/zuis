@@ -1,15 +1,19 @@
 //! What Claude Code's files say about a bot: which conversations there are,
 //! which one it is in, and what was said in it.
 
+use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use async_trait::async_trait;
-use zuis_core::terminal::{HookLog, SessionStore, Where, blocking};
+use zuis_core::terminal::{HookLog, SessionStore, Where, blocking, try_blocking};
 use zuis_core::{CoreError, ErrorCode, SessionSummary, Transcript, Window};
 
 use crate::files::SessionFiles;
+use crate::hook::Tails;
+use crate::index::{Indexes, Source};
 use crate::transcript::{cleared_from, first_prompt, parse_transcript, reported_ids, session_uuid};
 
 /// How many sessions a list holds, the newest first.
@@ -19,6 +23,9 @@ const MAX_NAME: usize = 80;
 /// The reads of one store; they block, so [`Sessions`] runs them off the caller's thread.
 pub(crate) struct Store {
     pub(crate) files: Arc<dyn SessionFiles>,
+    indexes: Indexes,
+    tails: Tails,
+    heads: Heads,
 }
 
 /// What the kind offers the core: the store, asked without blocking.
@@ -30,7 +37,12 @@ pub(crate) struct Sessions {
 impl Sessions {
     pub(crate) fn new(files: Arc<dyn SessionFiles>) -> Self {
         Self {
-            store: Arc::new(Store { files }),
+            store: Arc::new(Store {
+                files,
+                indexes: Indexes::default(),
+                tails: Tails::default(),
+                heads: Heads::default(),
+            }),
         }
     }
 
@@ -39,7 +51,55 @@ impl Sessions {
     }
 }
 
+/// What the start of a session says, which is all a list needs of it.
+#[derive(Clone)]
+struct Head {
+    /// What the person first said, in one line, cut short.
+    name: String,
+    /// The sessions it says `/clear` made it from.
+    parents: Vec<String>,
+}
+
+type HeadKey = (PathBuf, PathBuf, String);
+/// The size of a file and when it last changed.
+type Stamp = (u64, SystemTime);
+
+/// The heads read, by size and time of change of the session: a list of 100
+/// sessions reads the start of each one once, not once for each look.
+#[derive(Default)]
+struct Heads(Mutex<HashMap<HeadKey, (Stamp, Head)>>);
+
+/// The most heads kept.
+const MAX_HEADS: usize = 1024;
+
 impl Store {
+    fn head(&self, config_dir: &Path, home: &Path, id: &str) -> Head {
+        let stamp = self.files.stamp(config_dir, home, id);
+        let key = (config_dir.to_owned(), home.to_owned(), id.to_owned());
+        let kept = || self.heads.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(stamp) = stamp
+            && let Some((at, head)) = kept().get(&key)
+            && *at == stamp
+        {
+            return head.clone();
+        }
+        let text = self.files.head(config_dir, home, id).unwrap_or_default();
+        let name = first_prompt(&text).unwrap_or_default();
+        let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        let head = Head {
+            name: line.chars().take(MAX_NAME).collect(),
+            parents: cleared_from(&text),
+        };
+        if let Some(stamp) = stamp {
+            let mut kept = kept();
+            if kept.len() >= MAX_HEADS {
+                kept.clear();
+            }
+            kept.insert(key, (stamp, head.clone()));
+        }
+        head
+    }
+
     /// Where `/clear` led from the stored conversation, by the files alone.
     fn cleared_to(&self, config_dir: &Path, home: &Path, stored: &str) -> Option<String> {
         let mut current = stored.to_owned();
@@ -52,8 +112,8 @@ impl Store {
             .into_iter()
             .filter(|(id, _)| *id != current)
             .map(|(id, _)| {
-                let head = self.files.head(config_dir, home, &id);
-                (id, cleared_from(&head.unwrap_or_default()))
+                let head = self.head(config_dir, home, &id);
+                (id, head.parents)
             })
             .collect();
         // Each file is taken once, so this ends.
@@ -80,25 +140,38 @@ impl Store {
         found.truncate(MAX_SESSIONS);
         found
             .into_iter()
-            .map(|(id, last_activity)| {
-                let head = self
-                    .files
-                    .head(config_dir, at.home, &id)
-                    .unwrap_or_default();
-                let name = first_prompt(&head).unwrap_or_default();
-                let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
-                SessionSummary {
-                    name: line.chars().take(MAX_NAME).collect(),
-                    id,
-                    last_activity,
-                    is_active: false,
-                }
+            .map(|(id, last_activity)| SessionSummary {
+                name: self.head(config_dir, at.home, &id).name,
+                id,
+                last_activity,
+                is_active: false,
             })
             .collect()
     }
 
     /// A conversation not saved yet has no turns.
     fn transcript(&self, at: Where, id: &str, window: Window) -> Result<Transcript, CoreError> {
+        // A file on a disk is read in parts, and only the new ones the next time.
+        if let Some(dir) = at.config_dir
+            && self.files.stamp(dir, at.home, id).is_some()
+        {
+            let source = Source {
+                files: &*self.files,
+                config_dir: dir,
+                home: at.home,
+                id,
+            };
+            return match self.indexes.transcript(&source, window) {
+                Ok(transcript) => Ok(transcript),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    Ok(parse_transcript("").window(window))
+                }
+                Err(_) => Err(CoreError::new(
+                    ErrorCode::TranscriptUnreadable,
+                    "Claude Code's session file cannot be read",
+                )),
+            };
+        }
         let raw = match at.config_dir {
             Some(dir) => match self.files.read(dir, at.home, id) {
                 Some(raw) => raw,
@@ -155,7 +228,7 @@ impl SessionStore for Sessions {
         window: Window,
     ) -> Result<Transcript, CoreError> {
         let (store, at, id) = (self.store.clone(), at.to_owned(), id.to_owned());
-        blocking(move || store.transcript(at.as_where(), &id, window)).await
+        try_blocking(move || store.transcript(at.as_where(), &id, window)).await
     }
 
     async fn stamp(&self, at: Where<'_>, id: &str) -> Option<(u64, SystemTime)> {
@@ -198,16 +271,24 @@ impl HookLog for Sessions {
 
     async fn clear(&self, label: &str) -> std::io::Result<()> {
         let (store, label) = (self.store.clone(), label.to_owned());
-        blocking(move || store.files.clear_log(&label)).await
+        blocking(move || {
+            store.tails.forget(&label);
+            store.files.clear_log(&label)
+        })
+        .await
     }
 
     async fn read(&self, label: &str) -> Option<String> {
         let (store, label) = (self.store.clone(), label.to_owned());
-        blocking(move || store.files.log(&label)).await
+        blocking(move || store.tails.read(&*store.files, &label)).await
     }
 
     async fn remove(&self, label: &str) {
         let (store, label) = (self.store.clone(), label.to_owned());
-        blocking(move || store.files.remove_log(&label)).await;
+        blocking(move || {
+            store.tails.forget(&label);
+            store.files.remove_log(&label);
+        })
+        .await;
     }
 }
