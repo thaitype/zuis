@@ -1,9 +1,11 @@
 name: CI
 
 on:
-  # A pull request into any branch runs, so a sub-PR into a release branch is
-  # checked too. A push to a branch with a pull request is not built twice.
+  # Only a pull request into main runs. A sub-PR into a release branch is
+  # checked by hand, and by the pull request of the release. A push to a
+  # branch with a pull request is not built twice.
   pull_request:
+    branches: [main]
   push:
     branches: [main]
 

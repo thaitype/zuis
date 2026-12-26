@@ -20,9 +20,11 @@ use crate::auth::files::read_secret_file;
 use crate::auth::oidc::Oidc;
 use crate::auth::oidc::idp::{FILE as JWKS_FILE, Idp, Pacing, Settings as IdpSettings, keep_fresh};
 use crate::auth::{Auth, start_local};
-use crate::config::{ConfigError as ProfilesError, load_profiles};
+use crate::config::{ConfigError as ProfilesError, load_profiles, load_tries_per_minute};
 use crate::home::HomeDirs;
 use crate::http::{App, HostRule, Ui, router};
+use crate::logs::Logs;
+use crate::migrate::{MoveError, Moves, move_files};
 use crate::registry::{ProfileBase, RegistryError, SqliteRegistry};
 
 /// Longer than the longest command, a start.
@@ -38,6 +40,9 @@ pub struct Options {
     pub herdr_socket: Option<PathBuf>,
     pub start_herdr: bool,
     pub max_message: usize,
+    /// The size of `zuis.db` above which each new message logs a warning; 0 is
+    /// off (`ZUIS_LOGS_WARN_SIZE`, SERVER-3).
+    pub logs_warn_size: u64,
     /// Serve the web UI from here, not the one built into the program.
     pub web_dir: Option<PathBuf>,
 }
@@ -51,32 +56,91 @@ impl Default for Options {
             herdr_socket: None,
             start_herdr: true,
             max_message: DEFAULT_MAX_MESSAGE,
+            logs_warn_size: DEFAULT_LOGS_WARN_SIZE,
             web_dir: None,
         }
     }
 }
 
-/// Where zuisd keeps things, after the XDG base directory rules.
+/// 1 GiB.
+pub const DEFAULT_LOGS_WARN_SIZE: u64 = 1 << 30;
+
+/// `ZUIS_LOGS_WARN_SIZE`: a whole number with an optional `K`, `M` or `G`
+/// (times 1024; `KB`, `KiB` and the like read the same, in any case). `None`
+/// reads as the default.
+pub fn logs_warn_size(value: Option<&str>) -> Result<u64, StartError> {
+    let Some(text) = value else {
+        return Ok(DEFAULT_LOGS_WARN_SIZE);
+    };
+    parse_size(text).ok_or_else(|| StartError::Variable {
+        name: "ZUIS_LOGS_WARN_SIZE",
+        reason: format!("{text:?} is not a whole number with an optional K, M or G"),
+    })
+}
+
+fn parse_size(text: &str) -> Option<u64> {
+    let digits = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(digits);
+    let times: u64 = match unit.to_ascii_lowercase().as_str() {
+        "" => 1,
+        "k" | "kb" | "kib" => 1 << 10,
+        "m" | "mb" | "mib" => 1 << 20,
+        "g" | "gb" | "gib" => 1 << 30,
+        _ => return None,
+    };
+    number.parse::<u64>().ok()?.checked_mul(times)
+}
+
+/// Where zuisd keeps things (SERVER-3): under `ZUIS_HOME`, and the socket of
+/// Herdr under `XDG_CONFIG_HOME`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {
     pub user_home: PathBuf,
+    /// `ZUIS_HOME`, or `~/.zuis`.
+    pub home: PathBuf,
+    /// `$XDG_CONFIG_HOME`: it places the socket of Herdr (HERDR-3) and nothing
+    /// else of zuisd.
     pub config_home: PathBuf,
-    /// The database, the lock and the Herdr log.
+    /// `node/config`: `config.toml`.
+    pub config: PathBuf,
+    /// `node/state`: the database, the lock, the keys, the client file.
     pub state: PathBuf,
-    /// The homes of bots.
+    /// `node/bots`: the homes of new bots.
     pub bots: PathBuf,
+    /// Where 0.5 kept its files, to be moved into the two above.
+    pub old: Moves,
     /// The config directory variables of zuisd itself, which its bots get too.
     pub config_dirs: Vec<(String, String)>,
 }
 
 impl Dirs {
     pub fn from_env(var: impl Fn(&str) -> Option<OsString>) -> Result<Self, StartError> {
-        // The XDG rules say to ignore a relative path.
         let absolute = |name| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
         let user_home = absolute("HOME").ok_or(StartError::NoHome)?;
+        let home = match var("ZUIS_HOME") {
+            None => user_home.join(".zuis"),
+            Some(path) if Path::new(&path).is_absolute() => PathBuf::from(path),
+            Some(path) => {
+                return Err(StartError::Variable {
+                    name: "ZUIS_HOME",
+                    reason: format!("{path:?} is not an absolute path"),
+                });
+            }
+        };
+        let node = home.join("node");
+        let state = node.join("state");
+        // The rules of 0.5: a relative path is ignored.
         let base =
             |name, fallback: &str| absolute(name).unwrap_or_else(|| user_home.join(fallback));
-        let state = base("XDG_STATE_HOME", ".local/state").join("zuis");
+        let config_home = base("XDG_CONFIG_HOME", ".config");
+        let old = Moves {
+            old_config: config_home.join("zuis"),
+            old_state: base("XDG_STATE_HOME", ".local/state").join("zuis"),
+            config: node.join("config"),
+            state: state.clone(),
+        };
         let config_dirs = kinds(&state)
             .iter()
             .filter_map(|kind| {
@@ -85,13 +149,35 @@ impl Dirs {
             })
             .collect();
         Ok(Self {
-            config_home: base("XDG_CONFIG_HOME", ".config"),
+            home,
+            config_home,
+            config: node.join("config"),
             state,
-            bots: base("XDG_DATA_HOME", ".local/share").join("zuis/bots"),
+            bots: node.join("bots"),
+            old,
             config_dirs,
             user_home,
         })
     }
+}
+
+/// `ZUIS_URL` and `ZUIS_HOME` for the bots (CORE-8): where this zuisd answers,
+/// as the machine itself reaches it, and its home. An address that takes any
+/// local one is reached by the loopback of its kind.
+pub fn bot_env(address: SocketAddr, home: &Path) -> Vec<(String, String)> {
+    let host = match address.ip() {
+        std::net::IpAddr::V4(ip) if ip.is_unspecified() => "127.0.0.1".to_owned(),
+        std::net::IpAddr::V6(ip) if ip.is_unspecified() => "[::1]".to_owned(),
+        std::net::IpAddr::V4(ip) => ip.to_string(),
+        std::net::IpAddr::V6(ip) => format!("[{ip}]"),
+    };
+    vec![
+        (
+            "ZUIS_URL".to_owned(),
+            format!("http://{host}:{}", address.port()),
+        ),
+        ("ZUIS_HOME".to_owned(), home.display().to_string()),
+    ]
 }
 
 /// The kinds of agent this zuisd knows.
@@ -106,6 +192,10 @@ fn kinds(state: &Path) -> KindTable {
 pub enum StartError {
     #[error("HOME is not set to an absolute path")]
     NoHome,
+    #[error("{name}: {reason}")]
+    Variable { name: &'static str, reason: String },
+    #[error("moving the files of 0.5: {0}")]
+    Move(#[from] MoveError),
     #[error(transparent)]
     Auth(#[from] ConfigError),
     #[error("invalid Herdr session name {0:?}")]
@@ -207,12 +297,11 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         None => Ui::BuiltIn,
     };
     let herdr = herdr_config(options, dirs)?;
+    move_files(&dirs.old, &mut |line| eprintln!("zuisd: {line}"))?;
     let kinds = kinds(&dirs.state);
-    let profiles = load_profiles(
-        &dirs.config_home.join("zuis/config.toml"),
-        &kinds,
-        &dirs.user_home,
-    )?;
+    let config_file = dirs.config.join("config.toml");
+    let profiles = load_profiles(&config_file, &kinds, &dirs.user_home)?;
+    let tries_per_minute = load_tries_per_minute(&config_file)?;
     let base = ProfileBase {
         fixed: profiles,
         kinds: kinds.clone(),
@@ -221,14 +310,14 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     let registry = Arc::new(SqliteRegistry::open(&dirs.state, &[ENGINE], base).await?);
     // The key and the client are made even with auth off, so that turning it
     // on needs nothing else.
-    let local = start_local(&registry.db(), &dirs.state, &dirs.config_home).await?;
+    let local = start_local(&registry.db(), &dirs.state).await?;
     for note in &local.notes {
         eprintln!("zuisd: {note}");
     }
     let homes = HomeDirs {
         base: dirs.bots.clone(),
         user_home: Some(dirs.user_home.clone()),
-        protected: vec![dirs.config_home.join("zuis"), dirs.state.clone()],
+        protected: vec![dirs.config.clone(), dirs.state.clone()],
     };
     for binding in BotRegistry::list(&*registry) {
         if !homes.allowed(&binding.home) {
@@ -245,9 +334,10 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     } else {
         Auth::off(registry.db())
     }
-    .with_config_home(dirs.config_home.clone())
+    .with_state(dirs.state.clone())
     .with_insecure_http(options.auth.allow_insecure_http)
-    .with_local(options.auth.local);
+    .with_local(options.auth.local)
+    .with_tries_per_minute(tries_per_minute);
     if let (true, Some(config), Some(public)) = (
         options.auth.enabled,
         &options.auth.oidc,
@@ -284,28 +374,34 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     let listener = TcpListener::bind(options.listen).await.map_err(listen)?;
     let address = listener.local_addr().map_err(listen)?;
 
+    let logs = Arc::new(Logs::new(registry.db(), options.logs_warn_size));
     let core = Core::new(
         registry.clone(),
         Arc::new(homes),
         registry,
         vec![Arc::new(
-            TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
-                user_home: dirs.user_home.clone(),
-                env: dirs.config_dirs.clone(),
-            }),
+            TerminalAgent::new(vec![engine.clone()], kinds)
+                .with_host(Host {
+                    user_home: dirs.user_home.clone(),
+                    env: dirs.config_dirs.clone(),
+                })
+                .with_defaults(bot_env(address, &dirs.home)),
         )],
     )
-    .with_max_message(options.max_message);
-    let remote = !address.ip().is_loopback();
+    .with_max_message(options.max_message)
+    .with_send_log(logs.clone());
     let public = options.auth.public_url.as_ref();
-    let hosts = HostRule::new(address.ip(), address.port(), remote)
-        .with_public(public.map(|p| p.authority.clone()));
+    let hosts = if options.auth.enabled {
+        HostRule::any()
+    } else {
+        HostRule::loopback(address.port())
+    };
     Ok(Daemon {
         address,
         drain: DRAIN,
         listener,
         app: Arc::new(
-            App::new(core, vec![engine], hosts, auth)
+            App::new(core, vec![engine], hosts, auth, logs)
                 .with_public_url(public.map(|p| p.text.clone()))
                 .with_ui(ui),
         ),

@@ -583,3 +583,20 @@ async fn a_removal_that_cannot_be_written_keeps_the_bot_in_its_team() {
     assert_eq!(store.teams(), held);
     assert!(BotRegistry::get(&store, &name("a")).is_some());
 }
+
+#[test]
+fn the_instruction_file_names_the_bot_and_says_how_to_answer_a_sender() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let homes = HomeDirs::in_dir(tmp.path().join("bots"));
+    for (bot, file) in [("ann-a", "CLAUDE.md"), ("ann-b", "AGENTS.md")] {
+        let home = homes.create(&name(bot), None, file).expect("create");
+        let text = fs::read_to_string(home.join(file)).expect("instructions");
+        assert!(text.contains("You are the bot \"ann-"), "{text}");
+        assert!(text.contains("through zuis"), "{text}");
+        assert!(
+            text.contains("`<sender>NAME</sender>` comes from the bot NAME"),
+            "{text}"
+        );
+        assert!(text.contains("`zuis send NAME \"...\"`"), "{text}");
+    }
+}

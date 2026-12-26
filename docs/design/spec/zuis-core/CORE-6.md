@@ -23,9 +23,6 @@ was saved (`CORE-10`); without one the error is `no_session`. A start can instea
 such conversation the error is `session_not_found`. A kind without session flags is
 `unsupported`. The profile must still be of the kind the bot was made with.
 
-An agent saves a conversation only once something is said in it. A bot that was started and sent
-nothing has nothing to continue (`no_session`).
-
 The engine is started if needed. The pane is reused if only a shell is in it. Then zuis watches
 the pane:
 
@@ -46,15 +43,11 @@ and the answer says which. After `start_timeout` nothing was sent.
 
 ### The config directory
 
-Claude Code keeps settings and conversations in a config directory. At a start zuis takes
-`CLAUDE_CONFIG_DIR` from the profile, else from zuisd's own environment, else none. It writes the
-choice into the typed command, because the pane has the environment of the engine, which may
-have been started by somebody else: `CLAUDE_CONFIG_DIR=<dir>` when there is one, and
-`env -u CLAUDE_CONFIG_DIR` when there is none.
-
-Setting the variable to `~/.claude` is not the same as leaving it unset. Measured on Claude Code
-2.1.353: unset, the user's settings file is `~/.claude.json`; set to `~/.claude`, it is
-`~/.claude/.claude.json`, and MCP servers and trust recorded in the first are not seen.
+A kind keeps settings and conversations in a config directory that a variable names (`CORE-8`;
+for Claude Code `CLAUDE_CONFIG_DIR`, see `CLAUDE-3`). At a start zuis takes the variable from the
+profile, else from zuisd's own environment, else none. It writes the choice into the typed
+command, because the pane has the environment of the engine, which may have been started by
+somebody else: `<VAR>=<dir>` when there is one, and `env -u <VAR>` when there is none.
 
 The record keeps the directory and whether the variable was set. Continue and resume use the
 kept one, so a conversation is looked for where it was written. A fresh start chooses again.
@@ -62,7 +55,7 @@ kept one, so a conversation is looked for where it was written. A fresh start ch
 ## Stop
 
 Before a stop, a started bot of a kind whose screen tells its conversation is asked which one it is in
-(`CORE-10`). If the agent is ready or working, zuis types its exit command and waits up to 20 seconds. Then it
+(`CORE-10`, `GROK-1`). If the agent is ready or working, zuis types its exit command and waits up to 20 seconds. Then it
 closes the pane. A blocked or unknown agent gets nothing typed. If the pane cannot be closed, the
 stop still succeeds and says so in `detail`.
 

@@ -10,7 +10,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use crate::binding::{Binding, Lifecycle};
 use crate::command::{
-    BotView, Command, CommandOutput, Context, PaneSize, ScreenRequest, ScreenText,
+    BotView, Caller, Command, CommandOutput, Context, PaneSize, ScreenRequest, ScreenText,
 };
 use crate::error::{CoreError, ErrorCode};
 use crate::key::{Input, Key};
@@ -18,6 +18,7 @@ use crate::name::{BotName, ProfileName};
 use crate::profile::ProfileSpec;
 use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
 use crate::registry::{BotRegistry, HomeMaker, ProfileStore};
+use crate::sendlog::{LogState, SendLog, SendRecord};
 use crate::status::{SendOutcome, SendResult, StatusReason};
 
 pub const DEFAULT_MAX_MESSAGE: usize = 32 * 1024;
@@ -43,6 +44,7 @@ pub struct Core {
     profile_use: tokio::sync::RwLock<()>,
     providers: Vec<Arc<dyn AgentProvider>>,
     max_message: usize,
+    send_log: Option<Arc<dyn SendLog>>,
     locks: Locks,
     /// The bots a start is under way for.
     starting: std::sync::Mutex<HashSet<BotName>>,
@@ -62,6 +64,7 @@ impl Core {
             profile_use: tokio::sync::RwLock::new(()),
             providers,
             max_message: DEFAULT_MAX_MESSAGE,
+            send_log: None,
             locks: Locks::default(),
             starting: std::sync::Mutex::default(),
         }
@@ -73,19 +76,36 @@ impl Core {
         self
     }
 
+    /// Gives the send log that each message after step 2 of the gate is
+    /// recorded in (SERVER-6).
+    pub fn with_send_log(mut self, log: Arc<dyn SendLog>) -> Self {
+        self.send_log = Some(log);
+        self
+    }
+
     pub async fn execute(
         &self,
-        _context: &Context,
+        context: &Context,
         command: Command,
     ) -> Result<CommandOutput, CoreError> {
         match command {
             Command::CreateBot { bot, profile, home } => self.create(bot, profile, home).await,
-            Command::StartBot { bot, mode, message } => {
-                self.start(bot, mode, message.as_deref()).await
+            Command::StartBot {
+                bot,
+                mode,
+                message,
+                from_bot,
+            } => {
+                self.start(context, bot, mode, message.as_deref(), from_bot.as_ref())
+                    .await
             }
             Command::StopBot { bot } => self.stop(bot).await,
             Command::RemoveBot { bot, force } => self.remove(bot, force).await,
-            Command::SendMessage { bot, text } => self.send(bot, &text).await,
+            Command::SendMessage {
+                bot,
+                text,
+                from_bot,
+            } => self.send(context, bot, &text, from_bot.as_ref()).await,
             Command::SendKeys { bot, keys, epoch } => self.send_keys(bot, &keys, epoch).await,
             Command::Interrupt { bot } => self.interrupt(bot).await,
             Command::ResizeBot { bot, size } => self.resize(bot, size).await,
@@ -297,15 +317,17 @@ impl Core {
     // Start, stop and remove: CORE-6.
     async fn start(
         &self,
+        context: &Context,
         bot: BotName,
         mode: StartMode,
         message: Option<&str>,
+        from_bot: Option<&BotName>,
     ) -> Result<CommandOutput, CoreError> {
         // Not queued behind the first: it would start again if that one failed.
         let _starting = Starting::claim(&self.starting, &bot)?;
         let _guard = self.lock(&bot).await?;
         // Before the start empties what the last run reported.
-        let mut binding = self.refresh(self.record(&bot)?)?;
+        let binding = self.refresh(self.record(&bot)?)?;
         let provider = self.provider(&binding)?;
         if binding.lifecycle == Lifecycle::Started {
             match provider.reason(&binding).await {
@@ -324,9 +346,37 @@ impl Core {
         })?;
         if let Some(text) = message {
             self.check_size(text)?;
+        }
+        // From here a message is in the send log, whatever becomes of it.
+        let result = self
+            .start_running(&bot, binding, &profile, mode, message, from_bot)
+            .await;
+        if let Some(text) = message {
+            let sent = match &result {
+                Ok(CommandOutput::StartedWithMessage { message, .. }) => message.as_ref(),
+                Ok(_) => return result,
+                Err(e) => Err(e),
+            };
+            self.record_send(context, &bot, from_bot, text, sent).await;
+        }
+        result
+    }
+
+    /// What `start` does once the message, if any, has passed step 2.
+    async fn start_running(
+        &self,
+        bot: &BotName,
+        mut binding: Binding,
+        profile: &crate::profile::Profile,
+        mode: StartMode,
+        message: Option<&str>,
+        from_bot: Option<&BotName>,
+    ) -> Result<CommandOutput, CoreError> {
+        let provider = self.provider(&binding)?;
+        if let Some(text) = message {
             provider.check_message(text)?;
         }
-        let started = provider.start(&binding, &profile, mode).await?;
+        let started = provider.start(&binding, profile, mode).await?;
         binding.agent = started.agent;
         binding.lifecycle = Lifecycle::Started;
         match started.end {
@@ -344,7 +394,7 @@ impl Core {
                 };
                 // Still under the bot's lock, and through the gate of `send`,
                 // which is what keeps it from answering a question.
-                let message = self.deliver(&binding, text).await;
+                let message = self.deliver(&binding, text, from_bot).await;
                 if let Ok(sent) = &message {
                     binding.last_active_at = Some(sent.at);
                 }
@@ -439,13 +489,67 @@ impl Core {
     }
 
     // The order of the checks: CORE-4.
-    async fn send(&self, bot: BotName, text: &str) -> Result<CommandOutput, CoreError> {
+    async fn send(
+        &self,
+        context: &Context,
+        bot: BotName,
+        text: &str,
+        from_bot: Option<&BotName>,
+    ) -> Result<CommandOutput, CoreError> {
         self.started(&bot)?;
         self.check_size(text)?;
-        let _guard = self.lock(&bot).await?;
+        // From here the message is in the send log, whatever becomes of it.
+        let sent = self.send_gated(&bot, text, from_bot).await;
+        self.record_send(context, &bot, from_bot, text, sent.as_ref())
+            .await;
+        sent.map(CommandOutput::Sent)
+    }
+
+    async fn send_gated(
+        &self,
+        bot: &BotName,
+        text: &str,
+        from_bot: Option<&BotName>,
+    ) -> Result<SendResult, CoreError> {
+        let _guard = self.lock(bot).await?;
         // Read again: the bot may have been stopped while waiting.
-        let binding = self.started(&bot)?;
-        self.deliver(&binding, text).await.map(CommandOutput::Sent)
+        let binding = self.started(bot)?;
+        self.deliver(&binding, text, from_bot).await
+    }
+
+    /// Writes the row of a message whose fate is known (SERVER-6). The log
+    /// reports its own failure, and nothing here depends on it.
+    async fn record_send(
+        &self,
+        context: &Context,
+        bot: &BotName,
+        from_bot: Option<&BotName>,
+        text: &str,
+        sent: Result<&SendResult, &CoreError>,
+    ) {
+        let Some(log) = &self.send_log else {
+            return;
+        };
+        let (via, actor) = match &context.caller {
+            // Nobody proved anything: auth is off (SERVER-5).
+            Caller::Local => ("none".to_owned(), None),
+            Caller::Client { via, actor } => (via.clone(), actor.clone()),
+        };
+        let (state, error) = match sent {
+            Ok(sent) if sent.outcome == SendOutcome::Delivered => (LogState::Delivered, None),
+            Ok(_) => (LogState::Uncertain, None),
+            Err(e) => (LogState::Failed, Some(e.code.as_str().to_owned())),
+        };
+        log.record(SendRecord {
+            via,
+            actor,
+            from_bot: from_bot.map(ToString::to_string),
+            bot: bot.to_string(),
+            text: crate::terminal::clean_text(text).text,
+            state,
+            error,
+        })
+        .await;
     }
 
     fn check_size(&self, text: &str) -> Result<(), CoreError> {
@@ -462,8 +566,16 @@ impl Core {
     }
 
     /// The caller holds the bot's lock.
-    async fn deliver(&self, binding: &Binding, text: &str) -> Result<SendResult, CoreError> {
-        let delivery = self.provider(binding)?.send(binding, text).await?;
+    async fn deliver(
+        &self,
+        binding: &Binding,
+        text: &str,
+        from_bot: Option<&BotName>,
+    ) -> Result<SendResult, CoreError> {
+        let delivery = self
+            .provider(binding)?
+            .send(binding, text, from_bot)
+            .await?;
         let at = crate::Timestamp::now_utc();
         let binding = match delivery.outcome {
             SendOutcome::Delivered => self.asked(binding.clone(), Some(text)).await?,

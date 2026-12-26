@@ -25,3 +25,15 @@ newest_changelog_version() {
 openapi_version() {
   sed -nE 's/^    "version": "([^"]*)".*/\1/p' api/openapi.json | head -1
 }
+
+plugin_version() {
+  sed -nE 's/^  "version": "([^"]*)".*/\1/p' plugins/zuis/.claude-plugin/plugin.json | head -1
+}
+
+marketplace_version() {
+  sed -nE 's/^      "version": "([^"]*)".*/\1/p' .claude-plugin/marketplace.json | head -1
+}
+
+skill_version() {
+  sed -nE 's/^Written for \*\*zuis ([^*]*)\*\*\..*/\1/p' plugins/zuis/skills/zuis/SKILL.md | head -1
+}

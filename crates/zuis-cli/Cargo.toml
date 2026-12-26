@@ -14,6 +14,7 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 zuis-api.workspace = true
+zuis-core.workspace = true
 
 [[bin]]
 name = "zuis"
@@ -24,6 +25,5 @@ zuis-claude.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 tempfile.workspace = true
-zuis-core.workspace = true
 reqwest.workspace = true
 zuis-server = { path = "../zuis-server" }

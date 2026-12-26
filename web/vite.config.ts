@@ -10,7 +10,7 @@ export default defineConfig({
   plugins: [tailwindcss(), react(), babel({ presets: [reactCompilerPreset()] })],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
   server: {
-    // Used with VITE_API=real. zuisd accepts only its own address as Host.
+    // Used with VITE_API=real. zuisd checks the Host only with ZUIS_AUTH=false.
     // The events socket too; zuisd checks that it comes from its own origin.
     proxy: { '/v1': { target: 'http://127.0.0.1:7420', changeOrigin: true, ws: true, rewriteWsOrigin: true } },
   },

@@ -24,6 +24,9 @@ perl -0pi -e 's/(\[workspace\.package\]\nversion = ")[^"]*"/$1$ENV{NEW}"/' Cargo
 perl -pi -e 's/^(zuis-[a-z]+ = \{.*version = ")[^"]*"/$1$ENV{NEW}"/' Cargo.toml
 perl -0pi -e 's/^(  "version": ")[^"]*"/$1$ENV{NEW}"/m' web/package.json
 perl -0pi -e 's/^(    "version": ")[^"]*"/$1$ENV{NEW}"/m' api/openapi.json
+perl -0pi -e 's/^(  "version": ")[^"]*"/$1$ENV{NEW}"/m' plugins/zuis/.claude-plugin/plugin.json
+perl -0pi -e 's/^(      "version": ")[^"]*"/$1$ENV{NEW}"/m' .claude-plugin/marketplace.json
+perl -pi -e 's/^(Written for \*\*zuis )[^*]*(\*\*\.)/$1$ENV{NEW}$2/' plugins/zuis/skills/zuis/SKILL.md
 perl -0pi -e 's/^## \[Unreleased\].*$/## [Unreleased]\n\n## [$ENV{NEW}] - $ENV{DAY}/m' CHANGELOG.md
 
 repo=$(sed -nE 's#^\[Unreleased\]: (https://[^ ]*)/compare/.*#\1#p' CHANGELOG.md)

@@ -36,7 +36,7 @@ Grok works in its minimal mode only; see the [limitations](docs/limitations.md#g
 ## Build from source
 
 There are no prebuilt binaries yet. Build from a clone of this repository (check out a tag such as
-`v0.5.0` for a release):
+`v0.6.0` for a release):
 
 ```sh
 pnpm install && pnpm --filter web build   # the web UI; leave it out for none
@@ -49,8 +49,8 @@ build in the repository instead, run `cargo build --release`: the binaries are t
 `target/release/zuisd` and `target/release/zuis`. Build the web UI first either way, because
 `zuisd` takes `web/dist` in when it is compiled.
 
-`zuis --version` and `zuisd --version` print the version; so do `/v1/health` and the top bar of the
-web UI. Releases are described in [docs/releasing.md](docs/releasing.md).
+`zuis --version` and `zuisd --version` print the version; so do `/v1/health/engines` and the account menu
+of the web UI (the web version and the `zuisd` version, at its end). Releases are described in [docs/releasing.md](docs/releasing.md).
 
 ## Start the daemon
 
@@ -65,8 +65,14 @@ zuisd listening on http://127.0.0.1:7420
 A line saying that Herdr is not reachable yet is fine. `zuisd` starts it when the first bot needs
 it.
 
-> **Every call needs a token.** At its first start `zuisd` makes a client `local` and writes its name
-> and secret to `~/.config/zuis/client` (mode 0600). A program gets a token with
+Every bot is started with `ZUIS_URL` and `ZUIS_HOME` of this `zuisd`, next to `ZUIS_BOT`, so the
+`zuis` command in its pane finds it. `zuis` itself must be on the `PATH` of the Herdr server: put
+it in a folder that is on the `PATH` of the shell that starts `zuisd`, as `zuisd` starts Herdr with
+its own environment, or start Herdr yourself with that `PATH`.
+
+> **Every call needs a token,** except `GET /v1/health`, which says only that `zuisd` is up, and a
+> few routes that hand out credentials. At its first start `zuisd` makes a client `local` and writes its name
+> and secret to `~/.zuis/node/state/client` (mode 0600). A program gets a token with
 > `POST /v1/auth/token` (the OAuth client credentials grant) and sends it as
 > `Authorization: Bearer`. `zuis` does this by itself with the client file, or with the client in
 > `ZUIS_CLIENT_ID` and `ZUIS_CLIENT_SECRET_FILE`. The web UI asks for a password: the first time, with
@@ -77,7 +83,8 @@ it.
 > `ZUIS_AUTH_LOCAL=false` leaves the provider as the only way in.
 > `ZUIS_AUTH=false` turns auth off, only on a loopback address, and `zuisd` warns at every start.
 > `zuisd` serves no TLS: from another machine, put it behind an HTTPS proxy and set
-> `ZUIS_PUBLIC_URL`. Upgrading from 0.4 keeps your bots, but copy `zuis.db` first.
+> `ZUIS_PUBLIC_URL`. Upgrading from 0.5 keeps your bots, but stop them and copy `zuis.db` first:
+> zuisd 0.6 moves its files into `~/.zuis` at its first start, and you cannot go back.
 
 Before you rely on it, read the [limitations](docs/limitations.md).
 
@@ -99,7 +106,7 @@ grok    grok         builtin  -      Grok
 
 $ zuis create a --profile claude
 created a (profile claude)
-home: ~/.local/share/zuis/bots/a
+home: ~/.zuis/node/bots/a
 ```
 
 Start it with a first message. A new home is a folder Claude Code has not seen, so it asks
@@ -126,7 +133,7 @@ $ zuis keys a Down Enter
 
 $ zuis ls
 NAME  STATUS  REASON  PROFILE  KIND         HOME
-a     idle    ready   claude   claude-code  ~/.local/share/zuis/bots/a
+a     idle    ready   claude   claude-code  ~/.zuis/node/bots/a
 
 $ zuis send a "What is 2 + 2? Answer with the number only."
 delivered (43 bytes)
@@ -141,6 +148,10 @@ $ zuis peek a -n 12
 `STATUS` says what the bot is doing and `REASON` says more: a message goes in only when the reason
 is `ready`. Bots start in Claude Code's `manual` permission mode, so it asks before it acts.
 Answer those questions with `peek` and `keys` too.
+
+Every message sent to a bot is kept in the send log, with who sent it and what became of it.
+`zuis logs` prints it (`--follow` keeps printing new messages), and the web UI shows it at `/logs`,
+from the account menu.
 
 Stop it, and later continue the same conversation:
 
@@ -181,7 +192,7 @@ Left key cannot move a conversation to a background process that zuis does not s
 
 ## Configuration
 
-`~/.config/zuis/config.toml` is optional. It adds profiles, for example one for a second Claude
+`~/.zuis/node/config/config.toml` is optional. It adds profiles, for example one for a second Claude
 account:
 
 ```toml
@@ -198,10 +209,18 @@ once, so restart it after a change. A Claude Code command cannot have `--setting
 passes its own, to be told when the agent moves to another conversation.
 
 A profile can also be stored in `zuisd` over HTTP, with the same fields and a `name`. It works at
-once. The command is never sent back:
+once. The command is never sent back. A call needs a token. This gets one from the client file
+without printing the secret or putting it on a command line (the token lasts 15 minutes):
+
+```sh
+TOKEN=$(awk -F= '{a[$1]=$2} END{printf "user = \"%s:%s\"\n", a["client_id"], a["client_secret"]}' \
+    ~/.zuis/node/state/client |
+  curl -s -K - -d grant_type=client_credentials http://127.0.0.1:7420/v1/auth/token |
+  sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+```
 
 ```console
-$ curl -s -H 'content-type: application/json' -d '{"name":"haiku","kind":"claude-code","command":"claude","model":"haiku"}' http://127.0.0.1:7420/v1/profiles
+$ curl -s -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"name":"haiku","kind":"claude-code","command":"claude","model":"haiku"}' http://127.0.0.1:7420/v1/profiles
 {"name":"haiku","kind":"claude-code","description":null,"model":"haiku","source":"stored"}
 
 $ zuis profiles
@@ -211,7 +230,7 @@ grok    grok         builtin  -      Grok
 haiku   claude-code  stored   haiku
 work    claude-code  config   haiku  Claude Code, work account
 
-$ curl -s -X DELETE http://127.0.0.1:7420/v1/profiles/haiku
+$ curl -s -H "Authorization: Bearer $TOKEN" -X DELETE http://127.0.0.1:7420/v1/profiles/haiku
 ```
 
 Only a stored profile can be removed, and only when no bot uses it. There is no edit: remove it
@@ -219,16 +238,27 @@ and add it again. If `config.toml` has the same name as a stored profile, `confi
 
 | What | Where |
 | --- | --- |
-| Bot homes | `~/.local/share/zuis/bots/` |
-| Bot records and stored profiles | `~/.local/state/zuis/zuis.db` (SQLite) |
+| Bot homes | `~/.zuis/node/bots/` |
+| Bot records, stored profiles and the send log | `~/.zuis/node/state/zuis.db` (SQLite) |
 
-The `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` variables move these. `rm` never
-deletes a home.
+`ZUIS_HOME` moves `~/.zuis`. zuisd 0.6 moves the files of 0.5 from `~/.config/zuis` and
+`~/.local/state/zuis` there at its first start; bot homes stay where they are. `rm` never deletes a
+home.
+
+It can also cap the tries a minute that `zuisd` takes for tokens and passwords, in all. There is no
+cap by default; the wait that grows after each wrong secret is always on:
+
+```toml
+[auth]
+tries_per_minute = 30
+```
 
 ## More
 
+- [The Claude Code plugin](docs/plugin.md): a skill that teaches a bot what it can do with `zuis`;
+  install it with `/plugin install zuis --marketplace thaitype/zuis`
 - [Limitations](docs/limitations.md): what `zuis` does not do, and what has not been tried
-- [Security](SECURITY.md): how to report a problem
+- [Security](SECURITY.md): how to report a problem, and what `zuisd` protects
 - [Design documents](docs/design/README.md): what zuis keeps true and how each part behaves
 - [HTTP API](api/openapi.json) (OpenAPI), with TypeScript types in [`api/`](api/)
 

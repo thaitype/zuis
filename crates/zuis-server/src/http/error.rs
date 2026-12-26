@@ -31,6 +31,7 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
         | C::NoSession
         | C::SessionNotFound
         | C::BotNotReady
+        | C::LogsReset
         | C::BotWorking => StatusCode::CONFLICT,
         C::MessageTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         C::ProfileUnknown | C::ProfileUnknownKind | C::Unsupported | C::TranscriptUnreadable => {

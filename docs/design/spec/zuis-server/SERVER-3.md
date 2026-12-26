@@ -4,14 +4,44 @@ status: active
 follows: [PRN-11]
 ---
 
+## Directories
+
+Everything of zuisd is under `ZUIS_HOME`, by default `~/.zuis`. It has two parts, `control-plane/`
+and `node/`. 0.6 has no control plane and uses `node/` only.
+
 | What | Where |
 | --- | --- |
-| Config | `$XDG_CONFIG_HOME/zuis/config.toml`, default `~/.config` |
-| State, lock, Herdr log, hook logs, signing key, JWKS file | `$XDG_STATE_HOME/zuis`, default `~/.local/state` |
-| Client file | `$XDG_CONFIG_HOME/zuis/client` |
-| Bot homes | `$XDG_DATA_HOME/zuis/bots`, default `~/.local/share` |
+| Config | `node/config/config.toml` |
+| Database, lock, Herdr log, hook logs, signing key, JWKS file, client file | `node/state/`: `zuis.db`, `zuisd.lock`, `herdr.log`, `sessions/`, `token-key`, `oidc-jwks.json`, `client` |
+| Homes of new bots | `node/bots/` |
 
-A relative path in one of these variables is ignored. `HOME` must be absolute.
+`ZUIS_HOME` must be an absolute path; a relative one stops zuisd, naming the variable. `HOME` must
+be absolute. zuisd and `zuis` look for their own files under `ZUIS_HOME` only. A bot keeps the
+absolute home path stored in its record, so a bot made before 0.6 keeps its home where it is.
+
+### Moving the files of 0.5
+
+0.5 kept its files in `$XDG_CONFIG_HOME/zuis` (`config.toml`, `client`) and `$XDG_STATE_HOME/zuis`
+(the rest), by default under `~/.config` and `~/.local/state`. zuisd moves them into `node/`
+itself at start, before it reads `config.toml` or takes its lock. The move code is removed at 1.0.
+
+- It first takes the lock of the old state directory. A 0.5 zuisd that still runs holds it, and
+  zuisd stops without moving anything.
+- It moves each file that exists by a rename. Across file systems it copies, syncs, then removes
+  the old file.
+- A file that is both in the old place and in the new one stops zuisd, naming both paths. Nothing
+  is overwritten.
+- The old hook logs (`sessions/*.jsonl` in the old state directory) are removed, not moved, since
+  they are emptied at each start; so the old folder can be emptied.
+- It prints one line for each file moved, and removes an old `zuis` folder that is left empty.
+  Anything else left in one keeps the folder, and zuisd names it.
+- Bot homes are never moved, also those under `$XDG_DATA_HOME/zuis/bots`.
+
+The move reads `XDG_CONFIG_HOME` and `XDG_STATE_HOME` by the rules of 0.5 (a relative one is
+ignored). Nothing else reads `XDG_STATE_HOME` or `XDG_DATA_HOME`. `XDG_CONFIG_HOME` still places
+the socket of Herdr (`HERDR-3`).
+
+## Configuration
 
 `config.toml` has `[profiles.<name>]` tables with `kind`, `command`, and optionally
 `description`, `model` and `permission_mode`. A table with the name of a built-in profile replaces
@@ -25,17 +55,25 @@ it. A missing file is fine. An unknown field or a bad profile stops zuisd. The f
 | `--no-start-herdr` | off |
 | `--max-message` | 32 KiB, at most 512 KiB |
 
-The signing key is `token-key` in the state directory: 32 random bytes, mode 0600, made at the
-first start and kept. Removing it ends every token of zuisd at the next start. The JWKS file is
-`oidc-jwks.json` there, mode 0600. The client file has mode 0600 in a directory of mode 0700
-(`SERVER-5`).
+The signing key is `token-key` in `node/state/`: 32 random bytes, mode 0600, made at the
+first start and kept. Removing it ends every token of zuisd at the next start. The JWKS file and the
+client file are there too, mode 0600, in a directory of mode 0700 (`SERVER-5`).
 
-Auth is set by environment variables only, read once:
+Two more variables, read once:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `ZUIS_HOME` | where zuisd keeps its files; absolute | `~/.zuis` |
+| `ZUIS_LOGS_WARN_SIZE` | the size of `zuis.db` above which each new message logs a warning (`SERVER-6`): a whole number with an optional `K`, `M` or `G` (times 1024; `KB`, `KiB` and the like read the same); `0` turns it off | `1G` |
+
+A bad value of either stops zuisd, naming the variable.
+
+Auth is set by these environment variables, read once, and one entry of `config.toml` (below):
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `ZUIS_AUTH` | `false` turns auth off; only with a loopback `--listen` | `true` |
-| `ZUIS_PUBLIC_URL` | the address people use, such as `https://zuis.example.com`; its host joins the `Host` rule and it is the OIDC `redirect_uri` base | none |
+| `ZUIS_PUBLIC_URL` | the address people use, such as `https://zuis.example.com`; the base of the OIDC `redirect_uri`; it plays no part in the `Host` rule (`SERVER-1`) | none |
 | `ZUIS_AUTH_LOCAL` | `false` turns off the password and zuisd's tokens; only with OIDC on | `true` |
 | `ZUIS_AUTH_OIDC_ISSUER` | turns OIDC on; `https`, or `http` on a loopback address | none |
 | `ZUIS_AUTH_OIDC_CLIENT_ID` | the client of the browser login | needed with the issuer |
@@ -44,6 +82,16 @@ Auth is set by environment variables only, read once:
 | `ZUIS_AUTH_ALLOW_INSECURE_HTTP` | `true` drops `Secure` from the session cookie | `false` |
 
 A boolean is `true` or `false`.
+
+`config.toml` (`node/config`) has one more setting for auth, read once:
+
+```toml
+[auth]
+tries_per_minute = 30
+```
+
+It is the number of tries a minute that zuisd takes in all, whoever tries (`SERVER-5`). Left out,
+there is no such limit. The growing wait after wrong secrets does not depend on it.
 
 zuisd stops before it listens, naming the variable, on:
 
@@ -55,7 +103,8 @@ zuisd stops before it listens, naming the variable, on:
 - a `ZUIS_PUBLIC_URL` with a path or query, or without `https` unless the insecure opt-in is set;
 - `ZUIS_AUTH_LOCAL=false` without OIDC;
 - `ZUIS_AUTH=false` with an address that is not loopback;
-- an unknown `ZUIS_AUTH_*` name.
+- an unknown `ZUIS_AUTH_*` name;
+- `tries_per_minute` in `config.toml` that is not a whole number of 1 or more, naming `auth.tries_per_minute`.
 
 It warns at start:
 
@@ -71,10 +120,10 @@ read stops zuisd.
 
 zuisd reads its own config directory variable of each kind once (`CORE-6`, `CORE-8`).
 
-The hook log of a bot is `sessions/<pane label>.jsonl` in the state directory: the directory has
+The hook log of a bot is `sessions/<pane label>.jsonl` in `node/state/`: the directory has
 mode 0700 and the file 0600. It is emptied at each start and removed with the bot.
 
-At start-up zuisd checks the flags and the auth variables, loads the profiles, locks the state directory and loads the database (`SERVER-2`), makes the signing key and the client `local` if they are missing (`SERVER-5`), asks each
+At start-up zuisd checks the flags and the auth variables, moves the files of 0.5, loads the profiles, locks `node/state/` and loads the database (`SERVER-2`), makes the signing key and the client `local` if they are missing (`SERVER-5`), asks each
 engine for its version and listens. An engine that does not answer does not stop it.
 
 On SIGINT or SIGTERM it stops taking requests and gives running commands time to finish, so that

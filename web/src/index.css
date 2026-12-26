@@ -16,6 +16,10 @@
   --accent-fg: #ffffff;
   --accent-ink: #4651e0;
   --focus-ring: #4651e0;
+  /* A message from a bot in the chat, on the hue of the accent. */
+  --bot-msg: #e6e9fd;
+  --bot-msg-border: #bfc5f5;
+  --bot-msg-name: #3a44c9;
   --terminal-bg: #111217;
   --terminal-fg: #e4e6ec;
   --status-blocked: #c41f3e;
@@ -42,6 +46,9 @@
   --accent-fg: #0b0c10;
   --accent-ink: #8f99ff;
   --focus-ring: #aab2ff;
+  --bot-msg: #1c1f3d;
+  --bot-msg-border: #343a72;
+  --bot-msg-name: #aab2ff;
   --terminal-bg: #07080a;
   --terminal-fg: #e4e6ec;
   --status-blocked: #ff6f88;
@@ -67,6 +74,9 @@
   --color-accent-fg: var(--accent-fg);
   --color-accent-ink: var(--accent-ink);
   --color-ring: var(--focus-ring);
+  --color-bot-msg: var(--bot-msg);
+  --color-bot-msg-border: var(--bot-msg-border);
+  --color-bot-msg-name: var(--bot-msg-name);
   --color-selected: color-mix(in srgb, var(--accent) 9%, var(--surface));
   --color-scrim: var(--scrim);
   --color-terminal-bg: var(--terminal-bg);
@@ -193,4 +203,13 @@ button:not(:disabled) {
 @keyframes status-pulse {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 45%, transparent); }
   50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 0%, transparent); }
+}
+
+/* A row of the logs that just came in. */
+@media (prefers-reduced-motion: no-preference) {
+  .log-fresh { animation: log-fresh 2.4s ease-out; }
+}
+@keyframes log-fresh {
+  0% { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); }
+  100% { background: transparent; }
 }

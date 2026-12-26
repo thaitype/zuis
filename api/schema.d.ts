@@ -463,7 +463,40 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Public: it says only that zuisd serves. */
         get: operations["health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/health/engines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["health_engines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["logs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -532,6 +565,10 @@ export interface components {
             engine?: string | null;
             expect_process?: string | null;
             label?: string | null;
+        };
+        /** @description What `GET /v1/health` says, to anyone. */
+        Alive: {
+            status: string;
         };
         ApiError: {
             code: string;
@@ -699,6 +736,7 @@ export interface components {
          * @enum {string}
          */
         EventChannel: "terminal" | "transcript";
+        /** @description What `GET /v1/health/engines` says: the version and each engine. */
         Health: {
             engines: components["schemas"]["EngineHealth"][];
             version: string;
@@ -720,6 +758,35 @@ export interface components {
          */
         KeyText: {
             text: string;
+        };
+        /** @description One row of the send log (SERVER-6). */
+        LogEntry: {
+            actor?: string | null;
+            bot: string;
+            /** @description The error code of a failed message. */
+            error?: string | null;
+            from_bot?: string | null;
+            /** Format: int64 */
+            id: number;
+            /** @description `delivered`, `uncertain` or `failed`. */
+            state: string;
+            /** @description The text after cleaning, without the sender tag. */
+            text: string;
+            /** @description UTC, RFC 3339 with nine decimals. */
+            ts: string;
+            /** @description The way the sender came in by, as in the audit log. */
+            via: string;
+        };
+        /** @description A page of the send log. */
+        LogPage: {
+            /** @description In ascending `id`. */
+            entries: components["schemas"]["LogEntry"][];
+            /** @description The id of the log. A reader that holds another one starts again. */
+            epoch: string;
+            /** @description Whether more rows match in the direction asked. */
+            has_more: boolean;
+            /** @description What to pass as `after` for what comes after the last entry. */
+            next: string;
         };
         /** @description `POST /v1/auth/login`. */
         LoginRequest: {
@@ -812,6 +879,11 @@ export interface components {
             keys: components["schemas"]["KeyItem"][];
         };
         SendMessage: {
+            /**
+             * @description The bot the message is from: a bot name, which is not checked against
+             *     the bots there are. It tags the message and is kept in the send log.
+             */
+            from_bot?: string | null;
             text: string;
         };
         /**
@@ -857,6 +929,11 @@ export interface components {
         StartBot: {
             /** @description Resume the conversation zuis started for this bot. */
             continue?: boolean;
+            /**
+             * @description The bot the message is from: a bot name, which is not checked against
+             *     the bots there are. It tags the message and is kept in the send log.
+             */
+            from_bot?: string | null;
             /** @description Sent once the agent is ready. */
             message?: string | null;
             /** @description Resume this conversation of the bot's home. Not with `continue`. */
@@ -1917,7 +1994,73 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["Alive"];
+                };
+            };
+        };
+    };
+    health_engines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    logs: {
+        parameters: {
+            query?: {
+                /** @description The `next` of the page before: the rows after it, the oldest first. */
+                after?: string;
+                /** @description The newest rows before this id, or `latest`. Not with `after`. */
+                before?: string;
+                /** @description 1 to 1000; 50 by default. */
+                limit?: number;
+                /** @description The epoch the reader holds; another one is 409 `logs_reset`. */
+                epoch?: string;
+                bot?: string;
+                from_bot?: string;
+                state?: string;
+                /** @description Kinds of sender, `person`, `program` and `bot`, joined by commas. */
+                sender?: string;
+                /** @description A part of the text; ASCII letters match in either case. */
+                q?: string;
+                /** @description RFC 3339; included. */
+                since?: string;
+                /** @description RFC 3339; not included. */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogPage"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };

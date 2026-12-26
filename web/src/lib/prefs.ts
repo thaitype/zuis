@@ -22,3 +22,7 @@ export function readCollapsed(): Set<string> {
   }
 }
 export const writeCollapsed = (ids: ReadonlySet<string>): void => write(COLLAPSED, JSON.stringify([...ids]))
+
+const FOLD_LOGS = 'zuis-logs-fold-bot-to-bot'
+export const readFoldLogs = (): boolean => readFlag(FOLD_LOGS, true)
+export const writeFoldLogs = (value: boolean): void => writeFlag(FOLD_LOGS, value)

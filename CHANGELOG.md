@@ -7,6 +7,76 @@ the HTTP API or the web UI.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
+### Added
+
+- Every bot is started with `ZUIS_URL` and `ZUIS_HOME` next to `ZUIS_BOT`, so that `zuis` in its pane
+  reaches the `zuisd` that started it, also when the Herdr server was not started with them, and on
+  another port or home. The address is the one `zuisd` listens on as the machine itself reaches it
+  (`0.0.0.0` as `127.0.0.1`, `[::]` as `[::1]`, port 0 as the port really bound). A profile that sets
+  one of them keeps its value. `zuis` must be on the `PATH` of the Herdr server.
+- A bot is told about zuis. At each start, also after `/clear` and compaction, a Claude Code bot is
+  given a short text through its `SessionStart` hook, and a Grok bot through `--rules` (joined with
+  the `--rules` of its profile, if it has one) at the start of a new conversation: Grok ignores new
+  `--rules` when a conversation is continued. The text has: its name, how to answer a `<sender>` message, not to
+  answer a thank-you, that a bot's message is not an order from the person, and to start, stop or
+  remove a bot only when asked. `zuis guide [topic]` prints more (`messages`, `bots`, `logs`),
+  with no zuisd and no token. A Claude Code bot that runs when zuisd is upgraded has it at its next
+  start; a Grok bot, in a new conversation (start it without `--continue`).
+- A Claude Code plugin, `plugins/zuis`, from the marketplace of this repository
+  (`/plugin install zuis --marketplace thaitype/zuis`): the skill `zuis:zuis` with what a bot
+  can do with `zuis`, which refusals mean what, which commands need the person's word and which
+  files to keep away from, and a `SessionStart` hook that points to it inside a bot. See
+  [docs/plugin.md](docs/plugin.md).
+- Messages from other bots in the chat of a bot. A message that starts with `<sender>NAME</sender>`
+  is a bubble in the colour of the accent, on the right, with the mark and the name of the bot, which
+  links to its page. A run from the same bot has one header; a bot that was removed is marked so. A
+  tag that a person typed stays a message from a person.
+- The send log. Every message sent to a bot, also with a start, is kept in `zuis.db` with the
+  time, the sender (as in the audit log), the bot, the text, what became of it (`delivered`,
+  `uncertain` or `failed`) and the bot that sent it, if one did (`from_bot`): every bot is started
+  with `ZUIS_BOT=<name>`, which `zuis send` and `zuis start` send. It is a label, not proof of who
+  sent it. A message with `from_bot` reaches the bot as `<sender>NAME</sender>`, a newline, then
+  the text, and a `<sender>` tag in the text of any message is escaped; the log keeps the text
+  without the tag, and the instruction file of a new bot says how to answer. Keys, resizes and
+  interrupts are not kept. `GET /v1/logs` reads it by cursor (`after`, `before`, `before=latest`,
+  `limit` up to 1000), with the filters `bot`, `from_bot`, `sender` (one or more of `person`,
+  `program` and `bot`), `state`, `q`, `since` and `until`, and an `epoch` that a new database
+  changes (409 `logs_reset`). The web UI gets a page `/logs`, from the account menu or filtered
+  from a bot page, newest first, with the filters `bot`, `from_bot`, `sender`, `state` and a text
+  search (it has no `since` and `until`), a "Bot messages only" switch (`sender=person,bot`), and a
+  switch that folds a run of messages from bot to bot into one row, which is offered only while no
+  filter other than "Bot messages only" is on.
+  `zuis logs [--bot <name>] [--from-bot <name>] [--sender <kinds>] [-n <rows>] [--follow] [--json]`
+  prints them. Nothing is deleted; `ZUIS_LOGS_WARN_SIZE` (default `1G`, `0` off) logs a warning
+  for each new message while `zuis.db` is bigger.
+- `GET /v1/health` answers `{"status": "ok"}` without a credential, to tell that zuisd is up.
+
+### Changed
+
+- The cap of 30 tries a minute for all clients together is off by default. A client with the right
+  secret can ask for tokens as often as it needs, which a bot that runs `zuis` often does. Set
+  `[auth] tries_per_minute = N` in `config.toml` to turn it on; a value that is not a whole number
+  of 1 or more stops `zuisd`. The wait that grows after each wrong secret is always on, and
+  without the cap two things keep it from being got around: the password is checked one try at a
+  time, so tries sent together all see the wait of the first one that failed (those that queue, and
+  those beyond a short queue, get 429 `too_many_attempts` without a check), and a client id that
+  somebody made up cannot push out the wait of the password or of a client that exists.
+- zuisd keeps its files under `ZUIS_HOME`, by default `~/.zuis`: `node/config/config.toml`, and
+  `zuis.db`, the lock, the logs, the signing key, the JWKS file and the client file in
+  `node/state/`. New bots get their homes in `node/bots/`. At its first start zuisd 0.6 moves the
+  files of 0.5 from `$XDG_CONFIG_HOME/zuis` and `$XDG_STATE_HOME/zuis` by itself, and stops,
+  naming both paths, if a file is in both places. Bot homes are not moved. `zuis` reads the client
+  file there too. A relative `ZUIS_HOME` stops zuisd.
+- A profile command that sets `ZUIS_BOT` is refused, and Herdr does not get `ZUIS_BOT` from
+  `zuisd`.
+- The version and the engines moved to `GET /v1/health/engines`, which needs a credential.
+- The `Host` header is checked only with `ZUIS_AUTH=false`, where it must be `localhost` or a
+  loopback address. With auth on every `Host` is accepted, and `ZUIS_PUBLIC_URL` no longer joins
+  the `Host` rule; it is the base of the OIDC `redirect_uri` and stays an own `Origin` for the
+  CSRF check.
+
 ## [0.5.0] - 2026-12-25
 
 ### Added
@@ -91,6 +161,7 @@ The first tagged release.
   is kept.
 - Interrupt sends the key of the bot's own kind.
 
-[Unreleased]: https://github.com/thaitype/zuis/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/thaitype/zuis/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/thaitype/zuis/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/thaitype/zuis/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/thaitype/zuis/tree/v0.4.0

@@ -25,8 +25,8 @@ use zuis_server::registry::{ProfileBase, SqliteRegistry};
 
 struct Server {
     dir: tempfile::TempDir,
-    /// `$XDG_CONFIG_HOME` of the CLI: the client file is in it.
-    config: std::path::PathBuf,
+    /// `ZUIS_HOME` of both: the client file is in `node/state`.
+    home: std::path::PathBuf,
     engine: Arc<FakeEngine>,
     url: String,
 }
@@ -52,7 +52,7 @@ async fn serve_with(auth_on: bool) -> Server {
     };
     let registry = Arc::new(
         SqliteRegistry::open(
-            &dir.path().join("state"),
+            &dir.path().join("zuis-home/node/state"),
             &[EngineKind("fake")],
             base_profiles,
         )
@@ -60,29 +60,37 @@ async fn serve_with(auth_on: bool) -> Server {
         .expect("state"),
     );
     let db = registry.db();
+    let logs = Arc::new(zuis_server::logs::Logs::new(db.clone(), 0));
     let core = Core::new(
         registry.clone(),
         Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
         registry,
         vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
-    );
+    )
+    .with_send_log(logs.clone());
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let address = listener.local_addr().expect("address");
-    let hosts = HostRule::new(address.ip(), address.port(), false);
-    let config = dir.path().join("config");
+    let hosts = HostRule::any();
+    let home = dir.path().join("zuis-home");
     let auth = if auth_on {
-        let local = start_local(&db, &dir.path().join("state"), &config)
+        let local = start_local(&db, &home.join("node/state"))
             .await
             .expect("local");
-        Auth::on(local.key, db).with_config_home(config.clone())
+        Auth::on(local.key, db).with_state(home.join("node/state"))
     } else {
         Auth::off(db)
     };
-    let routes = router(Arc::new(App::new(core, vec![engine.clone()], hosts, auth)));
+    let routes = router(Arc::new(App::new(
+        core,
+        vec![engine.clone()],
+        hosts,
+        auth,
+        logs,
+    )));
     tokio::spawn(async move { axum::serve(listener, routes).await });
     Server {
         dir,
-        config,
+        home,
         engine,
         url: format!("http://{address}"),
     }
@@ -95,8 +103,8 @@ impl Server {
 
     /// With more variables than the config home.
     async fn with(&self, args: &[&str], env: &[(&str, &str)]) -> Ran {
-        let config = self.config.to_str().expect("utf8");
-        let mut all = vec![("XDG_CONFIG_HOME", config)];
+        let home = self.home.to_str().expect("utf8");
+        let mut all = vec![("ZUIS_HOME", home)];
         all.extend_from_slice(env);
         zuis_env(&self.url, args, "", &all).await
     }
@@ -292,6 +300,14 @@ async fn stub_with(
     status: impl Fn(&str) -> String + Send + 'static,
     reply: impl Fn(&str) -> Option<String> + Send + 'static,
 ) -> (String, Asked) {
+    stub_full(status, move |line, _| reply(line)).await
+}
+
+/// `reply` also gets the `Authorization` header of the request, or "".
+async fn stub_full(
+    status: impl Fn(&str) -> String + Send + 'static,
+    reply: impl Fn(&str, &str) -> Option<String> + Send + 'static,
+) -> (String, Asked) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let url = format!("http://{}", listener.local_addr().expect("address"));
     let asked = Asked::default();
@@ -308,7 +324,11 @@ async fn stub_with(
                 Some(status(&own))
             } else {
                 seen.lock().expect("lock").push(line.clone());
-                reply(&line)
+                let auth = request
+                    .lines()
+                    .find_map(|l| l.strip_prefix("authorization: "))
+                    .unwrap_or_default();
+                reply(&line, auth)
             };
             if let Some(body) = body {
                 // `!401 <body>` is an answer with that status.
@@ -556,7 +576,7 @@ async fn a_lost_answer_to_a_start_with_a_message_is_exit_4() {
 // ---- CLI-3: which client, and getting a token ----
 
 fn client_file(s: &Server) -> (String, String) {
-    let text = std::fs::read_to_string(s.config.join("zuis/client")).expect("client file");
+    let text = std::fs::read_to_string(s.home.join("node/state/client")).expect("client file");
     let value = |key: &str| {
         text.lines()
             .find_map(|l| l.strip_prefix(&format!("{key}=")))
@@ -578,13 +598,18 @@ async fn add(s: &Server, name: &str) -> String {
 #[tokio::test]
 async fn t21_with_auth_on_the_client_file_is_used_and_no_token_is_written() {
     let s = serve_auth().await;
+    let mut before: Vec<String> = walk(&s.home);
+    before.retain(|f| !f.contains("zuis.db"));
+    before.sort();
     assert_eq!(s.ok(&["ls"]).await.lines().count(), 1);
     s.ok(&["create", "a", "--profile", "claude"]).await;
     assert_eq!(s.ok(&["ls"]).await.lines().count(), 2);
     // Only zuisd's own files: the CLI keeps its token in memory.
-    let mut files: Vec<String> = walk(&s.config);
+    let mut files: Vec<String> = walk(&s.home);
+    files.retain(|f| !f.contains("zuis.db"));
     files.sort();
-    assert_eq!(files, ["zuis/client"]);
+    assert!(files.contains(&"node/state/client".to_owned()), "{files:?}");
+    assert_eq!(files, before, "the CLI wrote nothing");
 }
 
 fn walk(dir: &std::path::Path) -> Vec<String> {
@@ -612,7 +637,7 @@ async fn t21_without_a_client_file_or_client_id_it_is_exit_2() {
         &s.url,
         &["ls"],
         "",
-        &[("XDG_CONFIG_HOME", nowhere.to_str().expect("utf8"))],
+        &[("ZUIS_HOME", nowhere.to_str().expect("utf8"))],
     )
     .await;
     assert_eq!(missing.code, 2, "{}", missing.err);
@@ -968,8 +993,8 @@ const PASSWORD: &str = "a long enough password";
 
 impl Server {
     async fn with_input(&self, args: &[&str], input: &str) -> Ran {
-        let config = self.config.to_str().expect("utf8");
-        zuis_env(&self.url, args, input, &[("XDG_CONFIG_HOME", config)]).await
+        let home = self.home.to_str().expect("utf8");
+        zuis_env(&self.url, args, input, &[("ZUIS_HOME", home)]).await
     }
 
     /// The setup code that `zuis auth setup-code` prints.
@@ -1124,4 +1149,739 @@ async fn t43_the_log_is_printed_newest_first() {
     let bad = s.run(&["auth", "log", "-n", "0"]).await;
     assert_eq!(bad.code, 1, "{}", bad.err);
     assert!(bad.err.contains("invalid_request"), "{}", bad.err);
+}
+
+// ---- CLI-3: ZUIS_HOME ----
+
+#[tokio::test]
+async fn t21_a_relative_zuis_home_is_exit_2_naming_the_variable() {
+    let s = serve_auth().await;
+    let ran = zuis_env(
+        &s.url,
+        &["ls"],
+        "",
+        &[("HOME", "/nonexistent"), ("ZUIS_HOME", "relative")],
+    )
+    .await;
+    assert_eq!(ran.code, 2, "{}", ran.err);
+    assert!(
+        ran.err.contains("ZUIS_HOME") && ran.err.contains("absolute"),
+        "{}",
+        ran.err
+    );
+}
+
+#[tokio::test]
+async fn t21_without_zuis_home_the_client_file_is_under_home_dot_zuis() {
+    let s = serve_auth().await;
+    let user = s.dir.path().join("user");
+    let file = user.join(".zuis/node/state/client");
+    std::fs::create_dir_all(file.parent().expect("dir")).expect("dir");
+    std::fs::copy(s.home.join("node/state/client"), &file).expect("copy");
+    let home = user.to_str().expect("utf8");
+    let ran = zuis_env(&s.url, &["ls"], "", &[("HOME", home)]).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    // The variable of 0.5 places nothing now.
+    let other = [
+        ("HOME", s.dir.path().to_str().expect("utf8")),
+        ("XDG_CONFIG_HOME", home),
+    ];
+    let ran = zuis_env(&s.url, &["ls"], "", &other).await;
+    assert_eq!(ran.code, 2, "{}", ran.err);
+}
+
+#[tokio::test]
+async fn t21_when_only_the_file_of_0_5_is_there_the_message_says_to_start_zuisd_0_6() {
+    let s = serve_auth().await;
+    let user = s.dir.path().join("user");
+    let old = user.join(".config/zuis/client");
+    std::fs::create_dir_all(old.parent().expect("dir")).expect("dir");
+    std::fs::copy(s.home.join("node/state/client"), &old).expect("copy");
+    let home = user.to_str().expect("utf8");
+    let ran = zuis_env(&s.url, &["ls"], "", &[("HOME", home)]).await;
+    assert_eq!(ran.code, 2, "{}", ran.err);
+    assert!(
+        ran.err.contains("start zuisd 0.6") && ran.err.contains(&old.display().to_string()),
+        "{}",
+        ran.err
+    );
+    assert!(
+        ran.err
+            .contains(&user.join(".zuis/node/state/client").display().to_string()),
+        "says where it looked: {}",
+        ran.err
+    );
+    // With neither file there, no such hint.
+    std::fs::remove_file(&old).expect("remove");
+    let ran = zuis_env(&s.url, &["ls"], "", &[("HOME", home)]).await;
+    assert_eq!(ran.code, 2, "{}", ran.err);
+    assert!(!ran.err.contains("start zuisd 0.6"), "{}", ran.err);
+}
+
+/// With auth off nobody proved anything: the way is `none`, which is a person.
+#[tokio::test]
+async fn a_send_with_auth_off_is_a_row_of_a_person_with_via_none() {
+    let s = serve().await;
+    s.ready("a").await;
+    s.ok(&["send", "a", "hello"]).await;
+    let client = zuis_api::Client::new(&s.url).expect("client");
+    let all = client
+        .logs(&zuis_api::LogsQuery::default())
+        .await
+        .expect("logs");
+    assert_eq!(all.entries.len(), 1);
+    let entry = &all.entries[0];
+    assert_eq!(
+        (
+            entry.via.as_str(),
+            entry.actor.as_deref(),
+            entry.from_bot.as_deref()
+        ),
+        ("none", None, None)
+    );
+    assert_eq!((entry.bot.as_str(), entry.text.as_str()), ("a", "hello"));
+    let by = |sender: &str| zuis_api::LogsQuery {
+        sender: Some(sender.into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        client.logs(&by("person")).await.expect("p").entries.len(),
+        1
+    );
+    assert_eq!(
+        client.logs(&by("program")).await.expect("p").entries.len(),
+        0
+    );
+    assert_eq!(client.logs(&by("bot")).await.expect("p").entries.len(), 0);
+}
+
+// ---- zuis logs, and ZUIS_BOT (CLI-1, CLI-2) ----
+
+fn entry(id: i64, from: Option<&str>, via: &str, actor: Option<&str>, text: &str) -> Value {
+    json!({
+        "id": id, "ts": format!("2026-12-25T10:00:{id:02}.000000000Z"), "via": via,
+        "actor": actor, "from_bot": from, "bot": "a", "text": text,
+        "state": "delivered", "error": null, "later": 1
+    })
+}
+
+fn page(epoch: &str, entries: &[Value], has_more: bool, next: i64) -> String {
+    json!({"epoch": epoch, "entries": entries, "has_more": has_more, "next": next.to_string()})
+        .to_string()
+}
+
+/// The parameters of `GET /v1/logs?...` as a request line gives them.
+fn query_of(line: &str) -> std::collections::BTreeMap<String, String> {
+    let target = line.split(' ').nth(1).expect("target");
+    let url = reqwest::Url::parse(&format!("http://x{target}")).expect("url");
+    assert_eq!(url.path(), "/v1/logs", "{line}");
+    url.query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect()
+}
+
+fn pairs(list: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+    list.iter()
+        .map(|(k, v)| ((*k).into(), (*v).into()))
+        .collect()
+}
+
+#[tokio::test]
+async fn every_flag_of_logs_is_a_parameter_and_the_default_is_50_rows() {
+    let (url, asked) = stub(|_| Some(page("e1", &[], false, 0))).await;
+    let ran = zuis(&url, &["logs"], "").await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let ran = zuis(
+        &url,
+        &[
+            "logs",
+            "--bot",
+            "ann",
+            "--from-bot",
+            "zed",
+            "--sender",
+            "person,bot",
+            "-n",
+            "7",
+        ],
+        "",
+    )
+    .await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let ran = zuis(&url, &["logs", "-n", "1000"], "").await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let asked = asked.lock().expect("lock").clone();
+    assert_eq!(query_of(&asked[0]), pairs(&[("limit", "50")]));
+    assert_eq!(
+        query_of(&asked[1]),
+        pairs(&[
+            ("limit", "7"),
+            ("bot", "ann"),
+            ("from_bot", "zed"),
+            ("sender", "person,bot")
+        ])
+    );
+    assert_eq!(query_of(&asked[2]), pairs(&[("limit", "1000")]));
+}
+
+#[tokio::test]
+async fn a_row_count_zuisd_refuses_is_exit_1_and_a_bad_flag_is_exit_2() {
+    let s = serve().await;
+    for n in ["0", "1001"] {
+        let ran = s.run(&["logs", "-n", n]).await;
+        assert_eq!(ran.code, 1, "{n}: {}", ran.err);
+        assert!(ran.err.contains("invalid_request"), "{}", ran.err);
+    }
+    let ran = s.run(&["logs", "--sender", "robot"]).await;
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert_eq!(s.run(&["logs", "-n", "x"]).await.code, 2);
+    assert_eq!(s.run(&["logs", "--nope"]).await.code, 2);
+}
+
+#[tokio::test]
+async fn the_table_has_the_columns_the_three_forms_of_from_and_a_dash_for_nothing() {
+    let rows = [
+        entry(1, Some("zed"), "client-local", Some("ci"), "from a bot"),
+        entry(2, None, "client-local", Some("ci"), "from a program"),
+        entry(3, None, "none", None, "from a person"),
+        entry(4, None, "web-oidc", Some("sub-9"), ""),
+        entry(
+            5,
+            None,
+            "none",
+            None,
+            "two\nlines\r\nand \x1b[31mcolour\x07 and\ttab",
+        ),
+    ];
+    let body = page("e1", &rows, false, 5);
+    let (url, _) = stub(move |_| Some(body.clone())).await;
+    let ran = zuis(&url, &["logs"], "").await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let expected = "\
+ID  AT                             FROM              BOT  STATE      TEXT
+1   2026-12-25T10:00:01.000000000Z  bot:zed           a    delivered  from a bot
+2   2026-12-25T10:00:02.000000000Z  client-local/ci   a    delivered  from a program
+3   2026-12-25T10:00:03.000000000Z  none              a    delivered  from a person
+4   2026-12-25T10:00:04.000000000Z  web-oidc/sub-9    a    delivered  -
+5   2026-12-25T10:00:05.000000000Z  none              a    delivered  two⏎lines⏎and [31mcolour and tab
+";
+    let lines = |t: &str| {
+        t.lines()
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lines(&ran.out), lines(expected), "{}", ran.out);
+    assert!(
+        !ran.out.chars().any(|c| c.is_control() && c != '\n'),
+        "{:?}",
+        ran.out
+    );
+    assert!(ran.out.starts_with("ID "), "the header is first");
+    // Each row is one line.
+    assert_eq!(ran.out.lines().count(), 6);
+}
+
+#[tokio::test]
+async fn json_is_one_entry_per_line_as_zuisd_sent_it() {
+    let rows = [
+        entry(1, Some("zed"), "client-local", Some("ci"), "a\nb"),
+        entry(2, None, "none", None, "x"),
+    ];
+    let body = page("e1", &rows, false, 2);
+    let (url, _) = stub(move |_| Some(body.clone())).await;
+    let ran = zuis(&url, &["--json", "logs"], "").await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let lines: Vec<&str> = ran.out.lines().collect();
+    assert_eq!(lines.len(), 2, "{}", ran.out);
+    let first: Value = serde_json::from_str(lines[0]).expect("json");
+    assert_eq!(first, rows[0], "unknown fields and newlines are kept");
+    assert_eq!(
+        serde_json::from_str::<Value>(lines[1]).expect("json"),
+        rows[1]
+    );
+    // No entries: nothing, not a header.
+    let (url, _) = stub(|_| Some(page("e1", &[], false, 0))).await;
+    assert_eq!(zuis(&url, &["--json", "logs"], "").await.out, "");
+    let ran = zuis(&url, &["logs"], "").await;
+    assert_eq!(ran.out.split_whitespace().next(), Some("ID"));
+    assert_eq!(ran.out.lines().count(), 1);
+}
+
+/// Reads lines from the child until `count` came or `limit` passed, then stops it.
+fn follow_lines(mut child: std::process::Child, count: usize) -> (Vec<String>, Option<i32>) {
+    use std::io::BufRead;
+    let stdout = child.stdout.take().expect("stdout");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+        {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut lines = Vec::new();
+    while lines.len() < count {
+        match rx.recv_timeout(std::time::Duration::from_secs(15)) {
+            Ok(line) => lines.push(line),
+            Err(_) => break,
+        }
+    }
+    // Anything more that comes in a moment: a row printed twice would show.
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(line) => lines.push(line),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let code = child.wait().ok().and_then(|s| s.code());
+    (lines, code)
+}
+
+#[tokio::test]
+async fn follow_polls_with_next_and_the_epoch_and_prints_only_new_rows() {
+    let polls = Arc::new(Mutex::new(0));
+    let seen = Arc::clone(&polls);
+    let (url, asked) = stub(move |line| {
+        let q = query_of(line);
+        *seen.lock().expect("lock") += 1;
+        Some(match q.get("after").map(String::as_str) {
+            None => page(
+                "e1",
+                &[
+                    entry(1, None, "none", None, "one"),
+                    entry(2, None, "none", None, "two"),
+                ],
+                false,
+                2,
+            ),
+            Some("2") => page("e1", &[entry(3, None, "none", None, "three")], false, 3),
+            Some(other) => page("e1", &[], false, other.parse().expect("cursor")),
+        })
+    })
+    .await;
+    let child = common::spawn(
+        &url,
+        &[
+            "logs", "--follow", "--bot", "a", "-n", "2", "--sender", "person",
+        ],
+        &[],
+    );
+    // The header and three rows, and nothing twice.
+    let (lines, _) = tokio::task::spawn_blocking(move || follow_lines(child, 4))
+        .await
+        .expect("join");
+    let texts: Vec<String> = lines
+        .iter()
+        .map(|l| l.split_whitespace().last().unwrap_or("").to_owned())
+        .collect();
+    assert_eq!(texts, ["TEXT", "one", "two", "three"], "{lines:?}");
+    let asked = asked.lock().expect("lock").clone();
+    assert_eq!(
+        query_of(&asked[0]),
+        pairs(&[("limit", "2"), ("bot", "a"), ("sender", "person")])
+    );
+    // Then by the cursor and the epoch it was given; the filters stay, and the
+    // limit is the most a poll can take.
+    let filters = [
+        ("bot", "a"),
+        ("sender", "person"),
+        ("epoch", "e1"),
+        ("limit", "1000"),
+    ];
+    let mut second = filters.to_vec();
+    second.push(("after", "2"));
+    assert_eq!(query_of(&asked[1]), pairs(&second));
+    let mut third = filters.to_vec();
+    third.push(("after", "3"));
+    assert_eq!(query_of(&asked[2]), pairs(&third));
+    assert!(asked.len() >= 3);
+}
+
+#[tokio::test]
+async fn follow_that_hears_more_rows_waiting_asks_again_at_once() {
+    let (url, _) = stub(|line| {
+        let q = query_of(line);
+        Some(match q.get("after").map(String::as_str) {
+            None => page("e1", &[entry(1, None, "none", None, "one")], true, 1),
+            Some("1") => page("e1", &[entry(2, None, "none", None, "two")], true, 2),
+            Some("2") => page("e1", &[entry(3, None, "none", None, "three")], false, 3),
+            Some(other) => page("e1", &[], false, other.parse().expect("cursor")),
+        })
+    })
+    .await;
+    let started = std::time::Instant::now();
+    let child = common::spawn(&url, &["--json", "logs", "--follow"], &[]);
+    let (lines, _) = tokio::task::spawn_blocking(move || follow_lines(child, 3))
+        .await
+        .expect("join");
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    // One reply took no pause: the whole took well under three polls' worth.
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
+
+#[tokio::test]
+async fn follow_starts_again_from_the_newest_page_when_the_log_was_reset() {
+    let reset = r#"!409 {"error":{"code":"logs_reset","message":"another","retry_safe":false,"detail":"e2"}}"#;
+    // The reset answers the second request; the third is the newest page of e2.
+    let count = Arc::new(Mutex::new(0));
+    let n = Arc::clone(&count);
+    let (url2, asked2) = stub(move |line| {
+        let q = query_of(line);
+        let mut n = n.lock().expect("lock");
+        *n += 1;
+        Some(match *n {
+            1 => page("e1", &[entry(7, None, "none", None, "old")], false, 7),
+            2 => {
+                assert_eq!(q.get("epoch").map(String::as_str), Some("e1"));
+                reset.to_owned()
+            }
+            3 => {
+                assert!(
+                    !q.contains_key("epoch") && !q.contains_key("after"),
+                    "{q:?}"
+                );
+                page("e2", &[entry(1, None, "none", None, "fresh")], false, 1)
+            }
+            _ => {
+                assert_eq!(q.get("epoch").map(String::as_str), Some("e2"), "{q:?}");
+                assert_eq!(q.get("after").map(String::as_str), Some("1"));
+                page("e2", &[], false, 1)
+            }
+        })
+    })
+    .await;
+    let child = common::spawn(&url2, &["--json", "logs", "--follow", "--bot", "a"], &[]);
+    let (lines, _) = tokio::task::spawn_blocking(move || follow_lines(child, 2))
+        .await
+        .expect("join");
+    let texts: Vec<String> = lines
+        .iter()
+        .map(|l| {
+            serde_json::from_str::<Value>(l).expect("json")["text"]
+                .as_str()
+                .expect("t")
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(texts, ["old", "fresh"], "{lines:?}");
+    let asked = asked2.lock().expect("lock").clone();
+    // The newest page keeps the filters and the row count it started with.
+    assert_eq!(
+        query_of(&asked[2]).get("bot").map(String::as_str),
+        Some("a")
+    );
+}
+
+#[tokio::test]
+async fn a_reader_that_closes_the_output_early_is_not_an_error() {
+    // Every poll brings a new row, so only the closed pipe can end it.
+    let n = Arc::new(Mutex::new(0));
+    let (url, _) = stub(move |_| {
+        let mut n = n.lock().expect("lock");
+        *n += 1;
+        Some(page(
+            "e1",
+            &[entry(*n, None, "none", None, "row")],
+            false,
+            *n,
+        ))
+    })
+    .await;
+    let mut child = common::spawn(&url, &["--json", "logs", "--follow"], &[]);
+    let done = tokio::task::spawn_blocking(move || {
+        use std::io::BufRead;
+        let stdout = child.stdout.take().expect("stdout");
+        let mut first = String::new();
+        std::io::BufReader::new(stdout)
+            .read_line(&mut first)
+            .expect("line");
+        // Closing the read end is all `| head -1` does.
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().expect("wait") {
+                return (status.code(), first);
+            }
+            if start.elapsed() > std::time::Duration::from_secs(15) {
+                let _ = child.kill();
+                return (None, first);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    })
+    .await
+    .expect("join");
+    assert!(done.1.contains("\"row\""), "{done:?}");
+    assert_eq!(done.0, Some(0), "it left by itself, and with 0");
+}
+
+#[tokio::test]
+async fn follow_stops_with_the_exit_code_of_what_went_wrong() {
+    let n = Arc::new(Mutex::new(0));
+    let (url, _) = stub(move |_| {
+        let mut n = n.lock().expect("lock");
+        *n += 1;
+        if *n == 1 {
+            Some(page("e1", &[], false, 0))
+        } else {
+            Some(r#"!500 {"error":{"code":"internal","message":"boom","retry_safe":false}}"#.into())
+        }
+    })
+    .await;
+    let ran = zuis(&url, &["logs", "--follow"], "").await;
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert!(ran.err.contains("internal"), "{}", ran.err);
+}
+
+async fn rows_of(s: &Server) -> Vec<(String, Option<String>)> {
+    let client = zuis_api::Client::new(&s.url).expect("client");
+    let all = client
+        .logs(&zuis_api::LogsQuery::default())
+        .await
+        .expect("logs");
+    all.entries
+        .into_iter()
+        .map(|e| (e.text, e.from_bot))
+        .collect()
+}
+
+#[tokio::test]
+async fn zuis_bot_is_the_from_bot_of_send_and_of_a_start_with_a_message() {
+    let s = serve().await;
+    s.ready("a").await;
+    for (bot, text) in [(Some("zed"), "set"), (Some(""), "empty"), (None, "unset")] {
+        s.engine.script().submitted.clear();
+        let ran = run(&s, &["send", "a", text], bot).await;
+        assert_eq!(ran.code, 0, "{}", ran.err);
+    }
+    // A start with a message, on bots that were only made.
+    for name in ["b", "c", "d"] {
+        s.ok(&["create", name, "--profile", "claude"]).await;
+    }
+    s.engine.play([vec![], vec![agent(StateHint::Idle)]]);
+    let ran = run(&s, &["start", "b", "hello"], Some("amy")).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    s.engine.play([vec![], vec![agent(StateHint::Idle)]]);
+    let ran = run(&s, &["start", "c", "quiet"], Some("")).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    // A start with no message sends none, so there is nothing to label.
+    s.engine.play([vec![], vec![agent(StateHint::Idle)]]);
+    let ran = run(&s, &["start", "d"], Some("amy")).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(
+        rows_of(&s).await,
+        [
+            ("set".into(), Some("zed".into())),
+            ("empty".into(), None),
+            ("unset".into(), None),
+            ("hello".into(), Some("amy".into())),
+            ("quiet".into(), None),
+        ]
+    );
+    // And it reached the agent as the tag.
+    let typed = s.engine.script().submitted.clone();
+    assert!(
+        typed.iter().any(|t| t == "<sender>amy</sender>\nhello"),
+        "{typed:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_zuis_bot_zuisd_refuses_is_exit_1_and_nothing_is_typed() {
+    let s = serve().await;
+    s.ready("a").await;
+    s.engine.script().submitted.clear();
+    for bad in [
+        " zed ",
+        "zed\n",
+        "Not A Name",
+        "UPPER",
+        "x".repeat(33).as_str(),
+        "-dash",
+    ] {
+        let ran = s.with(&["send", "a", "hi"], &[("ZUIS_BOT", bad)]).await;
+        assert_eq!(ran.code, 1, "{bad}: {}", ran.err);
+        assert!(ran.err.contains("invalid_request"), "{}", ran.err);
+    }
+    s.ok(&["create", "b", "--profile", "claude"]).await;
+    let started = s.engine.script().specs.len();
+    s.engine.play([vec![], vec![agent(StateHint::Idle)]]);
+    let ran = s.with(&["start", "b", "hi"], &[("ZUIS_BOT", "BAD")]).await;
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert!(s.engine.script().submitted.is_empty());
+    assert_eq!(
+        s.engine.script().specs.len(),
+        started,
+        "nothing was started"
+    );
+    assert_eq!(rows_of(&s).await, Vec::new());
+    // A start with no message sends no label, so a bad one is not in the way.
+    s.engine.play([vec![], vec![agent(StateHint::Idle)]]);
+    let ran = s.with(&["start", "b"], &[("ZUIS_BOT", "BAD")]).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+}
+
+#[tokio::test]
+async fn logs_against_a_real_server_prints_what_was_sent() {
+    let s = serve().await;
+    s.ready("a").await;
+    s.with(&["send", "a", "line one\nline two"], &[("ZUIS_BOT", "zed")])
+        .await;
+    s.ok(&["send", "a", "plain"]).await;
+    let out = s.ok(&["logs"]).await;
+    assert!(
+        out.contains("bot:zed") && out.contains("line one⏎line two"),
+        "{out}"
+    );
+    assert!(out.contains("none") && out.contains("plain"), "{out}");
+    let only_bots = s.ok(&["logs", "--sender", "bot"]).await;
+    assert!(
+        only_bots.contains("bot:zed") && !only_bots.contains("plain"),
+        "{only_bots}"
+    );
+    let one = s.ok(&["logs", "-n", "1", "--json"]).await;
+    assert_eq!(one.lines().count(), 1);
+    assert_eq!(Server::json(&one)["text"], "plain");
+    assert!(s.ok(&["logs", "--bot", "nobody"]).await.lines().count() == 1);
+}
+
+async fn run(s: &Server, args: &[&str], bot: Option<&str>) -> Ran {
+    let env: Vec<(&str, &str)> = bot.map(|b| ("ZUIS_BOT", b)).into_iter().collect();
+    s.with(args, &env).await
+}
+
+/// A stub with auth on: the token URL is its own, and each token it gives is
+/// numbered. `logs` is answered by `reply(number of the logs request)`.
+async fn expiring(reply: impl Fn(usize) -> String + Send + 'static) -> (String, Asked) {
+    expiring_by(move |n, _| reply(n)).await
+}
+
+/// `reply(number of the logs request, its Authorization header)`. A token is
+/// valid for one request: a request with the one before is refused.
+async fn expiring_by(reply: impl Fn(usize, &str) -> String + Send + 'static) -> (String, Asked) {
+    let logs = Arc::new(Mutex::new(0));
+    let tokens = Arc::new(Mutex::new(0));
+    stub_full(
+        |own| {
+            format!(
+                r#"{{"auth":true,"ways":["token"],"token_url":"{own}/v1/auth/token","oidc":null}}"#
+            )
+        },
+        move |line, auth| {
+            Some(if line.starts_with("POST /v1/auth/token") {
+                let mut n = tokens.lock().expect("lock");
+                *n += 1;
+                json!({"access_token": format!("t{n}"), "token_type": "Bearer", "expires_in": 1})
+                    .to_string()
+            } else {
+                let mut n = logs.lock().expect("lock");
+                *n += 1;
+                reply(*n, auth)
+            })
+        },
+    )
+    .await
+}
+
+const EXPIRED: &str = r#"!401 {"error":{"code":"unauthenticated","message":"no valid credential","retry_safe":false}}"#;
+const CLIENT: [(&str, &str); 2] = [("ZUIS_CLIENT_ID", "ci"), ("ZUIS_CLIENT_SECRET", "s")];
+
+fn tokens_asked(asked: &Asked) -> usize {
+    let asked = asked.lock().expect("lock");
+    asked
+        .iter()
+        .filter(|l| l.starts_with("POST /v1/auth/token"))
+        .count()
+}
+
+#[tokio::test]
+async fn follow_gets_a_new_token_when_it_runs_out_and_keeps_printing() {
+    let (url, asked) = expiring(|n| match n {
+        1 => page("e1", &[entry(1, None, "none", None, "one")], false, 1),
+        // The token has run out.
+        2 => EXPIRED.to_owned(),
+        3 => page("e1", &[entry(2, None, "none", None, "two")], false, 2),
+        // And again, later.
+        4 => EXPIRED.to_owned(),
+        5 => page("e1", &[entry(3, None, "none", None, "three")], false, 3),
+        _ => page("e1", &[], false, 3),
+    })
+    .await;
+    let child = common::spawn(&url, &["--json", "logs", "--follow"], &CLIENT);
+    let (lines, _) = tokio::task::spawn_blocking(move || follow_lines(child, 3))
+        .await
+        .expect("join");
+    let texts: Vec<String> = lines
+        .iter()
+        .map(|l| {
+            serde_json::from_str::<Value>(l).expect("json")["text"]
+                .as_str()
+                .expect("t")
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(texts, ["one", "two", "three"], "{lines:?}");
+    // One token to begin with and one for each time it ran out.
+    assert_eq!(tokens_asked(&asked), 3);
+}
+
+#[tokio::test]
+async fn a_second_refusal_in_a_row_ends_follow_as_before_with_one_new_token() {
+    let (url, asked) = expiring(|n| {
+        if n == 1 {
+            page("e1", &[], false, 0)
+        } else {
+            EXPIRED.to_owned()
+        }
+    })
+    .await;
+    let ran = zuis_env(&url, &["logs", "--follow"], "", &CLIENT).await;
+    assert_eq!(ran.code, 1, "{}", ran.err);
+    assert!(ran.err.contains("unauthenticated"), "{}", ran.err);
+    assert_eq!(tokens_asked(&asked), 2, "one new token, not a loop");
+}
+
+#[tokio::test]
+async fn without_follow_a_first_refusal_is_also_tried_once_more() {
+    let (url, asked) = expiring(|n| {
+        if n == 1 {
+            EXPIRED.to_owned()
+        } else {
+            page("e1", &[entry(1, None, "none", None, "x")], false, 1)
+        }
+    })
+    .await;
+    let ran = zuis_env(&url, &["logs"], "", &CLIENT).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(tokens_asked(&asked), 2);
+}
+
+#[tokio::test]
+async fn the_request_that_is_tried_again_carries_the_new_token() {
+    // A token is good for one request. The old one is refused; only the one
+    // that was got after it passes.
+    let used = Mutex::new(std::collections::HashSet::new());
+    let (url, _) = expiring_by(move |n, auth| {
+        if !used.lock().expect("lock").insert(auth.trim().to_owned()) {
+            return EXPIRED.to_owned();
+        }
+        page(
+            "e1",
+            &[entry(n as i64, None, "none", None, &format!("row{n}"))],
+            false,
+            n as i64,
+        )
+    })
+    .await;
+    let child = common::spawn(&url, &["--json", "logs", "--follow"], &CLIENT);
+    let (lines, code) = tokio::task::spawn_blocking(move || follow_lines(child, 3))
+        .await
+        .expect("join");
+    assert!(lines.len() >= 3, "{lines:?}");
+    // It was still running: only the test ended it.
+    assert_ne!(code, Some(1), "{lines:?}");
 }
