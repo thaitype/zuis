@@ -416,3 +416,24 @@ async fn reason_of(s: &Setup) -> zuis_core::StatusReason {
         other => panic!("{other:?}"),
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_runtime_is_asked_about_the_program_before_it_is_typed() {
+    let s = setup().await;
+    s.start(StartMode::Fresh).await.expect("start");
+    assert_eq!(*s.local.checked.lock().expect("lock"), ["claude"]);
+
+    let s = setup().await;
+    *s.local.command_error.lock().expect("lock") = Some(zuis_core::CoreError::new(
+        zuis_core::ErrorCode::StartFailed,
+        "the command `claude` is not in the image x",
+    ));
+    let e = s.start(StartMode::Fresh).await.expect_err("refused");
+    assert!(
+        e.message.contains("`claude`") && e.message.contains("image x"),
+        "{}",
+        e.message
+    );
+    // Nothing was typed.
+    assert!(s.w.engine.script().specs.is_empty());
+}

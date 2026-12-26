@@ -50,6 +50,9 @@ pub struct Model {
     pub hang: Option<String>,
     /// Lists answer with everything, as a Docker that ignores the filters would.
     pub ignore_filters: bool,
+    /// Program names `command -v` does not find in the fake container.
+    pub missing: Vec<String>,
+    execs: BTreeMap<String, i64>,
     next: u32,
 }
 
@@ -262,6 +265,27 @@ async fn handle(model: Arc<Mutex<Model>>, req: Request<Incoming>) -> Response<Fu
                 None => reply(404, json!({ "message": "no such container" })),
             }
         }
+        ("POST", ["containers", id, "exec"]) => {
+            if !m.containers.iter().any(|c| c.id == *id && c.running) {
+                return reply(409, json!({ "message": "container is not running" }));
+            }
+            let cmd = body["Cmd"].as_array().cloned().unwrap_or_default();
+            let named = cmd
+                .last()
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let code = i64::from(m.missing.contains(&named));
+            m.next += 1;
+            let exec = format!("exec{}", m.next);
+            m.execs.insert(exec.clone(), code);
+            reply(201, json!({ "Id": exec }))
+        }
+        ("POST", ["exec", _, "start"]) => reply(200, Value::Null),
+        ("GET", ["exec", exec, "json"]) => match m.execs.get(*exec) {
+            Some(code) => reply(200, json!({ "Running": false, "ExitCode": code })),
+            None => reply(404, json!({ "message": "no such exec" })),
+        },
         ("DELETE", ["containers", id]) => {
             let before = m.containers.len();
             m.containers.retain(|c| c.id != *id && c.name != *id);

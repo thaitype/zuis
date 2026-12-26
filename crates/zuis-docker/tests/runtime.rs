@@ -879,3 +879,33 @@ async fn the_start_line_says_what_the_node_is_like() {
         "docker: unavailable, ZUIS_DOCKER_IMAGE is not set"
     );
 }
+
+#[tokio::test]
+async fn a_start_whose_agent_is_not_in_the_image_names_the_program_and_the_image() {
+    let w = world().await;
+    let boxed = create(&w).await;
+    start(&w, &boxed).await.unwrap();
+    let (b, l) = (bot(), label());
+    let home = PathBuf::from("/h");
+    let r = BotRef {
+        bot: &b,
+        label: &l,
+        engine: EngineKind("herdr"),
+        home: &home,
+        config_dir: None,
+        boxed: Some(&boxed),
+    };
+    w.rt.check_command(&r, "claude").await.unwrap();
+    w.docker.model.lock().unwrap().missing.push("claude".into());
+    let e = w.rt.check_command(&r, "claude").await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::StartFailed);
+    assert!(
+        e.message.contains("`claude`") && e.message.contains("zuis-test-user:1"),
+        "{}",
+        e.message
+    );
+    assert!(
+        !w.docker.model.lock().unwrap().containers[0].running,
+        "the container is stopped"
+    );
+}

@@ -434,6 +434,33 @@ impl Runtime for DockerRuntime {
 
     /// Credentials are files the shell reads right before the agent starts (DOCKER-1), never
     /// values in the line that is typed.
+    async fn check_command(&self, bot: &BotRef<'_>, command: &str) -> Result<(), CoreError> {
+        let r = self.ready_or_refuse().await?;
+        let found = self.find(&r, bot).await?;
+        let Some(c) = found.container else {
+            return Err(internal("the container is gone before the agent starts"));
+        };
+        let code = r
+            .engine
+            .container_exec(
+                &c.id,
+                &["sh", "-c", "command -v -- \"$1\" >/dev/null", "sh", command],
+            )
+            .await
+            .map_err(docker_error)?;
+        if code == 0 {
+            return Ok(());
+        }
+        let _ = r.engine.container_stop(&c.id, 10).await;
+        Err(CoreError::new(
+            ErrorCode::StartFailed,
+            format!(
+                "the command `{command}` is not in the image {}; install it there (a FROM of the base image) and build again",
+                r.image
+            ),
+        ))
+    }
+
     fn agent_env(
         &self,
         bot: &BotRef<'_>,

@@ -530,6 +530,9 @@ impl MemoryLog {
 
 /// The Local runtime of the tests: the world's fake engine, its homes and files.
 pub struct TestLocal {
+    /// The programs `check_command` was asked about, and what it answers.
+    pub checked: Mutex<Vec<String>>,
+    pub command_error: Mutex<Option<CoreError>>,
     /// What `agent_env` gives.
     pub agent_env: Mutex<zuis_core::AgentEnv>,
     /// The profile the last start was given.
@@ -573,6 +576,18 @@ impl zuis_core::Runtime for TestLocal {
             .homes
             .create(new.bot, new.home.clone(), new.instruction_file)?;
         Ok(zuis_core::Provisioned { home, boxed: None })
+    }
+    async fn check_command(
+        &self,
+        _bot: &zuis_core::BotRef<'_>,
+        command: &str,
+    ) -> Result<(), CoreError> {
+        self.checked.lock().expect("lock").push(command.to_owned());
+        self.command_error
+            .lock()
+            .expect("lock")
+            .clone()
+            .map_or(Ok(()), Err)
     }
     fn agent_env(
         &self,
@@ -647,6 +662,8 @@ pub fn local_set(
     files: Arc<dyn zuis_core::BotFiles>,
 ) -> (Arc<zuis_core::RuntimeSet>, Arc<TestLocal>) {
     let local = Arc::new(TestLocal {
+        checked: Mutex::default(),
+        command_error: Mutex::default(),
         agent_env: Mutex::default(),
         started_with: Mutex::default(),
         status: Mutex::default(),
@@ -676,6 +693,8 @@ impl World {
         logs: PathBuf,
     ) -> Arc<zuis_core::RuntimeSet> {
         let local = Arc::new(TestLocal {
+            checked: Mutex::default(),
+            command_error: Mutex::default(),
             agent_env: Mutex::default(),
             started_with: Mutex::default(),
             status: Mutex::default(),
@@ -695,6 +714,8 @@ impl World {
         files: Arc<Saved>,
     ) -> (Arc<zuis_core::RuntimeSet>, Arc<TestLocal>) {
         let local = Arc::new(TestLocal {
+            checked: Mutex::default(),
+            command_error: Mutex::default(),
             agent_env: Mutex::default(),
             started_with: Mutex::default(),
             status: Mutex::default(),

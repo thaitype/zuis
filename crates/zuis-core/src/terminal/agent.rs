@@ -557,6 +557,9 @@ impl AgentProvider for TerminalAgent {
             }
         };
         runtime.start(&bot, &ctx).await?;
+        if let Some(command) = program_of(&argv) {
+            runtime.check_command(&bot, command).await?;
+        }
         let panes = engine.find(&terminal.label).await.map_err(engine_error)?;
         match panes.as_slice() {
             [] => {}
@@ -1023,4 +1026,16 @@ impl TerminalControl for TerminalAgent {
                 e => engine_error(e),
             })
     }
+}
+
+/// The program an argv runs, past the `env -u VAR` that may lead it.
+fn program_of(argv: &[String]) -> Option<&str> {
+    let mut rest = argv;
+    while let [first, flag, _, tail @ ..] = rest
+        && first == "env"
+        && flag == "-u"
+    {
+        rest = tail;
+    }
+    rest.first().map(String::as_str)
 }

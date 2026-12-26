@@ -230,6 +230,65 @@ impl Engine {
         Ok(read::<Created>(&r)?.id)
     }
 
+    /// Runs `cmd` in a running container and returns its exit code. Nothing is attached: only
+    /// the code is read.
+    pub async fn container_exec(&self, id: &str, cmd: &[&str]) -> Result<i64, DockerError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Made {
+            id: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct State {
+            #[serde(default)]
+            running: bool,
+            #[serde(default)]
+            exit_code: Option<i64>,
+        }
+        let made = self
+            .call(
+                Method::POST,
+                &format!("/containers/{id}/exec"),
+                &[],
+                Some(&json!({ "Cmd": cmd, "AttachStdout": false, "AttachStderr": false })),
+            )
+            .await?;
+        if made.status != 201 {
+            return Err(fail(&made));
+        }
+        let exec = read::<Made>(&made)?.id;
+        let started = self
+            .call(
+                Method::POST,
+                &format!("/exec/{exec}/start"),
+                &[],
+                Some(&json!({ "Detach": true })),
+            )
+            .await?;
+        if started.status != 200 {
+            return Err(fail(&started));
+        }
+        for _ in 0..100 {
+            let r = self
+                .call(Method::GET, &format!("/exec/{exec}/json"), &[], NO_BODY)
+                .await?;
+            if r.status != 200 {
+                return Err(fail(&r));
+            }
+            let state = read::<State>(&r)?;
+            if !state.running
+                && let Some(code) = state.exit_code
+            {
+                return Ok(code);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Err(DockerError::Malformed(
+            "the command did not end in 5 s".into(),
+        ))
+    }
+
     pub async fn container_start(&self, id: &str) -> Result<(), DockerError> {
         let r = self
             .call(

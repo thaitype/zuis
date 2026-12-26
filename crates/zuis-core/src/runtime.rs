@@ -205,6 +205,11 @@ pub trait Runtime: Send + Sync {
     ) -> Result<AgentEnv, CoreError> {
         Ok(AgentEnv::default())
     }
+    /// Whether `command` can be run in the runtime: asked after `start`, before the agent is
+    /// typed, so that a missing program is named and not left to a shell's "not found".
+    async fn check_command(&self, _bot: &BotRef<'_>, _command: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
     /// The folder of the bot's hook log, as a path in the runtime.
     fn hook_log_dir(&self, bot: &BotRef<'_>) -> PathBuf;
 }
