@@ -37,8 +37,7 @@ For each bot, whatever the runtime:
 Each runtime says whether it is sandboxed, and every bot shows it, so that a user never has to
 guess where an agent can reach.
 
-- The Runtime gives a field `sandboxed`, true or false. `local` is false. `docker` is true, with
-  what it keeps apart and what it does not written in `DOCKER-1`.
+- The Runtime gives a field `sandboxed`, true or false. `local` is false.
 - A bot carries `sandboxed` from its runtime, and `GET /v1/runtimes` gives it for each runtime.
 - `zuis ls` has a column `SANDBOX`, `yes` or `no`.
 - The web UI shows a badge on the bot page, in its details and in the list: sandboxed or not
@@ -55,12 +54,18 @@ guess where an agent can reach.
   bot's container and volume by their Docker labels `zuis.bot` and `zuis.label` every time. A
   container id that zuisd keeps is a shortcut only: when it names nothing, or a container without
   those labels, it is dropped and the labels decide.
-- A runtime status `gone` means that what the bot needs was removed outside zuis: for `docker`, its
-  volume is not there, or its container is not there although the bot was started before (it is
-  not `created`).
-- `start` on a bot whose runtime is `gone` is refused with 409 `runtime_gone`, which names what is
-  missing. It never makes an empty home in its place. `zuis rm` still works, and removes what is
-  left.
+- A runtime status `gone` means that the container or the volume was removed outside zuis.
+- `start` on a bot whose runtime is `gone` is refused with a clear error that names what is
+  missing. It never makes an empty home in its place.
+
+## Proposed: the details of `sandboxed` and `gone`
+
+- `docker` is sandboxed, whatever Docker runtime it uses (`DOCKER-1` says what it keeps apart).
+- `gone` is for `docker` only in 0.7: its volume is not there, or its container is not there
+  although the bot was started before (it is not `created`).
+- The error of a `start` on a `gone` bot is 409 `runtime_gone`. `zuis rm` still works, and removes
+  what is left.
+- `gone` is a new reason with the status `stopped` (see the table below).
 
 ## Proposed: the adapter
 

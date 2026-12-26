@@ -50,7 +50,7 @@ The network is Docker's default network. The container is not limited in what it
 
 ## What the container keeps apart
 
-The Docker runtime is sandboxed (`CORE-11`): the agent sees its own volume, the mounts in the
+The Docker runtime is sandboxed, whatever Docker runtime it uses (`CORE-11`, Proposed): the agent sees its own volume, the mounts in the
 table above and nothing else of the node's disk, and runs as a user without rights. It shares the
 host's kernel with the default Docker runtime. The agent can read what is handed into its own
 container, such as its credential.
@@ -99,12 +99,30 @@ Nothing in the container reaches the node except the runner.
 Both ways are supported:
 
 - **A credential handed into the container.** The agent starts signed in, with no sign-in in the
-  terminal. *Pending spike:* which credential each agent takes, and how zuis hands it in.
+  terminal.
 - **A sign-in in the terminal.** The user signs the agent in once per bot, in the bot's terminal
   in the web UI. The agent's config directory is in the bot's volume, so the sign-in lasts while
   the container is made again.
 
 The node's own config directory is never mounted into a container.
+
+What was tried in a container:
+
+| | Claude Code | Grok |
+| --- | --- | --- |
+| Credential | `CLAUDE_CODE_OAUTH_TOKEN`, made with `claude setup-token`, and a seeded `.claude.json` | `XAI_API_KEY` |
+| Result | proven with a real token: one prompt answered, and the terminal UI starts signed in with no sign-in or trust screen; two containers that share one read-only token file answer at the same time; the token is in neither `docker inspect` nor any file under the home | works, tried with a stand-in key |
+| Subscription sign-in | through the token above | a sign-in handed into the container did not work; it is done in the terminal |
+| Not proven | sharing one token for days (expiry, revocation, rate limits), tool use and long sessions | a real key |
+
+## Proposed: handing in the credential
+
+- One file per profile, which a bot can override with its own, kept in
+  `ZUIS_HOME/node/state/secrets/<profile>/` (folder `0700`, files `0600`).
+- The file is mounted read-only at `/run/secrets/<name>`, and read into the agent's variable right
+  before the agent starts. It is never given with `docker run -e`.
+- This keeps the credential out of `docker inspect`, not from the bot: the agent can read the
+  mounted file and its own environment.
 
 ## The image
 
