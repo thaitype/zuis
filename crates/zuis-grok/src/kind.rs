@@ -2,7 +2,7 @@ use zuis_core::terminal::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, Launch, LaunchInput, ProfileRules,
     SessionQuery, SessionStore,
 };
-use zuis_core::{CoreError, Key, StatusReason};
+use zuis_core::{CoreError, Key, StatusReason, guide};
 
 use crate::screen;
 use crate::sessions::Store;
@@ -93,6 +93,8 @@ impl AgentKind for Grok {
         if let Some((flag, id)) = session {
             argv.extend([flag.to_owned(), id.to_owned()]);
         }
+        // CLI-4, GROK-1.
+        let argv = with_rules(argv, &guide::start_line(input.bot));
         let mut env = profile.env.clone();
         env.retain(|(key, _)| !FIXED_ENV.iter().any(|(fixed, _)| key == fixed));
         env.extend(FIXED_ENV.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())));
@@ -141,4 +143,33 @@ impl SessionQuery for Grok {
     fn starts_conversation(&self, message: &str) -> bool {
         matches!(message.split_whitespace().next(), Some("/new" | "/clear"))
     }
+}
+
+/// `argv` with one `--rules` that holds the rules of the profile, if it has any,
+/// then `text`. Grok keeps only the last `--rules` it is given, so two would
+/// lose the first. Of two in the profile, the last counts, as it does in Grok.
+/// Both `--rules X` and `--rules=X` are read (GROK-1).
+pub(crate) fn with_rules(argv: Vec<String>, text: &str) -> Vec<String> {
+    let mut kept = Vec::with_capacity(argv.len() + 2);
+    let mut own: Option<String> = None;
+    let mut words = argv.into_iter();
+    while let Some(word) = words.next() {
+        if word == "--rules" {
+            // With no value, the word is left for Grok to refuse.
+            match words.next() {
+                Some(value) => own = Some(value),
+                None => kept.push(word),
+            }
+        } else if let Some(value) = word.strip_prefix("--rules=") {
+            own = Some(value.to_owned());
+        } else {
+            kept.push(word);
+        }
+    }
+    let joined = match own {
+        Some(own) if !own.is_empty() => format!("{own} {text}"),
+        _ => text.to_owned(),
+    };
+    kept.extend(["--rules".to_owned(), joined]);
+    kept
 }

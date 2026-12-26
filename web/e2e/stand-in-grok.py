@@ -5,7 +5,7 @@ keeps its conversations as Grok does.
 It asks to trust the folder once, and answers what it is told. A message
 `ask permission` opens a permission card, `work` keeps it busy for a few
 seconds and `long work` until Ctrl+C, `/new` begins another conversation, `spoil` leaves a session store that
-cannot be read, and `/quit` ends it. What it is given is noted in `grok-argv`
+cannot be read, and `/quit` ends it. What it is given is noted in `grok-argv` (the text of `--rules` apart, in `grok-rules`)
 and `grok-input` next to itself.
 """
 
@@ -23,8 +23,15 @@ import uuid
 ctypes.CDLL(None).prctl(15, b"grok", 0, 0, 0)
 here = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[1:]
+# The start text of --rules is long, so it is noted apart from the other arguments.
+shown = list(args)
+if "--rules" in shown:
+    at = shown.index("--rules")
+    with open(here + "/grok-rules", "a") as f:
+        f.write(shown[at + 1] + "\n")
+    del shown[at:at + 2]
 with open(here + "/grok-argv", "a") as f:
-    f.write(" ".join(args) + "\n")
+    f.write(" ".join(shown) + "\n")
 
 config = os.environ.get("GROK_HOME") or os.path.expanduser("~/.grok")
 # A test writes nothing into the user's own store.

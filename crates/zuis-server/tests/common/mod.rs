@@ -105,8 +105,15 @@ import ctypes, hashlib, json, os, sqlite3, sys, time, tty, uuid
 ctypes.CDLL(None).prctl(15, b"grok", 0, 0, 0)
 here = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[1:]
+# The start text of --rules is long, so it is noted apart from the other arguments.
+shown = list(args)
+if "--rules" in shown:
+    at = shown.index("--rules")
+    with open(here + "/grok-rules", "a") as f:
+        f.write(shown[at + 1] + "\n")
+    del shown[at:at + 2]
 with open(here + "/grok-argv", "a") as f:
-    f.write(" ".join(args) + "\n")
+    f.write(" ".join(shown) + "\n")
 tty.setraw(0)
 def value(flag):
     return args[args.index(flag) + 1] if flag in args else None

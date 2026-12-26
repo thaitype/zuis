@@ -495,6 +495,10 @@ async fn t16_a_grok_goes_from_trust_to_continue() {
     let argv = String::from_utf8(read(&s.path("grok-argv"))).expect("utf8");
     let runs: Vec<&str> = argv.lines().collect();
     assert_eq!(runs, [format!("-s {first}"), format!("-r {second}")]);
+    // Each start was given the start text with the name of the bot (CLI-4).
+    let rules = String::from_utf8(read(&s.path("grok-rules"))).expect("utf8");
+    assert_eq!(rules.lines().count(), 2);
+    assert!(rules.lines().all(|l| l.starts_with("You are the bot g, ")));
 
     s.stop_and_remove("g", &label).await;
 }
