@@ -30,7 +30,8 @@ For each bot, whatever the runtime:
 - its terminal: submit, keys, peek, resize, and what the web terminal needs to follow it live;
 - its files: the transcript, the hook log and the files of its home;
 - its status: whether the place it runs in is running or has exited;
-- whether it is sandboxed.
+- whether it is sandboxed;
+- the OS user its agent really runs as.
 
 ## Every bot shows whether it is sandboxed
 
@@ -45,6 +46,37 @@ guess where an agent can reach.
 - Creating a `local` bot warns that the agent runs as the same user as zuisd, with the node's
   files in reach: `zuis create` prints it on stderr, and the new-bot dialog shows it when `local` is
   picked. The warning does not stop the create.
+
+## Every bot shows which OS user its agent runs as
+
+A bot that runs as the same OS user as zuisd can read zuisd's secrets. Running bots as another OS
+user is the fix (`PRN-11`). Each runtime reports what is true on this node, so that nobody has to
+guess it.
+
+- Each runtime reports the uid the agent really runs as, and whether that is the same OS user as
+  zuisd.
+  - `local`: always the same user as zuisd.
+  - `docker`: the uid in the container, and whether Docker maps users away from the host, with
+    `userns-remap` or as rootless Docker, as Docker's own info says.
+- It is shown with `sandboxed`: in a bot's details, in `GET /v1/runtimes` and in `zuis ls`.
+- At every start zuisd logs one line per runtime that says it. The line is always written, at the
+  normal log level, since how a node is set up decides what it says.
+
+## Proposed: the fields and the log line
+
+- The Runtime and `GET /v1/runtimes` give `run_as`: `uid` (a number), `same_user` (true, false,
+  or null when it cannot be told), and for `docker` also `user_namespace` (`none`,
+  `userns-remap` or `rootless`). A bot carries the `run_as` of its runtime.
+- `docker` reads the uid from the image's user before any container runs, and the runner reports
+  the uid it really has in `hello` (`RUNNER-1`); when the two differ, the bot shows the runner's.
+- `same_user` for `docker`: with `none`, true when the uid equals zuisd's; with `userns-remap`,
+  false; with `rootless`, null.
+- `zuis ls` has a column `USER`, such as `1000 same`, `1000 other` or `1000 ?`.
+- The log lines, with `<uid>` and `<namespace>` filled in:
+  - `local: bots run as uid <uid>, same user as zuisd`
+  - `docker: bots run as uid <uid> in the container, user namespace <namespace>, same user as
+    zuisd: yes|no|unknown`
+  - `docker: unavailable, <why>` when Docker does not answer.
 
 ## Lifecycle rules
 
@@ -147,8 +179,9 @@ A bot cannot change its runtime in 0.7: its home would have to move.
 
 ## Proposed: the active specs that change when this is built
 
-`CORE-2` (the record), `CORE-3` (the runtime's status and the reason `gone`), `CORE-6` (start and stop through the
-runtime), `CORE-10` (the hook log and the conversations are read through `files`), `SERVER-1`
-(`/v1/runtimes`, the new codes, `runtime_gone`), `SERVER-2` (the column), `SERVER-3` (the Docker variables),
-`SERVER-4` (homes of `docker` bots), `API-1`, `CLI-1` and `CLI-2`. They stay as they are until then,
-so that they keep saying what the code does.
+`CORE-2` (the record), `CORE-3` (the runtime's status and the reason `gone`), `CORE-6` (start and
+stop through the runtime), `CORE-10` (the hook log and the conversations are read through `files`),
+`SERVER-1` (`/v1/runtimes`, the new codes, `runtime_gone`, `run_as`), `SERVER-2` (the column),
+`SERVER-3` (the Docker variables, the log line at start), `SERVER-4` (homes of `docker` bots),
+`API-1`, `CLI-1` and `CLI-2`. They stay as they are until then, so that they keep saying what the
+code does.

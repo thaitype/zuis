@@ -80,7 +80,8 @@ its own runner: show the node its own screen and files. This goes in `docs/limit
 
 ## Proposed: connecting and reconnecting
 
-- `hello` holds the protocol version, the runner's version and the bot's name.
+- `hello` holds the protocol version, the runner's version, the bot's name and the uid the runner
+  runs as (`CORE-11`).
 - zuisd keeps one connection per bot. A new one replaces the old, which is closed.
 - A runner that loses the connection tries again after 1 second, then twice as long each time,
   up to 30 seconds, for as long as it runs.
