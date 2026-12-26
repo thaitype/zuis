@@ -37,6 +37,7 @@ async fn every_terminal_call_reaches_the_engine() {
         label: "l".into(),
         cwd: "/h".into(),
         env: vec![],
+        env_from_file: vec![],
         argv: vec!["claude".into()],
     };
     ask::<TermStartSession>(&p, &StartSessionReq { spec })
