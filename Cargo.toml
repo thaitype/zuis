@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 zuis-api = { path = "crates/zuis-api", version = "0.6.0" }
+zuis-botfiles = { path = "crates/zuis-botfiles", version = "0.6.0" }
 zuis-claude = { path = "crates/zuis-claude", version = "0.6.0" }
 zuis-core = { path = "crates/zuis-core", version = "0.6.0" }
 zuis-grok = { path = "crates/zuis-grok", version = "0.6.0" }

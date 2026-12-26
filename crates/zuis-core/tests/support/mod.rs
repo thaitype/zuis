@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use zuis_claude::{ClaudeCode, SessionFiles};
+use zuis_claude::ClaudeCode;
 use zuis_core::Teams;
 use zuis_core::terminal::{
     AgentKind, BotLabel, BuiltinProfile, Conversation, EngineError, EngineInfo, EngineKind, Found,
@@ -315,12 +315,181 @@ pub fn name(s: &str) -> BotName {
     BotName::new(s).expect("name")
 }
 
-/// Every conversation was saved.
-struct AllSaved;
+/// The folder of the hook logs, with a quote in it to see it quoted.
+pub const LOGS: &str = "/srv/st'ate";
 
-impl SessionFiles for AllSaved {
-    fn exists(&self, _: &std::path::Path, _: &std::path::Path, _: &str) -> bool {
-        true
+/// The files of a Claude Code bot, in memory: conversations by id, wherever they
+/// are asked for, and the hook logs by label.
+#[derive(Default)]
+pub struct Saved {
+    /// By id: when it was written, and what is in it.
+    pub saved: Mutex<BTreeMap<String, (i64, String)>>,
+    pub logs: Mutex<BTreeMap<String, String>>,
+    /// Every id is saved.
+    pub any: std::sync::atomic::AtomicBool,
+    /// If set, a conversation is saved only under this config directory.
+    pub there: Mutex<Option<PathBuf>>,
+    /// The config directories a conversation was looked for in.
+    pub asked: Mutex<Vec<PathBuf>>,
+    /// When every conversation was last written, if the test says.
+    pub written: Mutex<Option<std::time::SystemTime>>,
+    /// A read of the hook log of a bot whose label has this in it waits.
+    pub slow: Mutex<Option<(String, std::time::Duration)>>,
+}
+
+impl Saved {
+    /// Every conversation was saved.
+    pub fn everything() -> Self {
+        let files = Self::default();
+        files.any.store(true, std::sync::atomic::Ordering::Relaxed);
+        files
+    }
+
+    pub fn save(&self, id: &str, at: i64, raw: String) {
+        self.saved
+            .lock()
+            .expect("lock")
+            .insert(id.into(), (at, raw));
+    }
+
+    /// What the hook would append for the one bot there is.
+    pub fn tell(&self, id: &str) {
+        let mut logs = self.logs.lock().expect("lock");
+        let log = logs.values_mut().next().expect("a bot was started");
+        log.push_str(&format!("{{\"session_id\":\"{id}\"}}\n"));
+    }
+
+    /// `(config dir, id)` of a conversation's path.
+    fn transcript(path: &std::path::Path) -> Option<(PathBuf, String)> {
+        let id = path
+            .file_name()?
+            .to_str()?
+            .strip_suffix(".jsonl")?
+            .to_owned();
+        let mut config = PathBuf::new();
+        for part in path.components() {
+            if part.as_os_str() == "projects" {
+                return Some((config, id));
+            }
+            config.push(part);
+        }
+        None
+    }
+
+    fn label(path: &std::path::Path) -> Option<String> {
+        (path.parent()? == std::path::Path::new(LOGS))
+            .then(|| path.file_stem()?.to_str().map(str::to_owned))?
+    }
+
+    fn here(&self, config: &std::path::Path, id: &str) -> bool {
+        let there = self.there.lock().expect("lock");
+        let known = self.any.load(std::sync::atomic::Ordering::Relaxed)
+            || self.saved.lock().expect("lock").contains_key(id);
+        known && there.as_deref().is_none_or(|there| there == config)
+    }
+
+    fn file(&self, id: &str) -> zuis_core::Stat {
+        let saved = self.saved.lock().expect("lock");
+        let at = |s: i64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s.max(0) as u64);
+        let (size, modified) = saved
+            .get(id)
+            .map_or((0, at(0)), |(s, raw)| (raw.len() as u64, at(*s)));
+        zuis_core::Stat {
+            size,
+            modified: self.written.lock().expect("lock").unwrap_or(modified),
+            kind: zuis_core::FileType::File,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl zuis_core::BotFiles for Saved {
+    async fn realpath(&self, path: &std::path::Path) -> Result<PathBuf, zuis_core::FilesError> {
+        Ok(path.to_owned())
+    }
+
+    async fn stat(&self, path: &std::path::Path) -> Result<zuis_core::Stat, zuis_core::FilesError> {
+        use zuis_core::{FileType, FilesError, Stat};
+        if let Some((config, id)) = Self::transcript(path) {
+            self.asked.lock().expect("lock").push(config.clone());
+            return if self.here(&config, &id) {
+                Ok(self.file(&id))
+            } else {
+                Err(FilesError::NotFound)
+            };
+        }
+        if let Some(label) = Self::label(path) {
+            let logs = self.logs.lock().expect("lock");
+            let log = logs.get(&label).ok_or(FilesError::NotFound)?;
+            return Ok(Stat {
+                size: log.len() as u64,
+                modified: std::time::UNIX_EPOCH,
+                kind: FileType::File,
+            });
+        }
+        Err(FilesError::NotFound)
+    }
+
+    async fn list(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<Vec<zuis_core::Entry>, zuis_core::FilesError> {
+        let ids: Vec<String> = self.saved.lock().expect("lock").keys().cloned().collect();
+        let config = path
+            .components()
+            .take_while(|c| c.as_os_str() != "projects")
+            .collect::<PathBuf>();
+        Ok(ids
+            .into_iter()
+            .filter(|id| self.here(&config, id))
+            .map(|id| zuis_core::Entry {
+                stat: self.file(&id),
+                name: format!("{id}.jsonl"),
+            })
+            .collect())
+    }
+
+    async fn read(
+        &self,
+        path: &std::path::Path,
+        offset: u64,
+        max: u64,
+    ) -> Result<Vec<u8>, zuis_core::FilesError> {
+        use zuis_core::FilesError;
+        let whole = if let Some((_, id)) = Self::transcript(path) {
+            let saved = self.saved.lock().expect("lock");
+            saved.get(&id).ok_or(FilesError::NotFound)?.1.clone()
+        } else if let Some(label) = Self::label(path) {
+            let slow = self.slow.lock().expect("lock").clone();
+            if let Some((who, wait)) = slow
+                && label.contains(&who)
+            {
+                tokio::time::sleep(wait).await;
+            }
+            self.logs
+                .lock()
+                .expect("lock")
+                .get(&label)
+                .cloned()
+                .ok_or(FilesError::NotFound)?
+        } else {
+            return Err(FilesError::NotFound);
+        };
+        let bytes = whole.as_bytes();
+        let from = usize::try_from(offset)
+            .unwrap_or(usize::MAX)
+            .min(bytes.len());
+        let to = from
+            .saturating_add(usize::try_from(max).unwrap_or(usize::MAX))
+            .min(bytes.len());
+        Ok(bytes[from..to].to_vec())
+    }
+
+    async fn clear_hook_log(&self, path: &std::path::Path) -> Result<(), zuis_core::FilesError> {
+        let label = Self::label(path)
+            .ok_or_else(|| zuis_core::FilesError::Denied("not a hook log".into()))?;
+        self.logs.lock().expect("lock").insert(label, String::new());
+        Ok(())
     }
 }
 
@@ -357,10 +526,12 @@ fn world_with(log: Option<Arc<MemoryLog>>) -> World {
     let homes = Arc::new(MemoryHomes::default());
     let kinds = kinds();
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let agent = TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
-        user_home: "/".into(),
-        env: Vec::new(),
-    });
+    let agent = TerminalAgent::new(vec![engine.clone()], kinds)
+        .with_files(Arc::new(Saved::everything()))
+        .with_host(Host {
+            user_home: "/".into(),
+            env: Vec::new(),
+        });
     let core = Core::new(
         registry.clone(),
         homes.clone(),
@@ -500,21 +671,24 @@ impl AgentKind for Other {
     }
 }
 
-/// Claude Code over `files`, and [`Other`].
-pub fn kinds_with(files: Arc<dyn SessionFiles>) -> KindTable {
-    KindTable::new(vec![
-        Arc::new(ClaudeCode::with_files(files)),
-        Arc::new(Other),
-    ])
-}
-
 /// zuisd's own environment, with or without a config directory variable.
 pub fn env(config_dir: Option<String>) -> Vec<(String, String)> {
     let var = |dir| ("CLAUDE_CONFIG_DIR".to_owned(), dir);
     config_dir.into_iter().map(var).collect()
 }
 
+/// Claude Code with its hook logs in `logs`, and [`Other`].
+pub fn kinds_for(logs: &Path) -> KindTable {
+    KindTable::new(vec![
+        Arc::new(ClaudeCode::new(logs.to_owned())),
+        Arc::new(Other),
+    ])
+}
+
 /// For a test that does not look at saved conversations.
 pub fn kinds() -> KindTable {
-    kinds_with(Arc::new(AllSaved))
+    KindTable::new(vec![
+        Arc::new(ClaudeCode::new(LOGS.into())),
+        Arc::new(Other),
+    ])
 }

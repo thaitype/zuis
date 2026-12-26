@@ -4,15 +4,18 @@
 #![allow(dead_code)]
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use async_trait::async_trait;
 use tempfile::TempDir;
-use zuis_claude::{ClaudeCode, ClaudeSessions, SessionFiles, slug};
+use zuis_botfiles::DiskFiles;
+use zuis_claude::{ClaudeCode, slug};
+use zuis_core::files::{BotFiles, Entry, FilesError, Stat};
 use zuis_core::terminal::{AgentKind, Where};
-use zuis_core::{CoreError, Timestamp, Transcript, Window};
+use zuis_core::{CoreError, Transcript, Window};
 
 /// What one read of a file may ask for at most, as the reader's chunk is.
 pub const CHUNK: usize = 1024 * 1024;
@@ -29,7 +32,9 @@ pub struct Counts {
 }
 
 struct Counting {
-    inner: ClaudeSessions,
+    inner: DiskFiles,
+    /// The hook logs are counted apart from the transcripts.
+    logs: PathBuf,
     counts: Mutex<Counts>,
     /// Written to the file the next time it is read, after its size was said.
     grow: Mutex<Option<(PathBuf, Vec<u8>)>>,
@@ -41,77 +46,45 @@ impl Counting {
     }
 }
 
-impl SessionFiles for Counting {
-    fn exists(&self, c: &Path, h: &Path, id: &str) -> bool {
-        self.inner.exists(c, h, id)
+#[async_trait]
+impl BotFiles for Counting {
+    async fn realpath(&self, path: &Path) -> Result<PathBuf, FilesError> {
+        self.inner.realpath(path).await
     }
 
-    fn read(&self, c: &Path, h: &Path, id: &str) -> Option<String> {
-        self.inner.read(c, h, id)
+    async fn stat(&self, path: &Path) -> Result<Stat, FilesError> {
+        self.inner.stat(path).await
     }
 
-    fn present(&self, c: &Path, h: &Path, id: &str) -> bool {
-        self.inner.present(c, h, id)
+    async fn list(&self, path: &Path) -> Result<Vec<Entry>, FilesError> {
+        self.inner.list(path).await
     }
 
-    fn stamp(&self, c: &Path, h: &Path, id: &str) -> Option<(u64, SystemTime)> {
-        self.inner.stamp(c, h, id)
-    }
-
-    fn head(&self, c: &Path, h: &Path, id: &str) -> Option<String> {
-        self.inner.head(c, h, id)
-    }
-
-    fn list(&self, c: &Path, h: &Path) -> Vec<(String, Timestamp)> {
-        self.inner.list(c, h)
-    }
-
-    fn read_at(
-        &self,
-        c: &Path,
-        h: &Path,
-        id: &str,
-        offset: u64,
-        max: usize,
-    ) -> io::Result<Vec<u8>> {
-        if let Some((path, bytes)) = self.grow.lock().expect("lock").take() {
-            let mut file = OpenOptions::new().append(true).open(path)?;
-            file.write_all(&bytes)?;
+    async fn read(&self, path: &Path, offset: u64, max: u64) -> Result<Vec<u8>, FilesError> {
+        let log = path.starts_with(&self.logs);
+        if !log && let Some((file, bytes)) = self.grow.lock().expect("lock").take() {
+            let mut file = OpenOptions::new()
+                .append(true)
+                .open(file)
+                .map_err(|e| FilesError::Io(e.to_string()))?;
+            file.write_all(&bytes)
+                .map_err(|e| FilesError::Io(e.to_string()))?;
         }
-        let bytes = self.inner.read_at(c, h, id, offset, max)?;
+        let bytes = self.inner.read(path, offset, max).await?;
         let mut counts = self.counts();
-        counts.reads += 1;
-        counts.bytes += bytes.len() as u64;
-        counts.largest = counts.largest.max(bytes.len());
+        if log {
+            counts.log_reads += 1;
+            counts.log_bytes += bytes.len() as u64;
+        } else {
+            counts.reads += 1;
+            counts.bytes += bytes.len() as u64;
+            counts.largest = counts.largest.max(bytes.len());
+        }
         Ok(bytes)
     }
 
-    fn log_path(&self, label: &str) -> Option<PathBuf> {
-        self.inner.log_path(label)
-    }
-
-    fn clear_log(&self, label: &str) -> io::Result<()> {
-        self.inner.clear_log(label)
-    }
-
-    fn log(&self, label: &str) -> Option<String> {
-        self.inner.log(label)
-    }
-
-    fn log_stamp(&self, label: &str) -> Option<(u64, SystemTime)> {
-        self.inner.log_stamp(label)
-    }
-
-    fn log_read_at(&self, label: &str, offset: u64, max: usize) -> io::Result<Vec<u8>> {
-        let bytes = self.inner.log_read_at(label, offset, max)?;
-        let mut counts = self.counts();
-        counts.log_reads += 1;
-        counts.log_bytes += bytes.len() as u64;
-        Ok(bytes)
-    }
-
-    fn remove_log(&self, label: &str) {
-        self.inner.remove_log(label);
+    async fn clear_hook_log(&self, path: &Path) -> Result<(), FilesError> {
+        self.inner.clear_hook_log(path).await
     }
 }
 
@@ -142,12 +115,13 @@ impl Transcripts {
         fs::create_dir_all(&project).expect("project");
         let logs = dir.path().join("logs");
         let files = Arc::new(Counting {
-            inner: ClaudeSessions { logs: logs.clone() },
+            inner: DiskFiles::new([dir.path().to_owned()], logs.clone()),
+            logs: logs.clone(),
             counts: Mutex::default(),
             grow: Mutex::default(),
         });
         let log = logs.join(format!("{LABEL}.jsonl"));
-        let kind = ClaudeCode::with_files(files.clone());
+        let kind = ClaudeCode::new(logs.clone());
         Self {
             file: project.join(format!("{ID}.jsonl")),
             dir,
@@ -158,6 +132,14 @@ impl Transcripts {
             kind,
             clock: Mutex::new(0),
         }
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    pub fn config(&self) -> &Path {
+        &self.config
     }
 
     pub fn dir(&self) -> &Path {
@@ -220,6 +202,7 @@ impl Transcripts {
         let at = Where {
             config_dir: Some(&self.config),
             home: &self.home,
+            files: &*self.files,
         };
         self.kind
             .sessions()
@@ -241,7 +224,7 @@ impl Transcripts {
         store
             .hook_log()
             .expect("hook log")
-            .clear(LABEL)
+            .clear(&*self.files, LABEL)
             .await
             .expect("clear");
     }
@@ -265,7 +248,11 @@ impl Transcripts {
 
     pub async fn hook_text(&self) -> Option<String> {
         let store = self.kind.sessions().expect("sessions");
-        store.hook_log().expect("hook log").read(LABEL).await
+        store
+            .hook_log()
+            .expect("hook log")
+            .read(&*self.files, LABEL)
+            .await
     }
 }
 

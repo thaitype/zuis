@@ -6,15 +6,15 @@
 //! window of turns is read from where its first turn starts, so a request for
 //! the newest turns reads the end of the file and nothing before it.
 
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use serde_json::Value;
+use tokio::sync::Mutex as AsyncMutex;
+use zuis_core::files::{BotFiles, FilesError};
 use zuis_core::{Transcript, Window};
 
-use crate::files::SessionFiles;
 use crate::transcript::Parser;
 
 /// The most read at once, so that memory does not follow the size of the file.
@@ -33,32 +33,23 @@ const ANSWER_TURNS: usize = 200;
 
 type Stamp = (u64, SystemTime);
 
-/// Where a transcript is.
-#[derive(Clone, PartialEq, Eq)]
-struct Key {
-    config_dir: PathBuf,
-    home: PathBuf,
-    id: String,
-}
-
-/// The transcript's files as one reader sees them.
+/// The transcript's file as one reader sees it.
 pub(crate) struct Source<'a> {
-    pub(crate) files: &'a dyn SessionFiles,
-    pub(crate) config_dir: &'a Path,
-    pub(crate) home: &'a Path,
-    pub(crate) id: &'a str,
+    pub(crate) files: &'a dyn BotFiles,
+    pub(crate) path: &'a Path,
 }
 
 impl Source<'_> {
-    fn stamp(&self) -> io::Result<Stamp> {
-        self.files
-            .stamp(self.config_dir, self.home, self.id)
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+    async fn stamp(&self) -> Result<Stamp, FilesError> {
+        match crate::files::seen(self.files, self.path).await {
+            crate::files::Seen::File(stamp) => Ok(stamp),
+            crate::files::Seen::Missing => Err(FilesError::NotFound),
+            crate::files::Seen::Other => Err(FilesError::Io("not a file".into())),
+        }
     }
 
-    fn read_at(&self, offset: u64, max: usize) -> io::Result<Vec<u8>> {
-        let (dir, home, id) = (self.config_dir, self.home, self.id);
-        self.files.read_at(dir, home, id, offset, max)
+    async fn read_at(&self, offset: u64, max: usize) -> Result<Vec<u8>, FilesError> {
+        self.files.read(self.path, offset, max as u64).await
     }
 }
 
@@ -170,7 +161,7 @@ impl Index {
 
     /// Reads what was added since. `false` if the file is not the one that was
     /// read before: then nothing here is valid.
-    fn advance(&mut self, source: &Source, stamp: Stamp) -> io::Result<bool> {
+    async fn advance(&mut self, source: &Source<'_>, stamp: Stamp) -> Result<bool, FilesError> {
         let (size, _) = stamp;
         let back = self.fingerprint.len();
         let mut at = self.consumed - back as u64;
@@ -183,7 +174,7 @@ impl Index {
         let mut found = Vec::new();
         while at < size {
             let want = CHUNK.min(usize::try_from(size - at).unwrap_or(CHUNK));
-            let chunk = source.read_at(at, want)?;
+            let chunk = source.read_at(at, want).await?;
             if chunk.is_empty() {
                 // It became shorter: the next look sees that.
                 break;
@@ -228,25 +219,31 @@ impl Index {
     }
 
     /// Brings the index up to the file.
-    fn sync(&mut self, source: &Source) -> io::Result<()> {
-        let stamp = source.stamp()?;
+    async fn sync(&mut self, source: &Source<'_>) -> Result<(), FilesError> {
+        let stamp = source.stamp().await?;
         if self.stamp == Some(stamp) {
             return Ok(());
         }
         self.answers.clear();
-        if stamp.0 < self.consumed || !self.advance(source, stamp)? {
+        if stamp.0 < self.consumed || !self.advance(source, stamp).await? {
             *self = Self::default();
-            if !self.advance(source, stamp)? {
-                return Err(io::Error::other("the transcript changed while it was read"));
+            if !self.advance(source, stamp).await? {
+                return Err(FilesError::Io(
+                    "the transcript changed while it was read".into(),
+                ));
             }
         }
         Ok(())
     }
 
-    fn transcript(&mut self, source: &Source, window: Window) -> io::Result<Transcript> {
-        self.sync(source)?;
+    async fn transcript(
+        &mut self,
+        source: &Source<'_>,
+        window: Window,
+    ) -> Result<Transcript, FilesError> {
+        self.sync(source).await?;
         let Some(stamp) = self.stamp else {
-            return Err(io::Error::from(io::ErrorKind::NotFound));
+            return Err(FilesError::NotFound);
         };
         if let Some((_, _, answer)) = self
             .answers
@@ -275,7 +272,7 @@ impl Index {
             let mut pos = at;
             while pos < self.consumed {
                 let want = CHUNK.min(usize::try_from(self.consumed - pos).unwrap_or(CHUNK));
-                let chunk = source.read_at(pos, want)?;
+                let chunk = source.read_at(pos, want).await?;
                 if chunk.is_empty() {
                     break;
                 }
@@ -310,11 +307,11 @@ impl Index {
 /// The transcripts that were read lately.
 #[derive(Default)]
 pub(crate) struct Indexes {
-    kept: Mutex<Vec<(Key, Arc<Mutex<Index>>)>>,
+    kept: Mutex<Vec<(PathBuf, Arc<AsyncMutex<Index>>)>>,
 }
 
 impl Indexes {
-    fn of(&self, key: &Key) -> Arc<Mutex<Index>> {
+    fn of(&self, key: &Path) -> Arc<AsyncMutex<Index>> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(at) = kept.iter().position(|(k, _)| k == key) {
             let found = kept.remove(at);
@@ -322,23 +319,22 @@ impl Indexes {
             kept.insert(0, found);
             return index;
         }
-        let index = Arc::new(Mutex::new(Index::default()));
-        kept.insert(0, (key.clone(), index.clone()));
+        let index = Arc::new(AsyncMutex::new(Index::default()));
+        kept.insert(0, (key.to_owned(), index.clone()));
         kept.truncate(KEPT);
         index
     }
 
     /// The window of the transcript, reading only what is new and what the window
     /// holds.
-    pub(crate) fn transcript(&self, source: &Source, window: Window) -> io::Result<Transcript> {
-        let key = Key {
-            config_dir: source.config_dir.to_owned(),
-            home: source.home.to_owned(),
-            id: source.id.to_owned(),
-        };
-        let index = self.of(&key);
-        let mut index = index.lock().unwrap_or_else(PoisonError::into_inner);
-        let transcript = index.transcript(source, window)?;
+    pub(crate) async fn transcript(
+        &self,
+        source: &Source<'_>,
+        window: Window,
+    ) -> Result<Transcript, FilesError> {
+        let index = self.of(source.path);
+        let mut index = index.lock().await;
+        let transcript = index.transcript(source, window).await?;
         if std::mem::take(&mut index.cut) {
             eprintln!(
                 "zuisd: a record of a Claude Code transcript is over {MAX_LINE} bytes and was left out"

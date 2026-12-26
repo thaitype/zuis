@@ -2,10 +2,14 @@
 //! the bytes added since (large-files rule 4).
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use crate::files::{MAX_LOG, SessionFiles};
+use tokio::sync::Mutex as AsyncMutex;
+use zuis_core::files::BotFiles;
+
+use crate::files::{MAX_LOG, Seen, seen};
 
 /// The last bytes read, to see a file that was replaced.
 const FINGERPRINT: usize = 64;
@@ -44,7 +48,7 @@ impl Tail {
 
     /// Reads what was added since. `false` if the file is not the one read
     /// before, or grew by more than a restart would read.
-    fn advance(&mut self, files: &dyn SessionFiles, label: &str, size: u64) -> bool {
+    async fn advance(&mut self, files: &dyn BotFiles, path: &Path, size: u64) -> bool {
         let back = self.fingerprint.len();
         if size < self.offset || size - self.offset > MAX_LOG {
             return false;
@@ -53,7 +57,7 @@ impl Tail {
         let Ok(want) = usize::try_from(size - from) else {
             return false;
         };
-        let Ok(bytes) = files.log_read_at(label, from, want) else {
+        let Ok(bytes) = files.read(path, from, want as u64).await else {
             return false;
         };
         if bytes.len() < back || bytes[..back] != self.fingerprint[..] {
@@ -64,13 +68,13 @@ impl Tail {
     }
 
     /// Starts again with the newest [`MAX_LOG`] bytes, from the start of a line.
-    fn restart(&mut self, files: &dyn SessionFiles, label: &str, size: u64) -> bool {
+    async fn restart(&mut self, files: &dyn BotFiles, path: &Path, size: u64) -> bool {
         *self = Self::default();
         let from = size.saturating_sub(MAX_LOG);
         let Ok(want) = usize::try_from(size - from) else {
             return false;
         };
-        let Ok(bytes) = files.log_read_at(label, from, want) else {
+        let Ok(bytes) = files.read(path, from, want as u64).await else {
             return false;
         };
         self.offset = from;
@@ -95,27 +99,40 @@ impl Tail {
 
 /// The tails of the hook logs of the bots.
 #[derive(Default)]
-pub(crate) struct Tails(Mutex<HashMap<String, Tail>>);
+pub(crate) struct Tails(Mutex<HashMap<String, Arc<AsyncMutex<Tail>>>>);
 
 impl Tails {
     /// The newest of the log: all of it if it is under 64 KiB.
-    pub(crate) fn read(&self, files: &dyn SessionFiles, label: &str) -> Option<String> {
-        let Some(stamp) = files.log_stamp(label) else {
-            // Files that cannot be asked in parts, or no log.
-            return files.log(label);
+    pub(crate) async fn read(
+        &self,
+        files: &dyn BotFiles,
+        label: &str,
+        path: &Path,
+    ) -> Option<String> {
+        let Seen::File(stamp) = seen(files, path).await else {
+            // No log, or something that is not one.
+            self.forget(label);
+            return None;
         };
-        let mut tails = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let tail = tails.entry(label.to_owned()).or_default();
+        let tail = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(label.to_owned())
+            .or_default()
+            .clone();
+        let mut tail = tail.lock().await;
         if tail.stamp != Some(stamp) {
-            if !tail.advance(files, label, stamp.0) && !tail.restart(files, label, stamp.0) {
-                tails.remove(label);
+            if !tail.advance(files, path, stamp.0).await
+                && !tail.restart(files, path, stamp.0).await
+            {
+                drop(tail);
+                self.forget(label);
                 return None;
             }
-            if let Some(tail) = tails.get_mut(label) {
-                tail.stamp = Some(stamp);
-            }
+            tail.stamp = Some(stamp);
         }
-        tails.get(label).map(Tail::text)
+        Some(tail.text())
     }
 
     pub(crate) fn forget(&self, label: &str) {

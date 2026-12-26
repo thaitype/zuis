@@ -18,6 +18,7 @@ use crate::Timestamp;
 use crate::binding::{AgentBinding, Binding, Lifecycle};
 use crate::command::{PaneSize, ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
+use crate::files::{BotFiles, NoFiles};
 use crate::key::Input;
 use crate::name::BotName;
 use crate::profile::Profile;
@@ -71,6 +72,8 @@ pub struct TerminalAgent {
     host: Host,
     /// Variables every start sets unless the profile sets them (CORE-8).
     defaults: Vec<(String, String)>,
+    /// The files of every bot (R2d: from its runtime).
+    files: Arc<dyn BotFiles>,
 }
 
 fn runs(found: &Found, process: &str) -> bool {
@@ -110,7 +113,15 @@ impl TerminalAgent {
                 env: Vec::new(),
             },
             defaults: Vec::new(),
+            files: Arc::new(NoFiles),
         }
+    }
+
+    /// The files the kinds read, in place of none.
+    #[must_use]
+    pub fn with_files(mut self, files: Arc<dyn BotFiles>) -> Self {
+        self.files = files;
+        self
     }
 
     /// Variables for every start, next to `ZUIS_BOT`: those of `zuisd` that the
@@ -411,13 +422,14 @@ impl AgentProvider for TerminalAgent {
         let at = Where {
             config_dir: dir.as_deref(),
             home: &binding.home,
+            files: &*self.files,
         };
         let mut terminal = terminal.clone();
         if mode == StartMode::Continue
             && let Some(store) = kind.sessions()
         {
             let log = match store.hook_log() {
-                Some(hook) => hook.read(&terminal.label.0).await,
+                Some(hook) => hook.read(&*self.files, &terminal.label.0).await,
                 None => None,
             };
             let stored = terminal.agent_session.as_deref();
@@ -511,12 +523,14 @@ impl AgentProvider for TerminalAgent {
             argv,
         };
         if let Some(log) = kind.sessions().and_then(|s| s.hook_log()) {
-            log.clear(&terminal.label.0).await.map_err(|e| {
-                CoreError::new(
-                    ErrorCode::Internal,
-                    format!("cannot make the hook log: {e}"),
-                )
-            })?;
+            log.clear(&*self.files, &terminal.label.0)
+                .await
+                .map_err(|e| {
+                    CoreError::new(
+                        ErrorCode::Internal,
+                        format!("cannot make the hook log: {e}"),
+                    )
+                })?;
         }
         let pane = engine.start_session(&spec).await.map_err(engine_error)?;
         let end = self
@@ -573,12 +587,13 @@ impl AgentProvider for TerminalAgent {
         }
         let store = kind.sessions()?;
         let log = match store.hook_log() {
-            Some(hook) => hook.read(&terminal.label.0).await,
+            Some(hook) => hook.read(&*self.files, &terminal.label.0).await,
             None => None,
         };
         let at = Where {
             config_dir: config_path(terminal),
             home: &binding.home,
+            files: &*self.files,
         };
         let stored = terminal.agent_session.as_deref();
         let session = store.current(at, log.as_deref(), stored).await?;
@@ -595,6 +610,7 @@ impl AgentProvider for TerminalAgent {
         let at = Where {
             config_dir: Some(config_path(terminal)?),
             home: &binding.home,
+            files: &*self.files,
         };
         let id = terminal.agent_session.as_ref()?;
         let (_, at) = self.store(binding)?.stamp(at, id).await?;
@@ -674,6 +690,7 @@ impl AgentProvider for TerminalAgent {
         let at = Where {
             config_dir: Some(&config),
             home: &binding.home,
+            files: &*self.files,
         };
         let mut transcript = store.transcript(at, &id, window).await?;
         transcript.session_id = session_id;
@@ -691,6 +708,7 @@ impl AgentProvider for TerminalAgent {
                 let at = Where {
                     config_dir: Some(config),
                     home: &binding.home,
+                    files: &*self.files,
                 };
                 store.stamp(at, id).await
             }
@@ -711,6 +729,7 @@ impl AgentProvider for TerminalAgent {
         let at = Where {
             config_dir: Some(config),
             home: &binding.home,
+            files: &*self.files,
         };
         let active = terminal.agent_session.as_ref();
         let mut found = store.list(at).await;

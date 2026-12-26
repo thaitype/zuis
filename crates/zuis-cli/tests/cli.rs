@@ -65,7 +65,14 @@ async fn serve_with(auth_on: bool) -> Server {
         registry.clone(),
         Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
         registry,
-        vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
+        vec![Arc::new(
+            TerminalAgent::new(vec![engine.clone()], kinds).with_files(Arc::new(
+                zuis_botfiles::DiskFiles::new(
+                    [std::path::PathBuf::from("/")],
+                    dir.path().join("logs"),
+                ),
+            )),
+        )],
     )
     .with_send_log(logs.clone());
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

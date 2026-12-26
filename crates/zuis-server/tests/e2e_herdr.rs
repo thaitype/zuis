@@ -111,11 +111,16 @@ impl Sandbox {
             Arc::new(HomeDirs::in_dir(base.join("homes"))),
             registry,
             vec![Arc::new(
-                TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
-                    // The HOME of the Herdr server, and so of the agents.
-                    user_home: base.join("h"),
-                    env: Vec::new(),
-                }),
+                TerminalAgent::new(vec![engine.clone()], kinds)
+                    .with_files(Arc::new(zuis_botfiles::DiskFiles::new(
+                        [std::path::PathBuf::from("/")],
+                        base.join("state/sessions"),
+                    )))
+                    .with_host(Host {
+                        // The HOME of the Herdr server, and so of the agents.
+                        user_home: base.join("h"),
+                        env: Vec::new(),
+                    }),
             )],
         );
         Self {

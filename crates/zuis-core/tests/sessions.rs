@@ -2,83 +2,19 @@
 
 mod support;
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::Path;
+use std::sync::Arc;
 
 use support::*;
-use zuis_claude::SessionFiles;
 use zuis_core::terminal::{Host, StateHint, TerminalAgent, builtin_profiles};
 use zuis_core::{
     AgentBinding, Command, CommandOutput, Core, ErrorCode, ProfileName, SessionSummary, StartMode,
-    Timestamp, Transcript, Window,
+    Transcript, Window,
 };
 
 const S1: &str = "00000000-0000-4000-8000-000000000001";
 const S2: &str = "00000000-0000-4000-8000-000000000002";
 const S3: &str = "00000000-0000-4000-8000-000000000003";
-
-/// Transcripts and hook logs in memory.
-#[derive(Default)]
-struct Files {
-    /// By id: when it was written, and what is in it.
-    saved: Mutex<BTreeMap<String, (i64, String)>>,
-    logs: Mutex<BTreeMap<String, String>>,
-}
-
-impl Files {
-    fn save(&self, id: &str, at: i64, raw: String) {
-        self.saved
-            .lock()
-            .expect("lock")
-            .insert(id.into(), (at, raw));
-    }
-
-    /// What the hook would append for the one bot there is.
-    fn tell(&self, id: &str) {
-        let mut logs = self.logs.lock().expect("lock");
-        let log = logs.values_mut().next().expect("a bot was started");
-        log.push_str(&format!("{{\"session_id\":\"{id}\"}}\n"));
-    }
-}
-
-impl SessionFiles for Files {
-    fn exists(&self, _: &Path, _: &Path, id: &str) -> bool {
-        self.saved.lock().expect("lock").contains_key(id)
-    }
-
-    fn read(&self, _: &Path, _: &Path, id: &str) -> Option<String> {
-        Some(self.saved.lock().expect("lock").get(id)?.1.clone())
-    }
-
-    fn head(&self, config: &Path, home: &Path, id: &str) -> Option<String> {
-        self.read(config, home, id)
-    }
-
-    fn list(&self, _: &Path, _: &Path) -> Vec<(String, Timestamp)> {
-        let saved = self.saved.lock().expect("lock");
-        let at = |s| Timestamp::from_unix_timestamp(s).expect("time");
-        saved.iter().map(|(id, f)| (id.clone(), at(f.0))).collect()
-    }
-
-    fn log_path(&self, label: &str) -> Option<PathBuf> {
-        Some(format!("/srv/st'ate/{label}.jsonl").into())
-    }
-
-    fn clear_log(&self, label: &str) -> std::io::Result<()> {
-        let mut logs = self.logs.lock().expect("lock");
-        logs.insert(label.into(), String::new());
-        Ok(())
-    }
-
-    fn log(&self, label: &str) -> Option<String> {
-        self.logs.lock().expect("lock").get(label).cloned()
-    }
-
-    fn remove_log(&self, label: &str) {
-        self.logs.lock().expect("lock").remove(label);
-    }
-}
 
 fn said(text: &str) -> String {
     format!("{{\"type\":\"user\",\"message\":{{\"content\":{text:?}}}}}\n")
@@ -92,18 +28,20 @@ fn cleared(parent: &str, via: &str) -> String {
 
 struct Setup {
     w: World,
-    files: Arc<Files>,
+    files: Arc<Saved>,
 }
 
 async fn setup() -> Setup {
     let mut w = world();
-    let files = Arc::new(Files::default());
-    let kinds = kinds_with(files.clone());
+    let files = Arc::new(Saved::default());
+    let kinds = kinds();
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds).with_host(Host {
-        user_home: "/srv/u".into(),
-        env: Vec::new(),
-    });
+    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
+        .with_files(files.clone())
+        .with_host(Host {
+            user_home: "/srv/u".into(),
+            env: Vec::new(),
+        });
     w.core = Core::new(
         w.registry.clone(),
         w.homes.clone(),
@@ -343,7 +281,7 @@ async fn another_kind_of_agent_has_no_transcript() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_removed_bot_leaves_no_log() {
+async fn a_removed_bot_leaves_its_log_to_the_runtime() {
     let s = setup().await;
     s.start(StartMode::Fresh).await.expect("start");
     s.w.engine.set(vec![]);
@@ -354,7 +292,9 @@ async fn a_removed_bot_leaves_no_log() {
     s.w.run(Command::RemoveBot { bot, force: false })
         .await
         .expect("rm");
-    assert!(s.files.logs.lock().expect("lock").is_empty());
+    // The kind only forgets what it kept; the file goes with the bot when the
+    // runtime destroys it (R2d), since `BotFiles` writes nothing else.
+    assert_eq!(s.files.logs.lock().expect("lock").len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

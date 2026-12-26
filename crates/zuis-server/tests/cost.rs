@@ -1,16 +1,19 @@
-//! What a look at 50 started bots costs, with real files: `cargo test -p zuis-core
+//! What a look at 50 started bots costs, with real files: `cargo test -p zuis-server
 //! --test cost -- --ignored --nocapture`. It measures; it asserts only that the
 //! answers are right.
 
+#[path = "../../zuis-core/tests/support/mod.rs"]
 mod support;
 
 use std::fs;
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use support::*;
-use zuis_claude::{ClaudeSessions, slug};
+use zuis_botfiles::DiskFiles;
+use zuis_claude::slug;
 use zuis_core::terminal::{ConfigDir, Host, TerminalAgent, builtin_profiles};
 use zuis_core::{AgentBinding, BotRegistry, Command, CommandOutput, Core, Window};
 
@@ -27,14 +30,16 @@ async fn a_list_of_50_bots_with_transcripts_and_hook_logs() {
     .expect("dir");
     let logs = dir.path().join("logs");
     fs::create_dir_all(&logs).expect("logs");
-    let files = Arc::new(ClaudeSessions { logs: logs.clone() });
+    let files = Arc::new(DiskFiles::new([PathBuf::from("/")], logs.clone()));
     let mut w = world();
-    let kinds = kinds_with(files);
+    let kinds = support::kinds_for(&logs);
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds).with_host(Host {
-        user_home: dir.path().join("u"),
-        env: Vec::new(),
-    });
+    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
+        .with_files(files)
+        .with_host(Host {
+            user_home: dir.path().join("u"),
+            env: Vec::new(),
+        });
     w.core = Core::new(
         w.registry.clone(),
         w.homes.clone(),

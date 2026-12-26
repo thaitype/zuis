@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use zuis_core::terminal::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, Launch, LaunchInput, ProfileRules,
@@ -7,7 +6,6 @@ use zuis_core::terminal::{
 };
 use zuis_core::{CoreError, Key, guide};
 
-use crate::files::{ClaudeSessions, SessionFiles};
 use crate::sessions::Sessions;
 
 /// Set for every start, over what a profile says. One Left key opens the agent
@@ -22,13 +20,8 @@ pub struct ClaudeCode {
 impl ClaudeCode {
     /// `logs` is where the hook logs of the bots are kept.
     pub fn new(logs: PathBuf) -> Self {
-        Self::with_files(Arc::new(ClaudeSessions { logs }))
-    }
-
-    /// Over other files than the ones on disk.
-    pub fn with_files(files: Arc<dyn SessionFiles>) -> Self {
         Self {
-            sessions: Sessions::new(files),
+            sessions: Sessions::new(logs),
         }
     }
 }
@@ -115,7 +108,7 @@ impl AgentKind for ClaudeCode {
             argv.extend([flag.to_owned(), id.to_owned()]);
         }
         // CLAUDE-1, CLI-4.
-        let log = self.sessions.files().log_path(input.label);
+        let log = Some(self.sessions.log_path(input.label));
         argv.extend([
             "--settings".to_owned(),
             hook_settings(

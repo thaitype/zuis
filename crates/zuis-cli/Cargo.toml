@@ -21,6 +21,7 @@ name = "zuis"
 path = "src/main.rs"
 
 [dev-dependencies]
+zuis-botfiles.workspace = true
 zuis-claude.workspace = true
 async-trait.workspace = true
 axum.workspace = true

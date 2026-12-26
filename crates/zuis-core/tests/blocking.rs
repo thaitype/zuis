@@ -1,42 +1,19 @@
 //! A slow read of one bot's files must not hold up another bot (R2a).
 //!
-//! The runtime is one thread. If a store or a hook-log read blocks it, every
-//! other bot waits for it, so the test measures from a common start.
+//! The runtime is one thread. If the core waits for a read in a way that holds
+//! the thread, every other bot waits for it, so the test measures from a common
+//! start. A read that blocks a thread of its own is the files' to avoid.
 
 mod support;
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use support::*;
-use zuis_claude::SessionFiles;
 use zuis_core::terminal::{Host, TerminalAgent, builtin_profiles};
 use zuis_core::{Command, CommandOutput, Core};
 
 const SLOW: Duration = Duration::from_millis(400);
-
-/// Reads the hook log of the bot named `slow` in 400 ms, on the thread that asks.
-struct SlowLog {
-    slow: String,
-}
-
-impl SessionFiles for SlowLog {
-    fn exists(&self, _: &Path, _: &Path, _: &str) -> bool {
-        true
-    }
-
-    fn log_path(&self, label: &str) -> Option<PathBuf> {
-        Some(format!("/srv/state/{label}.jsonl").into())
-    }
-
-    fn log(&self, label: &str) -> Option<String> {
-        if label.contains(&self.slow) {
-            std::thread::sleep(SLOW);
-        }
-        Some(String::new())
-    }
-}
 
 async fn get(w: &World, bot: &str, since: Instant) -> Duration {
     let output = w.run(Command::GetBot { bot: name(bot) }).await;
@@ -47,15 +24,16 @@ async fn get(w: &World, bot: &str, since: Instant) -> Duration {
 #[tokio::test(flavor = "current_thread")]
 async fn a_slow_read_of_one_bots_log_does_not_hold_up_another_bot() {
     let mut w = world();
-    let files = Arc::new(SlowLog {
-        slow: "zuis-slow-".into(),
-    });
-    let kinds = kinds_with(files);
+    let files = Arc::new(Saved::everything());
+    *files.slow.lock().expect("lock") = Some(("zuis-slow-".into(), SLOW));
+    let kinds = kinds();
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds).with_host(Host {
-        user_home: "/srv/u".into(),
-        env: Vec::new(),
-    });
+    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
+        .with_files(files)
+        .with_host(Host {
+            user_home: "/srv/u".into(),
+            env: Vec::new(),
+        });
     w.core = Core::new(
         w.registry.clone(),
         w.homes.clone(),

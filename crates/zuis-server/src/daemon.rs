@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use zuis_botfiles::DiskFiles;
 use zuis_claude::ClaudeCode;
 use zuis_core::terminal::{Host, KindTable, TerminalAgent, TerminalEngine};
 use zuis_core::{BotRegistry, Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
@@ -385,7 +386,13 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
                     user_home: dirs.user_home.clone(),
                     env: dirs.config_dirs.clone(),
                 })
-                .with_defaults(bot_env(address, &dirs.home)),
+                .with_defaults(bot_env(address, &dirs.home))
+                // Every path, as before: a bot's config directory may be anywhere.
+                // A root for each bot comes with the runtime (CORE-11).
+                .with_files(Arc::new(DiskFiles::new(
+                    [PathBuf::from("/")],
+                    dirs.state.join("sessions"),
+                ))),
         )],
     )
     .with_max_message(options.max_message)

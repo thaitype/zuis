@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::error::CoreError;
+use crate::files::{BotFiles, FilesError};
 use crate::key::Key;
 use crate::profile::Profile;
 use crate::status::StatusReason;
@@ -77,36 +78,22 @@ pub struct Launch {
     pub session: Option<String>,
 }
 
-/// Where a program keeps what it saves about one bot.
-#[derive(Debug, Clone, Copy)]
+/// Where a program keeps what it saves about one bot, and how to reach it.
+#[derive(Clone, Copy)]
 pub struct Where<'a> {
     /// Unknown before the first start, and for a program without one.
     pub config_dir: Option<&'a Path>,
     pub home: &'a Path,
+    /// The files of the bot, wherever the bot runs (CORE-11).
+    pub files: &'a dyn BotFiles,
 }
 
-/// [`Where`] that owns its paths, to move into a thread that may block.
-#[derive(Debug, Clone)]
-pub struct OwnedWhere {
-    pub config_dir: Option<PathBuf>,
-    pub home: PathBuf,
-}
-
-impl OwnedWhere {
-    pub fn as_where(&self) -> Where<'_> {
-        Where {
-            config_dir: self.config_dir.as_deref(),
-            home: &self.home,
-        }
-    }
-}
-
-impl Where<'_> {
-    pub fn to_owned(&self) -> OwnedWhere {
-        OwnedWhere {
-            config_dir: self.config_dir.map(Path::to_owned),
-            home: self.home.to_owned(),
-        }
+impl std::fmt::Debug for Where<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Where")
+            .field("config_dir", &self.config_dir)
+            .field("home", &self.home)
+            .finish_non_exhaustive()
     }
 }
 
@@ -138,13 +125,13 @@ pub async fn try_blocking<T: Send + 'static>(
 }
 
 /// The log a program's hook appends to, to tell zuis which conversation it is in.
-/// The calls read files: they do not block the thread that makes them.
 #[async_trait]
 pub trait HookLog: Send + Sync {
     fn path(&self, label: &str) -> Option<PathBuf>;
     /// Empties the log before an agent is started.
-    async fn clear(&self, label: &str) -> std::io::Result<()>;
-    async fn read(&self, label: &str) -> Option<String>;
+    async fn clear(&self, files: &dyn BotFiles, label: &str) -> Result<(), FilesError>;
+    async fn read(&self, files: &dyn BotFiles, label: &str) -> Option<String>;
+    /// The bot is gone: what is kept of its log goes.
     async fn remove(&self, label: &str);
 }
 

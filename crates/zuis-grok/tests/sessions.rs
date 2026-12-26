@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
+use zuis_botfiles::DiskFiles;
 use zuis_core::terminal::{AgentKind, SessionStore, Where};
 use zuis_core::{ErrorCode, TurnRole, Window};
 use zuis_grok::Grok;
@@ -127,6 +128,14 @@ fn fill(db: &Db, id: &str) {
     db.manifest(id, &root);
 }
 
+/// Every path, as a bot on this machine may read them.
+fn disk() -> DiskFiles {
+    DiskFiles::new(
+        [PathBuf::from("/")],
+        PathBuf::from("/nonexistent-zuis-test-logs"),
+    )
+}
+
 struct Bot {
     dir: tempfile::TempDir,
     home: PathBuf,
@@ -183,6 +192,7 @@ impl Bot {
         let at = Where {
             config_dir: Some(&config),
             home: &self.home,
+            files: &disk(),
         };
         let store = grok.sessions().expect("sessions");
         tokio::runtime::Builder::new_current_thread()
@@ -340,6 +350,7 @@ fn what_cannot_be_read_is_said_once_on_standard_error() {
         let at = Where {
             config_dir: Some(&config),
             home: &bot.home,
+            files: &disk(),
         };
         let store = grok.sessions().expect("sessions");
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -367,4 +378,71 @@ fn what_cannot_be_read_is_said_once_on_standard_error() {
     ] {
         assert_eq!(said.matches(&line).count(), 1, "{said}");
     }
+}
+
+#[test]
+fn the_sessions_are_read_through_the_files_the_core_gives_and_no_other() {
+    let bot = Bot::new();
+    fill(&bot.session(A, &bot.home, serde_json::json!({})), A);
+    assert_eq!(bot.ids(), [A]);
+    // Files that reach the home but not the config directory see nothing.
+    let narrow = DiskFiles::new([bot.home.clone()], bot.dir.path().join("logs"));
+    let config = bot.config();
+    let at = Where {
+        config_dir: Some(&config),
+        home: &bot.home,
+        files: &narrow,
+    };
+    let grok = Grok::new();
+    let store = grok.sessions().expect("sessions");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    assert!(runtime.block_on(store.list(at)).is_empty());
+    assert!(!runtime.block_on(store.exists(at, A)));
+}
+
+#[test]
+fn files_that_cannot_hand_out_a_path_cannot_open_the_database() {
+    use zuis_core::BotFiles;
+    // As a remote bot's files do on the node: the runner reads the database.
+    struct Remote(DiskFiles);
+    #[async_trait::async_trait]
+    impl BotFiles for Remote {
+        async fn realpath(&self, p: &Path) -> Result<PathBuf, zuis_core::FilesError> {
+            self.0.realpath(p).await
+        }
+        async fn stat(&self, p: &Path) -> Result<zuis_core::Stat, zuis_core::FilesError> {
+            self.0.stat(p).await
+        }
+        async fn list(&self, p: &Path) -> Result<Vec<zuis_core::Entry>, zuis_core::FilesError> {
+            self.0.list(p).await
+        }
+        async fn read(&self, p: &Path, o: u64, m: u64) -> Result<Vec<u8>, zuis_core::FilesError> {
+            self.0.read(p, o, m).await
+        }
+        async fn clear_hook_log(&self, p: &Path) -> Result<(), zuis_core::FilesError> {
+            self.0.clear_hook_log(p).await
+        }
+    }
+    let bot = Bot::new();
+    fill(&bot.session(A, &bot.home, serde_json::json!({})), A);
+    let files = Remote(disk());
+    let config = bot.config();
+    let at = Where {
+        config_dir: Some(&config),
+        home: &bot.home,
+        files: &files,
+    };
+    let grok = Grok::new();
+    let store = grok.sessions().expect("sessions");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    let refused = runtime
+        .block_on(store.transcript(at, A, Window::default()))
+        .expect_err("no path");
+    assert_eq!(refused.code, ErrorCode::TranscriptUnreadable);
+    // It lists, since that needs no path.
+    assert_eq!(runtime.block_on(store.list(at)).len(), 1);
 }

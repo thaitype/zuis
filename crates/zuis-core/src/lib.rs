@@ -6,6 +6,7 @@ pub mod binding;
 pub mod command;
 mod core;
 pub mod error;
+pub mod files;
 pub mod guide;
 pub mod key;
 pub mod name;
@@ -24,6 +25,7 @@ pub use command::{
     BotView, Caller, Command, CommandOutput, Context, PaneSize, ScreenRequest, ScreenText,
 };
 pub use error::{CoreError, ErrorCode};
+pub use files::{BotFiles, Entry, FileType, FilesError, MAX_READ, NoFiles, Stat};
 pub use key::{Input, Key};
 pub use name::{BotName, ProfileName, SessionId};
 pub use profile::{KindName, Profile, ProfileInfo, ProfileSet, ProfileSource, ProfileSpec};

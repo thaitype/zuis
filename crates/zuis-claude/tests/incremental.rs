@@ -375,3 +375,29 @@ async fn a_hook_log_that_is_replaced_by_another_is_read_from_the_start() {
         "{\"session_id\":\"new\"}\n{\"session_id\":\"newer\"}\n"
     );
 }
+
+#[tokio::test]
+async fn a_transcript_the_files_do_not_reach_is_unreadable_and_not_an_empty_one() {
+    use zuis_botfiles::DiskFiles;
+    use zuis_claude::ClaudeCode;
+    use zuis_core::ErrorCode;
+    use zuis_core::terminal::{AgentKind, Where};
+    let t = Transcripts::new();
+    t.write(&user("hello"));
+    assert_eq!(t.read(Window::default()).await.expect("read").total, 1);
+    // Files that reach the home only: the config directory is out of reach.
+    let narrow = DiskFiles::new([t.home().to_owned()], t.dir().join("logs"));
+    let at = Where {
+        config_dir: Some(t.config()),
+        home: t.home(),
+        files: &narrow,
+    };
+    let kind = ClaudeCode::new(t.dir().join("logs"));
+    let refused = kind
+        .sessions()
+        .expect("sessions")
+        .transcript(at, common::ID, Window::default())
+        .await
+        .expect_err("outside");
+    assert_eq!(refused.code, ErrorCode::TranscriptUnreadable);
+}

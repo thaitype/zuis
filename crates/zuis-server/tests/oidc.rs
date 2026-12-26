@@ -434,7 +434,11 @@ async fn serve(issuer_url: &str, options: Options) -> Zuis {
         registry.clone(),
         Arc::new(HomeDirs::in_dir(root.join("bots"))),
         registry,
-        vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
+        vec![Arc::new(
+            TerminalAgent::new(vec![engine.clone()], kinds).with_files(Arc::new(
+                zuis_botfiles::DiskFiles::new([std::path::PathBuf::from("/")], root.join("logs")),
+            )),
+        )],
     );
     let hosts = HostRule::any();
     let logs = Arc::new(Logs::new(db.clone(), 0));

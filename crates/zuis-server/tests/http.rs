@@ -118,13 +118,18 @@ async fn serve_full(
         Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
         registry,
         vec![Arc::new(
-            TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
-                user_home: dir.path().to_owned(),
-                env: vec![(
-                    "CLAUDE_CONFIG_DIR".into(),
-                    dir.path().join("config").to_str().expect("utf8").into(),
-                )],
-            }),
+            TerminalAgent::new(vec![engine.clone()], kinds)
+                .with_files(Arc::new(zuis_botfiles::DiskFiles::new(
+                    [std::path::PathBuf::from("/")],
+                    dir.path().join("logs"),
+                )))
+                .with_host(Host {
+                    user_home: dir.path().to_owned(),
+                    env: vec![(
+                        "CLAUDE_CONFIG_DIR".into(),
+                        dir.path().join("config").to_str().expect("utf8").into(),
+                    )],
+                }),
         )],
     )
     .with_send_log(logs.clone());

@@ -5,7 +5,9 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use zuis_claude::{ClaudeCode, ClaudeSessions, SessionFiles, slug};
+use zuis_botfiles::DiskFiles;
+use zuis_claude::{ClaudeCode, slug};
+use zuis_core::terminal::{AgentKind, Where};
 use zuis_core::terminal::{
     BotLabel, ConfigDir, EngineKind, KindTable, TerminalBinding, builtin_profiles, resolve_profile,
 };
@@ -292,8 +294,8 @@ fn a_session_directory_is_named_as_claude_code_names_it() {
     assert_eq!(slug(&"a".repeat(201)), None);
 }
 
-#[test]
-fn a_session_is_found_only_in_the_resolved_homes_directory() {
+#[tokio::test]
+async fn a_session_is_found_only_in_the_resolved_homes_directory() {
     let dir = tempfile::tempdir().expect("dir");
     let base = dir.path().canonicalize().expect("base");
     let home = base.join("real");
@@ -305,15 +307,23 @@ fn a_session_is_found_only_in_the_resolved_homes_directory() {
         .join(slug(home.to_str().expect("utf8")).expect("slug"));
     std::fs::create_dir_all(&there).expect("dir");
     let id = "0aa35928-0c6e-4b3b-b033-d066bf6c28ce";
-    let sessions = ClaudeSessions {
-        logs: base.join("logs"),
+    let kind = ClaudeCode::new(base.join("logs"));
+    let sessions = kind.sessions().expect("sessions");
+    let disk = DiskFiles::new([base.clone()], base.join("logs"));
+    let exists = async |config: &Path, home: &Path| {
+        let at = Where {
+            config_dir: Some(config),
+            home,
+            files: &disk,
+        };
+        sessions.exists(at, id).await
     };
-    assert!(!sessions.exists(&config, &home, id));
+    assert!(!exists(&config, &home).await);
     std::fs::write(there.join(format!("{id}.jsonl")), "").expect("file");
-    assert!(sessions.exists(&config, &home, id));
-    assert!(sessions.exists(&config, &base.join("link"), id));
-    assert!(!sessions.exists(&config, &base.join("config"), id));
-    assert!(!sessions.exists(&base, &home, id));
+    assert!(exists(&config, &home).await);
+    assert!(exists(&config, &base.join("link")).await);
+    assert!(!exists(&config, &base.join("config")).await);
+    assert!(!exists(&base, &home).await);
 }
 
 fn spec(command: &str) -> ProfileSpec {

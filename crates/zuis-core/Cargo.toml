@@ -20,6 +20,4 @@ uuid.workspace = true
 [dev-dependencies]
 zuis-claude.workspace = true
 zuis-grok.workspace = true
-tempfile.workspace = true
-serde_json.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

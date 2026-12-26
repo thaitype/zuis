@@ -7,6 +7,6 @@ mod kind;
 mod sessions;
 mod transcript;
 
-pub use files::{ClaudeSessions, SessionFiles, slug};
+pub use files::slug;
 pub use kind::ClaudeCode;
 pub use transcript::parse_transcript;

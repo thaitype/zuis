@@ -3,11 +3,10 @@
 
 mod support;
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::Path;
+use std::sync::Arc;
 
 use support::*;
-use zuis_claude::SessionFiles;
 use zuis_core::terminal::{Host, StateHint, TerminalAgent, builtin_profiles, resolve_profile};
 use zuis_core::{
     AgentBinding, Command, CommandOutput, Core, CoreError, ErrorCode, ProfileName, ProfileSpec,
@@ -16,30 +15,14 @@ use zuis_core::{
 
 const ID: &str = "0aa35928-0c6e-4b3b-b033-d066bf6c28ce";
 
-/// Has the session `ID` in one config directory, and notes where it was asked.
-#[derive(Default)]
-struct Files {
-    there: Mutex<PathBuf>,
-    /// Whether that directory has every other id too.
-    any: std::sync::atomic::AtomicBool,
-    asked: Mutex<Vec<PathBuf>>,
-}
-
-impl SessionFiles for Files {
-    fn exists(&self, config_dir: &Path, _home: &Path, id: &str) -> bool {
-        self.asked.lock().expect("lock").push(config_dir.into());
-        let known = id == ID || self.any.load(std::sync::atomic::Ordering::Relaxed);
-        known && *self.there.lock().expect("lock") == config_dir
-    }
-}
-
 /// A world whose zuisd has `inherited` as its config directory variable, with a
 /// profile `work` that sets its own.
-fn host(inherited: Option<&str>) -> (World, Arc<Files>) {
+fn host(inherited: Option<&str>) -> (World, Arc<Saved>) {
     let mut w = world();
-    let files = Arc::new(Files::default());
-    *files.there.lock().expect("lock") = "/srv/u/.claude".into();
-    let kinds = kinds_with(files.clone());
+    let files = Arc::new(Saved::default());
+    files.save(ID, 1, String::new());
+    *files.there.lock().expect("lock") = Some("/srv/u/.claude".into());
+    let kinds = kinds();
     let mut profiles = builtin_profiles(&kinds).expect("profiles");
     let spec = ProfileSpec {
         kind: "claude-code".into(),
@@ -48,10 +31,12 @@ fn host(inherited: Option<&str>) -> (World, Arc<Files>) {
     };
     let work = ProfileName::new("work").expect("name");
     profiles.insert(resolve_profile(&work, spec, &kinds, Path::new("/srv/u")).expect("profile"));
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds).with_host(Host {
-        user_home: "/srv/u".into(),
-        env: env(inherited.map(str::to_owned)),
-    });
+    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
+        .with_files(files.clone())
+        .with_host(Host {
+            user_home: "/srv/u".into(),
+            env: env(inherited.map(str::to_owned)),
+        });
     w.core = Core::new(
         w.registry.clone(),
         w.homes.clone(),
@@ -220,7 +205,8 @@ async fn claude_code_always_starts_without_the_agent_view() {
     let on = ProfileName::new("on").expect("name");
     profiles.insert(resolve_profile(&on, spec, &kinds, Path::new("/srv/u")).expect("profile"));
     let mut w = world();
-    let provider = TerminalAgent::new(vec![w.engine.clone()], kinds);
+    let provider =
+        TerminalAgent::new(vec![w.engine.clone()], kinds).with_files(Arc::new(Saved::everything()));
     w.core = Core::new(
         w.registry.clone(),
         w.homes.clone(),
@@ -290,12 +276,14 @@ async fn a_conversation_is_looked_for_where_it_was_written() {
     files.any.store(true, std::sync::atomic::Ordering::Relaxed);
 
     // zuisd comes back with another variable.
-    let kinds = kinds_with(files.clone());
+    let kinds = kinds();
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let provider = TerminalAgent::new(vec![w.engine.clone()], kinds).with_host(Host {
-        user_home: "/srv/u".into(),
-        env: env(Some("/srv/second".into())),
-    });
+    let provider = TerminalAgent::new(vec![w.engine.clone()], kinds)
+        .with_files(files.clone())
+        .with_host(Host {
+            user_home: "/srv/u".into(),
+            env: env(Some("/srv/second".into())),
+        });
     w.core = Core::new(
         w.registry.clone(),
         w.homes.clone(),
@@ -304,7 +292,7 @@ async fn a_conversation_is_looked_for_where_it_was_written() {
     );
     let var = "CLAUDE_CONFIG_DIR".to_owned();
     for mode in [StartMode::Continue, resume(ID)] {
-        *files.there.lock().expect("lock") = "/srv/first".into();
+        *files.there.lock().expect("lock") = Some("/srv/first".into());
         w.engine.play([
             vec![stale_idle()],
             vec![stale_idle()],
@@ -338,7 +326,7 @@ fn the_variable_inside_the_command_is_refused() {
 #[tokio::test(start_paused = true)]
 async fn zuisd_says_where_it_is_at_every_start_and_the_profile_wins() {
     let (mut w, files) = host(None);
-    let kinds = kinds_with(files);
+    let kinds = kinds();
     let mut profiles = builtin_profiles(&kinds).expect("profiles");
     for (name, command) in [
         ("claude", "claude".to_owned()),
@@ -358,6 +346,7 @@ async fn zuisd_says_where_it_is_at_every_start_and_the_profile_wins() {
             .insert(resolve_profile(&name, spec, &kinds, Path::new("/srv/u")).expect("profile"));
     }
     let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
+        .with_files(files)
         .with_host(Host {
             user_home: "/srv/u".into(),
             env: Vec::new(),

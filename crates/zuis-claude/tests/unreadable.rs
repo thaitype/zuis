@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use zuis_botfiles::DiskFiles;
 use zuis_claude::{ClaudeCode, slug};
 use zuis_core::terminal::{AgentKind, Where};
 use zuis_core::{ErrorCode, Window};
@@ -20,9 +21,11 @@ fn a_missing_file_has_no_turns_and_an_unreadable_one_is_an_error() {
     std::fs::create_dir_all(&project).expect("project");
     let kind = ClaudeCode::new(dir.path().join("logs"));
     let store = kind.sessions().expect("sessions");
+    let disk = DiskFiles::new([dir.path().to_owned()], dir.path().join("logs"));
     let at = Where {
         config_dir: Some(&config),
         home: &home,
+        files: &disk,
     };
     let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     let read = || {

@@ -3,37 +3,24 @@
 
 mod support;
 
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::sync::Arc;
+use std::time::Duration;
 
 use support::*;
-use zuis_claude::SessionFiles;
 use zuis_core::terminal::{Host, StateHint, TerminalAgent, builtin_profiles};
 use zuis_core::{Command, CommandOutput, Core, Key, StartMode, Timestamp};
 
-/// The conversation was written when the test says.
-#[derive(Default)]
-struct Written(Mutex<Option<SystemTime>>);
-
-impl SessionFiles for Written {
-    fn exists(&self, _: &Path, _: &Path, _: &str) -> bool {
-        true
-    }
-    fn stamp(&self, _: &Path, _: &Path, _: &str) -> Option<(u64, SystemTime)> {
-        self.0.lock().expect("lock").map(|at| (1, at))
-    }
-}
-
-fn host() -> (World, Arc<Written>) {
+fn host() -> (World, Arc<Saved>) {
     let mut w = world();
-    let files = Arc::new(Written::default());
-    let kinds = kinds_with(files.clone());
+    let files = Arc::new(Saved::everything());
+    let kinds = kinds();
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds).with_host(Host {
-        user_home: "/".into(),
-        env: Vec::new(),
-    });
+    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
+        .with_files(files.clone())
+        .with_host(Host {
+            user_home: "/".into(),
+            env: Vec::new(),
+        });
     w.core = Core::new(
         w.registry.clone(),
         w.homes.clone(),
@@ -121,7 +108,7 @@ async fn what_the_agent_saved_counts_when_it_is_newer() {
     let started = w.record("a").last_active_at.expect("started");
     for (offset, expected) in [(60, 60), (-60, 0)] {
         let at = started + time::Duration::seconds(offset);
-        *files.0.lock().expect("lock") = Some(at.into());
+        *files.written.lock().expect("lock") = Some(at.into());
         let want = started + time::Duration::seconds(expected);
         assert_eq!(w.view("a").await.last_active_at, Some(want), "{offset}");
     }

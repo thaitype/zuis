@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
+use zuis_core::files::{BotFiles, FileType};
 use zuis_core::terminal::{SessionStore, Where, blocking};
 use zuis_core::{CoreError, SessionSummary, Transcript, Window};
 
@@ -61,59 +62,79 @@ pub(crate) struct Store {
     warned: Mutex<HashSet<Uuid>>,
 }
 
-fn root(at: Where) -> Option<PathBuf> {
-    at.config_dir?
-        .join("agent-host/sessions")
-        .canonicalize()
+async fn root(at: Where<'_>) -> Option<PathBuf> {
+    at.files
+        .realpath(&at.config_dir?.join("agent-host/sessions"))
+        .await
         .ok()
 }
 
-fn stamp(directory: &Path) -> Option<Stamp> {
-    WRITTEN
-        .iter()
-        .filter_map(|name| directory.join(name).symlink_metadata().ok())
-        .filter_map(|meta| Some((meta.len(), meta.modified().ok()?)))
-        .reduce(|(size, at), (len, modified)| (size + len, at.max(modified)))
+async fn stamp(files: &dyn BotFiles, directory: &Path) -> Option<Stamp> {
+    let mut found: Option<Stamp> = None;
+    for name in WRITTEN {
+        if let Ok(stat) = files.stat(&directory.join(name)).await {
+            found = Some(match found {
+                None => (stat.size, stat.modified),
+                Some((size, at)) => (size + stat.size, at.max(stat.modified)),
+            });
+        }
+    }
+    found
 }
 
 /// The session's `meta.json` if it is of the shape zuis knows.
-fn known_meta(path: &Path, id: Uuid) -> Option<Meta> {
-    let file = path.symlink_metadata().ok()?;
-    if !file.is_file() || file.len() > META_MAX {
+async fn known_meta(files: &dyn BotFiles, path: &Path, id: Uuid) -> Option<Meta> {
+    let stat = files.stat(path).await.ok()?;
+    if stat.kind != FileType::File || stat.size > META_MAX {
         return None;
     }
-    let meta: Meta = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let bytes = files.read(path, 0, META_MAX).await.ok()?;
+    let meta: Meta = serde_json::from_slice(&bytes).ok()?;
     (meta.schema_version == 1 && Uuid::try_parse(&meta.session_id).ok() == Some(id)).then_some(meta)
+}
+
+async fn is_file(files: &dyn BotFiles, path: &Path) -> bool {
+    files
+        .stat(path)
+        .await
+        .is_ok_and(|stat| stat.kind == FileType::File)
 }
 
 /// The session is there, and what says whose it is cannot be read, or its
 /// database is gone.
-fn broken(root: &Path, id: &str) -> bool {
+async fn broken(files: &dyn BotFiles, root: &Path, id: &str) -> bool {
     let Ok(id) = Uuid::try_parse(id) else {
         return false;
     };
     let directory = root.join(id.to_string());
     let meta = directory.join("meta.json");
     // Grok writes `meta.json` a moment after it makes the folder.
-    meta.symlink_metadata().is_ok()
-        && (known_meta(&meta, id).is_none() || !directory.join("session.sqlite").is_file())
+    files.stat(&meta).await.is_ok()
+        && (known_meta(files, &meta, id).await.is_none()
+            || !is_file(files, &directory.join("session.sqlite")).await)
 }
 
 impl Store {
     /// `id` under `root`, if it is a conversation of `home`. A link, and a
     /// session that fails a check, is passed over.
-    fn owned(&self, root: &Path, home: &Path, id: Uuid) -> Option<Owned> {
+    async fn owned(
+        &self,
+        files: &dyn BotFiles,
+        root: &Path,
+        home: &Path,
+        id: Uuid,
+    ) -> Option<Owned> {
         let directory = root.join(id.to_string());
-        if directory.canonicalize().ok()? != directory {
+        if files.realpath(&directory).await.ok()? != directory {
             return None;
         }
         let path = directory.join("meta.json");
-        let file = path.symlink_metadata().ok()?;
-        let database = directory.join("session.sqlite").symlink_metadata().ok()?;
-        if !file.is_file() || file.len() > META_MAX || !database.is_file() {
+        let file = files.stat(&path).await.ok()?;
+        let database = files.stat(&directory.join("session.sqlite")).await.ok()?;
+        if file.kind != FileType::File || file.size > META_MAX || database.kind != FileType::File {
             return None;
         }
-        let Some(meta) = known_meta(&path, id) else {
+        let Some(meta) = known_meta(files, &path, id).await else {
             let mut warned = self.warned.lock().unwrap_or_else(PoisonError::into_inner);
             if warned.insert(id) {
                 eprintln!("zuisd: Grok session {id}: meta.json is not of a known shape");
@@ -124,10 +145,10 @@ impl Store {
         let [workspace] = meta.workspace_paths.as_slice() else {
             return None;
         };
-        if workspace.canonicalize().ok()? != home {
+        if files.realpath(workspace).await.ok()? != home {
             return None;
         }
-        let written = file.modified().ok()?;
+        let written = file.modified;
         let updated = meta
             .updated_at_ms
             .map(|ms| UNIX_EPOCH + Duration::from_millis(ms));
@@ -140,31 +161,37 @@ impl Store {
         })
     }
 
-    fn find(&self, at: Where, id: &str) -> Option<Owned> {
-        let home = at.home.canonicalize().ok()?;
-        self.owned(&root(at)?, &home, Uuid::try_parse(id).ok()?)
+    async fn find(&self, at: Where<'_>, id: &str) -> Option<Owned> {
+        let home = at.files.realpath(at.home).await.ok()?;
+        let id = Uuid::try_parse(id).ok()?;
+        self.owned(at.files, &root(at).await?, &home, id).await
     }
 
     /// The bot's conversations that are not archived, the newest first.
-    fn all(&self, at: Where) -> Vec<Owned> {
-        let (Some(root), Ok(home)) = (root(at), at.home.canonicalize()) else {
+    async fn all(&self, at: Where<'_>) -> Vec<Owned> {
+        let (Some(root), Ok(home)) = (root(at).await, at.files.realpath(at.home).await) else {
             return Vec::new();
         };
-        let Ok(entries) = std::fs::read_dir(&root) else {
+        let Ok(entries) = at.files.list(&root).await else {
             return Vec::new();
         };
-        let mut found: Vec<_> = entries
-            .flatten()
-            .filter_map(|entry| Uuid::try_parse(entry.file_name().to_str()?).ok())
-            .filter_map(|id| self.owned(&root, &home, id))
-            .filter(|session| !session.meta.is_archived)
-            .collect();
+        let mut found = Vec::new();
+        for entry in entries {
+            let Ok(id) = Uuid::try_parse(&entry.name) else {
+                continue;
+            };
+            if let Some(session) = self.owned(at.files, &root, &home, id).await
+                && !session.meta.is_archived
+            {
+                found.push(session);
+            }
+        }
         found.sort_by(|a, b| b.used.cmp(&a.used).then_with(|| a.id.cmp(&b.id)));
         found
     }
 
-    fn newest(&self, at: Where) -> Option<String> {
-        self.all(at).first().map(|s| s.id.to_string())
+    async fn newest(&self, at: Where<'_>) -> Option<String> {
+        self.all(at).await.first().map(|s| s.id.to_string())
     }
 }
 
@@ -183,60 +210,13 @@ pub(crate) struct Sessions {
 #[async_trait]
 impl SessionStore for Sessions {
     async fn exists(&self, at: Where<'_>, id: &str) -> bool {
-        let (store, at, id) = (self.store.clone(), at.to_owned(), id.to_owned());
-        blocking(move || store.exists(at.as_where(), &id)).await
+        self.store.find(at, id).await.is_some()
     }
 
     async fn list(&self, at: Where<'_>) -> Vec<SessionSummary> {
-        let (store, at) = (self.store.clone(), at.to_owned());
-        blocking(move || store.list(at.as_where())).await
-    }
-
-    async fn transcript(
-        &self,
-        at: Where<'_>,
-        id: &str,
-        window: Window,
-    ) -> Result<Transcript, CoreError> {
-        let (store, at, id) = (self.store.clone(), at.to_owned(), id.to_owned());
-        blocking(move || store.transcript(at.as_where(), &id, window)).await
-    }
-
-    async fn stamp(&self, at: Where<'_>, id: &str) -> Option<Stamp> {
-        let (store, at, id) = (self.store.clone(), at.to_owned(), id.to_owned());
-        blocking(move || store.stamp(at.as_where(), &id)).await
-    }
-
-    async fn current(
-        &self,
-        at: Where<'_>,
-        log: Option<&str>,
-        stored: Option<&str>,
-    ) -> Option<String> {
-        let (store, at) = (self.store.clone(), at.to_owned());
-        let (log, stored) = (log.map(str::to_owned), stored.map(str::to_owned));
-        blocking(move || store.current(at.as_where(), log.as_deref(), stored.as_deref())).await
-    }
-
-    async fn resumable(
-        &self,
-        at: Where<'_>,
-        log: Option<&str>,
-        stored: Option<&str>,
-    ) -> Option<String> {
-        let (store, at) = (self.store.clone(), at.to_owned());
-        let (log, stored) = (log.map(str::to_owned), stored.map(str::to_owned));
-        blocking(move || store.resumable(at.as_where(), log.as_deref(), stored.as_deref())).await
-    }
-}
-
-impl Store {
-    fn exists(&self, at: Where, id: &str) -> bool {
-        self.find(at, id).is_some()
-    }
-
-    fn list(&self, at: Where) -> Vec<SessionSummary> {
-        self.all(at)
+        self.store
+            .all(at)
+            .await
             .into_iter()
             .take(LISTED)
             .map(|session| {
@@ -255,16 +235,22 @@ impl Store {
             .collect()
     }
 
-    fn transcript(&self, at: Where, id: &str, window: Window) -> Result<Transcript, CoreError> {
-        let Some(session) = self.find(at, id) else {
+    async fn transcript(
+        &self,
+        at: Where<'_>,
+        id: &str,
+        window: Window,
+    ) -> Result<Transcript, CoreError> {
+        let store = &self.store;
+        let Some(session) = store.find(at, id).await else {
             // Nothing saved yet is not a fault; a store of an unknown shape is.
-            return match root(at) {
-                Some(root) if broken(&root, id) => Err(transcript::unreadable()),
+            return match root(at).await {
+                Some(root) if broken(at.files, &root, id).await => Err(transcript::unreadable()),
                 _ => Ok(Transcript::default()),
             };
         };
-        let before = stamp(&session.directory);
-        let cache = || self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = stamp(at.files, &session.directory).await;
+        let cache = || store.read.lock().unwrap_or_else(PoisonError::into_inner);
         let kept = cache()
             .iter()
             .find(|(id, stamp, _)| *id == session.id && Some(*stamp) == before)
@@ -272,11 +258,20 @@ impl Store {
         if let Some(transcript) = kept {
             return Ok(transcript.window(window));
         }
-        let read = transcript::read(&session.directory.join("session.sqlite"), session.id)?;
+        // SQLite opens a file of its own: where the files are not on this
+        // machine, the bot's side reads it (RUNNER-1).
+        let Some(database) = at
+            .files
+            .local_path(&session.directory.join("session.sqlite"))
+        else {
+            return Err(transcript::unreadable());
+        };
+        let uuid = session.id;
+        let read = blocking(move || transcript::read(&database, uuid)).await?;
         // One with gaps is read again, as is one that changed while it was read.
         if read.complete
             && let Some(before) = before
-            && stamp(&session.directory) == Some(before)
+            && stamp(at.files, &session.directory).await == Some(before)
         {
             let mut cache = cache();
             cache.retain(|(id, ..)| *id != session.id);
@@ -288,21 +283,41 @@ impl Store {
         Ok(read.transcript.window(window))
     }
 
-    fn stamp(&self, at: Where, id: &str) -> Option<Stamp> {
-        stamp(&self.find(at, id)?.directory)
+    async fn stamp(&self, at: Where<'_>, id: &str) -> Option<Stamp> {
+        stamp(at.files, &self.store.find(at, id).await?.directory).await
     }
 
-    fn current(&self, at: Where, _log: Option<&str>, stored: Option<&str>) -> Option<String> {
+    async fn current(
+        &self,
+        at: Where<'_>,
+        _log: Option<&str>,
+        stored: Option<&str>,
+    ) -> Option<String> {
         // Grok makes the folder a moment after it starts, and not before the
         // folder is trusted. Until then another session must not take its place.
-        let pending = stored.is_some_and(|id| root(at).is_none_or(|root| !root.join(id).exists()));
-        if pending { None } else { self.newest(at) }
+        let pending = match (stored, root(at).await) {
+            (Some(id), Some(root)) => at.files.stat(&root.join(id)).await.is_err(),
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if pending {
+            None
+        } else {
+            self.store.newest(at).await
+        }
     }
 
-    fn resumable(&self, at: Where, _log: Option<&str>, stored: Option<&str>) -> Option<String> {
-        stored
-            .filter(|id| self.exists(at, id))
-            .map(str::to_owned)
-            .or_else(|| self.newest(at))
+    async fn resumable(
+        &self,
+        at: Where<'_>,
+        _log: Option<&str>,
+        stored: Option<&str>,
+    ) -> Option<String> {
+        if let Some(id) = stored
+            && self.store.find(at, id).await.is_some()
+        {
+            return Some(id.to_owned());
+        }
+        self.store.newest(at).await
     }
 }
