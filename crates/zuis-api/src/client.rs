@@ -437,8 +437,17 @@ impl Client {
 
     pub fn send(&self, name: &str, text: &str) -> Call<SendResult> {
         let request = self.request(Method::POST, &["v1", "bots", name, "messages"]);
-        let message = SendMessage { text: text.into() };
+        let message = SendMessage {
+            text: text.into(),
+            from_bot: None,
+        };
         Call::new(request.map(|r| r.json(&message)))
+    }
+
+    /// `GET /v1/logs`: a page of the send log.
+    pub fn logs(&self, query: &LogsQuery) -> Call<LogPage> {
+        let request = self.request(Method::GET, &["v1", "logs"]);
+        Call::new(request.map(|r| r.query(query)))
     }
 
     pub async fn resize(&self, name: &str, size: &ResizePane) -> Result<(), ClientError> {

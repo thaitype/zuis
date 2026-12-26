@@ -193,3 +193,25 @@ fn every_wider_key_name_parses() {
         assert!(name.parse::<Key>().is_err(), "{name:?}");
     }
 }
+
+#[test]
+fn a_profile_that_sets_zuis_bot_is_refused_and_one_that_mentions_it_is_not() {
+    for command in [
+        "ZUIS_BOT=x claude",
+        "ZUIS_BOT= claude",
+        "A=1 ZUIS_BOT=x claude",
+        "env ZUIS_BOT=x claude",
+        "claude ZUIS_BOT=x",
+    ] {
+        let refused = resolve(spec("claude-code", command)).expect_err(command);
+        assert!(refused.contains("ZUIS_BOT"), "{command}: {refused}");
+    }
+    for command in [
+        "ZUIS_BOTS=x claude",
+        "MY_ZUIS_BOT=x claude",
+        "claude --note ZUIS_BOT",
+        "claude --name=ZUIS_BOT",
+    ] {
+        resolve(spec("claude-code", command)).expect(command);
+    }
+}

@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::{ObjectBuilder, Schema, Type};
-use utoipa::{PartialSchema, ToSchema};
+use utoipa::{IntoParams, PartialSchema, ToSchema};
 
 /// Text on the wire. A value this version does not know is kept as it came, in
 /// `Other`.
@@ -415,12 +415,88 @@ pub struct StartBot {
     /// Sent once the agent is ready.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// The bot the message is from: a bot name, which is not checked against
+    /// the bots there are. It tags the message and is kept in the send log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_bot: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendMessage {
     pub text: String,
+    /// The bot the message is from: a bot name, which is not checked against
+    /// the bots there are. It tags the message and is kept in the send log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_bot: Option<String>,
+}
+
+/// One row of the send log (SERVER-6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LogEntry {
+    pub id: i64,
+    /// UTC, RFC 3339 with nine decimals.
+    pub ts: String,
+    /// The way the sender came in by, as in the audit log.
+    pub via: String,
+    pub actor: Option<String>,
+    pub from_bot: Option<String>,
+    pub bot: String,
+    /// The text after cleaning, without the sender tag.
+    pub text: String,
+    /// `delivered`, `uncertain` or `failed`.
+    pub state: String,
+    /// The error code of a failed message.
+    pub error: Option<String>,
+}
+
+/// What `GET /v1/logs` takes (SERVER-6).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct LogsQuery {
+    /// The `next` of the page before: the rows after it, the oldest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// The newest rows before this id, or `latest`. Not with `after`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// 1 to 1000; 50 by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// The epoch the reader holds; another one is 409 `logs_reset`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_bot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Kinds of sender, `person`, `program` and `bot`, joined by commas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender: Option<String>,
+    /// A part of the text; ASCII letters match in either case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub q: Option<String>,
+    /// RFC 3339; included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    /// RFC 3339; not included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+}
+
+/// A page of the send log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LogPage {
+    /// The id of the log. A reader that holds another one starts again.
+    pub epoch: String,
+    /// In ascending `id`.
+    pub entries: Vec<LogEntry>,
+    /// Whether more rows match in the direction asked.
+    pub has_more: bool,
+    /// What to pass as `after` for what comes after the last entry.
+    pub next: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

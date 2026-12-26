@@ -29,6 +29,7 @@ use zuis_server::auth::oidc::idp::{Idp, Pacing, Settings, keep_fresh};
 use zuis_server::auth::{Auth, jwt, start_local};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, router};
+use zuis_server::logs::Logs;
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
 
 const CLIENT: &str = "zuis-web";
@@ -436,8 +437,10 @@ async fn serve(issuer_url: &str, options: Options) -> Zuis {
         vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
     );
     let hosts = HostRule::any();
-    let app =
-        Arc::new(App::new(core, vec![engine], hosts, auth).with_public_url(Some(url.clone())));
+    let logs = Arc::new(Logs::new(db.clone(), 0));
+    let app = Arc::new(
+        App::new(core, vec![engine], hosts, auth, logs).with_public_url(Some(url.clone())),
+    );
     let routes = router(Arc::clone(&app));
     let task = tokio::spawn(async move {
         let _ = axum::serve(listener, routes).await;

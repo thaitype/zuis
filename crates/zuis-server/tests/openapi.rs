@@ -45,6 +45,7 @@ fn t11_every_route_is_in_the_document() {
             "get /v1/bots/{name}/transcript",
             "get /v1/health",
             "get /v1/health/engines",
+            "get /v1/logs",
             "get /v1/profiles",
             "get /v1/teams",
             "post /v1/auth/clients",
@@ -93,8 +94,9 @@ fn t11_query_parameters_are_optional_and_in_the_query() {
     assert_eq!(
         queries,
         [
-            "after", "code", "error", "force", "format", "limit", "limit", "limit", "lines",
-            "offset", "q", "return", "since", "source", "state"
+            "after", "after", "before", "bot", "code", "epoch", "error", "force", "format",
+            "from_bot", "limit", "limit", "limit", "limit", "lines", "offset", "q", "q", "return",
+            "sender", "since", "since", "source", "state", "state", "until"
         ]
     );
 }

@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use super::agent::ZUIS_BOT;
 use super::cmdline::is_env_key;
 use super::kind::KindTable;
 use crate::name::ProfileName;
@@ -62,6 +63,18 @@ pub fn resolve_profile(
     }
     if argv.is_empty() {
         return Err(fail("command has no program".into()));
+    }
+
+    // zuis sets it at every start, and the CLI trusts it to name the bot.
+    let sets_bot = |key: &str| key == ZUIS_BOT;
+    if env.iter().any(|(key, _)| sets_bot(key))
+        || argv
+            .iter()
+            .any(|a| a.split_once('=').is_some_and(|(key, _)| sets_bot(key)))
+    {
+        return Err(fail(format!(
+            "{ZUIS_BOT} is set by zuis; remove it from the command"
+        )));
     }
 
     if let Some(var) = kind.config_dir().map(|c| c.var) {

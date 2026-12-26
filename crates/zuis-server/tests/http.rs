@@ -21,6 +21,7 @@ use zuis_core::{Core, ErrorCode};
 use zuis_server::auth::{Auth, start_local};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, Ui, router, status_of};
+use zuis_server::logs::Logs;
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
 use zuis_store::{Db, SqliteDb, Stmt};
 
@@ -28,6 +29,7 @@ struct Server {
     dir: tempfile::TempDir,
     engine: Arc<FakeEngine>,
     app: Arc<App>,
+    db: Arc<SqliteDb>,
     url: String,
     client: Client,
     /// A token of the client `local`, which every call carries.
@@ -55,6 +57,16 @@ async fn serve_with(
     files: Option<&[(&str, &str)]>,
     public: Option<&str>,
 ) -> Server {
+    serve_all(dir, files, public, 0).await
+}
+
+/// `warn_size` is `ZUIS_LOGS_WARN_SIZE`.
+async fn serve_all(
+    dir: tempfile::TempDir,
+    files: Option<&[(&str, &str)]>,
+    public: Option<&str>,
+    warn_size: u64,
+) -> Server {
     let engine = Arc::new(FakeEngine::default());
     let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new(dir.path().join("logs")))]);
     let profiles = builtin_profiles(&kinds).expect("profiles");
@@ -79,6 +91,8 @@ async fn serve_with(
     let claims = zuis_server::auth::jwt::Claims::new("local", 1, now(), "test".into());
     let token = zuis_server::auth::jwt::sign(&local.key, &claims);
     let auth = Auth::on(local.key, registry.db()).with_state(dir.path().join("state"));
+    let db = registry.db();
+    let logs = Arc::new(Logs::new(registry.db(), warn_size));
     let core = Core::new(
         registry.clone(),
         Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
@@ -92,13 +106,14 @@ async fn serve_with(
                 )],
             }),
         )],
-    );
+    )
+    .with_send_log(logs.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
     let address = listener.local_addr().expect("address");
     let hosts = HostRule::any();
-    let mut app = App::new(core, vec![engine.clone()], hosts, auth)
+    let mut app = App::new(core, vec![engine.clone()], hosts, auth, logs)
         .with_public_url(public.map(str::to_owned));
     if let Some(files) = files {
         let ui = dir.path().join("ui");
@@ -118,6 +133,7 @@ async fn serve_with(
         dir,
         engine,
         app,
+        db,
         url,
         client,
         token,

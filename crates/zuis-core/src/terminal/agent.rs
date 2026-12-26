@@ -27,6 +27,9 @@ use crate::provider::{
 use crate::status::{Delivery, SendOutcome, StatusReason};
 use crate::transcript::{SessionSummary, Transcript, TranscriptStamp, Window};
 
+/// The variable that names the bot to the program inside it (CORE-8).
+pub const ZUIS_BOT: &str = "ZUIS_BOT";
+
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
     pub poll: Duration,
@@ -433,6 +436,9 @@ impl AgentProvider for TerminalAgent {
             label: &terminal.label.0,
         })?;
         let (mut argv, mut env, agent_session) = (launch.argv, launch.env, launch.session);
+        // So that the CLI the agent runs names the bot it runs in (CORE-8).
+        env.retain(|(key, _)| key != ZUIS_BOT);
+        env.insert(0, (ZUIS_BOT.to_owned(), binding.bot.to_string()));
         if let StartMode::Resume(id) = &mode {
             let found = kind.sessions().is_some_and(|s| s.exists(at, id.as_str()));
             if !found {
@@ -713,11 +719,18 @@ impl AgentProvider for TerminalAgent {
         Ok(())
     }
 
-    async fn send(&self, binding: &Binding, text: &str) -> Result<Delivery, CoreError> {
+    async fn send(
+        &self,
+        binding: &Binding,
+        text: &str,
+        from_bot: Option<&BotName>,
+    ) -> Result<Delivery, CoreError> {
         let (terminal, engine) = self.terminal(binding)?;
         self.check_message(text)?;
         let cleaned = clean_text(text);
         let found = self.pane(engine, &terminal.label).await?;
+        // After the gate and the cleaning, and not counted in the size (CORE-4).
+        let typed = crate::sender_text(&cleaned.text, from_bot.map(BotName::as_str));
         let refuse = |code, why: &str| Err(CoreError::new(code, format!("{}: {why}", binding.bot)));
         match self
             .assess(
@@ -736,7 +749,7 @@ impl AgentProvider for TerminalAgent {
             StatusReason::Working => return refuse(ErrorCode::BotWorking, "still working"),
             _ => return refuse(ErrorCode::BotNotReady, "not ready for a message"),
         }
-        let (outcome, detail) = match engine.submit(&found.session, &cleaned.text).await {
+        let (outcome, detail) = match engine.submit(&found.session, &typed).await {
             Ok(()) => (SendOutcome::Delivered, None),
             // Never sent again from here: the text may already be there (PRN-5).
             Err(e @ (EngineError::Timeout | EngineError::Lost)) => {

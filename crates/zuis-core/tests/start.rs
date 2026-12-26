@@ -75,6 +75,7 @@ async fn start(
         bot: name(bot),
         mode,
         message: message.map(str::to_owned),
+        from_bot: None,
     })
     .await
 }
@@ -262,6 +263,7 @@ async fn the_config_dir_is_always_said_in_the_command() {
         comes_up(&w, StateHint::Idle);
         start(&w, "a", StartMode::Fresh, None).await.expect("start");
         let (mut env, argv) = typed(&w);
+        assert_eq!(env.remove(0), ("ZUIS_BOT".to_owned(), "a".to_owned()));
         assert_eq!(env.remove(0), no_agent_view());
         match expected {
             Some(dir) => {
@@ -309,7 +311,7 @@ async fn a_conversation_is_looked_for_where_it_was_written() {
             vec![agent(StateHint::Idle)],
         ]);
         start(&w, "a", mode, None).await.expect("start");
-        assert_eq!(typed(&w).0[1], (var.clone(), "/srv/first".to_owned()));
+        assert_eq!(typed(&w).0[2], (var.clone(), "/srv/first".to_owned()));
     }
     // A fresh start takes what holds now.
     w.engine.play([
@@ -318,7 +320,7 @@ async fn a_conversation_is_looked_for_where_it_was_written() {
         vec![agent(StateHint::Idle)],
     ]);
     start(&w, "a", StartMode::Fresh, None).await.expect("start");
-    assert_eq!(typed(&w).0[1].1, "/srv/second");
+    assert_eq!(typed(&w).0[2].1, "/srv/second");
 }
 
 #[test]

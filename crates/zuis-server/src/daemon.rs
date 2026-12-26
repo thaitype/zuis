@@ -23,6 +23,7 @@ use crate::auth::{Auth, start_local};
 use crate::config::{ConfigError as ProfilesError, load_profiles};
 use crate::home::HomeDirs;
 use crate::http::{App, HostRule, Ui, router};
+use crate::logs::Logs;
 use crate::migrate::{MoveError, Moves, move_files};
 use crate::registry::{ProfileBase, RegistryError, SqliteRegistry};
 
@@ -348,6 +349,7 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     let listener = TcpListener::bind(options.listen).await.map_err(listen)?;
     let address = listener.local_addr().map_err(listen)?;
 
+    let logs = Arc::new(Logs::new(registry.db(), options.logs_warn_size));
     let core = Core::new(
         registry.clone(),
         Arc::new(homes),
@@ -359,7 +361,8 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
             }),
         )],
     )
-    .with_max_message(options.max_message);
+    .with_max_message(options.max_message)
+    .with_send_log(logs.clone());
     let public = options.auth.public_url.as_ref();
     let hosts = if options.auth.enabled {
         HostRule::any()
@@ -371,7 +374,7 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         drain: DRAIN,
         listener,
         app: Arc::new(
-            App::new(core, vec![engine], hosts, auth)
+            App::new(core, vec![engine], hosts, auth, logs)
                 .with_public_url(public.map(|p| p.text.clone()))
                 .with_ui(ui),
         ),

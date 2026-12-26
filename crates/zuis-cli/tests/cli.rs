@@ -60,12 +60,14 @@ async fn serve_with(auth_on: bool) -> Server {
         .expect("state"),
     );
     let db = registry.db();
+    let logs = Arc::new(zuis_server::logs::Logs::new(db.clone(), 0));
     let core = Core::new(
         registry.clone(),
         Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
         registry,
         vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
-    );
+    )
+    .with_send_log(logs.clone());
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let address = listener.local_addr().expect("address");
     let hosts = HostRule::any();
@@ -78,7 +80,13 @@ async fn serve_with(auth_on: bool) -> Server {
     } else {
         Auth::off(db)
     };
-    let routes = router(Arc::new(App::new(core, vec![engine.clone()], hosts, auth)));
+    let routes = router(Arc::new(App::new(
+        core,
+        vec![engine.clone()],
+        hosts,
+        auth,
+        logs,
+    )));
     tokio::spawn(async move { axum::serve(listener, routes).await });
     Server {
         dir,

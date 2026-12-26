@@ -1291,6 +1291,134 @@
         }
       }
     },
+    "/v1/logs": {
+      "get": {
+        "tags": [],
+        "operationId": "logs",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the page before: the rows after it, the oldest first.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The newest rows before this id, or `latest`. Not with `after`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 1000; 50 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "epoch",
+            "in": "query",
+            "description": "The epoch the reader holds; another one is 409 `logs_reset`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bot",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from_bot",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sender",
+            "in": "query",
+            "description": "Kinds of sender, `person`, `program` and `bot`, joined by commas.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "A part of the text; ASCII letters match in either case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "RFC 3339; included.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "RFC 3339; not included.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/profiles": {
       "get": {
         "tags": [],
@@ -2008,6 +2136,93 @@
         },
         "additionalProperties": false
       },
+      "LogEntry": {
+        "type": "object",
+        "description": "One row of the send log (SERVER-6).",
+        "required": [
+          "id",
+          "ts",
+          "via",
+          "bot",
+          "text",
+          "state"
+        ],
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bot": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The error code of a failed message."
+          },
+          "from_bot": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "`delivered`, `uncertain` or `failed`."
+          },
+          "text": {
+            "type": "string",
+            "description": "The text after cleaning, without the sender tag."
+          },
+          "ts": {
+            "type": "string",
+            "description": "UTC, RFC 3339 with nine decimals."
+          },
+          "via": {
+            "type": "string",
+            "description": "The way the sender came in by, as in the audit log."
+          }
+        }
+      },
+      "LogPage": {
+        "type": "object",
+        "description": "A page of the send log.",
+        "required": [
+          "epoch",
+          "entries",
+          "has_more",
+          "next"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogEntry"
+            },
+            "description": "In ascending `id`."
+          },
+          "epoch": {
+            "type": "string",
+            "description": "The id of the log. A reader that holds another one starts again."
+          },
+          "has_more": {
+            "type": "boolean",
+            "description": "Whether more rows match in the direction asked."
+          },
+          "next": {
+            "type": "string",
+            "description": "What to pass as `after` for what comes after the last entry."
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "description": "`POST /v1/auth/login`.",
@@ -2262,6 +2477,13 @@
           "text"
         ],
         "properties": {
+          "from_bot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bot the message is from: a bot name, which is not checked against\nthe bots there are. It tags the message and is kept in the send log."
+          },
           "text": {
             "type": "string"
           }
@@ -2389,6 +2611,13 @@
           "continue": {
             "type": "boolean",
             "description": "Resume the conversation zuis started for this bot."
+          },
+          "from_bot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bot the message is from: a bot name, which is not checked against\nthe bots there are. It tags the message and is kept in the send log."
           },
           "message": {
             "type": [

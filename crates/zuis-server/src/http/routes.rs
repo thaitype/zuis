@@ -345,10 +345,14 @@ async fn start(State(app): Shared, Name(bot): Name, Body(body): Body<StartBot>) 
         (false, None) => StartMode::Fresh,
     };
     let message = body.message;
-    match app
-        .execute(Command::StartBot { bot, mode, message })
-        .await?
-    {
+    let from_bot = from_bot(body.from_bot)?;
+    let command = Command::StartBot {
+        bot,
+        mode,
+        message,
+        from_bot,
+    };
+    match app.execute(command).await? {
         CommandOutput::Bot(view) => bot_info(view, None).map(Json),
         CommandOutput::StartedWithMessage { bot, message } => {
             let mut info = bot_info(bot, None)?;
@@ -360,6 +364,17 @@ async fn start(State(app): Shared, Name(bot): Name, Body(body): Body<StartBot>) 
         }
         other => Err(unexpected(other)),
     }
+}
+
+/// The label a sender gives: a bot name, and not checked against the bots.
+fn from_bot(name: Option<String>) -> Result<Option<BotName>, Failure> {
+    Ok(name.map(BotName::new).transpose()?)
+}
+
+#[utoipa::path(get, path = "/v1/logs", params(LogsQuery), responses(
+    (status = 200, body = LogPage), (status = "default", body = ErrorEnvelope)))]
+async fn logs(State(app): Shared, Params(query): Params<LogsQuery>) -> Answer<LogPage> {
+    Ok(Json(app.logs.read(&query).await?))
 }
 
 fn send_result(sent: zuis_core::SendResult) -> Result<SendResult, Failure> {
@@ -412,6 +427,7 @@ async fn send(
     let command = Command::SendMessage {
         bot,
         text: body.text,
+        from_bot: from_bot(body.from_bot)?,
     };
     match app.execute(command).await? {
         CommandOutput::Sent(sent) => send_result(sent).map(Json),
@@ -699,6 +715,7 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
         stop,
         remove,
         send,
+        logs,
         keys,
         resize,
         screen,
@@ -762,6 +779,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bots/{name}/start", routing::post(start))
         .route("/v1/bots/{name}/stop", routing::post(stop))
         .route("/v1/bots/{name}/messages", routing::post(send))
+        .route("/v1/logs", routing::get(logs))
         .route("/v1/bots/{name}/keys", routing::post(keys))
         .route("/v1/bots/{name}/interrupt", routing::post(interrupt))
         .route("/v1/bots/{name}/resize", routing::post(resize))

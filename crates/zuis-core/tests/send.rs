@@ -36,7 +36,12 @@ impl AgentProvider for PlainProvider {
     async fn stop(&self, _binding: &Binding) -> Result<Option<String>, CoreError> {
         Ok(None)
     }
-    async fn send(&self, _binding: &Binding, text: &str) -> Result<Delivery, CoreError> {
+    async fn send(
+        &self,
+        _binding: &Binding,
+        text: &str,
+        _from_bot: Option<&BotName>,
+    ) -> Result<Delivery, CoreError> {
         Ok(Delivery {
             outcome: SendOutcome::Delivered,
             bytes: text.len(),

@@ -63,7 +63,13 @@ pub trait AgentProvider: Send + Sync {
     fn check_message(&self, _text: &str) -> Result<(), CoreError> {
         Ok(())
     }
-    async fn send(&self, binding: &Binding, text: &str) -> Result<Delivery, CoreError>;
+    /// `from_bot` is the bot the message is from, which tags it (CORE-4).
+    async fn send(
+        &self,
+        binding: &Binding,
+        text: &str,
+        from_bot: Option<&BotName>,
+    ) -> Result<Delivery, CoreError>;
     async fn reason(&self, binding: &Binding) -> StatusReason;
     async fn peek(
         &self,

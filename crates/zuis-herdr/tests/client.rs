@@ -611,3 +611,36 @@ async fn t23_a_screen_to_draw_again_keeps_colours_and_row_breaks() {
         ]
     );
 }
+
+#[tokio::test]
+async fn t17_a_server_does_not_get_the_name_of_a_bot() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir_in("/tmp").expect("dir");
+    let program = dir.path().join("dumping-herdr");
+    let dump = dir.path().join("env");
+    let script = format!("#!/bin/sh\nenv > {}\n", dump.display());
+    std::fs::write(&program, script).expect("script");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let given = [
+        ("ZUIS_BOT", "ann"),
+        // Only that name: another that starts with it stays.
+        ("ZUIS_BOTTLE", "kept"),
+        ("MARK", "kept"),
+    ];
+    let config = HerdrConfig::session("zuis-try-env", dir.path(), dir.path().join("log/h.log"))
+        .with_program(program)
+        .with_env(given.map(|(k, v)| (k.into(), v.into())).to_vec());
+    let _ = HerdrEngine::new(config).ensure_running().await;
+    let mut dumped = String::new();
+    for _ in 0..100 {
+        dumped = std::fs::read_to_string(&dump).unwrap_or_default();
+        if dumped.contains("MARK=") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let names: Vec<_> = dumped.lines().filter_map(|l| l.split('=').next()).collect();
+    assert!(names.contains(&"MARK"), "the server ran: {dumped:?}");
+    assert!(names.contains(&"ZUIS_BOTTLE"), "{names:?}");
+    assert!(!names.contains(&"ZUIS_BOT"), "{names:?}");
+}

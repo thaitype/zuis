@@ -62,6 +62,8 @@ pub enum ErrorCode {
     ClientInUse,
     /// The home of a bot would hold, or lie inside, what zuisd keeps secret.
     HomeNotAllowed,
+    /// The reader holds the id of another send log (SERVER-6).
+    LogsReset,
     Internal,
 }
 
@@ -114,6 +116,7 @@ impl ErrorCode {
             Self::ClientExists => "client_exists",
             Self::ClientNotFound => "client_not_found",
             Self::ClientInUse => "client_in_use",
+            Self::LogsReset => "logs_reset",
             Self::Internal => "internal",
         }
     }

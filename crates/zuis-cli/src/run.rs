@@ -320,6 +320,7 @@ async fn perform(client: &Client, command: Action, json: bool) -> Result<u8, Fai
                 resume,
                 session,
                 message: text.map(message).transpose()?,
+                from_bot: None,
             };
             return Ok(start(client, &name, &how, json).await?);
         }

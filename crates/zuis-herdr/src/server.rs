@@ -14,7 +14,12 @@ use crate::config::HerdrConfig;
 /// The variables no `herdr` process of ours gets: those Herdr sets in its panes,
 /// which would point the new server's clients at the pane zuisd was started
 /// from, and the auth ones, so no secret reaches a bot (HERDR-3, SERVER-5).
+/// `ZUIS_BOT` is withheld as well, by its whole name.
 const WITHHELD: [&str; 3] = ["HERDR_", "ZUIS_AUTH_", "ZUIS_CLIENT_"];
+
+/// `ZUIS_BOT` is the name of one bot, and zuis sets it at each start. One that
+/// zuisd got from the bot it runs in must not reach the panes of the others.
+const WITHHELD_EXACT: [&str; 1] = ["ZUIS_BOT"];
 
 /// `vars` without the withheld ones. Panes inherit what is left.
 pub(crate) fn inherited(
@@ -22,7 +27,7 @@ pub(crate) fn inherited(
 ) -> Vec<(OsString, OsString)> {
     vars.filter(|(key, _)| {
         let key = key.to_string_lossy();
-        !WITHHELD.iter().any(|prefix| key.starts_with(prefix))
+        !WITHHELD.iter().any(|prefix| key.starts_with(prefix)) && !WITHHELD_EXACT.contains(&&*key)
     })
     .collect()
 }

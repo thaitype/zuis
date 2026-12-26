@@ -173,6 +173,7 @@ impl Sandbox {
             bot: name(bot),
             mode,
             message: None,
+            from_bot: None,
         };
         match self.run(command).await {
             Ok(CommandOutput::Bot(view)) => (view.reason, view.binding.epoch),
@@ -184,6 +185,7 @@ impl Sandbox {
         self.run(Command::SendMessage {
             bot: name(bot),
             text: text.into(),
+            from_bot: None,
         })
         .await
     }
