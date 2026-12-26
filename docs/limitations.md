@@ -68,7 +68,7 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
   there too, and needs a credential for it as any client does.
 - **A bot's credential must be a token or a key you give it.** There is no sign-in inside the
   container, and a login the agent keeps in the volume stays in that volume only.
-- **After the first start the agent in a bot's volume updates itself.** Building the image again
+- **After the first start the agent in a bot's volume can update itself.** Building the image again
   does not change it; see [the Docker page](docker.md#where-the-agent-lives).
 - **Removing a bot keeps its volume,** and a volume nobody removes stays on the disk.
 - **Docker must be reachable on a unix socket.** A `tcp://` `DOCKER_HOST` makes the runtime

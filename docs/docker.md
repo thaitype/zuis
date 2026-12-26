@@ -92,7 +92,7 @@ start (nothing else in it is changed), so that Claude Code does not stop at its 
 
 The bot's home is the container's volume. At the **first start**, Docker copies what the image has
 in `/home/zuis` into the empty volume, so the agent your image installed is there. After that the
-agent lives in the bot's volume and **updates itself there**.
+agent lives in the bot's volume and **can update itself there**.
 
 - Building the image again changes the runner and Herdr of the bots you have, because they are
   not in the volume. It does **not** change the agent of a bot that already exists.
