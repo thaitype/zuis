@@ -13,6 +13,9 @@ hook that appends its input to the bot's hook log. Claude Code gives the hook th
 conversation starts, is resumed, cleared, compacted or branched (measured on 2.1.353). The log is
 emptied before each start (`SERVER-3`).
 
+The same hook prints the start text of `CLI-4` as the context of the hook, so that the agent is told
+about zuis at each of those events. Its output is not in the log, and the log is as it was.
+
 Of a line only `session_id` is taken, and only if it is a UUID, because it becomes a file name and
 an argument. Anything that runs as the user can write the log.
 

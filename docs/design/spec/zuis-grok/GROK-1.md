@@ -31,3 +31,12 @@ In the session list the `name` of a Grok conversation is the `title` in its `met
 characters; with no title, or a blank one, it is the date and time of `last_activity` (UTC,
 `YYYY-MM-DD HH:MM`). A conversation that `meta.json` marks as archived is left out of the list and
 is never the newest one (`crates/zuis-grok/src/sessions.rs`).
+
+## The start text
+
+Proposed. Every start of Grok has `--rules` with the start text of `CLI-4` on one line, the sentences
+joined by spaces. Grok adds it to its system prompt, for the session, at each start and each
+continue (measured on 2.0.25). Grok keeps only the last `--rules` it is given, so when the command of
+the profile has one, zuis reads it (as `--rules TEXT` or `--rules=TEXT`; of two the last counts,
+as it does for Grok) and gives one `--rules` that holds the text of the profile, a space, and ours.
+`--rules` of Grok takes text only; its `--help` names no file form.

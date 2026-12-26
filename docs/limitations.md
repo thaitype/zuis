@@ -83,6 +83,9 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
   try another renderer. Look with `zuis peek`, answer with `zuis keys`, then send your message.
 - **The conversation is followed through a `SessionStart` hook.** With hooks turned off, only
   `/clear` is followed, through a record Claude Code does not document.
+- **The text a bot is told about zuis comes through the same hook** (see `zuis guide`). With hooks
+  turned off, the bot has only the three lines in its `CLAUDE.md`. A bot that runs when `zuisd` is
+  upgraded has the new text at its next start.
 - **The transcript format is internal to Claude Code.** A new version may change what is shown.
 
 ## Grok
@@ -102,6 +105,9 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **The transcript format is internal to Grok.** A new version may change what is shown, or the
   transcript is refused.
 - **The transcript of a bot with a permission card** can miss the step that waits.
+- **The text a bot is told about zuis is given with `--rules`.** If the profile command has its own
+  `--rules`, `zuis` joins the two into one, the profile's first. A bot that runs when `zuisd` is
+  upgraded has the new text at its next start.
 - **`zuis` does not stop Grok from updating itself.** Grok's own setting applies.
 - **A narrow terminal** has not been tried with real Grok.
 

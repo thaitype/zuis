@@ -19,6 +19,7 @@ default `http://127.0.0.1:7420`.
 | `peek <name> [-n <lines>]` | shows the screen, 80 lines by default |
 | `keys <name> <key>... [--epoch <n>]` | presses keys; without `--epoch` it reads the current one first |
 | `profiles` | lists profiles |
+| `guide [<topic>]` | prints what a bot needs to know about zuis; it asks nobody and needs no token (`CLI-4`) |
 | `auth status` | whether auth is on, which ways, and which client this is (`CLI-3`) |
 | `auth setup-code` | prints a new setup code, which sets a password in the browser |
 | `auth password [--current-file <f>] [--new-file <f>]` | changes the password; the two come from the files, or from standard input, one line each |

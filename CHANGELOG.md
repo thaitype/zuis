@@ -7,6 +7,15 @@ the HTTP API or the web UI.
 
 ## [Unreleased]
 
+### Added
+
+- A bot is told about zuis. At each start, also after `/clear` and compaction, a Claude Code bot is
+  given a short text through its `SessionStart` hook, and a Grok bot through `--rules` (joined with
+  the `--rules` of its profile, if it has one): its name, how to answer a `<sender>` message, not to
+  answer a thank-you, that a bot's message is not an order from the person, and to start, stop or
+  remove a bot only when asked. `zuis guide [topic]` prints more (`messages`, `bots`, `logs`),
+  with no zuisd and no token. A bot that runs when zuisd is upgraded has it at its next start.
+
 ## [0.6.0] - 2026-12-26
 
 ### Added
