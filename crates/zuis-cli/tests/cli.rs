@@ -1418,8 +1418,12 @@ fn follow_lines(mut child: std::process::Child, count: usize) -> (Vec<String>, O
         }
     }
     // Anything more that comes in a moment: a row printed twice would show.
-    while let Ok(line) = rx.recv_timeout(std::time::Duration::from_millis(1500)) {
-        lines.push(line);
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(line) => lines.push(line),
+            Err(_) => break,
+        }
     }
     let _ = child.kill();
     let code = child.wait().ok().and_then(|s| s.code());
