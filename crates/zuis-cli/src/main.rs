@@ -7,6 +7,7 @@ mod output;
 mod prompt;
 mod run;
 mod token;
+mod unix;
 
 use std::process::ExitCode;
 
