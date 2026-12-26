@@ -57,7 +57,7 @@ fn mounts_are_the_volume_and_three_folders() {
     assert_eq!(
         binds,
         [
-            "zuis-test-box-aaaaaaaa:/home/zuis",
+            "zuis-test-box-aaaaaaaa:/var/zuis-home",
             "/state/runner:/run/zuis/node",
             "/state/boxes/zuis-test-box-aaaaaaaa/tokens:/run/zuis/tokens:ro",
             "/state/boxes/zuis-test-box-aaaaaaaa/secrets:/run/secrets:ro",
