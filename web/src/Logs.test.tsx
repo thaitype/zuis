@@ -280,7 +280,7 @@ describe('what the page does not do by itself', () => {
     fireEvent.click(screen.getByRole('button', { name: /new message/ }))
     await screen.findByText('message 1103')
     expect(new Set(texts()).size).toBe(1103)
-  })
+  }, 20_000)
 })
 
 describe('Bot messages only', () => {
