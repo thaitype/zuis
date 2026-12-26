@@ -176,6 +176,7 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         sandboxed: view.runtime.sandboxed,
         run_as: run_as_info(&view.runtime.run_as),
         volume: view.volume,
+        missing: view.missing.map(|m| m.as_str().to_owned()),
         epoch: binding.epoch,
         created_at: time(binding.created_at)?,
         last_active_at: view.last_active_at.map(time).transpose()?,
@@ -452,10 +453,15 @@ async fn remove(
         force: query.force,
     };
     match app.execute(command).await? {
-        CommandOutput::Removed { note: None } => Ok(StatusCode::NO_CONTENT.into_response()),
-        CommandOutput::Removed { note: Some(detail) } => {
-            Ok(Json(zuis_api::BotRemoved { detail }).into_response())
-        }
+        CommandOutput::Removed { left: None } => Ok(StatusCode::NO_CONTENT.into_response()),
+        CommandOutput::Removed { left: Some(left) } => Ok(Json(zuis_api::BotRemoved {
+            detail: left.detail,
+            volume: left.volume.map(|v| zuis_api::VolumeLeft {
+                name: v.name,
+                kept: v.kept,
+            }),
+        })
+        .into_response()),
         other => Err(unexpected(other)),
     }
 }

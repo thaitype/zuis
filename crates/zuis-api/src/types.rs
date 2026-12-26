@@ -369,6 +369,10 @@ pub struct BotInfo {
     /// `null` when it keeps nothing.
     #[schema(required)]
     pub volume: Option<String>,
+    /// `volume` or `container`: what a bot whose reason is `gone` is missing.
+    /// `null` for any other bot.
+    #[schema(required)]
+    pub missing: Option<String>,
     pub status: BotStatus,
     /// The detail behind `status`.
     pub reason: StatusReason,
@@ -433,8 +437,19 @@ pub struct RuntimeList {
 /// The answer to a remove that left something behind.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct BotRemoved {
-    /// What was left, such as the name of a kept volume.
+    /// What was left, in words.
     pub detail: String,
+    /// The volume of the bot, when the runtime has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<VolumeLeft>,
+}
+
+/// A volume after a remove.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct VolumeLeft {
+    pub name: String,
+    /// `true` when it is kept for the user, `false` when it was already gone.
+    pub kept: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

@@ -103,7 +103,7 @@ impl Runtime for LocalRuntime {
 
     /// Lets go of what was made for the bot: its hook log, and what is kept of
     /// its files. The home stays (PRN-10).
-    async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<String>, CoreError> {
+    async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<zuis_core::Leftover>, CoreError> {
         self.kept().remove(bot.bot);
         let log = self.hook_logs.join(format!("{}.jsonl", bot.label.0));
         let removed = tokio::task::spawn_blocking(move || std::fs::remove_file(log))
@@ -112,7 +112,10 @@ impl Runtime for LocalRuntime {
         match removed {
             Ok(()) => Ok(None),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Ok(Some(format!("the hook log could not be removed: {e}"))),
+            Err(e) => Err(CoreError::new(
+                zuis_core::ErrorCode::Internal,
+                format!("the hook log could not be removed: {e}"),
+            )),
         }
     }
 

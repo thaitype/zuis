@@ -671,6 +671,11 @@ export interface components {
             last_active_at: string | null;
             /** @description The host name of the machine zuisd runs on. */
             machine: string;
+            /**
+             * @description `volume` or `container`: what a bot whose reason is `gone` is missing.
+             *     `null` for any other bot.
+             */
+            missing: string | null;
             name: string;
             not_sent?: null | components["schemas"]["ApiError"];
             profile: string;
@@ -699,8 +704,9 @@ export interface components {
         };
         /** @description The answer to a remove that left something behind. */
         BotRemoved: {
-            /** @description What was left, such as the name of a kept volume. */
+            /** @description What was left, in words. */
             detail: string;
+            volume?: null | components["schemas"]["VolumeLeft"];
         };
         /**
          * @description The status at a glance. Treat a value you do not know like `unknown`.
@@ -1099,6 +1105,12 @@ export interface components {
             input_tokens?: number | null;
             /** Format: int64 */
             output_tokens?: number | null;
+        };
+        /** @description A volume after a remove. */
+        VolumeLeft: {
+            /** @description `true` when it is kept for the user, `false` when it was already gone. */
+            kept: boolean;
+            name: string;
         };
     };
     responses: never;

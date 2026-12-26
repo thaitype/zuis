@@ -237,6 +237,14 @@ impl Core {
         self.bot_lock(bot).try_lock_owned().ok()
     }
 
+    /// What a gone bot is missing: asked only when its reason is `gone`.
+    async fn missing(&self, binding: &Binding, reason: StatusReason) -> Option<crate::Missing> {
+        if reason != StatusReason::Gone {
+            return None;
+        }
+        self.provider(binding).ok()?.runtime_gone(binding).await
+    }
+
     /// What the runtime keeps of the bot after a remove.
     fn kept_name(&self, binding: &Binding) -> Option<String> {
         self.provider(binding).ok()?.kept_name(binding)
@@ -253,7 +261,11 @@ impl Core {
         let reason = match binding.lifecycle {
             // A bot whose container or volume was removed outside zuis is `gone`, started or not.
             Lifecycle::Created | Lifecycle::Stopped
-                if self.provider(&binding)?.runtime_gone(&binding).await =>
+                if self
+                    .provider(&binding)?
+                    .runtime_gone(&binding)
+                    .await
+                    .is_some() =>
             {
                 StatusReason::Gone
             }
@@ -270,6 +282,7 @@ impl Core {
         Ok(BotView {
             runtime: self.facts(&binding.runtime),
             volume: self.kept_name(&binding),
+            missing: self.missing(&binding, reason).await,
             binding,
             reason,
             last_active_at,
@@ -445,6 +458,7 @@ impl Core {
                     return Ok(CommandOutput::Bot(BotView {
                         runtime: self.facts(&binding.runtime),
                         volume: self.kept_name(&binding),
+                        missing: self.missing(&binding, reason).await,
                         binding,
                         reason,
                         last_active_at,
@@ -460,6 +474,7 @@ impl Core {
                 let bot = BotView {
                     runtime: self.facts(&binding.runtime),
                     volume: self.kept_name(&binding),
+                    missing: self.missing(&binding, reason).await,
                     binding,
                     reason,
                     last_active_at,
@@ -533,7 +548,7 @@ impl Core {
         }
         self.registry.remove(&bot)?;
         let note = self.provider(&binding)?.forget(&binding).await;
-        Ok(CommandOutput::Removed { note })
+        Ok(CommandOutput::Removed { left: note })
     }
 
     async fn interrupt(&self, bot: BotName) -> Result<CommandOutput, CoreError> {

@@ -28,7 +28,8 @@ use crate::provider::{
     AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl, unsupported,
 };
 use crate::runtime::{
-    BotRef, RunnerTokens, Runtime, RuntimeName, RuntimeSet, RuntimeStatus, StartContext,
+    BotRef, Missing, Removal, RunnerTokens, Runtime, RuntimeName, RuntimeSet, RuntimeStatus,
+    StartContext,
 };
 use crate::status::{Delivery, SendOutcome, StatusReason};
 use crate::transcript::{SessionSummary, Transcript, TranscriptStamp, Window};
@@ -760,7 +761,7 @@ impl AgentProvider for TerminalAgent {
         runtime.kept_name(&bot_ref(binding, terminal, config_path(terminal)))
     }
 
-    async fn forget(&self, binding: &Binding) -> Option<String> {
+    async fn forget(&self, binding: &Binding) -> Option<Removal> {
         let AgentBinding::Terminal(terminal) = &binding.agent;
         let Ok(runtime) = self.runtime(binding) else {
             return None;
@@ -777,11 +778,14 @@ impl AgentProvider for TerminalAgent {
         }
         // What the runtime could not remove is a note too: the bot is gone all the same.
         let note = match runtime.destroy(&bot).await {
-            Ok(note) => note,
-            Err(e) => Some(format!(
-                "what the runtime made for it was not removed: {}",
-                e.message
-            )),
+            Ok(left) => left.map(Removal::from),
+            Err(e) => Some(Removal {
+                detail: format!(
+                    "what the runtime made for it was not removed: {}",
+                    e.message
+                ),
+                volume: None,
+            }),
         };
         if let Some(tokens) = &self.tokens {
             tokens.void(&binding.bot).await;
@@ -922,13 +926,14 @@ impl AgentProvider for TerminalAgent {
         })
     }
 
-    async fn runtime_gone(&self, binding: &Binding) -> bool {
+    async fn runtime_gone(&self, binding: &Binding) -> Option<Missing> {
         let AgentBinding::Terminal(terminal) = &binding.agent;
-        let Ok(runtime) = self.runtime(binding) else {
-            return false;
-        };
+        let runtime = self.runtime(binding).ok()?;
         let bot = bot_ref(binding, terminal, config_path(terminal));
-        runtime.status(&bot).await == RuntimeStatus::Gone
+        match runtime.status(&bot).await {
+            RuntimeStatus::Gone(missing) => Some(missing),
+            _ => None,
+        }
     }
 
     async fn reason(&self, binding: &Binding) -> StatusReason {
@@ -943,7 +948,7 @@ impl AgentProvider for TerminalAgent {
         match status {
             RuntimeStatus::Running => {}
             RuntimeStatus::Exited | RuntimeStatus::Missing => return StatusReason::Missing,
-            RuntimeStatus::Gone => return StatusReason::Gone,
+            RuntimeStatus::Gone(_) => return StatusReason::Gone,
             RuntimeStatus::Unavailable => return StatusReason::Unavailable,
         }
         match engine.find(&terminal.label).await.as_deref() {

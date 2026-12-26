@@ -75,8 +75,8 @@ pub trait AgentProvider: Send + Sync {
     async fn reason(&self, binding: &Binding) -> StatusReason;
     /// Whether the place the bot ran in was removed outside zuis (CORE-11). Asked also for a
     /// bot that is created or stopped, since its start would be refused.
-    async fn runtime_gone(&self, _binding: &Binding) -> bool {
-        false
+    async fn runtime_gone(&self, _binding: &Binding) -> Option<crate::Missing> {
+        None
     }
     async fn peek(
         &self,
@@ -102,7 +102,7 @@ pub trait AgentProvider: Send + Sync {
 
     /// The bot is gone: whatever was kept for it can go. A note says what was
     /// left behind or could not be removed.
-    async fn forget(&self, _binding: &Binding) -> Option<String> {
+    async fn forget(&self, _binding: &Binding) -> Option<crate::Removal> {
         None
     }
     async fn transcript(

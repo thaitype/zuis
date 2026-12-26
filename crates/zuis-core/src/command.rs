@@ -141,6 +141,8 @@ pub struct BotView {
     pub runtime: crate::RuntimeFacts,
     /// What the runtime keeps after a remove, if it keeps something.
     pub volume: Option<String>,
+    /// What a gone bot is missing; `None` for a bot that is not gone.
+    pub missing: Option<crate::Missing>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,7 +169,7 @@ pub enum CommandOutput {
     },
     /// The bot is gone. A note says what was left behind, such as a volume.
     Removed {
-        note: Option<String>,
+        left: Option<crate::Removal>,
     },
     Sent(SendResult),
     KeysSent,

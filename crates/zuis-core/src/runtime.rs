@@ -49,8 +49,61 @@ pub enum RuntimeStatus {
     Running,
     Exited,
     Missing,
-    Gone,
+    /// Removed outside zuis, and which part is not there.
+    Gone(Missing),
     Unavailable,
+}
+
+/// What a gone bot is missing (CORE-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    Volume,
+    Container,
+}
+
+impl Missing {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Volume => "volume",
+            Self::Container => "container",
+        }
+    }
+}
+
+/// What a remove leaves of the place a bot ran in: a volume, by its name, that is
+/// kept for the user, or was already gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leftover {
+    pub name: String,
+    pub kept: bool,
+}
+
+impl Leftover {
+    /// The words for it. The only place they are made.
+    pub fn text(&self) -> String {
+        let name = &self.name;
+        if self.kept {
+            format!("the volume {name} was kept; remove it with `docker volume rm {name}`")
+        } else {
+            format!("the volume {name} was already gone")
+        }
+    }
+}
+
+/// What a remove answers when something was left behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removal {
+    pub detail: String,
+    pub volume: Option<Leftover>,
+}
+
+impl From<Leftover> for Removal {
+    fn from(left: Leftover) -> Self {
+        Self {
+            detail: left.text(),
+            volume: Some(left),
+        }
+    }
 }
 
 /// Whether the agent's user is mapped away from the host's users (CORE-11).
@@ -224,7 +277,7 @@ pub trait Runtime: Send + Sync {
     async fn stop(&self, bot: &BotRef<'_>) -> Result<(), CoreError>;
     /// Forgets the bot: what was made for it is let go, except its home. A note
     /// says what was left behind.
-    async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<String>, CoreError>;
+    async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<Leftover>, CoreError>;
     async fn status(&self, bot: &BotRef<'_>) -> RuntimeStatus;
 
     async fn engine(&self, bot: &BotRef<'_>) -> Result<Arc<dyn TerminalEngine>, EngineError>;

@@ -18,6 +18,7 @@ export function makeBot(name: string, status: BotStatus, reason: StatusReason, e
     runtime: 'local',
     sandboxed: false,
     volume: null,
+    missing: null,
     run_as: { uid: 1000, same_user: true, user_namespace: 'none' },
     agent: { engine: 'herdr', label: `zuis-${name}` },
     epoch: status === 'created' ? 0 : 1,

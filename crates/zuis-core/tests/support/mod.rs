@@ -609,7 +609,10 @@ impl zuis_core::Runtime for TestLocal {
     async fn stop(&self, _bot: &zuis_core::BotRef<'_>) -> Result<(), CoreError> {
         Ok(())
     }
-    async fn destroy(&self, bot: &zuis_core::BotRef<'_>) -> Result<Option<String>, CoreError> {
+    async fn destroy(
+        &self,
+        bot: &zuis_core::BotRef<'_>,
+    ) -> Result<Option<zuis_core::Leftover>, CoreError> {
         self.destroyed
             .lock()
             .expect("lock")

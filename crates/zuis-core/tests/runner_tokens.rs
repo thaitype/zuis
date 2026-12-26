@@ -51,7 +51,7 @@ impl Runtime for Boxed {
     async fn stop(&self, bot: &BotRef<'_>) -> Result<(), CoreError> {
         self.inner.stop(bot).await
     }
-    async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<String>, CoreError> {
+    async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<zuis_core::Leftover>, CoreError> {
         self.inner.destroy(bot).await
     }
     async fn status(&self, bot: &BotRef<'_>) -> RuntimeStatus {

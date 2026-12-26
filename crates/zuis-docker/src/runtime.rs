@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use zuis_core::terminal::{AgentKind, EngineError, EngineKind, SessionStore, TerminalEngine};
 use zuis_core::{
-    AgentEnv, Availability, BotFiles, BotRef, CoreError, ErrorCode, NewBot, Provisioned, RunAs,
-    Runtime, RuntimeName, RuntimeStatus, StartContext, UserNamespace,
+    AgentEnv, Availability, BotFiles, BotRef, CoreError, ErrorCode, Leftover, Missing, NewBot,
+    Provisioned, RunAs, Runtime, RuntimeName, RuntimeStatus, StartContext, UserNamespace,
 };
 use zuis_runner_proto::calls::{PrepareReq, ProvisionReq};
 
@@ -177,15 +177,18 @@ impl DockerRuntime {
     }
 
     /// The first thing missing from what a started bot needs, by what it was (CORE-11).
-    fn gone(&self, found: &FoundBox, bot: &BotRef<'_>) -> Option<String> {
+    fn gone(&self, found: &FoundBox, bot: &BotRef<'_>) -> Option<(Missing, String)> {
         let name = found.box_name.as_deref().or(bot.boxed).unwrap_or("?");
         if found.volume.is_none() {
-            return Some(format!("the volume {name} of {} is not in Docker", bot.bot));
+            return Some((
+                Missing::Volume,
+                format!("the volume {name} of {} is not in Docker", bot.bot),
+            ));
         }
         if found.container.is_none() && self.state_of(name).is_ok_and(|s| s.was_started()) {
-            return Some(format!(
-                "the container {name} of {} is not in Docker",
-                bot.bot
+            return Some((
+                Missing::Container,
+                format!("the container {name} of {} is not in Docker", bot.bot),
             ));
         }
         None
@@ -264,7 +267,7 @@ impl Runtime for DockerRuntime {
     async fn start(&self, bot: &BotRef<'_>, ctx: &StartContext) -> Result<(), CoreError> {
         let r = self.ready_or_refuse().await?;
         let found = self.find(&r, bot).await?;
-        if let Some(what) = self.gone(&found, bot) {
+        if let Some((_, what)) = self.gone(&found, bot) {
             return Err(CoreError::new(ErrorCode::RuntimeGone, what));
         }
         let box_name = found.box_name.clone().ok_or_else(|| internal("no box"))?;
@@ -386,7 +389,7 @@ impl Runtime for DockerRuntime {
     }
 
     /// The container and what zuisd noted for it go; the volume, the home, is kept (PRN-10).
-    async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<String>, CoreError> {
+    async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<Leftover>, CoreError> {
         let r = self.ready_or_refuse().await?;
         let found = self.find(&r, bot).await?;
         if let Some(c) = &found.container {
@@ -398,9 +401,22 @@ impl Runtime for DockerRuntime {
         if let Some(name) = found.box_name.as_deref().or(bot.boxed) {
             self.boxes.remove(name).map_err(internal)?;
         }
-        Ok(found
-            .volume
-            .map(|v| format!("the volume {v} was kept; remove it with `docker volume rm {v}`")))
+        // The volume, the home, is kept; one that is not there is said to be gone already.
+        Ok(
+            match (found.volume, found.box_name.as_deref().or(bot.boxed)) {
+                (Some(name), _) => Some(Leftover { name, kept: true }),
+                (None, Some(name)) => Some(Leftover {
+                    name: name.to_owned(),
+                    kept: false,
+                }),
+                (None, None) => None,
+            },
+        )
+    }
+
+    /// The volume that a remove keeps: the one `destroy` names.
+    fn kept_name(&self, bot: &BotRef<'_>) -> Option<String> {
+        bot.boxed.map(str::to_owned)
     }
 
     /// Only reads (CORE-11): nothing is made, started or repaired.
@@ -411,8 +427,8 @@ impl Runtime for DockerRuntime {
         let Ok(found) = find(&r.engine, &r.names, &bot.label.0, bot.boxed).await else {
             return RuntimeStatus::Unavailable;
         };
-        if self.gone(&found, bot).is_some() {
-            return RuntimeStatus::Gone;
+        if let Some((missing, _)) = self.gone(&found, bot) {
+            return RuntimeStatus::Gone(missing);
         }
         match found.container {
             Some(c) if c.running => RuntimeStatus::Running,

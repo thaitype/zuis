@@ -19,8 +19,9 @@ use zuis_core::terminal::{
     TerminalEngine, builtin_profiles,
 };
 use zuis_core::{
-    Availability, BotFiles, BotRef, Core, CoreError, ErrorCode, NewBot, Provisioned, RunAs,
-    Runtime, RuntimeName, RuntimeSet, RuntimeStatus, StartContext, UserNamespace,
+    Availability, BotFiles, BotRef, Core, CoreError, ErrorCode, Leftover, Missing, NewBot,
+    Provisioned, RunAs, Runtime, RuntimeName, RuntimeSet, RuntimeStatus, StartContext,
+    UserNamespace,
 };
 use zuis_server::auth::Auth;
 use zuis_server::home::HomeDirs;
@@ -36,6 +37,10 @@ struct Boxed {
     /// Files are read as the local runtime reads them.
     local: Arc<zuis_server::local::LocalRuntime>,
     home: std::path::PathBuf,
+    /// What a status says is missing, if anything.
+    gone: Mutex<Option<Missing>>,
+    /// The volume of a bot is not in Docker any more.
+    volume_gone: Mutex<bool>,
 }
 
 #[async_trait]
@@ -90,14 +95,17 @@ impl Runtime for Boxed {
     fn kept_name(&self, bot: &BotRef<'_>) -> Option<String> {
         bot.boxed.map(str::to_owned)
     }
-    async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<String>, CoreError> {
-        let volume = bot.boxed.unwrap_or("?");
-        Ok(Some(format!(
-            "the volume {volume} was kept; remove it with `docker volume rm {volume}`"
-        )))
+    async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<Leftover>, CoreError> {
+        Ok(Some(Leftover {
+            name: bot.boxed.unwrap_or("?").to_owned(),
+            kept: !*self.volume_gone.lock().unwrap(),
+        }))
     }
     async fn status(&self, _: &BotRef<'_>) -> RuntimeStatus {
-        RuntimeStatus::Gone
+        match *self.gone.lock().unwrap() {
+            Some(missing) => RuntimeStatus::Gone(missing),
+            None => RuntimeStatus::Missing,
+        }
     }
     async fn engine(&self, _: &BotRef<'_>) -> Result<Arc<dyn TerminalEngine>, EngineError> {
         Ok(self.engine.clone())
@@ -152,6 +160,8 @@ async fn serve_with(with_docker: bool, extra: Vec<Arc<dyn Runtime>>) -> Server {
         engine: engine.clone(),
         local: local.clone(),
         home: dir.path().join("boxed-home"),
+        gone: Mutex::new(None),
+        volume_gone: Mutex::new(false),
     });
     let mut all: Vec<Arc<dyn Runtime>> = vec![local];
     if with_docker {
@@ -372,7 +382,7 @@ async fn removing_a_bot_that_left_a_volume_says_so_and_a_plain_remove_is_204() {
     assert_eq!(kept.status(), StatusCode::OK);
     let body: Value = kept.json().await.unwrap();
     assert!(body["detail"].as_str().unwrap().contains("zuis-box-d"));
-    assert_eq!(json!(body.as_object().unwrap().len()), 1);
+    assert_eq!(body["volume"], json!({"name": "zuis-box-d", "kept": true}));
 }
 
 /// The real `docker` runtime, with the real hub for its link, and a node that
@@ -469,4 +479,111 @@ async fn the_volume_of_a_bot_is_the_one_its_remove_names() {
         raw["volume"].is_null() && raw.get("volume").is_some(),
         "{raw}"
     );
+}
+
+/// A remove says whether the volume was kept or was already gone, in words and
+/// in a field the web page reads.
+#[tokio::test]
+async fn a_remove_says_whether_the_volume_was_kept_or_already_gone() {
+    let s = serve(true).await;
+    *s.boxed.unavailable.lock().unwrap() = None;
+    let http = reqwest::Client::new();
+    let remove = |name: &'static str| {
+        let url = format!("{}/v1/bots/{name}?force=true", s.url);
+        let http = http.clone();
+        async move { http.delete(url).send().await.unwrap() }
+    };
+    s.client
+        .create(&create("k", Some("docker"), None))
+        .await
+        .unwrap();
+    let kept = remove("k").await;
+    assert_eq!(kept.status(), StatusCode::OK);
+    assert_eq!(
+        kept.json::<Value>().await.unwrap(),
+        json!({
+            "detail": "the volume zuis-box-k was kept; remove it with `docker volume rm zuis-box-k`",
+            "volume": {"name": "zuis-box-k", "kept": true}
+        })
+    );
+    s.client
+        .create(&create("g", Some("docker"), None))
+        .await
+        .unwrap();
+    *s.boxed.volume_gone.lock().unwrap() = true;
+    let gone = remove("g").await;
+    assert_eq!(gone.status(), StatusCode::OK);
+    assert_eq!(
+        gone.json::<Value>().await.unwrap(),
+        json!({
+            "detail": "the volume zuis-box-g was already gone",
+            "volume": {"name": "zuis-box-g", "kept": false}
+        })
+    );
+    // The client gives the text, which is what `zuis rm` prints.
+    *s.boxed.volume_gone.lock().unwrap() = false;
+    s.client
+        .create(&create("c", Some("docker"), None))
+        .await
+        .unwrap();
+    let text = s.client.remove("c", true).await.unwrap();
+    assert_eq!(
+        text.as_deref(),
+        Some("the volume zuis-box-c was kept; remove it with `docker volume rm zuis-box-c`")
+    );
+    // A local bot keeps nothing: 204 as before.
+    s.client.create(&create("l", None, None)).await.unwrap();
+    assert_eq!(remove("l").await.status(), StatusCode::NO_CONTENT);
+}
+
+/// A gone bot says what is missing; any other bot says null.
+#[tokio::test]
+async fn a_gone_bot_names_what_is_missing() {
+    let s = serve(true).await;
+    *s.boxed.unavailable.lock().unwrap() = None;
+    s.client
+        .create(&create("b", Some("docker"), None))
+        .await
+        .unwrap();
+    s.client.create(&create("l", None, None)).await.unwrap();
+    let raw = |name: &'static str| {
+        let url = format!("{}/v1/bots/{name}", s.url);
+        async move {
+            reqwest::get(url)
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    // Not gone: null, and the key is there.
+    let fine = raw("b").await;
+    assert_eq!(fine["reason"], "created");
+    assert!(fine["missing"].is_null() && fine.as_object().unwrap().contains_key("missing"));
+    *s.boxed.gone.lock().unwrap() = Some(Missing::Volume);
+    let bot = raw("b").await;
+    assert_eq!(
+        (bot["reason"].as_str(), bot["missing"].as_str()),
+        (Some("gone"), Some("volume"))
+    );
+    *s.boxed.gone.lock().unwrap() = Some(Missing::Container);
+    let bot = raw("b").await;
+    assert_eq!(
+        (bot["reason"].as_str(), bot["missing"].as_str()),
+        (Some("gone"), Some("container"))
+    );
+    // In the list too, and a local bot is null whatever the docker one is.
+    let listed = s.client.bots(None, None, None).await.unwrap();
+    let find = |name: &str| {
+        listed
+            .items
+            .iter()
+            .find(|b| b.name == name)
+            .unwrap()
+            .missing
+            .clone()
+    };
+    assert_eq!(find("b").as_deref(), Some("container"));
+    assert_eq!(find("l"), None);
 }

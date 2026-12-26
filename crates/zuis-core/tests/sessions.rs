@@ -334,7 +334,8 @@ async fn a_create_that_cannot_be_saved_lets_the_runtime_go_again() {
 async fn a_gone_runtime_is_a_stopped_bot_with_the_reason_gone_and_rm_still_works() {
     let s = setup().await;
     s.start(StartMode::Fresh).await.expect("start");
-    *s.local.status.lock().expect("lock") = Some(zuis_core::RuntimeStatus::Gone);
+    *s.local.status.lock().expect("lock") =
+        Some(zuis_core::RuntimeStatus::Gone(zuis_core::Missing::Volume));
     let CommandOutput::Bot(view) =
         s.w.run(Command::GetBot { bot: name("a") })
             .await
@@ -392,7 +393,8 @@ async fn a_runtime_sets_the_environment_and_hands_credentials_in_as_files() {
 async fn a_created_or_stopped_bot_whose_runtime_is_gone_shows_gone() {
     let s = setup().await;
     assert_eq!(reason_of(&s).await, zuis_core::StatusReason::Created);
-    *s.local.status.lock().expect("lock") = Some(zuis_core::RuntimeStatus::Gone);
+    *s.local.status.lock().expect("lock") =
+        Some(zuis_core::RuntimeStatus::Gone(zuis_core::Missing::Volume));
     assert_eq!(reason_of(&s).await, zuis_core::StatusReason::Gone);
     *s.local.status.lock().expect("lock") = None;
     s.start(StartMode::Fresh).await.expect("start");
@@ -401,7 +403,8 @@ async fn a_created_or_stopped_bot_whose_runtime_is_gone_shows_gone() {
         .await
         .expect("stop");
     assert_eq!(reason_of(&s).await, zuis_core::StatusReason::Stopped);
-    *s.local.status.lock().expect("lock") = Some(zuis_core::RuntimeStatus::Gone);
+    *s.local.status.lock().expect("lock") =
+        Some(zuis_core::RuntimeStatus::Gone(zuis_core::Missing::Volume));
     assert_eq!(reason_of(&s).await, zuis_core::StatusReason::Gone);
 }
 

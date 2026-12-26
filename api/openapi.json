@@ -1821,6 +1821,7 @@
           "sandboxed",
           "run_as",
           "volume",
+          "missing",
           "status",
           "reason",
           "epoch",
@@ -1872,6 +1873,13 @@
           "machine": {
             "type": "string",
             "description": "The host name of the machine zuisd runs on."
+          },
+          "missing": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`volume` or `container`: what a bot whose reason is `gone` is missing.\n`null` for any other bot."
           },
           "name": {
             "type": "string"
@@ -1963,7 +1971,18 @@
         "properties": {
           "detail": {
             "type": "string",
-            "description": "What was left, such as the name of a kept volume."
+            "description": "What was left, in words."
+          },
+          "volume": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/VolumeLeft",
+                "description": "The volume of the bot, when the runtime has one."
+              }
+            ]
           }
         }
       },
@@ -3082,6 +3101,23 @@
             ],
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "VolumeLeft": {
+        "type": "object",
+        "description": "A volume after a remove.",
+        "required": [
+          "name",
+          "kept"
+        ],
+        "properties": {
+          "kept": {
+            "type": "boolean",
+            "description": "`true` when it is kept for the user, `false` when it was already gone."
+          },
+          "name": {
+            "type": "string"
           }
         }
       }

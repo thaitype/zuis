@@ -13,8 +13,8 @@ use zuis_core::terminal::{
     AgentKind, BotLabel, EngineKind, NoEngine, SessionStore, TerminalEngine,
 };
 use zuis_core::{
-    Availability, BotFiles, BotName, BotRef, CoreError, ErrorCode, NewBot, NoFiles, RunnerToken,
-    Runtime, RuntimeStatus, StartContext,
+    Availability, BotFiles, BotName, BotRef, CoreError, ErrorCode, Leftover, Missing, NewBot,
+    NoFiles, RunnerToken, Runtime, RuntimeStatus, StartContext,
 };
 use zuis_docker::{DockerConfig, DockerRuntime, RunnerLink};
 use zuis_runner_proto::calls::{PrepareReq, ProvisionReq, ProvisionRes};
@@ -392,7 +392,10 @@ async fn gone_is_a_missing_volume_or_a_container_removed_after_a_start() {
     start(&w, &boxed).await.unwrap();
     // Removed outside zuis after a start: gone, and start refuses without making anything.
     w.docker.model.lock().unwrap().containers.clear();
-    assert_eq!(status(&w, &boxed).await, RuntimeStatus::Gone);
+    assert_eq!(
+        status(&w, &boxed).await,
+        RuntimeStatus::Gone(Missing::Container)
+    );
     w.docker.model.lock().unwrap().log.clear();
     let e = start(&w, &boxed).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::RuntimeGone);
@@ -408,6 +411,10 @@ async fn gone_is_a_missing_volume_or_a_container_removed_after_a_start() {
     );
     // The volume gone too.
     w.docker.model.lock().unwrap().volumes.clear();
+    assert_eq!(
+        status(&w, &boxed).await,
+        RuntimeStatus::Gone(Missing::Volume)
+    );
     let e = start(&w, &boxed).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::RuntimeGone);
     assert!(e.message.contains("volume"), "{}", e.message);
@@ -467,8 +474,15 @@ async fn destroy_removes_the_container_and_the_folders_and_keeps_the_volume() {
         config_dir: None,
         boxed: Some(&boxed),
     };
-    let note = w.rt.destroy(&r).await.unwrap().unwrap();
-    assert!(note.contains(&boxed) && note.contains("kept"), "{note}");
+    let left = w.rt.destroy(&r).await.unwrap().unwrap();
+    assert_eq!(
+        left,
+        Leftover {
+            name: boxed.clone(),
+            kept: true
+        }
+    );
+    assert_eq!(w.rt.kept_name(&r), Some(boxed.clone()));
     let m = w.docker.model.lock().unwrap();
     assert!(m.containers.is_empty());
     assert!(m.volumes.contains_key(&boxed));
@@ -478,6 +492,33 @@ async fn destroy_removes_the_container_and_the_folders_and_keeps_the_volume() {
             .any(|r| r.path.starts_with("/volumes") && r.method != "GET")
     );
     assert!(!w.state.path().join("boxes").join(&boxed).exists());
+}
+
+#[tokio::test]
+async fn destroy_of_a_bot_whose_volume_is_gone_says_it_was_already_gone() {
+    let w = world().await;
+    let boxed = create(&w).await;
+    start(&w, &boxed).await.unwrap();
+    w.docker.model.lock().unwrap().volumes.clear();
+    let (b, l) = (bot(), label());
+    let home = PathBuf::from("/h");
+    let r = BotRef {
+        bot: &b,
+        label: &l,
+        engine: EngineKind("herdr"),
+        home: &home,
+        config_dir: None,
+        boxed: Some(&boxed),
+    };
+    let left = w.rt.destroy(&r).await.unwrap().unwrap();
+    assert_eq!(
+        left,
+        Leftover {
+            name: boxed.clone(),
+            kept: false
+        }
+    );
+    assert_eq!(left.text(), format!("the volume {boxed} was already gone"));
 }
 
 #[tokio::test]
@@ -616,7 +657,7 @@ async fn docker_that_comes_up_later_becomes_available_without_a_restart() {
         config_dir: None,
         boxed: None,
     };
-    assert_eq!(rt.status(&r).await, RuntimeStatus::Gone);
+    assert_eq!(rt.status(&r).await, RuntimeStatus::Gone(Missing::Volume));
     assert_eq!(rt.availability(), Availability::Available);
     assert_eq!(rt.run_as().uid, Some(1000));
     assert_eq!(rt.run_as().same_user, Some(true));
