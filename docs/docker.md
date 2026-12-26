@@ -111,6 +111,9 @@ agent lives in the bot's volume and **can update itself there**.
 - It runs as the image's user (not root), with every Linux capability dropped, with
   `no-new-privileges`, with no port published, without the Docker socket, and with Docker's init as
   its first process.
+- A profile that you use for Docker bots must not name paths on the host, such as `CLAUDE_CONFIG_DIR`:
+  its command runs inside the container, where those paths do not exist. Make a profile of its own
+  for Docker bots; its name is also the folder of its credential files.
 - It sees the volume (its home), a read-only folder with the socket of `zuisd`, a read-only folder
   with its runner token, and, when there are credentials, a read-only folder with them.
 - It shares the host's kernel unless you set `ZUIS_DOCKER_RUNTIME` to a sandboxing runtime. Read the
