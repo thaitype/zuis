@@ -1,6 +1,6 @@
 {
   "principles": {
-    "last": 11
+    "last": 12
   },
   "spec-api": {
     "last": 2
@@ -9,7 +9,13 @@
     "last": 3
   },
   "spec-core": {
-    "last": 10
+    "last": 11
+  },
+  "spec-docker": {
+    "last": 1
+  },
+  "spec-helper": {
+    "last": 1
   },
   "spec-herdr": {
     "last": 3

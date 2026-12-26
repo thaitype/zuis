@@ -1,0 +1,114 @@
+---
+title: The Runtime adapter
+status: draft
+follows: [PRN-12]
+---
+
+A draft for 0.7. Sections whose heading starts with "Proposed" are open; the rest is decided.
+
+A runtime is where a bot runs. The node reaches every runtime through the Runtime adapter, and
+the adapter hides from the rest of the node which runtime a bot is in (`PRN-12`).
+
+| Runtime | Where the bot runs | How the node reaches it |
+| --- | --- | --- |
+| `local` | a Herdr pane on the node's own machine | directly: Herdr's socket and the disk |
+| `docker` | its own container, one bot per container (`DOCKER-1`) | the helper in the container (`HELPER-1`) |
+
+There is no Kubernetes runtime in 0.7. Nothing here may block a later runtime with one pod per
+bot.
+
+The runtime is chosen per bot, when the bot is made, not per profile. The profile still picks the
+agent (`CORE-8`).
+
+The first step is a refactor: today's terminal runs through the adapter as the Local runtime,
+and nothing changes that a user can see.
+
+## What a runtime gives the node
+
+For each bot, whatever the runtime:
+
+- its terminal: submit, keys, peek, resize, and what the web terminal needs to follow it live;
+- its files: the transcript, the hook log and the files of its home;
+- its status: whether the place it runs in is running or has exited.
+
+## Proposed: the adapter
+
+One trait, `Runtime`, in `zuis-core`, with one implementation per runtime. The core picks it by
+the runtime in the bot's record.
+
+| Group | Method | Must do |
+| --- | --- | --- |
+| Lifecycle | `provision` | make what a new bot needs: its home, with `git init`, the instruction file and `.gitignore` (`SERVER-4`), and for `docker` its volume |
+| | `start` | make the place the agent runs in ready, then start the agent as `CORE-6` says |
+| | `stop` | stop the agent as `CORE-6` says, then the place it runs in |
+| | `destroy` | forget the bot: what was made for it is let go, except its home (`PRN-10`) |
+| | `status` | `running`, `exited`, `missing` or `unavailable` |
+| Terminal | `engine` | the bot's `TerminalEngine`, with the contract of `CORE-9` |
+| Files | `files` | the bot's `BotFiles`: read a file up to a size, its size and time, and a folder's list, inside the home, the agent's config directory and the hook log only |
+
+The terminal reuses `TerminalEngine` as it is. The Local runtime gives the Herdr engine; the
+Docker runtime gives an engine whose calls go through the helper, to a Herdr inside the container.
+
+Each method can fail as an engine call fails (`CORE-9`), and the core maps it the same way.
+
+The status adds to the reason of a started bot (`CORE-3`), before the engine is asked:
+
+| Runtime status | Reason |
+| --- | --- |
+| `running` | asked of the engine, as today |
+| `exited`, `missing` | `missing` |
+| `unavailable` | `unavailable` |
+
+So a bot whose container has exited is `stopped` and can be started again, and one whose helper is
+not connected is `unknown`.
+
+## Proposed: what moves behind it
+
+| Today | Moves to |
+| --- | --- |
+| `TerminalAgent` picks its engine by the engine kind in the binding | the engine of the bot's runtime |
+| `HomeMaker` in `zuis-server` makes the home on the node's disk | `provision` |
+| `HookLog` reads `sessions/<label>.jsonl` in `node/state/` | `files` |
+| `SessionStore` of `zuis-claude` and `zuis-grok` reads the disk | `files`; the store becomes async |
+| starting the Herdr server (`HERDR-3`) | the Local runtime |
+
+What a kind reads stays in the kind, in the node: the helper hands over bytes, and the node parses
+the transcript and the sessions. Grok's `session.sqlite` is read from a copy of the database and
+its WAL file. The send gate, the send log, auth and the registry stay where they are.
+
+## Proposed: the record
+
+A bot's record gains `runtime`, `local` or `docker`, set at create and never changed. The table
+`bots` gets the column `runtime` in the schema file after the one of 0.6; every bot of 0.6 gets
+`local`. The container and the volume of a `docker` bot are named after its label (`CORE-2`), so
+nothing else is stored.
+
+A bot cannot change its runtime in 0.7: its home would have to move.
+
+## Proposed: API, CLI and web UI
+
+- `POST /v1/bots` takes an optional `runtime`, `local` by default. An unknown one is 422
+  `runtime_unknown`; one that this node does not offer now is 503 `runtime_unavailable`. `home`
+  with `docker` is `invalid_request`, since the home is in the container.
+- A bot carries `runtime`, an open string like `provider` (`API-1`).
+- `GET /v1/runtimes` lists the runtimes of the node, each with whether it is available and why
+  not.
+- `zuis create <name> --profile <p> [--runtime local|docker]`. `zuis ls` gets a column
+  `RUNTIME`.
+- The web UI's new-bot dialog offers the runtimes the node has, `local` first. The bot page and
+  its details show the runtime.
+
+## Proposed: the order of work
+
+1. R1: these specs.
+2. R2: the Local runtime through the adapter, with no change a user can see.
+3. R3: the helper and the Docker runtime.
+4. R4: end-to-end tests and the docs.
+
+## Proposed: the active specs that change when this is built
+
+`CORE-2` (the record), `CORE-3` (the runtime's status), `CORE-6` (start and stop through the
+runtime), `CORE-10` (the hook log and the conversations are read through `files`), `SERVER-1`
+(`/v1/runtimes`, the new codes), `SERVER-2` (the column), `SERVER-3` (the Docker variables),
+`SERVER-4` (homes of `docker` bots), `API-1`, `CLI-1` and `CLI-2`. They stay as they are until then,
+so that they keep saying what the code does.
