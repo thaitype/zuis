@@ -34,6 +34,8 @@ zuis-herdr.workspace = true
 zuis-runner-proto.workspace = true
 
 [dev-dependencies]
+zuis-docker.workspace = true
+zuis-server.workspace = true
 async-trait.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

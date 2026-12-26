@@ -919,7 +919,8 @@ fn as_0_5(dir: &tempfile::TempDir) {
         let name = name.to_string_lossy().into_owned();
         match name.as_str() {
             "client" => fs::rename(new.join(&name), config.join(&name)).expect("move"),
-            "sessions" => {}
+            // Made by zuisd, not by 0.5: the sessions and the socket of runners.
+            "sessions" | "runner" => {}
             _ => fs::rename(new.join(&name), state.join(&name)).expect("move"),
         }
     }

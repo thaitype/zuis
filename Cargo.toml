@@ -18,6 +18,7 @@ zuis-docker = { path = "crates/zuis-docker", version = "0.6.0" }
 zuis-grok = { path = "crates/zuis-grok", version = "0.6.0" }
 zuis-herdr = { path = "crates/zuis-herdr", version = "0.6.0" }
 zuis-runner-proto = { path = "crates/zuis-runner-proto", version = "0.6.0" }
+zuis-server = { path = "crates/zuis-server", version = "0.6.0" }
 zuis-store = { path = "crates/zuis-store", version = "0.6.0" }
 async-trait = "0.1"
 base64 = "0.22"

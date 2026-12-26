@@ -111,3 +111,52 @@ impl App {
             .is_ok()
     }
 }
+
+/// The `bot.send` of a runner is the send of the API, from the bot that has
+/// the runner: the same command, with the same answers, as `status` and body.
+#[async_trait::async_trait]
+impl crate::runner::RunnerSends for App {
+    async fn send(
+        &self,
+        from: &zuis_core::BotName,
+        request: zuis_runner_proto::calls::SendReq,
+    ) -> zuis_runner_proto::calls::SendRes {
+        use axum::http::StatusCode;
+        use zuis_api::ErrorEnvelope;
+        let failed = |failure: error::Failure| {
+            let (status, error) = failure.into_parts();
+            zuis_runner_proto::calls::SendRes {
+                status: status.as_u16(),
+                body: serde_json::to_value(ErrorEnvelope { error }).unwrap_or_default(),
+            }
+        };
+        let to = match zuis_core::BotName::new(request.to) {
+            Ok(to) => to,
+            Err(e) => return failed(e.into()),
+        };
+        let command = Command::SendMessage {
+            bot: to,
+            text: request.text,
+            from_bot: Some(from.clone()),
+        };
+        let caller = Caller::Client {
+            via: "runner".into(),
+            actor: Some(from.to_string()),
+        };
+        match CALLER.scope(caller, self.execute(command)).await {
+            Ok(CommandOutput::Sent(sent)) => match routes::send_result(sent) {
+                Ok(result) => zuis_runner_proto::calls::SendRes {
+                    status: StatusCode::OK.as_u16(),
+                    body: serde_json::to_value(result).unwrap_or_default(),
+                },
+                Err(failure) => failed(failure),
+            },
+            Ok(_) => failed(error::Failure::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "the send gave an unexpected result",
+            )),
+            Err(e) => failed(e.into()),
+        }
+    }
+}

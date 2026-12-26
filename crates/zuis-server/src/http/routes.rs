@@ -379,7 +379,7 @@ async fn logs(State(app): Shared, Params(query): Params<LogsQuery>) -> Answer<Lo
     Ok(Json(app.logs.read(&query).await?))
 }
 
-fn send_result(sent: zuis_core::SendResult) -> Result<SendResult, Failure> {
+pub(super) fn send_result(sent: zuis_core::SendResult) -> Result<SendResult, Failure> {
     Ok(SendResult {
         bot: sent.bot.to_string(),
         outcome: SendOutcome::from_wire(sent.outcome.as_str()),

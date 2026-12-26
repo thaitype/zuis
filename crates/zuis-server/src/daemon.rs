@@ -206,6 +206,8 @@ pub enum StartError {
     Config(#[from] ProfilesError),
     #[error(transparent)]
     State(#[from] RegistryError),
+    #[error(transparent)]
+    Runner(#[from] crate::runner::ListenError),
     #[error("cannot listen on {address}: {source}")]
     Listen {
         address: SocketAddr,
@@ -237,6 +239,14 @@ pub struct Daemon {
     pub drain: Duration,
     listener: TcpListener,
     app: Arc<App>,
+    /// The socket of runners, and what serves it.
+    runners: Runners,
+}
+
+struct Runners {
+    listener: crate::runner::RunnerListener,
+    hub: Arc<crate::runner::RunnerHub>,
+    tokens: Arc<crate::tokens::RunnerTokenStore>,
 }
 
 /// The identity provider: its secret is read, the keys of the JWKS file are
@@ -370,6 +380,11 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         source,
     };
     let listener = TcpListener::bind(options.listen).await.map_err(listen)?;
+    // The socket of runners: it is made here, so that a state folder that is
+    // not private stops zuisd before anything is served.
+    let runner_listener = crate::runner::RunnerListener::bind(&dirs.state)?;
+    let hub = crate::runner::RunnerHub::new(crate::runner::Timing::default());
+    let tokens = Arc::new(registry.runner_tokens());
     let address = listener.local_addr().map_err(listen)?;
 
     let logs = Arc::new(Logs::new(registry.db(), options.logs_warn_size));
@@ -388,7 +403,8 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
                     user_home: dirs.user_home.clone(),
                     env: dirs.config_dirs.clone(),
                 })
-                .with_defaults(bot_env(address, &dirs.home)),
+                .with_defaults(bot_env(address, &dirs.home))
+                .with_runner_tokens(tokens.clone()),
         )],
     )
     .with_max_message(options.max_message)
@@ -399,15 +415,22 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     } else {
         HostRule::loopback(address.port())
     };
+    let app = Arc::new(
+        App::new(core, vec![engine], hosts, auth, logs)
+            .with_public_url(public.map(|p| p.text.clone()))
+            .with_ui(ui),
+    );
+    hub.set_sender(app.clone());
     Ok(Daemon {
         address,
         drain: DRAIN,
         listener,
-        app: Arc::new(
-            App::new(core, vec![engine], hosts, auth, logs)
-                .with_public_url(public.map(|p| p.text.clone()))
-                .with_ui(ui),
-        ),
+        app,
+        runners: Runners {
+            listener: runner_listener,
+            hub,
+            tokens,
+        },
     })
 }
 
@@ -420,6 +443,12 @@ impl Daemon {
     ) -> io::Result<()> {
         let (stopping, stopped) = oneshot::channel();
         let app = Arc::clone(&self.app);
+        let Runners {
+            listener,
+            hub,
+            tokens,
+        } = self.runners;
+        let runners = tokio::spawn(listener.serve(hub, tokens));
         let server = axum::serve(self.listener, router(Arc::clone(&self.app)))
             .with_graceful_shutdown(async move {
                 shutdown.await;
@@ -437,6 +466,7 @@ impl Daemon {
             served = server.into_future() => served?,
             () = give_up => {}
         }
+        runners.abort();
         if !self.app.drain(self.drain).await {
             eprintln!("zuisd: gave up waiting for a running command");
         }

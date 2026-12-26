@@ -2134,9 +2134,11 @@ dependencies = [
  "zuis-botfiles",
  "zuis-claude",
  "zuis-core",
+ "zuis-docker",
  "zuis-grok",
  "zuis-herdr",
  "zuis-runner-proto",
+ "zuis-server",
 ]
 
 [[package]]
@@ -2176,6 +2178,7 @@ dependencies = [
  "zuis-botfiles",
  "zuis-claude",
  "zuis-core",
+ "zuis-docker",
  "zuis-grok",
  "zuis-herdr",
  "zuis-runner-proto",

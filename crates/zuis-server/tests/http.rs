@@ -324,6 +324,35 @@ async fn t10_with_auth_on_every_host_is_served_and_the_credential_decides() {
     }
 }
 
+/// The token a runner proves itself with opens nothing of the API.
+#[tokio::test]
+async fn a_token_of_a_runner_is_refused_on_the_api() {
+    use zuis_core::RunnerTokens;
+    let s = serve().await;
+    s.create("alice").await;
+    let tokens = zuis_server::tokens::RunnerTokenStore::new(s.db.clone());
+    let token = tokens
+        .issue(&zuis_core::BotName::new("alice").expect("name"))
+        .await
+        .expect("token");
+    let bearer = format!("Bearer {}", token.expose());
+    for (method, path) in [
+        (Method::GET, "/v1/bots"),
+        (Method::GET, "/v1/bots/alice"),
+        (Method::GET, "/v1/health/engines"),
+        (Method::GET, "/v1/logs"),
+    ] {
+        let (status, _, _) = s.raw(method, path, &[("authorization", &bearer)], "").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+    // The same call with the client's own token is let in.
+    let own = format!("Bearer {}", s.token);
+    let (status, _, _) = s
+        .raw(Method::GET, "/v1/bots", &[("authorization", &own)], "")
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
 #[test]
 fn t10_the_host_rule_with_auth_off_is_loopback_on_the_served_port() {
     let off = HostRule::loopback(7420);

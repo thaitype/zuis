@@ -83,6 +83,10 @@ impl Failure {
 }
 
 impl Failure {
+    pub(crate) fn into_parts(self) -> (StatusCode, ApiError) {
+        (self.0, self.1)
+    }
+
     pub(crate) fn into_error(self) -> ApiError {
         self.1
     }

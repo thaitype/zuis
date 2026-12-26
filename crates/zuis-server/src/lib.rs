@@ -9,4 +9,5 @@ pub mod local;
 pub mod logs;
 pub mod migrate;
 pub mod registry;
+pub mod runner;
 pub mod tokens;
