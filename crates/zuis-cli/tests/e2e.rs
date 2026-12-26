@@ -394,7 +394,7 @@ async fn t20_the_transcript_follows_clear() {
     );
 
     // The hook log is the user's alone.
-    let logs = herdr.base().join("s/zuis/sessions");
+    let logs = herdr.base().join("h/.zuis/node/state/sessions");
     let log = fs::read_dir(&logs)
         .expect("logs")
         .flatten()
