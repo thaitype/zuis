@@ -22,6 +22,10 @@ the HTTP API or the web UI.
   can do with `zuis`, which refusals mean what, which commands need the person's word and which
   files to keep away from, and a `SessionStart` hook that points to it inside a bot. See
   [docs/plugin.md](docs/plugin.md).
+- Messages from other bots in the chat of a bot. A message that starts with `<sender>NAME</sender>`
+  is a bubble in the colour of the accent, on the right, with the mark and the name of the bot, which
+  links to its page. A run from the same bot has one header; a bot that was removed is marked so. A
+  tag that a person typed stays a message from a person.
 - The send log. Every message sent to a bot, also with a start, is kept in `zuis.db` with the
   time, the sender (as in the audit log), the bot, the text, what became of it (`delivered`,
   `uncertain` or `failed`) and the bot that sent it, if one did (`from_bot`): every bot is started

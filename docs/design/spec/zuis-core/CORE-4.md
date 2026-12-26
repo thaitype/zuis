@@ -42,3 +42,19 @@ If step 7 ends in a timeout or a lost connection, the send succeeds with the out
 
 A send that passes step 2 is recorded in the send log with its outcome or its error
 (`SERVER-6`).
+
+## In the chat view of the web page
+
+The transcript of a bot holds the tag in the text of the turn. The web page shows a human turn as a
+message from a bot when its text is exactly `<sender>NAME</sender>`, a newline and the rest, with
+`NAME` by the rule of `CORE-2` (`web/src/lib/botMessage.ts`). The first line is not shown; the rest is
+Markdown, as it is for a person. A tag typed by a person was escaped, so it does not match, is
+shown as the text it is, and stays a message from a person. The page never unescapes it.
+
+A message from a bot is a bubble on the right, as a person's is, in the colour of the accent, with a
+header of the mark of the bot and its name, which links to the bot's page. Messages from the same bot
+with no other item between them are one run: one header, and a gap of 3px. A change of bot starts a
+new run. A name that is not in the bot list is shown without a link, with a dashed mark and
+`· removed`. A name too long for the bubble is cut with an ellipsis and has the whole name in its
+`title`. The bubble is a group with the label `Message from bot NAME`. The send log page keeps its own
+look and uses the same mark.
