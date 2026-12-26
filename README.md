@@ -203,14 +203,6 @@ model = "haiku"
 description = "Claude Code, work account"
 ```
 
-It can also cap the tries a minute that `zuisd` takes for tokens and passwords, in all. There is no
-cap by default; the wait that grows after each wrong secret is always on:
-
-```toml
-[auth]
-tries_per_minute = 30
-```
-
 A profile takes `kind` and `command`, and optionally `description`, `model` and
 `permission_mode`. One named `claude` or `grok` replaces the built-in one. `zuisd` reads the file
 once, so restart it after a change. A Claude Code command cannot have `--settings`: `zuisd`
@@ -252,6 +244,14 @@ and add it again. If `config.toml` has the same name as a stored profile, `confi
 `ZUIS_HOME` moves `~/.zuis`. zuisd 0.6 moves the files of 0.5 from `~/.config/zuis` and
 `~/.local/state/zuis` there at its first start; bot homes stay where they are. `rm` never deletes a
 home.
+
+It can also cap the tries a minute that `zuisd` takes for tokens and passwords, in all. There is no
+cap by default; the wait that grows after each wrong secret is always on:
+
+```toml
+[auth]
+tries_per_minute = 30
+```
 
 ## More
 

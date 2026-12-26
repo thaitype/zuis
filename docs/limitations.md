@@ -49,7 +49,6 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
   environment.
 - **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
   bot can drive another. Keep your agents asking before they act.
-
 - **There is no cap on tries by default.** A wrong secret makes the next try of that client wait
   longer (1 to 60 seconds), but a client with the right secret may ask for tokens as often as it
   likes. `[auth] tries_per_minute` in `config.toml` sets a cap for all clients together.

@@ -16,7 +16,6 @@ the HTTP API or the web UI.
   another port or home. The address is the one `zuisd` listens on as the machine itself reaches it
   (`0.0.0.0` as `127.0.0.1`, `[::]` as `[::1]`, port 0 as the port really bound). A profile that sets
   one of them keeps its value. `zuis` must be on the `PATH` of the Herdr server.
-
 - A bot is told about zuis. At each start, also after `/clear` and compaction, a Claude Code bot is
   given a short text through its `SessionStart` hook, and a Grok bot through `--rules` (joined with
   the `--rules` of its profile, if it has one): its name, how to answer a `<sender>` message, not to
@@ -57,8 +56,11 @@ the HTTP API or the web UI.
 - The cap of 30 tries a minute for all clients together is off by default. A client with the right
   secret can ask for tokens as often as it needs, which a bot that runs `zuis` often does. Set
   `[auth] tries_per_minute = N` in `config.toml` to turn it on; a value that is not a whole number
-  of 1 or more stops `zuisd`. The wait that grows after each wrong secret is always on.
-
+  of 1 or more stops `zuisd`. The wait that grows after each wrong secret is always on, and
+  without the cap two things keep it from being got around: the password is checked one try at a
+  time, so tries sent together all see the wait of the first one that failed (those that queue, and
+  those beyond a short queue, get 429 `too_many_attempts` without a check), and a client id that
+  somebody made up cannot push out the wait of the password or of a client that exists.
 - zuisd keeps its files under `ZUIS_HOME`, by default `~/.zuis`: `node/config/config.toml`, and
   `zuis.db`, the lock, the logs, the signing key, the JWKS file and the client file in
   `node/state/`. New bots get their homes in `node/bots/`. At its first start zuisd 0.6 moves the
