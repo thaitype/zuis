@@ -1,15 +1,16 @@
 ---
 title: The runner and its protocol
 status: draft
-follows: [PRN-12]
+follows: [PRN-12, PRN-13]
 ---
 
 A draft for 0.7. Sections whose heading starts with "Proposed" are open; the rest is decided.
 
 The runner is a small program that runs inside a runtime, one in each container; in 0.7 a container
-holds one bot (`DOCKER-1`). It gives the node its bot's terminal (submit, keys, peek, resize, and
-what the web terminal needs to follow it live), its files (the transcript, the hook log, the files
-of its home) and its status (running or exited). There is no shared disk between the node and the
+holds one bot (`DOCKER-1`, `PRN-13`). It gives the node its bot's terminal (submit, keys, peek,
+resize, and what the web terminal needs to follow it live), what the agent's files say (the turns of
+a conversation, the list of sessions, the facts the status needs), the hook log and the files of
+its home, and its status (running or exited). There is no shared disk between the node and the
 runtime.
 
 The runner has no UI, no user auth, no database and no send log. It only does what the node asks,
@@ -29,21 +30,28 @@ as for a bot of the Local runtime (`SERVER-6`). 0.7 adds no column for a verifie
 
 ## The code
 
-Inside the runtime, the runner uses `HerdrEngine` and `DiskFiles`, the same code the node uses for
-the Local runtime (`CORE-11`), so panes, keys, hints and file reads behave as they do on the node
+Inside the runtime, the runner uses `HerdrEngine`, `DiskFiles` and the `SessionStore` of
+`zuis-claude` and `zuis-grok`, the same code the node uses for the Local runtime (`CORE-11`), so
+panes, keys, hints, file reads and the reading of transcripts behave as they do on the node
 (`HERDR-1`, `HERDR-2`). The runner adds a dispatcher, which turns each message into a call of
-them. The node's side is `RemoteEngine` and `RemoteFiles`. The wire types are shared by both.
+them. The node's side is `RemoteEngine`, `RemoteFiles` and `RemoteSessions`. The wire types are
+shared by both.
 
 ## Messages
 
 The protocol is two-way from the start.
 
-- Every message is framed `{ bot, kind, id?, seq? }`, with its own fields beside them.
-- `kind` names the message, in groups: `term.*` for the terminal, `files.*` for files, `bot.*`
-  for the bot and the runner. A group `session.*` can be added later without changing the others.
+- Every message is framed `{ bot, kind, id?, seq?, body }`. What the message carries always sits in
+  `body`, never beside the fields of the frame: in the spike before R2, a stat's own field `kind`
+  collided with the frame's.
+- `kind` names the message, in groups: `term.*` for the terminal, `files.*` for raw files,
+  `session.*` for what the agent's files say, and `bot.*` for the bot and the runner.
 - An answer carries the `id` of its request. The runner may also send a message nobody asked for.
 - `seq` numbers the messages a side sends unasked, so that the other side can see a gap.
 - On a reconnect, `bot.hello` carries `resume_from`.
+- A call for a bot the runner does not have gets one error, `unknown_bot`, in every group.
+- The engine kind is sent as a closed list of names, and each `Key` of `CORE-9` has a name on the
+  wire, so that every `TerminalEngine` call can cross.
 
 ## Proposed: the crate
 
@@ -61,16 +69,21 @@ The protocol is two-way from the start.
   is refused here.
 - Every frame is one JSON text message, framed as above.
 - The runner sends `bot.hello` first. Later it may send `term.changed` unasked.
-- A file is sent as base64, at most 16 MiB a request, the limit of a Herdr answer (`HERDR-1`).
+- A part of a file (`files.read`) is sent as base64, at most 16 MiB a request, the limit of a Herdr
+  answer (`HERDR-1`). No whole file of the agent crosses: a `session.*` answer carries only its
+  result.
 
-## Proposed: what the node can ask
+## What the node can ask
+
+Each name is the call it makes, in its group.
 
 | Request | Does |
 | --- | --- |
 | `term.find`, `term.check`, `term.ensure_running`, `term.start_session`, `term.stop_session`, `term.submit`, `term.send_keys`, `term.resize`, `term.peek` | the `TerminalEngine` call of the same name (`CORE-9`), on the Herdr in the runtime |
-| `bot.provision` | make the home: `git init`, the instruction file, `.gitignore` (`SERVER-4`) |
+| `session.exists`, `session.list`, `session.transcript`, `session.stamp`, `session.current`, `session.resumable` | the `SessionStore` call of the same name, run in the runtime by the agent's reader (`CORE-11`); the answer is the result |
 | `files.realpath`, `files.stat`, `files.list`, `files.read` | the `BotFiles` calls (`CORE-11`): a resolved path; an lstat with a type; entries with their stat; a part of a file from an offset, at most 16 MiB |
 | `files.clear_hook_log` | empty the hook log before a start (`CORE-10`) |
+| `bot.provision` | make the home: `git init`, the instruction file, `.gitignore` (`SERVER-4`) |
 | `bot.status` | the runner's version, and whether Herdr answers |
 
 The runner also sends one request of its own, `bot.send`: a send of its bot's `zuis send`, which the
@@ -99,11 +112,16 @@ its own runner: show the node its own screen and files. This goes in `docs/limit
 
 - `bot.hello` holds the protocol version, the runner's version, the bot's name and the uid the
   runner runs as (`CORE-11`). On a reconnect, its `resume_from` is the next `seq` the runner will
-  send; a gap since the last one the node saw makes the node read the bot's state again.
+  send.
+- The node sees a gap when `resume_from` is not the last `seq` it saw plus one. This also catches a
+  runner that restarted and counts from 1 again. A node that restarted has no last `seq`, so it
+  treats the first `bot.hello` as a gap. A gap makes the node read the bot's state again, and is
+  counted once per connection.
 - zuisd keeps one connection per bot. A new one replaces the old, which is closed.
 - A runner that loses the connection tries again after 1 second, then twice as long each time,
   up to 30 seconds, for as long as it runs.
-- A request waits 5 seconds for its answer, as a Herdr request does (`HERDR-1`).
+- A request waits 5 seconds for its answer, as a Herdr request does (`HERDR-1`). The wait is
+  measured on the wall clock, not on a clock that tests can pause.
 
 While no runner is connected and the runtime runs:
 
@@ -117,14 +135,14 @@ While no runner is connected and the runtime runs:
 ## Versions
 
 - The protocol has a version, a whole number. The node speaks exactly its own.
-- A `bot.hello` with another protocol version gets a close that names the version wanted. The bot is
+- The node accepts only a runner of its own zuis version. A `bot.hello` with another protocol
+  version or another runner version gets a close that names the version wanted. The bot is
   `unavailable`, with the reason in `detail`.
-- The node starts every container from the image of its own version (`DOCKER-1`). So a version
-  gap comes only from a container made before an upgrade.
+- 0.7 publishes no image: the user builds it from the same source (`DOCKER-1`), and the node starts
+  every container from the image of its own version. So a version gap comes only from a container
+  made before an upgrade, or an image not built again.
 - A stop and a start make the container again from the new image. The home is kept, since it is
   in the volume.
-- A runner of another zuis version that speaks the same protocol is accepted, and zuisd logs both
-  versions.
 
 ## Following the terminal live
 
@@ -132,25 +150,7 @@ The events socket keeps its contract (`SERVER-1`). For a bot with a runner, zuis
 250 ms through the runner, as it looks at Herdr today. A `term.changed` message from the runner may
 replace this later; it is not needed in 0.7.
 
-## Proposed: what the spike before R2 adds
+## Proposed: still open
 
-A throwaway spike ran the engine and the files through a dispatcher over a socket pair, with this
-frame. It adds:
-
-- **The body is nested**: `{ bot, kind, id?, seq?, body }`. Fields put flat beside `kind` collided
-  with a field of a stat that is also named `kind`.
-- **The gap rule**: the node sees a gap when `resume_from` is not the last `seq` it saw plus one.
-  This also catches a runner that restarted and counts from 1 again. A node that restarted has no
-  last `seq`, so it treats the first `bot.hello` as a gap. A gap is counted once per connection.
-- **One error for an unknown bot**: a terminal call and a file call for a bot the runner does not
-  have get the same `unknown_bot` error.
-- **Timeouts on the real clock**: the 5 seconds a request waits are measured on the wall clock, not
-  on a clock that tests can pause.
-- **Engine types on the wire**: the engine kind travels as an owned value (or a closed list), and
-  each `Key` has a wire name, so that the `TerminalEngine` calls can cross the connection.
-- **An alternative to several stats**: `files.stamp(paths)` gives the sizes and times of several
-  files in one request, in place of one `files.stat` each, for the status tick (`CORE-11`).
-
-Still Proposed: the names of the messages in each group, the fields beside the frame, the uid in
-`bot.hello` (`CORE-11`), and what the node does with a gap. The frame and the groups are decided
-(above).
+The fields in the `body` of each message, the uid in `bot.hello` (`CORE-11`), and what the node
+reads again after a gap.

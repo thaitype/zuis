@@ -1,7 +1,7 @@
 ---
 title: The Docker runtime
 status: draft
-follows: [PRN-12, PRN-10]
+follows: [PRN-12, PRN-10, PRN-13, PRN-14]
 ---
 
 A draft for 0.7. Sections whose heading starts with "Proposed" are open; the rest is decided.
@@ -16,11 +16,13 @@ container opens no port: the runner inside connects out to the node (`RUNNER-1`)
 the runtime is unavailable: `GET /v1/runtimes` says why, a create with it is
 `runtime_unavailable`, and zuisd still starts.
 
-## Proposed: names
+## Names
 
 - A container and its volume have their own name, `zuis-box-<8 hex digits>`, made with the bot.
   Both carry the Docker labels `zuis.box`, `zuis.bot` and `zuis.label`, so the bot's labels find
   them as the lifecycle rules say (`CORE-11`).
+- The record keeps the name in the column `box`, added in `0004_runtime.sql` with `runtime`
+  (`CORE-11`).
 - zuisd touches no container or volume without these labels.
 
 ## The prefix
@@ -51,7 +53,7 @@ Inside a container a bot runs by the same rules as a bot of the Local runtime (`
 - The hook log is in zuis's own state inside the container, as `node/state/sessions/<label>.jsonl`
   is on the node, never in the agent's folders.
 
-## Proposed: the layout of the volume
+## The layout of the volume
 
 The volume is mounted at the home folder of the container's user, its `HOME`, so that what the
 agent keeps in its default places, such as `~/.claude` and `~/.claude.json`, is kept with the
@@ -91,10 +93,11 @@ runtime is unavailable, and `GET /v1/runtimes` says why.
 
 ## A volume that can be copied whole
 
-zuis puts plain files and folders only in the volume: no sockets, no device files and no links that
-point outside it. The sockets of zuis and Herdr live under `/run/zuis`, outside the volume. So a
-`tar` of the volume is the whole bot, which a later export and import can use. What an agent
-writes in its own folders is the agent's (`CORE-11`), and has not been checked.
+The sockets of zuis and Herdr live under `/run/zuis`, outside the volume. Everything else of the
+bot is under its `HOME`, which is the volume. So a `tar` of the volume is the whole bot, which a
+later export and import can use. Real Claude Code and Grok homes were checked: they hold no
+sockets, and their links point inside `HOME`. A later export may skip what is not a plain file or
+folder.
 
 ## Proposed: the lifecycle
 
@@ -114,10 +117,10 @@ home is kept (`PRN-10`), and the answer names the volume. There is no `--purge` 
 ## One bot per container
 
 0.7 builds one bot per container: a container is a sandbox that 0.7 gives to one bot, while the
-Local runtime is already a shared sandbox (`CORE-11`). Several bots in one container are designed
-below and not built in 0.7, and nothing in 0.7 needs a migration to add them.
+Local runtime is already a shared sandbox (`PRN-13`, `CORE-11`). Several bots in one container are
+designed below and not built in 0.7, and nothing in 0.7 needs a migration to add them.
 
-## Proposed: what 0.7 keeps so that sharing needs no migration
+## What 0.7 keeps so that sharing needs no migration
 
 - **The volume is the container user's `HOME`, with the layout of a node** (above): each bot has its
   own `~/.zuis/node/bots/<name>` and its own hook log under `~/.zuis/node/state/sessions/`. A second
@@ -127,8 +130,8 @@ below and not built in 0.7, and nothing in 0.7 needs a migration to add them.
   container that outlives its first bot then needs no rename, and no new column is added later.
 - **One runner per container**, and every message carries `bot` (`RUNNER-1`). A second bot is one
   more connection to the same runner, with no change to the protocol.
-- **Tokens in a mounted folder**, one file per bot (`RUNNER-1`), and credentials in a folder per
-  container (below). A file can be added to a running container; a mount cannot.
+- **Tokens in a mounted folder**, one file per bot (`RUNNER-1`). A file can be added to a running
+  container; a mount cannot. Where the credentials are kept is still proposed (below).
 
 ## Proposed: designed, not built in 0.7: a shared sandbox
 
@@ -154,11 +157,12 @@ below and not built in 0.7, and nothing in 0.7 needs a migration to add them.
   be added later.
 - Limits on where a container connects out.
 
-## Proposed: hooks
+## Hooks
 
-The hook of `claude-code` (`CORE-10`) appends to the bot's hook log in zuis's state inside the
-container (above). The node reads it through the runner (`files.read`), and empties it before a
-start (`files.clear_hook_log`). Nothing in the container reaches the node except the runner.
+The hook of `claude-code` (`CORE-10`) appends to the bot's hook log, in the folder the Docker
+runtime gives as `hook_log_dir` (`CORE-11`), in zuis's state inside the container (above). The node
+reads only the bytes added since its last read (`files.read`), and empties the log before a start
+(`files.clear_hook_log`). Nothing in the container reaches the node except the runner.
 
 ## The agent's sign-in
 
@@ -188,6 +192,9 @@ What was tried in a container:
   before the agent starts. It is never given with `docker run -e`.
 - This keeps the credential out of `docker inspect`, not from the bot: the agent can read the
   mounted file and its own environment.
+- When zuis hands Claude Code a token, it also sets `hasCompletedOnboarding` in the agent's
+  `.claude.json`: an option of the provider, which zuis may set (`PRN-14`). Trusting a folder stays
+  the user's answer (`PRN-3`).
 
 ## Proposed: where the credential is kept
 
@@ -199,8 +206,9 @@ What was tried in a container:
 ## The image
 
 0.7 publishes no image. `docker/runtime/Dockerfile` is in the repository, and the user builds the
-image with one `docker build`. Before zuis hands out an image, the terms of each agent program in
-it and of Herdr are checked.
+image with one `docker build`. The node accepts only a runner of its own version (`RUNNER-1`), so
+the image is built again after an upgrade. Before zuis hands out an image, the terms of each agent
+program in it and of Herdr are checked.
 
 ## Proposed: what the image holds
 

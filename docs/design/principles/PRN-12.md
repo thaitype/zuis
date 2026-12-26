@@ -22,7 +22,8 @@ above the nodes sees nodes only.
 - The rest of the node, from the core to the HTTP routes, the send log and auth, does not know
   which runtime a bot is in (`CORE-11`).
 - A runtime away from the node's own files and terminal is reached through a runner inside it,
-  one per bot, which only does what the node asks (`RUNNER-1`). There is no shared disk.
+  one in each container or pod, which only does what the node asks (`RUNNER-1`). In 0.7 a container
+  holds one bot (`PRN-13`). There is no shared disk.
 - The Local runtime keeps the direct path: the terminal and the disk of the node's machine, and no
   runner.
 - A hosted sandbox provider is one more kind of Runtime: the adapter is where it would join.
