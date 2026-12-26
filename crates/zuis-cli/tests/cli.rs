@@ -1707,6 +1707,10 @@ async fn a_zuis_bot_zuisd_refuses_is_exit_1_and_nothing_is_typed() {
         "nothing was started"
     );
     assert_eq!(rows_of(&s).await, Vec::new());
+    // A start with no message sends no label, so a bad one is not in the way.
+    s.engine.play([vec![], vec![agent(StateHint::Idle)]]);
+    let ran = s.with(&["start", "b"], &[("ZUIS_BOT", "BAD")]).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
 }
 
 #[tokio::test]
