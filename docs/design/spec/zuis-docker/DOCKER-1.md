@@ -6,9 +6,8 @@ follows: [PRN-12, PRN-10]
 
 A draft for 0.7. Sections whose heading starts with "Proposed" are open; the rest is decided.
 
-The Docker runtime runs bots in containers: by default one bot in a container, and several when the
-user chooses it. A container image is added for it. The container
-opens no port: the runner inside connects out to the node (`RUNNER-1`).
+The Docker runtime runs one bot per container in 0.7. A container image is added for it. The
+container opens no port: the runner inside connects out to the node (`RUNNER-1`).
 
 ## The crate and Docker
 
@@ -19,10 +18,10 @@ the runtime is unavailable: `GET /v1/runtimes` says why, a create with it is
 
 ## Proposed: names
 
-- A container and its volume have their own name, `zuis-box-<8 hex digits>`, made with the first
-  bot in it, also when it holds one bot only. Both carry the Docker label `zuis.box`; the container
-  made for a bot also carries `zuis.bot` and `zuis.label` of that bot (see several bots below).
-- zuisd touches no container or volume without the label `zuis.box`.
+- A container and its volume have their own name, `zuis-box-<8 hex digits>`, made with the bot.
+  Both carry the Docker labels `zuis.box`, `zuis.bot` and `zuis.label`, so the bot's labels find
+  them as the lifecycle rules say (`CORE-11`).
+- zuisd touches no container or volume without these labels.
 
 ## The prefix
 
@@ -80,9 +79,8 @@ zuis sets no CPU or memory limit in 0.7.
 
 The Docker runtime is sandboxed, whatever Docker runtime it uses (`CORE-11`, Proposed): the agent
 sees its container's volume, the mounts in the table above and nothing else of the node's disk, and
-runs as a user without rights. Bots that share a container are not kept apart from each other. It
-shares the host's kernel with the default Docker runtime. The agent can read what is handed into its
-own container, such as its credential.
+runs as a user without rights. It shares the host's kernel with the default Docker runtime. The
+agent can read what is handed into its own container, such as its credential.
 
 ## The Docker runtime to use
 
@@ -95,7 +93,7 @@ runtime is unavailable, and `GET /v1/runtimes` says why.
 
 zuis puts plain files and folders only in the volume: no sockets, no device files and no links that
 point outside it. The sockets of zuis and Herdr live under `/run/zuis`, outside the volume. So a
-`tar` of the volume is the whole of its bots, which a later export and import can use. What an agent
+`tar` of the volume is the whole bot, which a later export and import can use. What an agent
 writes in its own folders is the agent's (`CORE-11`), and has not been checked.
 
 ## Proposed: the lifecycle
@@ -111,47 +109,44 @@ writes in its own folders is the agent's (`CORE-11`), and has not been checked.
 ## Removing a bot
 
 `zuis rm` on a `docker` bot removes its container and its runner token. Its volume is kept, as a
-home is kept (`PRN-10`), and the answer names the volume. There is no `--purge` in 0.7. For a
-container that still holds other bots, see the Proposed rules for several bots below.
+home is kept (`PRN-10`), and the answer names the volume. There is no `--purge` in 0.7.
 
-## Several bots in one container
+## One bot per container
 
-A `docker` bot may share a container with other bots, in 0.7. The user chooses it and takes the
-risk: bots that share a container can read and change each other's files, their agents' sign-in
-and their runner tokens. This goes in `docs/limitations.md`.
+0.7 builds one bot per container: a container is a sandbox that 0.7 gives to one bot, while the
+Local runtime is already a shared sandbox (`CORE-11`). Several bots in one container are designed
+below and not built in 0.7, and nothing in 0.7 needs a migration to add them.
 
-## Proposed: several bots in one container
+## Proposed: what 0.7 keeps so that sharing needs no migration
 
-- **The default** stays one bot per container. A bot shares only when its create says so.
-- **Joining.** `POST /v1/bots` takes `join`, the name of a `docker` bot whose container the new bot
-  joins; `zuis create <name> --profile <p> --runtime docker --join <bot>`. `join` without `runtime`
-  `docker`, or naming a bot that is not `docker`, is `invalid_request`; naming no bot is
-  `bot_not_found`; naming a `gone` one is `runtime_gone`. The web UI's new-bot dialog offers the
-  `docker` bots to join, with the limitation above.
-- **Names.** A container has its own name, `zuis-box-<8 hex digits>`, made with its first bot, and
-  its volume the same name. Both carry the Docker label `zuis.box`. The record of each bot stores
-  the name of its container, in a column `box` in `0004_runtime.sql`.
-- **The volume** is one per container, with a folder per bot: `~/.zuis/node/bots/<name>` and the
-  hook log `~/.zuis/node/state/sessions/<label>.jsonl` (above). The agents' default config is
-  shared, as it is between the bots of one node: a sign-in in one bot's terminal signs in every bot
-  of that agent in the container.
-- **One runner per container** serves all its bots, and drives one Herdr server with a pane per bot,
-  as the node does. It opens one connection per bot, each with that bot's token; every message
-  carries `bot` (`RUNNER-1`).
-- **A token per bot**, as a file in the tokens folder. zuisd adds the file of a bot at its start, so
-  a bot can join a running container.
-- **A credential** handed in for a bot that joins later cannot be a new mount; it is a file in the
-  container's secrets folder (see where the credential is kept below).
-- **The container lives while any bot is in it.** A start starts the container when it is not
-  running. A stop stops the agent, and the container only when no other bot in it is started. `zuis
-  rm` removes the bot's token and its record and keeps its home folder; the last bot's `rm` removes
-  the container and keeps the volume, and the answer names the volume.
-- **Gone.** A missing volume, or a missing container after a bot in it was started, makes every bot
-  in it `gone` (`CORE-11`).
-- **A new image** is used when the container is made again, which waits until no bot in it is
-  started.
-- **Shown.** A bot carries `box`, and its details and `zuis ls` show the other bots in its
-  container.
+- **The volume is the container user's `HOME`, with the layout of a node** (above): each bot has its
+  own `~/.zuis/node/bots/<name>` and its own hook log under `~/.zuis/node/state/sessions/`. A second
+  bot gets folders beside the first, so no path of the first bot moves.
+- **The container has its own name and label**: `zuis-box-<8 hex digits>` and the label `zuis.box`
+  (see names above), and the record keeps the name in a column `box` in `0004_runtime.sql`. A
+  container that outlives its first bot then needs no rename, and no new column is added later.
+- **One runner per container**, and every message carries `bot` (`RUNNER-1`). A second bot is one
+  more connection to the same runner, with no change to the protocol.
+- **Tokens in a mounted folder**, one file per bot (`RUNNER-1`), and credentials in a folder per
+  container (below). A file can be added to a running container; a mount cannot.
+
+## Proposed: designed, not built in 0.7: a shared sandbox
+
+- **Joining.** A create names a `docker` bot whose container the new bot joins. The field and the
+  flag are left to that version.
+- **Joining a running container**: zuisd adds the bot's token and credential files to the mounted
+  folders.
+- **The container lives while any bot is in it.** A stop stops the container only when no other bot
+  in it is started. `zuis rm` keeps the bot's home folder, and only the last bot's `rm` removes the
+  container. A missing volume or container makes every bot in it `gone`. A new image waits until no
+  bot in it is started.
+- **Shared things.** The agents' default config is shared, as it is between the bots of one node:
+  a sign-in in one bot's terminal signs in every bot of that agent in the container. A send names
+  its bot with `ZUIS_BOT`, which must be one of the runner's bots, so `from_bot` stays a label.
+- **Shown.** A bot shows the other bots in its container. `sandboxed` then means kept apart from the
+  node, not from those bots; every bot in a container runs as the same uid.
+- **The limitation.** Bots that share a container can read and change each other's files, their
+  agents' sign-in and their runner tokens: the user's choice and risk.
 
 ## Not in 0.7
 
@@ -171,8 +166,8 @@ Both ways are supported:
 
 - **A credential handed into the container.** The agent starts signed in, with no sign-in in the
   terminal.
-- **A sign-in in the terminal.** The user signs the agent in once per container, in a bot's terminal
-  in the web UI. The agent's config directory is in the container's volume, so the sign-in lasts
+- **A sign-in in the terminal.** The user signs the agent in once per bot, in the bot's terminal
+  in the web UI. The agent's config directory is in the bot's volume, so the sign-in lasts
   while the container is made again.
 
 The node's own config directory is never mounted into a container.
@@ -199,8 +194,7 @@ What was tried in a container:
 - The files are kept in `ZUIS_HOME/node/state/secrets/<profile>/` (folder `0700`, files `0600`),
   and a bot's own in a folder of the bot.
 - A container gets one folder, mounted read-only at `/run/secrets/`, with a file per credential it
-  needs. zuisd adds the file of a bot that joins a running container, since a mount cannot be added
-  to a running container (see several bots above).
+  needs, so that a later shared container can add a file without a new mount (see above).
 
 ## The image
 
@@ -225,7 +219,7 @@ same three things.
 
 | Runs | Without Docker | With Docker |
 | --- | --- | --- |
-| What | the adapter's contract against the Local runtime and a fake runtime; a second bot that joins a container, the last `rm` of a container; the runner and the node over a socket pair, the runner with a fake engine; the request sent to a fake Docker API; the migration of a 0.6 `zuis.db`; the `runtime` field in the API and the CLI | the image built; a bot made, started, sent a message, read, stopped and removed in a container; a runner that reconnects; a version gap |
+| What | the adapter's contract against the Local runtime and a fake runtime; the runner and the node over a socket pair, the runner with a fake engine; the request sent to a fake Docker API; the migration of a 0.6 `zuis.db`; the `runtime` field in the API and the CLI | the image built; a bot made, started, sent a message, read, stopped and removed in a container; a runner that reconnects; a version gap |
 | Agent | a fake agent | a fake agent program in the image, since a real one needs a sign-in |
 | When | every test run | only when `ZUIS_TEST_DOCKER=1` |
 | Leaves | nothing | nothing: names start with `zuis-test-`, and the clean-up removes only those |

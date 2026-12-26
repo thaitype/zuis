@@ -12,19 +12,22 @@ the adapter hides from the rest of the node which runtime a bot is in (`PRN-12`)
 | Runtime | Where the bot runs | How the node reaches it |
 | --- | --- | --- |
 | `local` | a Herdr pane on the node's own machine | directly: Herdr's socket and the disk |
-| `docker` | a container, alone in it or with other bots (`DOCKER-1`) | the runner in the container (`RUNNER-1`) |
+| `docker` | its own container, one bot per container in 0.7 (`DOCKER-1`) | the runner in the container (`RUNNER-1`) |
 
 There is no Kubernetes runtime in 0.7. Nothing here may block a later runtime with one pod per
 bot.
-
-A `docker` bot may share its container with other bots, in 0.7. The user chooses it and takes
-the risk: bots in one container can read each other's files (`DOCKER-1`).
 
 The runtime is chosen per bot, when the bot is made, not per profile. The profile still picks the
 agent (`CORE-8`).
 
 The first step is a refactor: today's terminal runs through the adapter as the Local runtime,
 and nothing changes that a user can see.
+
+## Shared and single sandboxes
+
+The Local runtime is already a shared sandbox: all local bots share one machine and one OS user. A
+`docker` container is a sandbox that 0.7 gives to one bot. 0.7 builds one bot per container; the
+design lets a later version put several bots in one container without a migration (`DOCKER-1`).
 
 ## What a runtime gives the node
 
@@ -104,10 +107,7 @@ never in the agent's folders.
 
 - `docker` is sandboxed, whatever Docker runtime it uses (`DOCKER-1` says what it keeps apart).
 - `gone` is for `docker` only in 0.7: its volume is not there, or its container is not there
-  although a bot in it was started before. A container that is gone makes every bot in it `gone`.
-- `sandboxed` says what is kept apart from the node. Bots that share a container are not kept
-  apart from each other; a bot shows the bots it shares its container with (`DOCKER-1`).
-- `run_as` holds for a shared container as it is: every bot in one container runs as the same uid.
+  although the bot was started before (it is not `created`).
 - The error of a `start` on a `gone` bot is 409 `runtime_gone`. `zuis rm` still works, and removes
   what is left.
 - `gone` is a new reason with the status `stopped` (see the table below).
