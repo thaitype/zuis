@@ -99,6 +99,17 @@ impl std::fmt::Debug for RunnerToken {
     }
 }
 
+/// Where the tokens of runners are made and kept (RUNNER-1). Only a hash is
+/// kept, so a token cannot be read back.
+#[async_trait]
+pub trait RunnerTokens: Send + Sync {
+    /// A new token for the bot, which replaces the one it had: the old one is
+    /// refused from then on.
+    async fn issue(&self, bot: &BotName) -> Result<RunnerToken, CoreError>;
+    /// The bot is removed: its token is void.
+    async fn void(&self, bot: &BotName);
+}
+
 /// What a start gives the runtime besides the bot.
 #[derive(Debug, Clone, Default)]
 pub struct StartContext {
@@ -145,6 +156,11 @@ pub trait Runtime: Send + Sync {
     /// status is `Unavailable`, and a start or a provision says why.
     fn availability(&self) -> Availability {
         Availability::Available
+    }
+    /// Whether the bot runs behind a runner, which proves itself with a token made at each
+    /// start (RUNNER-1).
+    fn has_runner(&self) -> bool {
+        false
     }
     /// What a binding needs before the bot exists.
     fn engine_kind(&self) -> Option<EngineKind>;

@@ -187,6 +187,11 @@ pub struct SqliteRegistry {
 }
 
 impl SqliteRegistry {
+    /// The tokens of runners, kept in the same database.
+    pub fn runner_tokens(&self) -> crate::tokens::RunnerTokenStore {
+        crate::tokens::RunnerTokenStore::new(self.db.clone())
+    }
+
     /// Takes the lock and loads the records. A database that cannot be read is
     /// an error, never an empty list.
     pub async fn open(

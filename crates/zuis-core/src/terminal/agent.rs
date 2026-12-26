@@ -27,7 +27,9 @@ use crate::profile::Profile;
 use crate::provider::{
     AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl, unsupported,
 };
-use crate::runtime::{BotRef, Runtime, RuntimeName, RuntimeSet, RuntimeStatus, StartContext};
+use crate::runtime::{
+    BotRef, RunnerTokens, Runtime, RuntimeName, RuntimeSet, RuntimeStatus, StartContext,
+};
 use crate::status::{Delivery, SendOutcome, StatusReason};
 use crate::transcript::{SessionSummary, Transcript, TranscriptStamp, Window};
 
@@ -76,6 +78,8 @@ pub struct TerminalAgent {
     defaults: Vec<(String, String)>,
     /// The resolved home of each bot, read once: a home does not move.
     real_homes: std::sync::Mutex<std::collections::HashMap<BotName, (PathBuf, PathBuf)>>,
+    /// Where the token of a runner is made, for a runtime that has one.
+    tokens: Option<Arc<dyn RunnerTokens>>,
 }
 
 /// The conversations' directory the last start used.
@@ -123,7 +127,14 @@ impl TerminalAgent {
             },
             defaults: Vec::new(),
             real_homes: std::sync::Mutex::default(),
+            tokens: None,
         }
+    }
+
+    /// Where a runner's token is made at each start of a bot whose runtime has a runner.
+    pub fn with_runner_tokens(mut self, tokens: Arc<dyn RunnerTokens>) -> Self {
+        self.tokens = Some(tokens);
+        self
     }
 
     /// Variables for every start, next to `ZUIS_BOT`: those of `zuisd` that the
@@ -521,9 +532,19 @@ impl AgentProvider for TerminalAgent {
         command_line(&env, &argv)?;
 
         let bot = bot_ref(binding, &terminal, dir.as_deref());
-        self.runtime(binding)?
-            .start(&bot, &StartContext::default())
-            .await?;
+        let runtime = self.runtime(binding)?;
+        // A new token at every start: the one the runner of an earlier start had is void.
+        let ctx = if runtime.has_runner() {
+            let tokens = self.tokens.as_ref().ok_or_else(|| {
+                CoreError::new(ErrorCode::Internal, "no store for the tokens of runners")
+            })?;
+            StartContext {
+                runner_token: Some(tokens.issue(&binding.bot).await?),
+            }
+        } else {
+            StartContext::default()
+        };
+        runtime.start(&bot, &ctx).await?;
         let panes = engine.find(&terminal.label).await.map_err(engine_error)?;
         match panes.as_slice() {
             [] => {}
@@ -734,6 +755,9 @@ impl AgentProvider for TerminalAgent {
         }
         // What a note says is for R4a to show.
         let _ = runtime.destroy(&bot).await;
+        if let Some(tokens) = &self.tokens {
+            tokens.void(&binding.bot).await;
+        }
     }
 
     async fn transcript(&self, binding: &Binding, window: Window) -> Result<Transcript, CoreError> {

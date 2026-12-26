@@ -651,3 +651,9 @@ async fn the_terminal_the_files_and_the_readers_are_the_links() {
     );
     assert!(w.link.calls().contains(&want), "{:?}", w.link.calls());
 }
+
+/// A container has a runner, which proves itself with a token made at each start.
+#[tokio::test]
+async fn a_container_has_a_runner() {
+    assert!(world().await.rt.has_runner());
+}

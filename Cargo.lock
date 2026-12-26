@@ -2178,6 +2178,7 @@ dependencies = [
  "zuis-core",
  "zuis-grok",
  "zuis-herdr",
+ "zuis-runner-proto",
  "zuis-store",
 ]
 

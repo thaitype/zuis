@@ -733,9 +733,10 @@ async fn a_0_6_database_opens_with_every_bot_local_and_nothing_else_changed() {
     assert_eq!(snapshot(tmp.path()).await, before);
     // The record of the migrations: the three old hashes are untouched.
     let second = migrations(tmp.path()).await;
-    assert_eq!(second.len(), 4);
+    assert_eq!(second.len(), 5);
     assert_eq!(second[..3], first[..]);
     assert_eq!((second[3].0, second[3].1.as_str()), (4, "runtime"));
+    assert_eq!((second[4].0, second[4].1.as_str()), (5, "runner_tokens"));
 
     // A second open applies nothing.
     drop(open(tmp.path()).await);

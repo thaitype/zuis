@@ -84,7 +84,8 @@ async fn a_new_database_gets_every_file_once_and_opens_again() {
             (1, "init".to_owned()),
             (2, "auth".to_owned()),
             (3, "logs".to_owned()),
-            (4, "runtime".to_owned())
+            (4, "runtime".to_owned()),
+            (5, "runner_tokens".to_owned())
         ]
     );
     assert_eq!(
@@ -104,6 +105,10 @@ async fn a_new_database_gets_every_file_once_and_opens_again() {
         records[3].text("sha256").unwrap(),
         hex(include_str!("../schema/0004_runtime.sql"))
     );
+    assert_eq!(
+        records[4].text("sha256").unwrap(),
+        hex(include_str!("../schema/0005_runner_tokens.sql"))
+    );
     for table in [
         "instance_password",
         "machine_clients",
@@ -111,6 +116,7 @@ async fn a_new_database_gets_every_file_once_and_opens_again() {
         "audit_log",
         "logs",
         "bots",
+        "runner_tokens",
     ] {
         assert_eq!(count(&db, table).await, 0, "{table}");
     }
@@ -139,7 +145,7 @@ async fn a_0_4_database_upgrades_and_keeps_its_rows() {
             .unwrap(),
         5
     );
-    assert_eq!(count(&db, "schema_migrations").await, 4);
+    assert_eq!(count(&db, "schema_migrations").await, 5);
     // A bot of 0.4 runs where every bot ran: here.
     assert_eq!(bot.text("runtime").unwrap(), "local");
     assert!(bot.opt_text("box").unwrap().is_none());

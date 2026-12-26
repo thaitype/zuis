@@ -195,6 +195,10 @@ impl Runtime for DockerRuntime {
             .clone()
     }
 
+    fn has_runner(&self) -> bool {
+        true
+    }
+
     fn engine_kind(&self) -> Option<EngineKind> {
         Some(EngineKind("herdr"))
     }

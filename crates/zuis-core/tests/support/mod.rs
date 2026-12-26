@@ -723,6 +723,39 @@ fn world_with(log: Option<Arc<MemoryLog>>) -> World {
     }
 }
 
+/// A world over the runtimes `make` builds from this world's engine and homes,
+/// with a store for runner tokens if one is given.
+pub fn world_over(
+    make: impl FnOnce(&Arc<FakeEngine>, &Arc<MemoryHomes>) -> Arc<zuis_core::RuntimeSet>,
+    tokens: Option<Arc<dyn zuis_core::RunnerTokens>>,
+) -> World {
+    let engine = Arc::new(FakeEngine::default());
+    let registry = Arc::new(MemoryRegistry::default());
+    let homes = Arc::new(MemoryHomes::default());
+    let kinds = kinds();
+    let profiles = builtin_profiles(&kinds).expect("profiles");
+    let runtimes = make(&engine, &homes);
+    let mut agent = TerminalAgent::new(runtimes.clone(), kinds).with_host(Host {
+        user_home: "/".into(),
+        env: Vec::new(),
+    });
+    if let Some(tokens) = tokens {
+        agent = agent.with_runner_tokens(tokens);
+    }
+    let core = Core::new(
+        registry.clone(),
+        runtimes,
+        Arc::new(MemoryProfiles::new(profiles)),
+        vec![Arc::new(agent)],
+    );
+    World {
+        engine,
+        registry,
+        homes,
+        core,
+    }
+}
+
 impl World {
     pub async fn run(&self, command: Command) -> Result<CommandOutput, CoreError> {
         let context = Context {
