@@ -20,7 +20,8 @@ use zuis_core::terminal::{
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, BotView, Caller, Command, CommandOutput, Context,
     Core, CoreError, ErrorCode, HomeMaker, Input, Key, Lifecycle, PaneSize, Profile, ProfileInfo,
-    ProfileName, ProfileSet, ProfileSpec, ProfileStore, ScreenRequest, ScreenText,
+    ProfileName, ProfileSet, ProfileSpec, ProfileStore, ScreenRequest, ScreenText, SendLog,
+    SendRecord,
 };
 
 pub fn agent(hint: StateHint) -> Found {
@@ -324,6 +325,33 @@ impl SessionFiles for AllSaved {
 }
 
 pub fn world() -> World {
+    world_with(None)
+}
+
+/// A world whose core records each message it is given in the send log.
+pub fn logged() -> (World, Arc<MemoryLog>) {
+    let log = Arc::new(MemoryLog::default());
+    (world_with(Some(log.clone())), log)
+}
+
+/// What the send log was told, in order.
+#[derive(Default)]
+pub struct MemoryLog(pub Mutex<Vec<SendRecord>>);
+
+#[async_trait::async_trait]
+impl SendLog for MemoryLog {
+    async fn record(&self, record: SendRecord) {
+        self.0.lock().expect("log").push(record);
+    }
+}
+
+impl MemoryLog {
+    pub fn rows(&self) -> Vec<SendRecord> {
+        self.0.lock().expect("log").clone()
+    }
+}
+
+fn world_with(log: Option<Arc<MemoryLog>>) -> World {
     let engine = Arc::new(FakeEngine::default());
     let registry = Arc::new(MemoryRegistry::default());
     let homes = Arc::new(MemoryHomes::default());
@@ -339,6 +367,10 @@ pub fn world() -> World {
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(agent)],
     );
+    let core = match log {
+        Some(log) => core.with_send_log(log),
+        None => core,
+    };
     World {
         engine,
         registry,
@@ -353,6 +385,14 @@ impl World {
             caller: Caller::Local,
         };
         self.core.execute(&context, command).await
+    }
+
+    pub async fn run_as(
+        &self,
+        caller: Caller,
+        command: Command,
+    ) -> Result<CommandOutput, CoreError> {
+        self.core.execute(&Context { caller }, command).await
     }
 
     pub async fn create(&self, bot: &str, profile: &str) -> Result<CommandOutput, CoreError> {
@@ -389,6 +429,7 @@ impl World {
         self.run(Command::SendMessage {
             bot: name(bot),
             text: text.into(),
+            from_bot: None,
         })
         .await
     }

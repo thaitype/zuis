@@ -1,4 +1,4 @@
-import { ArrowLeft, Info, Keyboard, PanelRight } from 'lucide-react'
+import { ArrowLeft, Info, Keyboard, PanelRight, ScrollText } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import { Link, useNavigate, useParams } from 'react-router'
@@ -159,6 +159,12 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
         </DropdownMenu>
         <StatusBadge bot={bot} />
         <span className="ml-auto" />
+        <Button asChild variant="ghost" size="sm" className="gap-1.5 max-md:h-9 max-md:w-9 max-md:px-0">
+          <Link to={`/logs?bot=${encodeURIComponent(name)}`} aria-label={`Logs of ${name}`} title="Logs">
+            <ScrollText className="h-4 w-4" />
+            <span className="max-md:hidden">Logs</span>
+          </Link>
+        </Button>
         <div role="group" aria-label="View" className="flex rounded-md border border-border bg-raised p-0.5 max-md:order-last max-md:w-full">
           {(['transcript', 'terminal'] as const).map((v) => (
             <button

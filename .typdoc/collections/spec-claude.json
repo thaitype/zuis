@@ -1,0 +1,1 @@
+{ "match": "docs/design/spec/zuis-claude/{key}.md", "schema": ".typdoc/schemas/spec-claude.json" }

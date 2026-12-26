@@ -29,6 +29,7 @@ use zuis_server::auth::oidc::idp::{Idp, Pacing, Settings, keep_fresh};
 use zuis_server::auth::{Auth, jwt, start_local};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, router};
+use zuis_server::logs::Logs;
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
 
 const CLIENT: &str = "zuis-web";
@@ -401,10 +402,7 @@ async fn serve(issuer_url: &str, options: Options) -> Zuis {
             .await
             .expect("state"),
     );
-    let config_home = root.join("xdg-config");
-    let local = start_local(&registry.db(), &state, &config_home)
-        .await
-        .expect("local");
+    let local = start_local(&registry.db(), &state).await.expect("local");
     let claims = jwt::Claims::new("local", 1, now(), "test".into());
     let local_token = jwt::sign(&local.key, &claims);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -429,7 +427,7 @@ async fn serve(issuer_url: &str, options: Options) -> Zuis {
     }
     let db = registry.db();
     let auth = Auth::on(local.key, registry.db())
-        .with_config_home(config_home)
+        .with_state(state.clone())
         .with_local(options.local)
         .with_oidc(Arc::new(Oidc::new(Arc::clone(&idp))));
     let core = Core::new(
@@ -438,9 +436,11 @@ async fn serve(issuer_url: &str, options: Options) -> Zuis {
         registry,
         vec![Arc::new(TerminalAgent::new(vec![engine.clone()], kinds))],
     );
-    let hosts = HostRule::new(address.ip(), address.port(), false);
-    let app =
-        Arc::new(App::new(core, vec![engine], hosts, auth).with_public_url(Some(url.clone())));
+    let hosts = HostRule::any();
+    let logs = Arc::new(Logs::new(db.clone(), 0));
+    let app = Arc::new(
+        App::new(core, vec![engine], hosts, auth, logs).with_public_url(Some(url.clone())),
+    );
     let routes = router(Arc::clone(&app));
     let task = tokio::spawn(async move {
         let _ = axum::serve(listener, routes).await;

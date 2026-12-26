@@ -1,4 +1,5 @@
 // Made-up data. No text here comes from a real session.
+import type { LogEntry } from '../lib/logs'
 import type { SessionInfo, Turn } from '../api/types'
 import type { TeamsDoc } from '../api/types'
 import type { BotInfo, BotStatus, ProfileInfo, StatusReason } from '../api/types'
@@ -33,6 +34,8 @@ export const bots = (): BotInfo[] => [
   makeBot('scout', 'idle', 'ready', { last_active_at: ago(4_000), kind: 'grok', profile: 'grok' }),
   makeBot('helper', 'created', 'created'),
   makeBot('old-scraper', 'stopped', 'stopped', { last_active_at: ago(90_000) }),
+  // A name of 31 characters, for the chat and the logs at a phone's width.
+  makeBot('release-notes-and-changelog-bot', 'idle', 'ready', { last_active_at: ago(7_000) }),
 ]
 
 export const profiles = (): ProfileInfo[] => [
@@ -76,6 +79,16 @@ export function transcript(): Turn[] {
     ),
     turn('event', 240, 'Background task finished'),
     turn('human', 60, 'Read the timeout from the config, please.'),
+    // Messages from other bots (C10): one run, a code block, another bot, a long name and a removed bot.
+    turn('human', 50, '<sender>planner</sender>\nThe plan is ready. Start with the timeout.'),
+    turn('human', 49, '<sender>planner</sender>\nThe change is in `send.rs`:\n\n```rust\nlet timeout = config.timeout.unwrap_or(Duration::from_secs(30)); // read once at start, never again\n```'),
+    turn('agent', 45, 'Done: the timeout comes from the config.'),
+    turn('human', 40, '<sender>reviewer-1</sender>\nLooks good. One thing: log the value that was read.'),
+    turn('human', 30, '<sender>release-notes-and-changelog-bot</sender>\nThe changelog has a line for this.'),
+    // The widest letters at the longest name: the name is cut at a phone's width.
+    turn('human', 25, `<sender>${'m'.repeat(32)}</sender>\nMy name does not fit.`),
+    turn('human', 20, '<sender>retired-checker</sender>\nThis check passed before I was removed.'),
+    turn('human', 10, '&lt;sender>planner</sender>\nA person typed this tag, so it stays a person\'s message.'),
   ]
 }
 
@@ -114,3 +127,37 @@ export const DIALOG = [
   ' > 1. Yes',
   '   2. No, and say what to do instead',
 ]
+
+/** A send log of two days, oldest first: people, a program and bots, and some that failed. */
+export function logs(now = Date.now()): LogEntry[] {
+  const names = ['planner', 'writer', 'docs-bot', 'qa']
+  const texts = [
+    'Please run the nightly checks and tell me what failed.',
+    'Draft the release notes for 0.6 from the changelog.',
+    'Review the open pull request and list what is missing.',
+    'ขอสรุปงานของวันนี้ให้หน่อย แล้วบอกด้วยว่ามีอะไรค้างอยู่',
+    'Deploy the build to the staging bot and report back when it is up. Then check the health routes, the log size, and the version it prints, and send me all three lines in one message.',
+  ]
+  const out: LogEntry[] = []
+  for (let i = 1; i <= 120; i++) {
+    const ts = new Date(now - (121 - i) * 17 * 60_000).toISOString()
+    const bot = names[i % names.length]
+    const kind = i % 5
+    const row: LogEntry = { id: i, ts, via: 'web-oidc', actor: 'dana', from_bot: null, bot, text: texts[i % texts.length], state: 'delivered', error: null }
+    if (kind === 1 || kind === 2) {
+      row.from_bot = names[(i + 1) % names.length]
+      row.via = 'client-local'
+      row.actor = null
+    } else if (kind === 3) {
+      row.via = 'client-oidc'
+      row.actor = 'nightly'
+    } else if (kind === 4 && i % 2) {
+      row.via = 'web-password'
+      row.actor = null
+    }
+    if (i % 29 === 0) Object.assign(row, { state: 'failed', error: 'bot_not_running' })
+    if (i % 40 === 0) row.state = 'uncertain'
+    out.push(row)
+  }
+  return out
+}

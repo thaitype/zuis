@@ -69,7 +69,7 @@ export function createStack({ env: more = {}, listen = 0 } = {}) {
     grok,
     log,
     url: '',
-    bots: path.join(base, 'd/zuis/bots'),
+    bots: path.join(base, 'h/.zuis/node/bots'),
     read: (name) => (existsSync(path.join(base, name)) ? readFileSync(path.join(base, name), 'utf8') : ''),
     async startDaemon() {
       daemon = spawn(path.join(repo, 'target/debug/zuisd'), ['--listen', `127.0.0.1:${port}`, '--herdr-session', session], { env: { ...env, ...more } })

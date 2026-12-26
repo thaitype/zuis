@@ -1,11 +1,14 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { ApiError } from '@/api/client'
 import { useApi } from '@/api/context'
 import { errorText } from '@/api/errors'
-import { useTranscriptGap, useTranscriptTail } from '@/api/hooks'
+import { useBots, useTranscriptGap, useTranscriptTail } from '@/api/hooks'
 import type { ToolCall, Turn } from '@/api/types'
+import { BotMark } from '@/components/BotMark'
 import { Markdown } from '@/components/Markdown'
+import { groupBotRuns, type BotBubble } from '@/lib/botMessage'
 import { buildDisplayItems, groupHeader, type ToolGroup } from '@/lib/displayItems'
 import { addEarlier, earlierOffset, EMPTY_LIST, entries, firstGap, mergeWindow } from '@/lib/mergeWindow'
 import { useGrowUp } from '@/lib/useReachTop'
@@ -50,10 +53,67 @@ function Group({ group, working }: { group: ToolGroup; working: boolean }) {
   )
 }
 
+/** What a bubble holds: code and inline code stand on the page colour, as in the person's bubble. */
+const BUBBLE_CODE = '[&_pre]:border [&_pre]:border-border [&_pre]:bg-surface [&_:not(pre)>code]:bg-surface'
+
+/** The right-hand corners of bubble `i` of `n` (C10-3): 14px at the top of the first, 5px elsewhere. */
+function corners(i: number, n: number) {
+  if (n === 1) return 'rounded-[14px_14px_5px_14px]'
+  return i === 0 ? 'rounded-[14px_14px_5px_14px]' : 'rounded-[14px_5px_5px_14px]'
+}
+
+function BotName({ bot, gone }: { bot: string; gone: boolean }) {
+  if (gone) {
+    return (
+      <span title={`${bot} no longer exists`} className="flex min-w-0 items-center gap-1.5">
+        <span className="min-w-0 truncate text-muted-fg">{bot}</span>
+        <span className="flex-none font-normal text-hint-fg">· removed</span>
+      </span>
+    )
+  }
+  return (
+    <Link
+      to={`/bots/${bot}`}
+      title={`Open ${bot}`}
+      className="min-w-0 truncate rounded-sm text-bot-msg-name hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    >
+      {bot}
+    </Link>
+  )
+}
+
+/** Messages from one bot, one after the other: the first bubble has the header (C10-2, C10-3). */
+function BotRun({ bot, bubbles, gone }: { bot: string; bubbles: BotBubble[]; gone: boolean }) {
+  return (
+    <div className="flex max-w-[80%] min-w-0 flex-col items-end gap-[3px] self-end max-md:max-w-[88%]">
+      {bubbles.map((bubble, i) => (
+        <div
+          key={bubble.key}
+          role="group"
+          aria-label={`Message from bot ${bot}`}
+          className={cn(
+            'max-w-full min-w-0 border border-bot-msg-border bg-bot-msg px-3 py-2 text-sm text-foreground',
+            corners(i, bubbles.length),
+            BUBBLE_CODE,
+          )}
+        >
+          {i === 0 && (
+            <div className="mb-1 flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-[0.01em]">
+              <BotMark name={bot} on="surface" gone={gone} decorative />
+              <BotName bot={bot} gone={gone} />
+            </div>
+          )}
+          <Markdown text={bubble.body} breaks />
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function TurnRow({ turn }: { turn: Turn }) {
   if (turn.role === 'human') {
     return (
-      <div className="max-w-[80%] self-end rounded-xl rounded-br-[5px] border border-border bg-raised px-3 py-2 text-sm [&_pre]:bg-surface">
+      <div className="max-w-[80%] self-end rounded-xl rounded-br-[5px] border border-border bg-raised px-3 py-2 text-sm max-md:max-w-[88%] [&_pre]:bg-surface">
         <Markdown text={turn.text ?? ''} breaks />
       </div>
     )
@@ -133,7 +193,10 @@ export function TranscriptView({
     }
   }, [api, name, offset])
 
-  const items = buildDisplayItems(entries(list))
+  const items = groupBotRuns(buildDisplayItems(entries(list)))
+  // Until the list is there, no bot is called removed.
+  const bots = useBots().data
+  const gone = (bot: string) => bots !== undefined && !bots.some((b) => b.name === bot)
   // A kind of agent that zuisd cannot read has no transcript; that is no fault.
   const noTranscript = tail.error instanceof ApiError && tail.error.code === 'unsupported'
 
@@ -145,6 +208,8 @@ export function TranscriptView({
         {items.map((item) =>
           item.kind === 'turn' ? (
             <TurnRow key={item.key} turn={item.turn} />
+          ) : item.kind === 'botrun' ? (
+            <BotRun key={item.key} bot={item.bot} bubbles={item.bubbles} gone={gone(item.bot)} />
           ) : (
             <Group key={item.key} group={item.group} working={working} />
           ),

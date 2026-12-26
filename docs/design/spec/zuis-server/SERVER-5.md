@@ -196,11 +196,31 @@ it when the session or token ends. A socket does not count as use of the session
 what changed over HTTP, which keeps the session alive.
 
 **Attempts.** Each failed password or client secret makes the next try of the same wait longer,
-from 1 second doubling to 60 seconds, and there are at most 30 tries a minute in all. The
-password counts as one name for this: a try of `POST /v1/auth/login` or `/v1/auth/password` is a
-try, whoever sends it, and the answer in the wait is 429 with `Retry-After`. Answers in
-that time are 429 `too_many_attempts`. Addresses are not used: behind a proxy they are all the
-proxy's.
+from 1 second doubling to 60 seconds. This wait is always on. By default there is no other limit;
+`[auth] tries_per_minute = N` in `config.toml` (`SERVER-3`) adds one: at most N tries a minute in
+all, N a whole number of 1 or more. The password counts as one name for this: a try of
+`POST /v1/auth/login` or `/v1/auth/password` is a try, whoever sends it, and the answer in the wait
+is 429 with `Retry-After`. Answers in that time are 429 `too_many_attempts`. Addresses are not used:
+behind a proxy they are all the proxy's.
+
+Two rules keep the wait from being got around when there is no cap:
+
+- *One check of the password at a time.* A try of the password holds a lock from the moment it is
+  taken until its outcome is written (`failed` or `succeeded`), so tries that arrive together do not
+  all pass before the first one fails. The time of a try is read before it queues; a try that waited
+  for a failure is therefore not later than the wait that failure began, and is refused with 429
+  without a check. At most 4 tries wait; a fifth is refused at once with 429. This also bounds the
+  memory the checks use (about 19 MiB each), a burst being one check at a time.
+- *Made-up names push out no other.* Client ids are chosen by the caller, so the failures are kept
+  in three places: the password's own, the clients that exist, and names no client has. Each is
+  bounded (4096 names; a name that has not failed for 10 minutes goes first, then the one that
+  failed longest ago), and a name made up pushes out only another made-up name. A burst of ids
+  that nobody has leaves the wait of the password and of every client as it was. Whether a client
+  exists is looked up only when its secret was refused.
+
+Client secrets are not checked one at a time: a secret is 256 random bits, so the number of guesses
+that are possible in parallel is no danger; each is a hash compared in the database and costs
+no memory worth bounding.
 
 ## Audit
 

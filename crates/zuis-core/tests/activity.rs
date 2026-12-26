@@ -60,6 +60,7 @@ async fn start(w: &World, message: Option<&str>) -> CommandOutput {
         bot: name("a"),
         mode: StartMode::Fresh,
         message: message.map(str::to_owned),
+        from_bot: None,
     })
     .await
     .expect("start")

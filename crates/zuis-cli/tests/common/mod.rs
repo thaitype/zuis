@@ -49,3 +49,17 @@ pub async fn zuis_env(url: &str, args: &[&str], input: &str, env: &[(&str, &str)
     .await
     .expect("join")
 }
+
+/// A `zuis` that keeps running, with its output piped, for `--follow`.
+pub fn spawn(url: &str, args: &[&str], env: &[(&str, &str)]) -> std::process::Child {
+    Command::new(env!("CARGO_BIN_EXE_zuis"))
+        .args(["--url", url])
+        .args(args)
+        .env_clear()
+        .envs(env.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("zuis")
+}

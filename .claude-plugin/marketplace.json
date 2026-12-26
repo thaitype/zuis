@@ -1,0 +1,15 @@
+{
+  "name": "zuis",
+  "description": "Claude Code plugins for zuis",
+  "owner": {
+    "name": "thaitype"
+  },
+  "plugins": [
+    {
+      "name": "zuis",
+      "description": "How a bot works with zuis: the zuis skill (commands, messages, bots, profiles, files) and a short pointer to it at the start of a session in a bot.",
+      "version": "0.6.0",
+      "source": "./plugins/zuis"
+    }
+  ]
+}

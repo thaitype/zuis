@@ -364,8 +364,14 @@ impl Client {
         Call::new(self.request(Method::POST, &["v1", "auth", "clients", name, "rotate"]))
     }
 
-    pub fn health(&self) -> Call<Health> {
+    /// `GET /v1/health`: needs no credential.
+    pub fn alive(&self) -> Call<Alive> {
         Call::new(self.request(Method::GET, &["v1", "health"]))
+    }
+
+    /// `GET /v1/health/engines`: the version and each engine.
+    pub fn health(&self) -> Call<Health> {
+        Call::new(self.request(Method::GET, &["v1", "health", "engines"]))
     }
 
     pub fn profiles(&self) -> Call<ProfileList> {
@@ -430,9 +436,23 @@ impl Client {
     }
 
     pub fn send(&self, name: &str, text: &str) -> Call<SendResult> {
+        self.send_from(name, text, None)
+    }
+
+    /// A send that says which bot it is from (SERVER-6).
+    pub fn send_from(&self, name: &str, text: &str, from_bot: Option<&str>) -> Call<SendResult> {
         let request = self.request(Method::POST, &["v1", "bots", name, "messages"]);
-        let message = SendMessage { text: text.into() };
+        let message = SendMessage {
+            text: text.into(),
+            from_bot: from_bot.map(str::to_owned),
+        };
         Call::new(request.map(|r| r.json(&message)))
+    }
+
+    /// `GET /v1/logs`: a page of the send log.
+    pub fn logs(&self, query: &LogsQuery) -> Call<LogPage> {
+        let request = self.request(Method::GET, &["v1", "logs"]);
+        Call::new(request.map(|r| r.query(query)))
     }
 
     pub async fn resize(&self, name: &str, size: &ResizePane) -> Result<(), ClientError> {
@@ -452,54 +472,5 @@ impl Client {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::form_encode;
-
-    #[test]
-    fn t22_a_name_and_secret_are_form_encoded_before_basic_auth() {
-        assert_eq!(form_encode("ci-1.a_b*"), "ci-1.a_b*");
-        assert_eq!(form_encode("a b"), "a+b");
-        assert_eq!(form_encode("a:b%c+d/é"), "a%3Ab%25c%2Bd%2F%C3%A9");
-    }
-
-    /// The secret is not echoed back by a stub that reads the request.
-    #[tokio::test]
-    async fn t22_the_token_request_is_basic_auth_with_the_grant_in_the_form() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind");
-        let url = format!(
-            "http://{}/v1/auth/token",
-            listener.local_addr().expect("address")
-        );
-        let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.expect("accept");
-            let mut request = vec![0; 4096];
-            let n = stream.read(&mut request).await.expect("read");
-            let body = r#"{"access_token":"tok","token_type":"Bearer","expires_in":900}"#;
-            let answer = format!(
-                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(answer.as_bytes()).await.expect("write");
-            String::from_utf8_lossy(&request[..n]).into_owned()
-        });
-        let token = super::Client::fetch_token(&url, "a b", "x:y")
-            .await
-            .expect("token");
-        assert_eq!(token, "tok");
-        let request = server.await.expect("join");
-        assert!(request.starts_with("POST /v1/auth/token "), "{request}");
-        // base64 of `a+b:x%3Ay`: name and secret are form-encoded, then joined.
-        assert!(request.contains("Basic YStiOnglM0F5"), "{request}");
-        assert!(
-            request.contains("application/x-www-form-urlencoded"),
-            "{request}"
-        );
-        assert!(
-            request.ends_with("grant_type=client_credentials"),
-            "{request}"
-        );
-    }
-}
+#[path = "../tests/unit/client.rs"]
+mod tests;

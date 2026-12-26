@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use tokio::signal::unix::{SignalKind, signal};
 use zuis_core::DEFAULT_MAX_MESSAGE;
 use zuis_server::auth::config::parse;
-use zuis_server::daemon::{Dirs, Options, prepare};
+use zuis_server::daemon::{Dirs, Options, logs_warn_size, prepare};
 use zuis_server::http::openapi;
 
 /// Run and talk to agent bots. Every call needs a token, unless `ZUIS_AUTH=false`
@@ -60,6 +60,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         herdr_socket: args.herdr_socket,
         start_herdr: !args.no_start_herdr,
         max_message: args.max_message,
+        logs_warn_size: logs_warn_size(std::env::var("ZUIS_LOGS_WARN_SIZE").ok().as_deref())?,
         web_dir: args.web_dir,
     };
     let dirs = Dirs::from_env(|name| std::env::var_os(name))?;

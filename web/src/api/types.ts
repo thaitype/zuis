@@ -1,5 +1,5 @@
 import type { BotInfo as ApiBotInfo, BotStatus, ProfileInfo, SendResult, StatusReason } from '../../../api/types'
-import type { components } from '../../../api/schema'
+import type { components, paths } from '../../../api/schema'
 
 type Schemas = components['schemas']
 
@@ -24,3 +24,5 @@ export type KeyItem = Schemas['KeyItem']
 export type Team = Schemas['Team']
 /** Read and written as one document; a write with an old `rev` is refused. */
 export type TeamsDoc = Schemas['TeamsDoc']
+export type LogPage = Schemas['LogPage']
+export type LogsQuery = NonNullable<paths['/v1/logs']['get']['parameters']['query']>

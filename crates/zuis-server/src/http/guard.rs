@@ -12,50 +12,40 @@ use axum::response::{IntoResponse, Response};
 use super::App;
 use super::error::Failure;
 
-/// Which `Host` headers are served. A page that points its own name at this
-/// machine (DNS rebinding) sends that name, so names are never accepted beyond
-/// `localhost`.
+/// Which `Host` headers are served (SERVER-1). With auth off, a page that points
+/// its own name at this machine (DNS rebinding) would send that name, so only
+/// `localhost` and loopback addresses on the served port are accepted. With auth
+/// on, every `Host` is accepted and the credential decides. `ZUIS_PUBLIC_URL`
+/// plays no part.
 #[derive(Debug, Clone)]
 pub struct HostRule {
-    port: u16,
-    listen: IpAddr,
-    any_address: bool,
-    /// The host of `ZUIS_PUBLIC_URL`, as a `Host` header holds it.
-    public: Option<String>,
+    /// The served port with auth off; `None` accepts every `Host`.
+    loopback_on: Option<u16>,
 }
 
 impl HostRule {
-    /// `remote` also accepts any IP address, for a server opened to a network.
-    pub fn new(listen: IpAddr, port: u16, remote: bool) -> Self {
-        Self {
-            port,
-            listen,
-            any_address: remote,
-            public: None,
-        }
+    /// Auth on: every `Host`.
+    pub fn any() -> Self {
+        Self { loopback_on: None }
     }
 
-    /// Also accepts the host of `ZUIS_PUBLIC_URL` (SERVER-3): `authority` is the
-    /// host, with a port only when it is not the scheme's own.
-    pub fn with_public(mut self, authority: Option<String>) -> Self {
-        self.public = authority;
-        self
+    /// Auth off: `localhost` or a loopback address, with this port.
+    pub fn loopback(port: u16) -> Self {
+        Self {
+            loopback_on: Some(port),
+        }
     }
 
     pub fn allows(&self, host: &str) -> bool {
-        if self
-            .public
-            .as_deref()
-            .is_some_and(|p| p.eq_ignore_ascii_case(host))
-        {
+        let Some(served) = self.loopback_on else {
             return true;
-        }
+        };
         // The port is whatever follows the last colon outside brackets.
         let (name, port) = match host.rsplit_once(':') {
             Some((name, port)) if !port.contains(']') => (name, port.parse().ok()),
             _ => (host, Some(80)),
         };
-        if port != Some(self.port) {
+        if port != Some(served) {
             return false;
         }
         if name.eq_ignore_ascii_case("localhost") {
@@ -67,12 +57,7 @@ impl HostRule {
                 .and_then(|v6| v6.parse().ok().map(IpAddr::V6)),
             None => name.parse().ok().map(IpAddr::V4),
         };
-        address.is_some_and(|a| {
-            self.any_address
-                || a == self.listen
-                || a == IpAddr::from([127, 0, 0, 1])
-                || a == IpAddr::from([0, 0, 0, 0, 0, 0, 0, 1])
-        })
+        address.is_some_and(|a| a.is_loopback())
     }
 }
 
@@ -129,6 +114,7 @@ fn public(method: &Method, path: &str) -> bool {
     matches!(
         (method.as_str(), path),
         ("GET", "/v1/auth/status")
+            | ("GET", "/v1/health")
             | ("POST", TOKEN_PATH)
             | ("POST", "/v1/auth/setup")
             | ("POST", "/v1/auth/login")

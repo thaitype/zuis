@@ -125,6 +125,7 @@ impl Setup {
             bot: name("a"),
             mode,
             message: None,
+            from_bot: None,
         };
         self.w.run(command).await
     }
@@ -258,6 +259,7 @@ async fn a_start_keeps_what_the_last_run_told_and_then_empties_the_log() {
         bot: name("a"),
         mode: StartMode::Continue,
         message: None,
+        from_bot: None,
     };
     let failed = s.w.run(command).await.expect_err("fails");
     assert_eq!(failed.code, ErrorCode::ContinueFailed);

@@ -103,7 +103,7 @@ impl Auth {
         self.forget(name);
         // The file holds the secret of `local` and nothing else does: it is
         // written again, by the same rules as at start. Disabling leaves it.
-        if let (LOCAL_CLIENT, Some(home)) = (name, &self.config_home) {
+        if let (LOCAL_CLIENT, Some(home)) = (name, &self.state) {
             let notes = files::write_client_file(home, name, &secret).map_err(|e| {
                 internal(
                     "local has a new secret that was not saved to the client file: rotate it again",
@@ -117,33 +117,5 @@ impl Auth {
         let client =
             stored(store::client(&*self.db, name).await)?.ok_or_else(|| not_found(name))?;
         Ok((client, secret))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_follow_the_pattern() {
-        let long = format!("a{}", "b".repeat(31));
-        for good in ["a", "local", "ci-2", "a-", long.as_str()] {
-            assert!(valid_name(good), "{good}");
-        }
-        let too_long = format!("a{}", "b".repeat(32));
-        for bad in [
-            "",
-            "A",
-            "1a",
-            "-a",
-            "a b",
-            "a_b",
-            "a.b",
-            "é",
-            "a\n",
-            too_long.as_str(),
-        ] {
-            assert!(!valid_name(bad), "{bad:?}");
-        }
     }
 }

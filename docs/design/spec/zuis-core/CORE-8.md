@@ -28,19 +28,31 @@ With the agent view, one Left key in an empty prompt moves the conversation to a
 process that stop and remove do not reach, and the next message starts another conversation there
 (measured on 2.1.353). A command that unsets the variable itself, with `env`, is not stopped.
 
+Every start of every kind sets `ZUIS_BOT=<bot name>` as a leading `KEY=VALUE` word, so that the
+CLI run by the agent names the bot it runs in (`SERVER-6`). A profile command that sets `ZUIS_BOT`
+is refused.
+
+Every start of every kind also sets `ZUIS_URL` and `ZUIS_HOME`, so that `zuis` in the pane reaches
+this zuisd whatever the environment of the engine's server is. `ZUIS_URL` is `http://` and the
+address zuisd listens on, as the machine itself reaches it: `0.0.0.0` is said as `127.0.0.1` and
+`[::]` as `[::1]`, any other address as it is, and with port 0 the port that was really bound.
+The address is known before any bot can start. `ZUIS_HOME` is the home of zuisd (`SERVER-3`), also
+when it was given with `--herdr-socket`. A profile that already sets one of the two keeps its
+value for that one.
+
 A command is split into words as a POSIX shell quotes them, but no shell runs it, so nothing is
 expanded. Leading `KEY=VALUE` words are the environment. A value that starts with `~/` gets the
 user's home. A profile is refused if it has a control character, no program, an unknown kind, a
 model or permission mode its kind cannot take, a model both in the command and in `model`, the
-permission flag in the command, or, for `claude-code`, `--settings` in the command. zuis passes
-`--settings` itself (`CORE-10`), and Claude Code keeps only the last one (measured on 2.1.353).
+permission flag in the command, `ZUIS_BOT` in the command, or, for `claude-code`, `--settings` in the command. zuis passes
+`--settings` itself (`CLAUDE-1`), and Claude Code keeps only the last one (measured on 2.1.353).
 
 A start types one line into a shell: the environment, then every argument in single quotes.
 A control character anywhere refuses the line, since a newline would run a second command.
 
 For `claude-code`, `CLAUDE_CONFIG_DIR` is given as a leading `KEY=VALUE` word. A profile that
 sets it anywhere else in the command is refused, because zuis writes this variable itself
-(`CORE-6`).
+(`CORE-6`, `CLAUDE-3`).
 
 ## Where profiles come from
 

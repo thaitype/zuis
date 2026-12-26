@@ -36,6 +36,7 @@ async fn start(w: &World, mode: StartMode) -> Result<(), CoreError> {
         bot: name("a"),
         mode,
         message: None,
+        from_bot: None,
     };
     w.run(command).await.map(|_| ())
 }

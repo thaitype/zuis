@@ -1,5 +1,6 @@
 //! The password, the setup code and the sessions of browsers (SERVER-5).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::http::{HeaderMap, header};
@@ -14,9 +15,10 @@ pub const IDLE: i64 = 12 * 60 * 60;
 pub const ABSOLUTE: i64 = 7 * 24 * 60 * 60;
 /// A session's last use is written at most this often.
 const TOUCH_EVERY: i64 = 60;
-/// The name of the password under the attempts limit. It cannot be the name of
-/// a client, which holds only letters, digits and `-`.
-const PASSWORD_TRIES: &str = "\0password";
+use super::limit::PASSWORD as PASSWORD_TRIES;
+/// At most this many password tries wait for the one that is being checked;
+/// the others are refused at once.
+const MAX_QUEUED: usize = 4;
 /// `via` of a browser that signed in by password.
 pub const VIA_PASSWORD: &str = "web-password";
 /// `via` of the audit row of a setup.
@@ -59,6 +61,15 @@ pub enum TryRefusal {
     /// 429, after this long.
     TooMany(Duration),
     Failed(CoreError),
+}
+
+/// Takes the place in the queue back when the try ends or is dropped.
+struct Leave<'a>(&'a AtomicUsize);
+
+impl Drop for Leave<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 fn failed(what: &str, error: impl std::fmt::Display) -> TryRefusal {
@@ -219,6 +230,17 @@ impl Auth {
     /// Takes a try of the password, then checks it.
     async fn tried(&self, password: &str, now: Instant) -> Result<(), TryRefusal> {
         let on = self.turned_on().map_err(TryRefusal::Failed)?;
+        // One check at a time, from the try to its outcome: tries that came
+        // together would all pass before the first one failed. `now` was taken
+        // before the queue, so a try that waited for a failure is not later
+        // than the wait that failure started.
+        let queued = on.password_queue.fetch_add(1, Ordering::SeqCst);
+        let _leave = Leave(&on.password_queue);
+        if queued >= MAX_QUEUED {
+            let wait = lock(&on.attempts).wait_left(PASSWORD_TRIES, now);
+            return Err(TryRefusal::TooMany(wait.unwrap_or(Duration::from_secs(1))));
+        }
+        let _one = on.password_check.lock().await;
         lock(&on.attempts)
             .take(PASSWORD_TRIES, now)
             .map_err(TryRefusal::TooMany)?;
@@ -229,7 +251,7 @@ impl Auth {
                 Ok(())
             }
             Some(false) => {
-                lock(&on.attempts).failed(PASSWORD_TRIES, now);
+                lock(&on.attempts).failed(PASSWORD_TRIES, true, now);
                 Err(TryRefusal::Wrong)
             }
         }

@@ -20,6 +20,7 @@ use zuis_core::terminal::TerminalEngine;
 use zuis_core::{Caller, Command, CommandOutput, Context, Core, CoreError, ErrorCode};
 
 use crate::auth::Auth;
+use crate::logs::Logs;
 
 pub use error::status_of;
 pub use guard::HostRule;
@@ -36,6 +37,7 @@ pub struct App {
     engines: Vec<Arc<dyn TerminalEngine>>,
     hosts: HostRule,
     auth: Auth,
+    logs: Arc<Logs>,
     /// `ZUIS_PUBLIC_URL`, as the base of the token URL.
     public_url: Option<String>,
     ui: Ui,
@@ -51,12 +53,14 @@ impl App {
         engines: Vec<Arc<dyn TerminalEngine>>,
         hosts: HostRule,
         auth: Auth,
+        logs: Arc<Logs>,
     ) -> Self {
         Self {
             core: Arc::new(core),
             engines,
             hosts,
             auth,
+            logs,
             public_url: None,
             ui: Ui::default(),
             closing: watch::Sender::new(false),

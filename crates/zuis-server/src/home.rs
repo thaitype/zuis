@@ -130,8 +130,11 @@ impl HomeMaker for HomeDirs {
                 String::from_utf8_lossy(&git.stderr),
             ));
         }
-        let instructions =
-            format!("# {bot}\n\nYou are the bot \"{bot}\". Messages reach you through zuis.\n");
+        let instructions = format!(
+            "# {bot}\n\nYou are the bot \"{bot}\". Messages reach you through zuis.\n\n\
+             A message that starts with `<sender>NAME</sender>` comes from the bot NAME. \
+             To answer it, run `zuis send NAME \"...\"`.\n"
+        );
         fs::write(home.join(instruction_file), instructions)
             .and_then(|()| fs::write(home.join(".gitignore"), GITIGNORE))
             .map_err(|e| internal("cannot write into the home", e))?;

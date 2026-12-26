@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod db;
+pub mod logs;
 pub mod schema;
 pub mod sqlite;
 
@@ -26,6 +27,11 @@ const SCHEMA: &[Migration] = &[
         version: 2,
         name: "auth",
         sql: include_str!("../schema/0002_auth.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "logs",
+        sql: include_str!("../schema/0003_logs.sql"),
     },
 ];
 

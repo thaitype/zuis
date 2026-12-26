@@ -108,7 +108,8 @@ try {
   if (shots) await page.shot(`${shots}/oidc-0c-signed-in-no-password.png`)
 
   begin('Settings: set a password, with no current one and no setup code')
-  await page.click('[aria-label="Password"]')
+  await page.click('[aria-label^="Account menu"]')
+  await page.click('=Password')
   await until(() => has('Set a password'), 'the Settings page')
   assert.equal(await page.js(`!!document.querySelector('input[autocomplete=current-password]')`), false, 'no current password field')
   const password = 'an sso user password, long enough'
@@ -123,7 +124,8 @@ try {
   if (shots) await page.shot(`${shots}/oidc-0e-settings-password-set.png`)
 
   begin('sign out, and sign in with that password')
-  await page.click('[aria-label="Sign out"]')
+  await page.click('[aria-label^="Account menu"]')
+  await page.click('=Sign out')
   await until(() => page.js(`!!document.querySelector('input[type=password]')`), 'the login with a password')
   await until(() => has('Sign in with SSO'), 'the SSO button on the login too')
   if (shots) await page.shot(`${shots}/oidc-0f-login-after-password.png`)
@@ -200,7 +202,8 @@ try {
   console.log(`  audit: ${row.action} via ${row.via} by ${row.actor}`)
 
   begin('sign out: the session is gone, the login page is back')
-  await page.click('[aria-label="Sign out"]')
+  await page.click('[aria-label^="Account menu"]')
+  await page.click('=Sign out')
   await until(() => page.js(`document.body.innerText.includes('Sign in with SSO')`), 'the login page')
   assert.equal(await page.js(`fetch('/v1/profiles').then((r) => r.status)`), 401, 'the session is gone')
   if (shots) await page.shot(`${shots}/oidc-6-signed-out.png`)

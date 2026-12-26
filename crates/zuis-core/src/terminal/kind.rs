@@ -62,6 +62,8 @@ pub struct LaunchInput<'a> {
     pub conversation: Conversation<'a>,
     /// Names the bot's hook log.
     pub label: &'a str,
+    /// The name of the bot, which the agent is told (CLI-4).
+    pub bot: &'a str,
 }
 
 /// What to run for one start.

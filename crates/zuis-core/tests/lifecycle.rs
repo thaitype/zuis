@@ -14,6 +14,7 @@ async fn start(w: &World, bot: &str, mode: StartMode) -> Result<CommandOutput, C
         bot: name(bot),
         mode,
         message: None,
+        from_bot: None,
     })
     .await
 }

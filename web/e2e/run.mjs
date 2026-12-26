@@ -144,7 +144,8 @@ try {
 
   // Sign out ends this browser's session; the password signs in again.
   await begin('0: sign out, and sign in again with the password')
-  await page.click('[aria-label="Sign out"]')
+  await page.click('[aria-label^="Account menu"]')
+  await page.click('=Sign out')
   await see('Sign in')
   assert.equal(await page.js(`fetch('/v1/bots').then((r) => r.status)`), 401, 'no session, no bots')
   if (shots) await page.shot(`${shots}/login-4-signed-out.png`)

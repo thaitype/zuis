@@ -6,13 +6,13 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 
 ## Security
 
-- **Every call needs a token,** but a bot is not kept from asking for one. A bot runs as the same
-  user as `zuisd` and can read the client file, the signing key, `zuis.db` and the file with the
-  OIDC client secret, so it can drive the API. Auth tells callers from non-callers, not people from
-  each other: everyone who is in has the same rights. With the password there is one password and
-  no user names; with OIDC the audit log names the person (the provider's `sub`), but a person the
-  provider lets in is not told from another by what they may do. A bot can also read `zuis.db`,
-  where the password hash and the hashes of sessions are.
+- **Every call needs a credential,** a few public routes aside, but a bot is not kept from asking
+  for one. A bot runs as the same user as `zuisd` and can read the client file, the signing key,
+  `zuis.db` and the file with the OIDC client secret, so it can drive the API. Auth tells callers
+  from non-callers, not people from each other: everyone who is in has the same rights. With the
+  password there is one password and no user names; with OIDC the audit log names the person (the
+  provider's `sub`), but a person the provider lets in is not told from another by what they may do.
+  A bot can also read `zuis.db`, where the password hash and the hashes of sessions are.
 - **`zuisd` does no TLS of its own.** From another machine, put it behind an HTTPS proxy and set
   `ZUIS_PUBLIC_URL`. (It does speak https to an identity provider, with the system's root
   certificates.) `ZUIS_AUTH=false` turns auth off and is accepted only on a loopback address.
@@ -34,8 +34,25 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **`ZUIS_AUTH_LOCAL=false` leaves no way in but the provider.** If the provider is down and has
   never been reached from this state directory, nobody gets in until it is back; start `zuisd`
   once without the variable to get in with the password or a local token.
+- **Messages are kept as they were sent, after cleaning.** The send log holds the text of every
+  message in `zuis.db`, a secret pasted into one included; nothing is masked. A bot can read `zuis.db`.
+- **With auth on, any `Host` is accepted.** The credential decides. The `Host` check that stops DNS
+  rebinding runs only with `ZUIS_AUTH=false`.
+- **The sending bot is a label.** `from_bot` is a label: zuisd puts the bot's name in the bot's
+  environment, the CLI sends it, and zuisd records it as given. It is not proof of who sent the
+  message.
+- **A bot made before 0.6 has no word about the sender tag in its instruction file,** which was
+  written when it was made. It learns what `<sender>NAME</sender>` means from the start text that
+  zuisd gives: at its next start for Claude Code, and for Grok only in a new conversation (start it
+  without `--continue`).
+- **`zuisd` does not find the `zuis` command for a bot.** It sets `ZUIS_URL` and `ZUIS_HOME` in each
+  bot, but `zuis` must be on the `PATH` of the Herdr server, which `zuisd` starts with its own
+  environment.
 - **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
   bot can drive another. Keep your agents asking before they act.
+- **There is no cap on tries by default.** A wrong secret makes the next try of that client wait
+  longer (1 to 60 seconds), but a client with the right secret may ask for tokens as often as it
+  likes. `[auth] tries_per_minute` in `config.toml` sets a cap for all clients together.
 
 ## Terminal
 
@@ -63,6 +80,9 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 
 ## Claude Code
 
+- **The plugin is optional and only for Claude Code.** Without it a bot has the instruction file,
+  the start text and `zuis guide`, which say how to answer and what the commands are, but not the
+  skill with the details, the refusals and the files to keep away from. A Grok bot has no plugin.
 - **The agent view is always off.** With it, one Left key moves the conversation to a background
   process that `zuis` does not see. A profile command that unsets
   `CLAUDE_CODE_DISABLE_AGENT_VIEW` itself is not stopped.
@@ -74,6 +94,9 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
   try another renderer. Look with `zuis peek`, answer with `zuis keys`, then send your message.
 - **The conversation is followed through a `SessionStart` hook.** With hooks turned off, only
   `/clear` is followed, through a record Claude Code does not document.
+- **The text a bot is told about zuis comes through the same hook** (see `zuis guide`). With hooks
+  turned off, the bot has only the three lines in its `CLAUDE.md`. A bot that runs when `zuisd` is
+  upgraded has the new text at its next start.
 - **The transcript format is internal to Claude Code.** A new version may change what is shown.
 
 ## Grok
@@ -93,6 +116,12 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **The transcript format is internal to Grok.** A new version may change what is shown, or the
   transcript is refused.
 - **The transcript of a bot with a permission card** can miss the step that waits.
+- **The text a bot is told about zuis is given with `--rules`.** If the profile command has its own
+  `--rules`, `zuis` joins the two into one, the profile's first. Grok takes `--rules` when a
+  conversation begins and ignores new ones when it is continued, so a Grok bot has a changed text,
+  or the text at all if it was made before 0.6, only in a new conversation: start it without
+  `--continue`. A bot that is continued keeps the text its conversation began with, and a bot of 0.5
+  may answer another bot in its own pane instead of with `zuis send`.
 - **`zuis` does not stop Grok from updating itself.** Grok's own setting applies.
 - **A narrow terminal** has not been tried with real Grok.
 
@@ -105,11 +134,16 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 
 ## Data
 
-- **A `zuis.db` is upgraded, never downgraded.** A 0.4 database is upgraded when 0.5 starts and keeps
-  its bots, profiles and teams. One from a newer `zuisd`, or one that has been changed by hand,
-  stops `zuisd`, naming the file. Copy `zuis.db` before you upgrade, because you cannot go back.
+- **A `zuis.db` is upgraded, never downgraded.** An older database is upgraded at start and keeps
+  its bots, profiles and teams; 0.6 adds the send log. One from a newer `zuisd`, or one
+  that has been changed by hand, stops `zuisd`, naming the file. Copy `zuis.db` before you upgrade, because you cannot go back.
 - **Stop your bots before you upgrade.** A bot whose record is lost (a deleted database) keeps its
   pane running in Herdr, unknown to `zuis`.
+- **The send log is never emptied.** `zuis.db` grows with every message. Past
+  `ZUIS_LOGS_WARN_SIZE` (1 GiB by default) zuisd logs a warning for each new message, and still
+  deletes nothing.
+- **The move from 0.5 is one way.** zuisd 0.6 moves the files of 0.5 into `~/.zuis` at its first
+  start; 0.5 does not find them there. Bot homes stay where they were. The move code goes at 1.0.
 - **A new bot does not take an old home.** A directory with files in it is refused, so move the
   old home away or use another name.
 

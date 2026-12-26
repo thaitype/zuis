@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use zuis_api::{AuditRow, BotInfo, ClientInfo, ProfileInfo};
+use zuis_api::{AuditRow, BotInfo, ClientInfo, LogEntry, ProfileInfo};
 
 /// Newlines and tabs stay; anything else that could drive a terminal goes.
 pub fn clean(text: &str) -> String {
@@ -20,6 +20,12 @@ pub fn word(text: &str) -> String {
 /// A reader that has gone, as with `| head`, is not an error.
 pub fn print(text: &str) {
     let _ = write_line(io::stdout().lock(), text);
+}
+
+/// Like [`print`], and says whether the reader is still there, for what
+/// would otherwise go on printing for ever.
+pub fn print_open(text: &str) -> bool {
+    write_line(io::stdout().lock(), text).is_ok()
 }
 
 pub fn warn(text: &str) {
@@ -120,6 +126,56 @@ pub fn audit(rows: &[AuditRow]) -> String {
         &["AT", "VIA", "ACTOR", "ACTION", "TARGET", "SIZE", "OUTCOME"],
         &rows,
     )
+}
+
+/// `ID`, `AT`, `FROM`, `BOT`, `STATE` and `TEXT`, in the order given. The
+/// header is left out of what follows a first page.
+pub fn logs(entries: &[LogEntry], header: bool) -> String {
+    let rows: Vec<Vec<String>> = entries
+        .iter()
+        .map(|e| {
+            vec![
+                e.id.to_string(),
+                word(&e.ts),
+                sender(e),
+                word(&e.bot),
+                word(&e.state),
+                one_line(&e.text),
+            ]
+        })
+        .collect();
+    let all = table(&["ID", "AT", "FROM", "BOT", "STATE", "TEXT"], &rows);
+    if header {
+        all
+    } else {
+        all.split_once('\n')
+            .map_or_else(String::new, |(_, rest)| rest.to_owned())
+    }
+}
+
+/// `bot:<name>` when the sender gave a bot, else `via/actor`, or `via`.
+fn sender(entry: &LogEntry) -> String {
+    match (&entry.from_bot, &entry.actor) {
+        (Some(bot), _) => format!("bot:{}", word(bot)),
+        (None, Some(actor)) => format!("{}/{}", word(&entry.via), word(actor)),
+        (None, None) => word(&entry.via),
+    }
+}
+
+/// Text on one line: each newline is a `⏎`, a tab is a space, and no control
+/// character stays.
+/// Nothing at all is `-`.
+fn one_line(text: &str) -> String {
+    let line: String = text
+        .chars()
+        .filter_map(|c| match c {
+            '\n' => Some('⏎'),
+            '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect();
+    if line.is_empty() { "-".into() } else { line }
 }
 
 /// `NAME`, `STATE`, `GENERATION` and `CREATED`, by name.

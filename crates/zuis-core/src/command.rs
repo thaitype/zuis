@@ -25,6 +25,8 @@ pub enum Command {
         mode: StartMode,
         /// Sent once the agent is ready.
         message: Option<String>,
+        /// The bot the message is from (SERVER-6).
+        from_bot: Option<BotName>,
     },
     StopBot {
         bot: BotName,
@@ -37,6 +39,8 @@ pub enum Command {
     SendMessage {
         bot: BotName,
         text: String,
+        /// The bot the message is from (SERVER-6).
+        from_bot: Option<BotName>,
     },
     SendKeys {
         bot: BotName,

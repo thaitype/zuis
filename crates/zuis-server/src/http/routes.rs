@@ -206,8 +206,16 @@ async fn one_bot(app: &App, command: Command) -> Answer<BotInfo> {
     }
 }
 
-#[utoipa::path(get, path = "/v1/health", responses((status = 200, body = Health)))]
-async fn health(State(app): Shared) -> Json<Health> {
+/// Public: it says only that zuisd serves.
+#[utoipa::path(get, path = "/v1/health", responses((status = 200, body = Alive)))]
+async fn health() -> Json<Alive> {
+    Json(Alive {
+        status: "ok".into(),
+    })
+}
+
+#[utoipa::path(get, path = "/v1/health/engines", responses((status = 200, body = Health)))]
+async fn health_engines(State(app): Shared) -> Json<Health> {
     let mut engines = Vec::new();
     for engine in &app.engines {
         let version = engine.check().await.ok().map(|info| info.version);
@@ -337,10 +345,14 @@ async fn start(State(app): Shared, Name(bot): Name, Body(body): Body<StartBot>) 
         (false, None) => StartMode::Fresh,
     };
     let message = body.message;
-    match app
-        .execute(Command::StartBot { bot, mode, message })
-        .await?
-    {
+    let from_bot = from_bot(body.from_bot)?;
+    let command = Command::StartBot {
+        bot,
+        mode,
+        message,
+        from_bot,
+    };
+    match app.execute(command).await? {
         CommandOutput::Bot(view) => bot_info(view, None).map(Json),
         CommandOutput::StartedWithMessage { bot, message } => {
             let mut info = bot_info(bot, None)?;
@@ -352,6 +364,17 @@ async fn start(State(app): Shared, Name(bot): Name, Body(body): Body<StartBot>) 
         }
         other => Err(unexpected(other)),
     }
+}
+
+/// The label a sender gives: a bot name, and not checked against the bots.
+fn from_bot(name: Option<String>) -> Result<Option<BotName>, Failure> {
+    Ok(name.map(BotName::new).transpose()?)
+}
+
+#[utoipa::path(get, path = "/v1/logs", params(LogsQuery), responses(
+    (status = 200, body = LogPage), (status = "default", body = ErrorEnvelope)))]
+async fn logs(State(app): Shared, Params(query): Params<LogsQuery>) -> Answer<LogPage> {
+    Ok(Json(app.logs.read(&query).await?))
 }
 
 fn send_result(sent: zuis_core::SendResult) -> Result<SendResult, Failure> {
@@ -404,6 +427,7 @@ async fn send(
     let command = Command::SendMessage {
         bot,
         text: body.text,
+        from_bot: from_bot(body.from_bot)?,
     };
     match app.execute(command).await? {
         CommandOutput::Sent(sent) => send_result(sent).map(Json),
@@ -663,6 +687,7 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
     info(title = "zuisd", description = "Run and talk to agent bots."),
     paths(
         health,
+        health_engines,
         super::token::status,
         super::token::token,
         super::clients::list_clients,
@@ -690,6 +715,7 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
         stop,
         remove,
         send,
+        logs,
         keys,
         resize,
         screen,
@@ -742,6 +768,7 @@ async fn elsewhere(State(app): State<Arc<App>>, method: Method, uri: Uri) -> Res
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/v1/health", routing::get(health))
+        .route("/v1/health/engines", routing::get(health_engines))
         .route("/v1/teams", routing::get(get_teams).put(put_teams))
         .route("/v1/bots/{name}/transcript", routing::get(transcript))
         .route("/v1/bots/{name}/sessions", routing::get(sessions))
@@ -752,6 +779,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bots/{name}/start", routing::post(start))
         .route("/v1/bots/{name}/stop", routing::post(stop))
         .route("/v1/bots/{name}/messages", routing::post(send))
+        .route("/v1/logs", routing::get(logs))
         .route("/v1/bots/{name}/keys", routing::post(keys))
         .route("/v1/bots/{name}/interrupt", routing::post(interrupt))
         .route("/v1/bots/{name}/resize", routing::post(resize))

@@ -78,7 +78,14 @@ async fn a_new_database_gets_every_file_once_and_opens_again() {
             )
         })
         .collect();
-    assert_eq!(got, [(1, "init".to_owned()), (2, "auth".to_owned())]);
+    assert_eq!(
+        got,
+        [
+            (1, "init".to_owned()),
+            (2, "auth".to_owned()),
+            (3, "logs".to_owned())
+        ]
+    );
     assert_eq!(
         records[0].text("sha256").unwrap(),
         hex(INIT),
@@ -88,11 +95,16 @@ async fn a_new_database_gets_every_file_once_and_opens_again() {
         records[1].text("sha256").unwrap(),
         hex(include_str!("../schema/0002_auth.sql"))
     );
+    assert_eq!(
+        records[2].text("sha256").unwrap(),
+        hex(include_str!("../schema/0003_logs.sql"))
+    );
     for table in [
         "instance_password",
         "machine_clients",
         "web_sessions",
         "audit_log",
+        "logs",
         "bots",
     ] {
         assert_eq!(count(&db, table).await, 0, "{table}");
@@ -122,7 +134,7 @@ async fn a_0_4_database_upgrades_and_keeps_its_rows() {
             .unwrap(),
         5
     );
-    assert_eq!(count(&db, "schema_migrations").await, 2);
+    assert_eq!(count(&db, "schema_migrations").await, 3);
     assert_eq!(count(&db, "machine_clients").await, 0);
 }
 
@@ -141,7 +153,11 @@ async fn refusal(path: &Path, sql: &str) -> String {
 #[tokio::test]
 async fn a_changed_file_is_refused_in_the_old_database_and_in_the_new() {
     let dir = tempfile::tempdir().expect("dir");
-    for (version, file) in [(1, "0001_init.sql"), (2, "0002_auth.sql")] {
+    for (version, file) in [
+        (1, "0001_init.sql"),
+        (2, "0002_auth.sql"),
+        (3, "0003_logs.sql"),
+    ] {
         let path = dir.path().join(format!("v{version}.db"));
         drop(open(&path).await.expect("make"));
         let sql = format!("UPDATE schema_migrations SET sha256 = 'x' WHERE version = {version}");
@@ -164,10 +180,10 @@ async fn a_file_this_zuisd_does_not_have_is_refused() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("zuis.db");
     drop(open(&path).await.expect("make"));
-    let sql = "INSERT INTO schema_migrations (version, name, sha256) VALUES (3, 'later', 'x')";
+    let sql = "INSERT INTO schema_migrations (version, name, sha256) VALUES (4, 'later', 'x')";
     let why = refusal(&path, sql).await;
     assert!(
-        why.contains("0003_later.sql") && why.contains("another version"),
+        why.contains("0004_later.sql") && why.contains("another version"),
         "{why}"
     );
 }
@@ -193,4 +209,78 @@ async fn an_unreadable_row_stops_the_open_and_is_not_an_empty_list() {
     drop(db);
     let failed = open(&path).await.map(|_| ());
     assert!(matches!(failed, Err(DbError::Column(_))), "{failed:?}");
+}
+
+/// What 0.5 made: the first two files.
+async fn make_05(path: &Path) {
+    let db = SqliteDb::open(path).expect("open");
+    let files = [
+        Migration {
+            version: 1,
+            name: "init",
+            sql: INIT,
+        },
+        Migration {
+            version: 2,
+            name: "auth",
+            sql: include_str!("../schema/0002_auth.sql"),
+        },
+    ];
+    assert_eq!(apply(&db, &files).await.expect("0.5"), vec![1, 2]);
+}
+
+fn is_uuid_v4(text: &str) -> bool {
+    let parts: Vec<_> = text.split('-').collect();
+    let lengths: Vec<_> = parts.iter().map(|p| p.len()).collect();
+    lengths == [8, 4, 4, 4, 12]
+        && text.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
+        && !text.chars().any(|c| c.is_ascii_uppercase())
+        && parts[2].starts_with('4')
+        && "89ab".contains(&parts[3][..1])
+}
+
+#[tokio::test]
+async fn a_new_database_and_a_0_5_one_each_get_their_own_epoch() {
+    let dir = tempfile::tempdir().expect("dir");
+    let new = dir.path().join("new.db");
+    let old = dir.path().join("old.db");
+    drop(open(&new).await.expect("new"));
+    make_05(&old).await;
+    let before = SqliteDb::open(&old).expect("open");
+    let none = "SELECT name FROM sqlite_master WHERE name = 'logs_epoch'";
+    assert!(rows(&before, none).await.is_empty(), "0.5 has no send log");
+    drop(before);
+    let upgraded = open(&old).await.expect("upgrade");
+    let fresh = open(&new).await.expect("again");
+    let epoch_of = |db: SqliteDb| async move {
+        let rows = rows(&db, "SELECT epoch FROM logs_epoch").await;
+        assert_eq!(rows.len(), 1);
+        rows[0].text("epoch").unwrap().to_owned()
+    };
+    let (a, b) = (epoch_of(upgraded).await, epoch_of(fresh).await);
+    assert!(is_uuid_v4(&a), "{a}");
+    assert!(is_uuid_v4(&b), "{b}");
+    assert_ne!(a, b);
+    // Kept at the next open, and the table cannot hold a second row.
+    let again = open(&old).await.expect("again");
+    assert_eq!(zuis_store::logs::epoch(&again).await.unwrap(), a);
+    let second = "INSERT INTO logs_epoch (only, epoch) VALUES (2, 'x')";
+    assert!(again.batch(vec![Stmt::new(second)]).await.is_err());
+}
+
+#[tokio::test]
+async fn the_state_of_a_row_is_not_checked_by_the_table() {
+    let dir = tempfile::tempdir().expect("dir");
+    let db = open(&dir.path().join("zuis.db")).await.expect("open");
+    let row = zuis_store::logs::NewLog {
+        ts: "2026-12-25T10:00:00.000000000Z".into(),
+        via: "none".into(),
+        actor: None,
+        from_bot: None,
+        bot: "ann".into(),
+        text: "hi".into(),
+        state: "from-the-future".into(),
+        error: None,
+    };
+    zuis_store::logs::insert(&db, &row).await.expect("no CHECK");
 }
