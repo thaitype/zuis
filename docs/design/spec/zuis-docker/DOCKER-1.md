@@ -140,8 +140,8 @@ and their runner tokens. This goes in `docs/limitations.md`.
   carries `bot` (`RUNNER-1`).
 - **A token per bot**, as a file in the tokens folder. zuisd adds the file of a bot at its start, so
   a bot can join a running container.
-- **A credential** handed in for a bot that joins later cannot be a new mount; it is a file in a
-  secrets folder of the container, mounted read-only, like the tokens.
+- **A credential** handed in for a bot that joins later cannot be a new mount; it is a file in the
+  container's secrets folder (see where the credential is kept below).
 - **The container lives while any bot is in it.** A start starts the container when it is not
   running. A stop stops the agent, and the container only when no other bot in it is started. `zuis
   rm` removes the bot's token and its record and keeps its home folder; the last bot's `rm` removes
@@ -186,14 +186,21 @@ What was tried in a container:
 | Subscription sign-in | through the token above | a sign-in handed into the container did not work; it is done in the terminal |
 | Not proven | sharing one token for days (expiry, revocation, rate limits), tool use and long sessions | a real key |
 
-## Proposed: handing in the credential
+## Handing in the credential
 
-- One file per profile, which a bot can override with its own, kept in
-  `ZUIS_HOME/node/state/secrets/<profile>/` (folder `0700`, files `0600`).
-- The file is mounted read-only at `/run/secrets/<name>`, and read into the agent's variable right
+- A credential is a file per profile, which a bot can override with its own.
+- The file is mounted read-only into the container, and read into the agent's variable right
   before the agent starts. It is never given with `docker run -e`.
 - This keeps the credential out of `docker inspect`, not from the bot: the agent can read the
   mounted file and its own environment.
+
+## Proposed: where the credential is kept
+
+- The files are kept in `ZUIS_HOME/node/state/secrets/<profile>/` (folder `0700`, files `0600`),
+  and a bot's own in a folder of the bot.
+- A container gets one folder, mounted read-only at `/run/secrets/`, with a file per credential it
+  needs. zuisd adds the file of a bot that joins a running container, since a mount cannot be added
+  to a running container (see several bots above).
 
 ## The image
 

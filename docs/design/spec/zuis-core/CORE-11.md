@@ -238,9 +238,11 @@ A bot cannot change its runtime in 0.7: its home would have to move.
 ## The order of work
 
 1. R1: these specs.
-2. R2: the Local runtime through the adapter, with no change a user can see.
-3. R3: the runner and the Docker runtime.
-4. R4: end-to-end tests and the docs.
+2. Before R2, a throwaway spike by a builder: the adapter and a fake runtime that goes through a
+   runner over a socket pair, without Docker, to see whether the trait is enough.
+3. R2: the Local runtime through the adapter, with no change a user can see.
+4. R3: the runner and the Docker runtime.
+5. R4: end-to-end tests and the docs.
 
 ## Proposed: the active specs that change when this is built
 
