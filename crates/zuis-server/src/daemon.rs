@@ -236,6 +236,38 @@ fn herdr_config(options: &Options, dirs: &Dirs) -> Result<HerdrConfig, StartErro
     })
 }
 
+/// What zuisd says of a runtime at every start (CORE-11).
+pub fn runtime_line(facts: &zuis_core::RuntimeFacts) -> String {
+    use zuis_core::{Availability, UserNamespace};
+    let can = match &facts.availability {
+        Availability::Available => "available".to_owned(),
+        Availability::Unavailable(why) => format!("unavailable ({why})"),
+    };
+    let sandbox = if facts.sandboxed {
+        "sandboxed"
+    } else {
+        "not sandboxed"
+    };
+    let uid = facts.run_as.uid.map_or_else(
+        || "agents run as an unknown uid".to_owned(),
+        |u| format!("agents run as uid {u}"),
+    );
+    let who = match facts.run_as.same_user {
+        Some(true) => ", the user of zuisd",
+        Some(false) => ", not the user of zuisd",
+        None => "",
+    };
+    let namespace = match facts.run_as.user_namespace {
+        UserNamespace::None => "no user namespace",
+        UserNamespace::UsernsRemap => "user namespace remapped",
+        UserNamespace::Rootless => "rootless user namespace",
+    };
+    format!(
+        "runtime {}: {can}, {sandbox}, {uid}{who}, {namespace}",
+        facts.name
+    )
+}
+
 pub struct Daemon {
     pub address: SocketAddr,
     /// How long a shutdown waits for what is running.
@@ -428,16 +460,15 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
         hub.clone(),
     )
     .await;
-    // One line per runtime, always, at the normal level: how a node is set up decides what it
-    // says (CORE-11).
-    if let Some(uid) = zuis_core::Runtime::run_as(&local_runtime).uid {
-        eprintln!("zuisd: local: bots run as uid {uid}, same user as zuisd");
-    }
-    eprintln!("zuisd: {}", docker_runtime.start_line());
     let runtimes = Arc::new(RuntimeSet::new(vec![
         Arc::new(local_runtime),
         Arc::new(docker_runtime),
     ]));
+    // One line per runtime, always, at the normal level: how a node is set up decides what it
+    // says (CORE-11).
+    for facts in runtimes.facts() {
+        eprintln!("zuisd: {}", runtime_line(&facts));
+    }
     let core = Core::new(
         registry.clone(),
         runtimes.clone(),

@@ -94,8 +94,11 @@ pub trait AgentProvider: Send + Sync {
     async fn ask_session(&self, _binding: &Binding, _sent: Option<&str>) -> Option<AgentBinding> {
         None
     }
-    /// The bot is gone: whatever was kept for it can go.
-    async fn forget(&self, _binding: &Binding) {}
+    /// The bot is gone: whatever was kept for it can go. A note says what was
+    /// left behind or could not be removed.
+    async fn forget(&self, _binding: &Binding) -> Option<String> {
+        None
+    }
     async fn transcript(
         &self,
         _binding: &Binding,

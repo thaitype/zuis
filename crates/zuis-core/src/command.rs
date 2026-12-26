@@ -84,6 +84,8 @@ pub enum Command {
         teams: Teams,
     },
     ListProfiles,
+    /// The runtimes of this node, and whether each can be used now.
+    ListRuntimes,
     CreateProfile {
         profile: ProfileName,
         spec: ProfileSpec,
@@ -135,6 +137,8 @@ pub struct BotView {
     pub reason: StatusReason,
     /// The newest of what zuis did with the bot and what its agent last saved.
     pub last_active_at: Option<crate::Timestamp>,
+    /// Where the bot runs.
+    pub runtime: crate::RuntimeFacts,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,13 +156,17 @@ pub enum CommandOutput {
         next: Option<BotName>,
     },
     Profiles(Vec<ProfileInfo>),
+    Runtimes(Vec<crate::RuntimeFacts>),
     ProfileCreated(ProfileInfo),
     ProfileRemoved,
     Stopped {
         bot: BotView,
         detail: Option<String>,
     },
-    Removed,
+    /// The bot is gone. A note says what was left behind, such as a volume.
+    Removed {
+        note: Option<String>,
+    },
     Sent(SendResult),
     KeysSent,
     Resized,

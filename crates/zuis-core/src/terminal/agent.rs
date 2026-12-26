@@ -754,10 +754,10 @@ impl AgentProvider for TerminalAgent {
         None
     }
 
-    async fn forget(&self, binding: &Binding) {
+    async fn forget(&self, binding: &Binding) -> Option<String> {
         let AgentBinding::Terminal(terminal) = &binding.agent;
         let Ok(runtime) = self.runtime(binding) else {
-            return;
+            return None;
         };
         let bot = bot_ref(binding, terminal, config_path(terminal));
         if let Some(store) = self.store(binding).await
@@ -769,11 +769,18 @@ impl AgentProvider for TerminalAgent {
                     .join(format!("{}.jsonl", terminal.label.0)),
             );
         }
-        // What a note says is for R4a to show.
-        let _ = runtime.destroy(&bot).await;
+        // What the runtime could not remove is a note too: the bot is gone all the same.
+        let note = match runtime.destroy(&bot).await {
+            Ok(note) => note,
+            Err(e) => Some(format!(
+                "what the runtime made for it was not removed: {}",
+                e.message
+            )),
+        };
         if let Some(tokens) = &self.tokens {
             tokens.void(&binding.bot).await;
         }
+        note
     }
 
     async fn transcript(&self, binding: &Binding, window: Window) -> Result<Transcript, CoreError> {

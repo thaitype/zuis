@@ -113,6 +113,7 @@ async fn a_folder_that_cannot_be_tightened_leaves_zuisd_running_without_the_sock
             name: "a".into(),
             profile: "claude".into(),
             home: None,
+            runtime: None,
         })
         .await
         .expect("a local bot is made");

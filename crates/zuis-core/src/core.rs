@@ -18,7 +18,7 @@ use crate::name::{BotName, ProfileName};
 use crate::profile::ProfileSpec;
 use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
 use crate::registry::{BotRegistry, ProfileStore};
-use crate::runtime::{NewBot, RuntimeName, RuntimeSet};
+use crate::runtime::{NewBot, RuntimeFacts, RuntimeName, RuntimeSet};
 use crate::sendlog::{LogState, SendLog, SendRecord};
 use crate::status::{SendOutcome, SendResult, StatusReason};
 
@@ -147,6 +147,7 @@ impl Core {
                 Ok(CommandOutput::Teams(stored))
             }
             Command::ListProfiles => Ok(CommandOutput::Profiles(self.profiles.list())),
+            Command::ListRuntimes => Ok(CommandOutput::Runtimes(self.runtimes.facts())),
             Command::CreateProfile { profile, spec } => self.create_profile(&profile, spec),
             Command::RemoveProfile { profile } => self.remove_profile(&profile).await,
         }
@@ -236,6 +237,13 @@ impl Core {
         self.bot_lock(bot).try_lock_owned().ok()
     }
 
+    /// What the runtime of a bot says of itself.
+    fn facts(&self, runtime: &RuntimeName) -> RuntimeFacts {
+        self.runtimes
+            .get(runtime)
+            .map_or_else(|| RuntimeFacts::unknown(runtime.clone()), |r| r.facts())
+    }
+
     async fn view(&self, binding: Binding) -> Result<BotView, CoreError> {
         let reason = match binding.lifecycle {
             // A bot whose container or volume was removed outside zuis is `gone`, started or not.
@@ -255,6 +263,7 @@ impl Core {
         // `None` sorts below every time.
         let last_active_at = binding.last_active_at.max(written);
         Ok(BotView {
+            runtime: self.facts(&binding.runtime),
             binding,
             reason,
             last_active_at,
@@ -279,7 +288,7 @@ impl Core {
         let runtime_name = runtime.unwrap_or_default();
         let runtime = self.runtimes.get(&runtime_name).ok_or_else(|| {
             CoreError::new(
-                ErrorCode::InvalidRequest,
+                ErrorCode::RuntimeUnknown,
                 format!("no runtime {runtime_name}"),
             )
         })?;
@@ -424,6 +433,7 @@ impl Core {
                 let Some(text) = message else {
                     let last_active_at = binding.last_active_at;
                     return Ok(CommandOutput::Bot(BotView {
+                        runtime: self.facts(&binding.runtime),
                         binding,
                         reason,
                         last_active_at,
@@ -437,6 +447,7 @@ impl Core {
                 }
                 let last_active_at = binding.last_active_at;
                 let bot = BotView {
+                    runtime: self.facts(&binding.runtime),
                     binding,
                     reason,
                     last_active_at,
@@ -509,8 +520,8 @@ impl Core {
             return Err(CoreError::new(ErrorCode::EngineFailed, detail));
         }
         self.registry.remove(&bot)?;
-        self.provider(&binding)?.forget(&binding).await;
-        Ok(CommandOutput::Removed)
+        let note = self.provider(&binding)?.forget(&binding).await;
+        Ok(CommandOutput::Removed { note })
     }
 
     async fn interrupt(&self, bot: BotName) -> Result<CommandOutput, CoreError> {

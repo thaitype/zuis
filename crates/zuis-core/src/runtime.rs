@@ -110,6 +110,31 @@ pub trait RunnerTokens: Send + Sync {
     async fn void(&self, bot: &BotName);
 }
 
+/// What a runtime says of itself: for a bot's view and for `GET /v1/runtimes`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeFacts {
+    pub name: RuntimeName,
+    pub sandboxed: bool,
+    pub run_as: RunAs,
+    pub availability: Availability,
+}
+
+impl RuntimeFacts {
+    /// For a bot whose runtime is not in the set: nothing is known of it.
+    pub fn unknown(name: RuntimeName) -> Self {
+        Self {
+            name,
+            sandboxed: false,
+            run_as: RunAs {
+                uid: None,
+                same_user: None,
+                user_namespace: UserNamespace::None,
+            },
+            availability: Availability::Unavailable("this runtime is not configured".into()),
+        }
+    }
+}
+
 /// What a start gives the runtime besides the bot.
 #[derive(Debug, Clone, Default)]
 pub struct StartContext {
@@ -174,6 +199,15 @@ pub trait Runtime: Send + Sync {
     fn has_runner(&self) -> bool {
         false
     }
+    /// What this runtime says of itself now.
+    fn facts(&self) -> RuntimeFacts {
+        RuntimeFacts {
+            name: self.name(),
+            sandboxed: self.sandboxed(),
+            run_as: self.run_as(),
+            availability: self.availability(),
+        }
+    }
     /// What a binding needs before the bot exists.
     fn engine_kind(&self) -> Option<EngineKind>;
 
@@ -225,6 +259,11 @@ impl RuntimeSet {
 
     pub fn get(&self, name: &RuntimeName) -> Option<&Arc<dyn Runtime>> {
         self.0.iter().find(|r| r.name() == *name)
+    }
+
+    /// What each runtime says of itself, in the order of the set.
+    pub fn facts(&self) -> Vec<RuntimeFacts> {
+        self.0.iter().map(|r| r.facts()).collect()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn Runtime>> {

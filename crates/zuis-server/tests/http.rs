@@ -174,6 +174,7 @@ impl Server {
             name: name.into(),
             profile: "claude".into(),
             home: None,
+            runtime: None,
         };
         self.client.create(&bot).await.expect("create");
     }
@@ -824,6 +825,7 @@ async fn profiles_are_made_and_removed_over_http() {
         name: "a".into(),
         profile: "mine".into(),
         home: None,
+        runtime: None,
     };
     s.client.create(&bot).await.expect("a bot of it");
     let code = |failed: Result<(), ClientError>| match failed {

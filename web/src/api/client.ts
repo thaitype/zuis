@@ -91,7 +91,8 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
       unwrap<BotInfo>(client.POST('/v1/bots/{name}/start', { params: at(name), body })),
     stop: (name: string) => unwrap<BotInfo>(client.POST('/v1/bots/{name}/stop', { params: at(name) })),
     remove: (name: string) =>
-      unwrap<void>(client.DELETE('/v1/bots/{name}', { params: { ...at(name), query: { force: true } } })),
+      // 204, or 200 with what the runtime left behind; the page does not show it.
+      unwrap<unknown>(client.DELETE('/v1/bots/{name}', { params: { ...at(name), query: { force: true } } })),
     send: (name: string, text: string) =>
       unwrap<SendResult>(client.POST('/v1/bots/{name}/messages', { params: at(name), body: { text } })),
     interrupt: (name: string) => unwrap<void>(client.POST('/v1/bots/{name}/interrupt', { params: at(name), body: undefined })),

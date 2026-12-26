@@ -200,6 +200,7 @@ async fn t12_it_serves_keeps_state_and_leaves_cleanly() {
         name: "a".into(),
         profile: "claude".into(),
         home: None,
+        runtime: None,
     };
     let created = client.create(&bot).await.expect("create");
     let home = dir.path().join(".zuis/node/bots/a");
@@ -535,6 +536,7 @@ async fn t31_with_auth_off_every_route_is_open_and_writes_are_audited_with_via_n
         name: "a".into(),
         profile: "claude".into(),
         home: None,
+        runtime: None,
     };
     client.create(&bot).await.expect("no credential needed");
     let status: serde_json::Value = reqwest::get(format!("{url}/v1/auth/status"))
@@ -585,6 +587,7 @@ async fn t31_a_home_over_the_secrets_is_refused_and_an_older_bot_with_one_is_war
         name: "x".into(),
         profile: "claude".into(),
         home: Some(path.to_string_lossy().into_owned()),
+        runtime: None,
     };
     // The directories are made at the first start of a zuisd that had none.
     fs::create_dir_all(dir.path().join(".zuis/node/config")).expect("dir");
@@ -939,6 +942,7 @@ async fn t22_a_start_moves_the_files_of_0_5_and_keeps_the_bots_and_the_key() {
         name: "a".into(),
         profile: "claude".into(),
         home: None,
+        runtime: None,
     };
     client.create(&bot).await.expect("create");
     stop(first);
@@ -1080,6 +1084,7 @@ async fn a_path_outside_the_roots_of_a_bot_is_denied_in_zuisd_itself() {
             name: name.into(),
             profile: "claude".into(),
             home: None,
+            runtime: None,
         };
         client.create(&bot).await.expect("create");
     }
@@ -1164,4 +1169,29 @@ fn a_state_folder_open_to_others_is_made_private_and_zuisd_starts() {
     assert_eq!(mode, 0o700);
     assert_eq!(said.matches("made it 0700").count(), 1, "{said}");
     assert!(!said.contains("with a runner are unavailable"), "{said}");
+}
+
+/// Every start says what each runtime is: whether it can be used, whether it
+/// is sandboxed, and who the agents run as (CORE-11).
+#[test]
+fn every_start_says_what_each_runtime_is() {
+    let dir = tempfile::tempdir().expect("dir");
+    for _ in 0..2 {
+        let mut child = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+        started(&mut child).expect("start");
+        let said = stopped(child);
+        let lines: Vec<&str> = said
+            .lines()
+            .filter(|l| l.starts_with("zuisd: runtime local:"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{said}");
+        let uid = rustix::process::geteuid().as_raw();
+        assert_eq!(
+            lines[0],
+            format!(
+                "zuisd: runtime local: available, not sandboxed, agents run as uid {uid}, the user of zuisd, no user namespace"
+            ),
+            "{said}"
+        );
+    }
 }

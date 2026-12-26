@@ -34,7 +34,7 @@ pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, Termin
 pub use registry::{BotRegistry, HomeMaker, ProfileStore};
 pub use runtime::{
     AgentEnv, Availability, BotRef, NewBot, Provisioned, RunAs, RunnerToken, RunnerTokens, Runtime,
-    RuntimeName, RuntimeSet, RuntimeStatus, StartContext, UserNamespace,
+    RuntimeFacts, RuntimeName, RuntimeSet, RuntimeStatus, StartContext, UserNamespace,
 };
 pub use sendlog::{LogState, SendLog, SendRecord, sender_text};
 pub use status::{BotStatus, Delivery, SendOutcome, SendResult, StatusReason};

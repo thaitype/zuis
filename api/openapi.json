@@ -759,8 +759,18 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "Removed; the detail says what was left behind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotRemoved"
+                }
+              }
+            }
+          },
           "204": {
-            "description": ""
+            "description": "Removed, and nothing was left behind"
           },
           "default": {
             "description": "",
@@ -1504,6 +1514,34 @@
         }
       }
     },
+    "/v1/runtimes": {
+      "get": {
+        "tags": [],
+        "operationId": "runtimes",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/teams": {
       "get": {
         "tags": [],
@@ -1779,6 +1817,9 @@
           "provider",
           "kind",
           "agent",
+          "runtime",
+          "sandboxed",
+          "run_as",
           "status",
           "reason",
           "epoch",
@@ -1856,6 +1897,18 @@
             "$ref": "#/components/schemas/StatusReason",
             "description": "The detail behind `status`."
           },
+          "run_as": {
+            "$ref": "#/components/schemas/RunAsInfo",
+            "description": "Who the agent runs as."
+          },
+          "runtime": {
+            "type": "string",
+            "description": "Where the bot runs: `local` or `docker`."
+          },
+          "sandboxed": {
+            "type": "boolean",
+            "description": "Whether the runtime keeps the agent from the rest of the machine."
+          },
           "sent": {
             "oneOf": [
               {
@@ -1890,6 +1943,19 @@
               "null"
             ],
             "description": "Pass as `after` to get the next page."
+          }
+        }
+      },
+      "BotRemoved": {
+        "type": "object",
+        "description": "The answer to a remove that left something behind.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string",
+            "description": "What was left, such as the name of a kept volume."
           }
         }
       },
@@ -1986,6 +2052,13 @@
           },
           "profile": {
             "type": "string"
+          },
+          "runtime": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the bot runs: `local` (the default) or `docker`. A `home` can be\nnamed only with `local`."
           }
         },
         "additionalProperties": false
@@ -2403,6 +2476,84 @@
           }
         },
         "additionalProperties": false
+      },
+      "RunAsInfo": {
+        "type": "object",
+        "description": "Who an agent runs as, as its runtime knows it.",
+        "required": [
+          "uid",
+          "same_user",
+          "user_namespace"
+        ],
+        "properties": {
+          "same_user": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether it is the user of zuisd, or `null` if that is not known."
+          },
+          "uid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The user id, or `null` while it is not known.",
+            "minimum": 0
+          },
+          "user_namespace": {
+            "type": "string",
+            "description": "`none`, `userns_remap` or `rootless`: whether the agent's user is mapped\naway from the users of the machine."
+          }
+        }
+      },
+      "RuntimeInfo": {
+        "type": "object",
+        "description": "A place where bots can run.",
+        "required": [
+          "name",
+          "sandboxed",
+          "run_as",
+          "available"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "Whether a bot can be made or started there now."
+          },
+          "name": {
+            "type": "string",
+            "description": "`local` or `docker`."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why not, when it is not available."
+          },
+          "run_as": {
+            "$ref": "#/components/schemas/RunAsInfo"
+          },
+          "sandboxed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RuntimeList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeInfo"
+            }
+          }
+        }
       },
       "Screen": {
         "type": "object",

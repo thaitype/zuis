@@ -94,6 +94,7 @@ async fn t16_a_bot_over_http() {
         name: "a".into(),
         profile: "stand-in".into(),
         home: None,
+        runtime: None,
     };
     client.create(&bot).await.expect("create");
     let started = client

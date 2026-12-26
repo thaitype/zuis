@@ -428,11 +428,21 @@ impl Client {
     }
 
     /// The home of the bot is kept.
-    pub async fn remove(&self, name: &str, force: bool) -> Result<(), ClientError> {
+    /// What the remove left behind, if it left something (a kept volume).
+    pub async fn remove(&self, name: &str, force: bool) -> Result<Option<String>, ClientError> {
         let request = self.request(Method::DELETE, &["v1", "bots", name])?;
-        Self::answer(request.query(&[("force", force)]))
-            .await
-            .map(drop)
+        let response = Self::answer(request.query(&[("force", force)])).await?;
+        if response.status() == reqwest::StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        let body = response.text().await.map_err(transport)?;
+        serde_json::from_str::<BotRemoved>(&body)
+            .map(|removed| Some(removed.detail))
+            .map_err(|e| ClientError::Lost(e.to_string()))
+    }
+
+    pub fn runtimes(&self) -> Call<RuntimeList> {
+        Call::new(self.request(Method::GET, &["v1", "runtimes"]))
     }
 
     pub fn send(&self, name: &str, text: &str) -> Call<SendResult> {
