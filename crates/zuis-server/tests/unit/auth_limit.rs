@@ -9,3 +9,13 @@ fn names_made_up_by_a_caller_do_not_grow_the_table_without_end() {
     }
     assert!(a.clients.len() <= MAX_KEPT);
 }
+
+#[test]
+fn without_a_cap_the_tries_taken_do_not_grow() {
+    let mut a = Attempts::default();
+    let now = Instant::now();
+    for _ in 0..10_000 {
+        a.take("c", now).unwrap();
+    }
+    assert!(a.taken.is_empty());
+}

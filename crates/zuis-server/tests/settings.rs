@@ -54,3 +54,48 @@ fn t21_anything_else_is_refused_naming_the_variable() {
         );
     }
 }
+
+mod tries_per_minute {
+    use std::fs;
+
+    use zuis_server::config::load_tries_per_minute;
+
+    fn load(text: Option<&str>) -> Result<Option<usize>, String> {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("config.toml");
+        if let Some(text) = text {
+            fs::write(&path, text).expect("write");
+        }
+        load_tries_per_minute(&path).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn left_out_means_no_limit() {
+        assert_eq!(load(None), Ok(None));
+        assert_eq!(load(Some("")), Ok(None));
+        assert_eq!(load(Some("[auth]\n")), Ok(None));
+        assert_eq!(
+            load(Some("[profiles.x]\nkind = \"grok\"\ncommand = \"grok\"\n")),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn a_whole_number_of_one_or_more_is_the_limit() {
+        assert_eq!(load(Some("[auth]\ntries_per_minute = 30\n")), Ok(Some(30)));
+        assert_eq!(load(Some("[auth]\ntries_per_minute = 1\n")), Ok(Some(1)));
+    }
+
+    #[test]
+    fn zero_or_a_bad_value_is_refused_naming_the_field() {
+        for bad in ["0", "-3", "\"30\"", "1.5", "true", "[]"] {
+            let error = load(Some(&format!("[auth]\ntries_per_minute = {bad}\n"))).unwrap_err();
+            assert!(error.contains("auth.tries_per_minute"), "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_field_of_auth_is_refused() {
+        assert!(load(Some("[auth]\ntries = 3\n")).is_err());
+    }
+}

@@ -20,7 +20,7 @@ use crate::auth::files::read_secret_file;
 use crate::auth::oidc::Oidc;
 use crate::auth::oidc::idp::{FILE as JWKS_FILE, Idp, Pacing, Settings as IdpSettings, keep_fresh};
 use crate::auth::{Auth, start_local};
-use crate::config::{ConfigError as ProfilesError, load_profiles};
+use crate::config::{ConfigError as ProfilesError, load_profiles, load_tries_per_minute};
 use crate::home::HomeDirs;
 use crate::http::{App, HostRule, Ui, router};
 use crate::logs::Logs;
@@ -277,7 +277,9 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     let herdr = herdr_config(options, dirs)?;
     move_files(&dirs.old, &mut |line| eprintln!("zuisd: {line}"))?;
     let kinds = kinds(&dirs.state);
-    let profiles = load_profiles(&dirs.config.join("config.toml"), &kinds, &dirs.user_home)?;
+    let config_file = dirs.config.join("config.toml");
+    let profiles = load_profiles(&config_file, &kinds, &dirs.user_home)?;
+    let tries_per_minute = load_tries_per_minute(&config_file)?;
     let base = ProfileBase {
         fixed: profiles,
         kinds: kinds.clone(),
@@ -312,7 +314,8 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     }
     .with_state(dirs.state.clone())
     .with_insecure_http(options.auth.allow_insecure_http)
-    .with_local(options.auth.local);
+    .with_local(options.auth.local)
+    .with_tries_per_minute(tries_per_minute);
     if let (true, Some(config), Some(public)) = (
         options.auth.enabled,
         &options.auth.oidc,

@@ -151,6 +151,15 @@ impl Auth {
         self
     }
 
+    /// `[auth] tries_per_minute` of `config.toml`: at most this many tries in
+    /// a minute in all. `None`: no cap.
+    pub fn with_tries_per_minute(self, cap: Option<usize>) -> Self {
+        if let Some(on) = &self.on {
+            *lock(&on.attempts) = Attempts::with_cap(cap);
+        }
+        self
+    }
+
     /// `ZUIS_AUTH_LOCAL=false`: no password and no tokens of zuisd.
     pub fn with_local(mut self, local: bool) -> Self {
         if let Some(on) = &mut self.on {

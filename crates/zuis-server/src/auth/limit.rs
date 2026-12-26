@@ -1,7 +1,8 @@
 //! The attempts limit for client secrets (SERVER-5). Each failed try of a
-//! client makes its next wait longer, from 1 second doubling to 60, and at
-//! most 30 tries a minute are taken in all. Addresses are not used: behind a
-//! proxy they are all the proxy's.
+//! client makes its next wait longer, from 1 second doubling to 60. That wait
+//! is always on. A cap on the tries of all clients in a minute is on only if
+//! `config.toml` sets one. Addresses are not used: behind a proxy they are all
+//! the proxy's.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -9,7 +10,6 @@ use std::time::{Duration, Instant};
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 const WINDOW: Duration = Duration::from_secs(60);
-const PER_WINDOW: usize = 30;
 /// A client that has not failed for this long starts again at 1 second.
 const FORGET: Duration = Duration::from_secs(600);
 /// Failures are kept per name a caller made up, so there must be a bound.
@@ -24,12 +24,22 @@ struct Failures {
 #[derive(Default)]
 pub struct Attempts {
     clients: HashMap<String, Failures>,
+    /// The tries of the last minute; kept only while there is a `cap`.
     taken: VecDeque<Instant>,
+    /// Tries a minute in all, or none.
+    cap: Option<usize>,
 }
 
 impl Attempts {
+    pub fn with_cap(cap: Option<usize>) -> Self {
+        Self {
+            cap,
+            ..Self::default()
+        }
+    }
+
     /// Asks to try `client`. `Err` holds how long to wait; such an answer is
-    /// not a try. `Ok` takes one of the tries of the minute.
+    /// not a try. `Ok` takes one of the tries of the minute, if there is a cap.
     pub fn take(&mut self, client: &str, now: Instant) -> Result<(), Duration> {
         while self
             .taken
@@ -43,7 +53,10 @@ impl Attempts {
         {
             return Err(failures.wait_until - now);
         }
-        if self.taken.len() >= PER_WINDOW {
+        let Some(cap) = self.cap else {
+            return Ok(());
+        };
+        if self.taken.len() >= cap {
             // The oldest try leaves the minute first.
             let first = self.taken.front().copied().unwrap_or(now);
             return Err((first + WINDOW)

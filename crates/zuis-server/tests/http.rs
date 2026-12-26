@@ -69,6 +69,17 @@ async fn serve_all(
     public: Option<&str>,
     warn_size: u64,
 ) -> Server {
+    serve_full(dir, files, public, warn_size, None).await
+}
+
+/// `cap` is `[auth] tries_per_minute` of `config.toml`.
+async fn serve_full(
+    dir: tempfile::TempDir,
+    files: Option<&[(&str, &str)]>,
+    public: Option<&str>,
+    warn_size: u64,
+    cap: Option<usize>,
+) -> Server {
     let engine = Arc::new(FakeEngine::default());
     let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new(dir.path().join("logs")))]);
     let profiles = builtin_profiles(&kinds).expect("profiles");
@@ -92,7 +103,9 @@ async fn serve_all(
     // Signed here, not asked for, so that no try of the attempts limit is used.
     let claims = zuis_server::auth::jwt::Claims::new("local", 1, now(), "test".into());
     let token = zuis_server::auth::jwt::sign(&local.key, &claims);
-    let auth = Auth::on(local.key, registry.db()).with_state(dir.path().join("state"));
+    let auth = Auth::on(local.key, registry.db())
+        .with_state(dir.path().join("state"))
+        .with_tries_per_minute(cap);
     let db = registry.db();
     let said = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let lines = Arc::clone(&said);
@@ -1467,8 +1480,8 @@ async fn t30_a_wrong_secret_makes_the_next_try_wait() {
 }
 
 #[tokio::test]
-async fn t30_thirty_tries_a_minute_are_taken_in_all() {
-    let s = serve().await;
+async fn t30_with_a_cap_the_tries_of_a_minute_are_taken_in_all() {
+    let s = serve_full(tempfile::tempdir().expect("dir"), None, None, 0, Some(30)).await;
     for i in 0..30 {
         // A new name each time, so that no client waits on its own.
         let body = format!("grant_type=client_credentials&client_id=c{i}&client_secret=x");
@@ -1480,6 +1493,45 @@ async fn t30_thirty_tries_a_minute_are_taken_in_all() {
         (status.as_u16(), body["error"]["code"].as_str()),
         (429, Some("too_many_attempts"))
     );
+}
+
+#[tokio::test]
+async fn t30_without_a_cap_a_hundred_good_token_requests_work() {
+    let s = serve().await;
+    for i in 0..100 {
+        let (status, _, _) = s.token_request(&[], &s.form()).await;
+        assert_eq!(status, StatusCode::OK, "{i}");
+    }
+}
+
+#[tokio::test]
+async fn t30_with_the_cap_set_the_31st_good_token_request_is_429() {
+    let s = serve_full(tempfile::tempdir().expect("dir"), None, None, 0, Some(30)).await;
+    for i in 0..30 {
+        let (status, _, _) = s.token_request(&[], &s.form()).await;
+        assert_eq!(status, StatusCode::OK, "{i}");
+    }
+    let (status, body, _) = s.token_request(&[], &s.form()).await;
+    assert_eq!(
+        (status.as_u16(), body["error"]["code"].as_str()),
+        (429, Some("too_many_attempts"))
+    );
+}
+
+#[tokio::test]
+async fn t30_wrong_secrets_wait_with_the_cap_and_without_it() {
+    for cap in [None, Some(30)] {
+        let s = serve_full(tempfile::tempdir().expect("dir"), None, None, 0, cap).await;
+        let wrong = "grant_type=client_credentials&client_id=local&client_secret=x";
+        let (status, _, _) = s.token_request(&[], wrong).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{cap:?}");
+        let (status, body, _) = s.token_request(&[], &s.form()).await;
+        assert_eq!(
+            (status.as_u16(), body["error"]["code"].as_str()),
+            (429, Some("too_many_attempts")),
+            "{cap:?}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -58,8 +58,8 @@ fn a_success_or_a_long_quiet_starts_again_at_one_second() {
 }
 
 #[test]
-fn thirty_tries_a_minute_in_all_whoever_tries() {
-    let mut a = Attempts::default();
+fn with_a_cap_thirty_tries_a_minute_in_all_whoever_tries() {
+    let mut a = Attempts::with_cap(Some(30));
     let now = Instant::now();
     for i in 0..30 {
         a.take(&format!("c{i}"), now).unwrap();
@@ -68,4 +68,23 @@ fn thirty_tries_a_minute_in_all_whoever_tries() {
     assert!(wait <= secs(60) && wait >= secs(1));
     assert!(a.take("fresh", now + secs(59)).is_err());
     assert!(a.take("fresh", now + secs(60)).is_ok());
+}
+
+#[test]
+fn without_a_cap_there_is_no_limit_and_nothing_is_kept() {
+    let mut a = Attempts::default();
+    let now = Instant::now();
+    for i in 0..1000 {
+        a.take(&format!("c{i}"), now).unwrap();
+        assert!(a.take("same", now).is_ok());
+    }
+}
+
+#[test]
+fn without_a_cap_the_wait_after_a_wrong_secret_stays() {
+    let mut a = Attempts::default();
+    let now = Instant::now();
+    a.take("c", now).unwrap();
+    a.failed("c", now);
+    assert_eq!(a.take("c", now).unwrap_err(), secs(1));
 }
