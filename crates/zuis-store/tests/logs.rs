@@ -400,12 +400,18 @@ async fn the_epoch_is_one_value_and_the_size_is_in_bytes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rows_are_readable_in_the_order_of_their_ids_while_many_are_written() {
     let (db, _dir) = db().await;
+    // Later rows get earlier times, so that the order of ids is not the order
+    // of times: a reader must go by id.
+    let clock = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let writers: Vec<_> = (0..8)
         .map(|w| {
             let db = db.clone();
+            let clock = Arc::clone(&clock);
             tokio::spawn(async move {
                 for i in 0..25 {
+                    let tick = clock.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     let mut r = row(1);
+                    r.ts = format!("2026-12-25T10:00:00.{:09}Z", 999_999 - tick);
                     r.text = format!("w{w}-{i}");
                     insert(&*db, &r).await.unwrap();
                 }
