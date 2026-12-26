@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight, Copy, Cpu, User } from 'lucide-react'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
+import { BotMark } from '@/components/BotMark'
 import { senderKind, senderName, type LogEntry } from '@/lib/logs'
 import { cn } from '@/lib/utils'
 
@@ -34,11 +35,7 @@ export function Face({ entry, bot }: { entry?: LogEntry; bot?: string }) {
   }
   if (kind === 'bot' || bot) {
     const name = bot ?? entry?.from_bot ?? '?'
-    return (
-      <span title={entry ? 'bot' : undefined} className={cn(base, 'rounded-full bg-raised text-accent-ink')}>
-        {name[0].toUpperCase()}
-      </span>
-    )
+    return <BotMark name={name} title={entry ? 'bot' : undefined} />
   }
   const name = entry ? senderName(entry) : '?'
   return (

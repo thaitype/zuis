@@ -34,6 +34,8 @@ export const bots = (): BotInfo[] => [
   makeBot('scout', 'idle', 'ready', { last_active_at: ago(4_000), kind: 'grok', profile: 'grok' }),
   makeBot('helper', 'created', 'created'),
   makeBot('old-scraper', 'stopped', 'stopped', { last_active_at: ago(90_000) }),
+  // A name of 31 characters, for the chat and the logs at a phone's width.
+  makeBot('release-notes-and-changelog-bot', 'idle', 'ready', { last_active_at: ago(7_000) }),
 ]
 
 export const profiles = (): ProfileInfo[] => [
@@ -77,6 +79,16 @@ export function transcript(): Turn[] {
     ),
     turn('event', 240, 'Background task finished'),
     turn('human', 60, 'Read the timeout from the config, please.'),
+    // Messages from other bots (C10): one run, a code block, another bot, a long name and a removed bot.
+    turn('human', 50, '<sender>planner</sender>\nThe plan is ready. Start with the timeout.'),
+    turn('human', 49, '<sender>planner</sender>\nThe change is in `send.rs`:\n\n```rust\nlet timeout = config.timeout.unwrap_or(Duration::from_secs(30)); // read once at start, never again\n```'),
+    turn('agent', 45, 'Done: the timeout comes from the config.'),
+    turn('human', 40, '<sender>reviewer-1</sender>\nLooks good. One thing: log the value that was read.'),
+    turn('human', 30, '<sender>release-notes-and-changelog-bot</sender>\nThe changelog has a line for this.'),
+    // The widest letters at the longest name: the name is cut at a phone's width.
+    turn('human', 25, `<sender>${'m'.repeat(32)}</sender>\nMy name does not fit.`),
+    turn('human', 20, '<sender>retired-checker</sender>\nThis check passed before I was removed.'),
+    turn('human', 10, '&lt;sender>planner</sender>\nA person typed this tag, so it stays a person\'s message.'),
   ]
 }
 
