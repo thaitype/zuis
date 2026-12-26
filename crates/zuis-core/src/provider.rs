@@ -78,7 +78,7 @@ pub trait AgentProvider: Send + Sync {
     ) -> Result<ScreenText, CoreError>;
 
     /// The record to keep if the agent has turned to another conversation.
-    fn follow(&self, _binding: &Binding) -> Option<AgentBinding> {
+    async fn follow(&self, _binding: &Binding) -> Option<AgentBinding> {
         None
     }
     /// The record to keep once a running agent was asked which conversation it
@@ -88,7 +88,7 @@ pub trait AgentProvider: Send + Sync {
         None
     }
     /// The bot is gone: whatever was kept for it can go.
-    fn forget(&self, _binding: &Binding) {}
+    async fn forget(&self, _binding: &Binding) {}
     async fn transcript(
         &self,
         _binding: &Binding,
@@ -101,7 +101,7 @@ pub trait AgentProvider: Send + Sync {
         Ok(TranscriptStamp::default())
     }
     /// When the agent last saved something of the conversation it is in.
-    fn last_write(&self, _binding: &Binding) -> Option<crate::Timestamp> {
+    async fn last_write(&self, _binding: &Binding) -> Option<crate::Timestamp> {
         None
     }
     async fn sessions(&self, _binding: &Binding) -> Result<Vec<SessionSummary>, CoreError> {

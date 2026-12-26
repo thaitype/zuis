@@ -15,7 +15,7 @@ pub use engine::{
 };
 pub use kind::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, HookLog, KindTable, Launch, LaunchInput,
-    ProfileRules, RefusedKey, SessionQuery, SessionStore, Where,
+    OwnedWhere, ProfileRules, RefusedKey, SessionQuery, SessionStore, Where, blocking,
 };
 pub use profiles::{ProfileError, builtin_profiles, resolve_profile};
 pub use text::{Cleaned, clean_text};

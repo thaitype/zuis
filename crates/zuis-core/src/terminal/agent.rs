@@ -87,15 +87,6 @@ const STATUS_LINES: u16 = 100;
 /// Screen lines kept with a failed start.
 const FAILURE_LINES: u16 = 200;
 
-/// For reading files that may be large.
-async fn blocking<T: Send + 'static>(
-    read: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, CoreError> {
-    tokio::task::spawn_blocking(read)
-        .await
-        .map_err(|e| CoreError::new(ErrorCode::Internal, e.to_string()))
-}
-
 fn engine_error(error: EngineError) -> CoreError {
     let code = match error {
         EngineError::Unavailable(_)
@@ -425,14 +416,20 @@ impl AgentProvider for TerminalAgent {
         if mode == StartMode::Continue
             && let Some(store) = kind.sessions()
         {
-            let log = store.hook_log().and_then(|h| h.read(&terminal.label.0));
+            let log = match store.hook_log() {
+                Some(hook) => hook.read(&terminal.label.0).await,
+                None => None,
+            };
             let stored = terminal.agent_session.as_deref();
-            let id = store.resumable(at, log.as_deref(), stored).ok_or_else(|| {
-                CoreError::new(
-                    ErrorCode::NoSession,
-                    "there is no saved session to continue",
-                )
-            })?;
+            let id = store
+                .resumable(at, log.as_deref(), stored)
+                .await
+                .ok_or_else(|| {
+                    CoreError::new(
+                        ErrorCode::NoSession,
+                        "there is no saved session to continue",
+                    )
+                })?;
             terminal.agent_session = Some(id);
         }
         let new_id = uuid::Uuid::new_v4().to_string();
@@ -457,7 +454,10 @@ impl AgentProvider for TerminalAgent {
             }
         }
         if let StartMode::Resume(id) = &mode {
-            let found = kind.sessions().is_some_and(|s| s.exists(at, id.as_str()));
+            let found = match kind.sessions() {
+                Some(store) => store.exists(at, id.as_str()).await,
+                None => false,
+            };
             if !found {
                 return Err(CoreError::new(
                     ErrorCode::SessionNotFound,
@@ -511,7 +511,7 @@ impl AgentProvider for TerminalAgent {
             argv,
         };
         if let Some(log) = kind.sessions().and_then(|s| s.hook_log()) {
-            log.clear(&terminal.label.0).map_err(|e| {
+            log.clear(&terminal.label.0).await.map_err(|e| {
                 CoreError::new(
                     ErrorCode::Internal,
                     format!("cannot make the hook log: {e}"),
@@ -564,7 +564,7 @@ impl AgentProvider for TerminalAgent {
         })
     }
 
-    fn follow(&self, binding: &Binding) -> Option<AgentBinding> {
+    async fn follow(&self, binding: &Binding) -> Option<AgentBinding> {
         let (terminal, _) = self.terminal(binding).ok()?;
         let kind = self.kind_of(binding)?;
         // What such a program last answered stands once it is stopped.
@@ -572,12 +572,16 @@ impl AgentProvider for TerminalAgent {
             return None;
         }
         let store = kind.sessions()?;
-        let log = store.hook_log().and_then(|h| h.read(&terminal.label.0));
+        let log = match store.hook_log() {
+            Some(hook) => hook.read(&terminal.label.0).await,
+            None => None,
+        };
         let at = Where {
             config_dir: config_path(terminal),
             home: &binding.home,
         };
-        let session = store.current(at, log.as_deref(), terminal.agent_session.as_deref())?;
+        let stored = terminal.agent_session.as_deref();
+        let session = store.current(at, log.as_deref(), stored).await?;
         (terminal.agent_session.as_ref() != Some(&session)).then(|| {
             AgentBinding::Terminal(TerminalBinding {
                 agent_session: Some(session),
@@ -586,14 +590,14 @@ impl AgentProvider for TerminalAgent {
         })
     }
 
-    fn last_write(&self, binding: &Binding) -> Option<Timestamp> {
+    async fn last_write(&self, binding: &Binding) -> Option<Timestamp> {
         let (terminal, _) = self.terminal(binding).ok()?;
         let at = Where {
             config_dir: Some(config_path(terminal)?),
             home: &binding.home,
         };
         let id = terminal.agent_session.as_ref()?;
-        let (_, at) = self.store(binding)?.stamp(at, id)?;
+        let (_, at) = self.store(binding)?.stamp(at, id).await?;
         Some(at.into())
     }
 
@@ -646,20 +650,19 @@ impl AgentProvider for TerminalAgent {
         None
     }
 
-    fn forget(&self, binding: &Binding) {
+    async fn forget(&self, binding: &Binding) {
         let AgentBinding::Terminal(terminal) = &binding.agent;
         if let Some(log) = self.store(binding).and_then(|s| s.hook_log()) {
-            log.remove(&terminal.label.0);
+            log.remove(&terminal.label.0).await;
         }
     }
 
     async fn transcript(&self, binding: &Binding, window: Window) -> Result<Transcript, CoreError> {
         let (terminal, _) = self.terminal(binding)?;
-        let kind = self
+        let store = self
             .kind_of(binding)
-            .filter(|kind| kind.sessions().is_some())
-            .ok_or_else(|| unsupported("a transcript of this kind of agent"))?
-            .clone();
+            .and_then(|kind| kind.sessions())
+            .ok_or_else(|| unsupported("a transcript of this kind of agent"))?;
         let session_id = terminal.agent_session.clone();
         let (Some(config), Some(id)) = (&terminal.config_dir, session_id.clone()) else {
             return Ok(Transcript {
@@ -668,18 +671,13 @@ impl AgentProvider for TerminalAgent {
             });
         };
         let config = PathBuf::from(&config.path);
-        let home = binding.home.clone();
-        blocking(move || {
-            let at = Where {
-                config_dir: Some(&config),
-                home: &home,
-            };
-            let store = kind.sessions().expect("filtered above");
-            let mut transcript = store.transcript(at, &id, window)?;
-            transcript.session_id = session_id;
-            Ok(transcript)
-        })
-        .await?
+        let at = Where {
+            config_dir: Some(&config),
+            home: &binding.home,
+        };
+        let mut transcript = store.transcript(at, &id, window).await?;
+        transcript.session_id = session_id;
+        Ok(transcript)
     }
 
     async fn transcript_stamp(&self, binding: &Binding) -> Result<TranscriptStamp, CoreError> {
@@ -694,7 +692,7 @@ impl AgentProvider for TerminalAgent {
                     config_dir: Some(config),
                     home: &binding.home,
                 };
-                store.stamp(at, id)
+                store.stamp(at, id).await
             }
             _ => None,
         };
@@ -703,27 +701,23 @@ impl AgentProvider for TerminalAgent {
 
     async fn sessions(&self, binding: &Binding) -> Result<Vec<SessionSummary>, CoreError> {
         let (terminal, _) = self.terminal(binding)?;
-        let kind = self
+        let store = self
             .kind_of(binding)
-            .filter(|kind| kind.sessions().is_some())
-            .ok_or_else(|| unsupported("the sessions of this kind of agent"))?
-            .clone();
-        let Some(config) = config_path(terminal).map(Path::to_owned) else {
+            .and_then(|kind| kind.sessions())
+            .ok_or_else(|| unsupported("the sessions of this kind of agent"))?;
+        let Some(config) = config_path(terminal) else {
             return Ok(Vec::new());
         };
-        let (home, active) = (binding.home.clone(), terminal.agent_session.clone());
-        blocking(move || {
-            let at = Where {
-                config_dir: Some(&config),
-                home: &home,
-            };
-            let mut found = kind.sessions().map(|s| s.list(at)).unwrap_or_default();
-            for session in &mut found {
-                session.is_active = active.as_ref() == Some(&session.id);
-            }
-            found
-        })
-        .await
+        let at = Where {
+            config_dir: Some(config),
+            home: &binding.home,
+        };
+        let active = terminal.agent_session.as_ref();
+        let mut found = store.list(at).await;
+        for session in &mut found {
+            session.is_active = active == Some(&session.id);
+        }
+        Ok(found)
     }
 
     fn check_message(&self, text: &str) -> Result<(), CoreError> {

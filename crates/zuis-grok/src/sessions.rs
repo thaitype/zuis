@@ -3,13 +3,14 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use async_trait::async_trait;
 use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
-use zuis_core::terminal::{SessionStore, Where};
+use zuis_core::terminal::{SessionStore, Where, blocking};
 use zuis_core::{CoreError, SessionSummary, Transcript, Window};
 
 use crate::transcript;
@@ -173,7 +174,63 @@ fn time_name(at: OffsetDateTime) -> String {
     format!("{date} {hour:02}:{minute:02}")
 }
 
-impl SessionStore for Store {
+/// What the kind offers the core: the store, asked without blocking.
+#[derive(Default, Clone)]
+pub(crate) struct Sessions {
+    store: Arc<Store>,
+}
+
+#[async_trait]
+impl SessionStore for Sessions {
+    async fn exists(&self, at: Where<'_>, id: &str) -> bool {
+        let (store, at, id) = (self.store.clone(), at.to_owned(), id.to_owned());
+        blocking(move || store.exists(at.as_where(), &id)).await
+    }
+
+    async fn list(&self, at: Where<'_>) -> Vec<SessionSummary> {
+        let (store, at) = (self.store.clone(), at.to_owned());
+        blocking(move || store.list(at.as_where())).await
+    }
+
+    async fn transcript(
+        &self,
+        at: Where<'_>,
+        id: &str,
+        window: Window,
+    ) -> Result<Transcript, CoreError> {
+        let (store, at, id) = (self.store.clone(), at.to_owned(), id.to_owned());
+        blocking(move || store.transcript(at.as_where(), &id, window)).await
+    }
+
+    async fn stamp(&self, at: Where<'_>, id: &str) -> Option<Stamp> {
+        let (store, at, id) = (self.store.clone(), at.to_owned(), id.to_owned());
+        blocking(move || store.stamp(at.as_where(), &id)).await
+    }
+
+    async fn current(
+        &self,
+        at: Where<'_>,
+        log: Option<&str>,
+        stored: Option<&str>,
+    ) -> Option<String> {
+        let (store, at) = (self.store.clone(), at.to_owned());
+        let (log, stored) = (log.map(str::to_owned), stored.map(str::to_owned));
+        blocking(move || store.current(at.as_where(), log.as_deref(), stored.as_deref())).await
+    }
+
+    async fn resumable(
+        &self,
+        at: Where<'_>,
+        log: Option<&str>,
+        stored: Option<&str>,
+    ) -> Option<String> {
+        let (store, at) = (self.store.clone(), at.to_owned());
+        let (log, stored) = (log.map(str::to_owned), stored.map(str::to_owned));
+        blocking(move || store.resumable(at.as_where(), log.as_deref(), stored.as_deref())).await
+    }
+}
+
+impl Store {
     fn exists(&self, at: Where, id: &str) -> bool {
         self.find(at, id).is_some()
     }

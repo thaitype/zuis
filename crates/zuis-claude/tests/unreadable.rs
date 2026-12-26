@@ -25,7 +25,12 @@ fn a_missing_file_has_no_turns_and_an_unreadable_one_is_an_error() {
         home: &home,
     };
     let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    let read = || store.transcript(at, id, Window::default());
+    let read = || {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .block_on(store.transcript(at, id, Window::default()))
+    };
 
     assert_eq!(read().expect("nothing yet").total, 0);
     // In the file's place, something that is not one.

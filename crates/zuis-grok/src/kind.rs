@@ -5,14 +5,14 @@ use zuis_core::terminal::{
 use zuis_core::{CoreError, Key, StatusReason, guide};
 
 use crate::screen;
-use crate::sessions::Store;
+use crate::sessions::Sessions;
 
 /// Set for every start, so that no suggestion sits in the composer.
 const FIXED_ENV: &[(&str, &str)] = &[("GROK_PROMPT_SUGGESTIONS", "false")];
 
 #[derive(Default)]
 pub struct Grok {
-    sessions: Store,
+    sessions: Sessions,
 }
 
 impl Grok {

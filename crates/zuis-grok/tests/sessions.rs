@@ -176,18 +176,23 @@ impl Bot {
             .expect("time");
     }
 
-    fn with<T>(&self, read: impl FnOnce(&dyn SessionStore, Where) -> T) -> T {
+    /// The reads are async; a test of one thread waits for them here.
+    fn with<T>(&self, read: impl AsyncFnOnce(&dyn SessionStore, Where<'_>) -> T) -> T {
         let grok = Grok::new();
         let config = self.config();
         let at = Where {
             config_dir: Some(&config),
             home: &self.home,
         };
-        read(grok.sessions().expect("sessions"), at)
+        let store = grok.sessions().expect("sessions");
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .block_on(read(store, at))
     }
 
     fn ids(&self) -> Vec<String> {
-        self.with(|s, at| s.list(at).into_iter().map(|s| s.id).collect())
+        self.with(async |s, at| s.list(at).await.into_iter().map(|s| s.id).collect())
     }
 }
 
@@ -198,11 +203,11 @@ fn only_the_sessions_of_the_home_are_the_bots() {
     bot.session(B, bot.dir.path(), serde_json::json!({}));
     bot.session(C, &bot.home, serde_json::json!({ "isArchived": true }));
     assert_eq!(bot.ids(), [A]);
-    bot.with(|s, at| {
-        assert_eq!(s.list(at)[0].name, "Mine");
-        assert!(s.exists(at, A));
-        assert!(!s.exists(at, B));
-        assert!(!s.exists(at, "../other"));
+    bot.with(async |s, at| {
+        assert_eq!(s.list(at).await[0].name, "Mine");
+        assert!(s.exists(at, A).await);
+        assert!(!s.exists(at, B).await);
+        assert!(!s.exists(at, "../other").await);
     });
 }
 
@@ -232,18 +237,18 @@ fn a_resumed_session_is_the_newest_though_grok_did_not_update_its_time() {
     assert_eq!(bot.ids(), [B, A]);
     bot.written(A, 3_000);
     assert_eq!(bot.ids(), [A, B]);
-    bot.with(|s, at| {
-        assert_eq!(s.current(at, None, Some(B)).as_deref(), Some(A));
+    bot.with(async |s, at| {
+        assert_eq!(s.current(at, None, Some(B)).await.as_deref(), Some(A));
         // Continue goes where zuis knows the bot was, if that is saved.
-        assert_eq!(s.resumable(at, None, Some(B)).as_deref(), Some(B));
-        assert_eq!(s.resumable(at, None, Some(C)).as_deref(), Some(A));
+        assert_eq!(s.resumable(at, None, Some(B)).await.as_deref(), Some(B));
+        assert_eq!(s.resumable(at, None, Some(C)).await.as_deref(), Some(A));
         // Not yet written by Grok: nothing else takes its place.
-        assert_eq!(s.current(at, None, Some(C)), None);
+        assert_eq!(s.current(at, None, Some(C)).await, None);
     });
 }
 
 fn turns(bot: &Bot) -> Result<zuis_core::Transcript, zuis_core::CoreError> {
-    bot.with(|s, at| s.transcript(at, A, Window::default()))
+    bot.with(async |s, at| s.transcript(at, A, Window::default()).await)
 }
 
 #[test]
@@ -337,9 +342,14 @@ fn what_cannot_be_read_is_said_once_on_standard_error() {
             home: &bot.home,
         };
         let store = grok.sessions().expect("sessions");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
         for _ in 0..2 {
-            store.list(at);
-            store.transcript(at, A, Window::default()).expect("read");
+            runtime.block_on(store.list(at));
+            runtime
+                .block_on(store.transcript(at, A, Window::default()))
+                .expect("read");
         }
         return;
     }

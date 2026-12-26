@@ -8,7 +8,7 @@ use zuis_core::terminal::{
 use zuis_core::{CoreError, Key, guide};
 
 use crate::files::{ClaudeSessions, SessionFiles};
-use crate::sessions::Store;
+use crate::sessions::Sessions;
 
 /// Set for every start, over what a profile says. One Left key opens the agent
 /// view and moves the conversation to the background, where stop and remove do
@@ -16,7 +16,7 @@ use crate::sessions::Store;
 const FIXED_ENV: &[(&str, &str)] = &[("CLAUDE_CODE_DISABLE_AGENT_VIEW", "1")];
 
 pub struct ClaudeCode {
-    sessions: Store,
+    sessions: Sessions,
 }
 
 impl ClaudeCode {
@@ -28,7 +28,7 @@ impl ClaudeCode {
     /// Over other files than the ones on disk.
     pub fn with_files(files: Arc<dyn SessionFiles>) -> Self {
         Self {
-            sessions: Store { files },
+            sessions: Sessions::new(files),
         }
     }
 }
@@ -115,7 +115,7 @@ impl AgentKind for ClaudeCode {
             argv.extend([flag.to_owned(), id.to_owned()]);
         }
         // CLAUDE-1, CLI-4.
-        let log = self.sessions.files.log_path(input.label);
+        let log = self.sessions.files().log_path(input.label);
         argv.extend([
             "--settings".to_owned(),
             hook_settings(

@@ -111,7 +111,7 @@ impl Core {
             Command::ResizeBot { bot, size } => self.resize(bot, size).await,
             Command::PeekBot { bot, screen } => self.peek(bot, screen).await,
             Command::GetBot { bot } => {
-                let binding = self.followed(self.record(&bot)?)?;
+                let binding = self.followed(self.record(&bot)?).await?;
                 Ok(CommandOutput::Bot(self.view(binding).await?))
             }
             Command::ListBots {
@@ -120,18 +120,18 @@ impl Core {
                 limit,
             } => self.list(query, after, limit).await,
             Command::GetTranscript { bot, window } => {
-                let binding = self.followed(self.record(&bot)?)?;
+                let binding = self.followed(self.record(&bot)?).await?;
                 let provider = self.provider(&binding)?;
                 let transcript = provider.transcript(&binding, window).await?;
                 Ok(CommandOutput::Transcript(transcript))
             }
             Command::StampTranscript { bot } => {
-                let binding = self.followed(self.record(&bot)?)?;
+                let binding = self.followed(self.record(&bot)?).await?;
                 let stamp = self.provider(&binding)?.transcript_stamp(&binding).await?;
                 Ok(CommandOutput::TranscriptStamp(stamp))
             }
             Command::ListSessions { bot } => {
-                let binding = self.followed(self.record(&bot)?)?;
+                let binding = self.followed(self.record(&bot)?).await?;
                 let sessions = self.provider(&binding)?.sessions(&binding).await?;
                 Ok(CommandOutput::Sessions(sessions))
             }
@@ -187,11 +187,11 @@ impl Core {
     }
 
     /// Keeps the record up with the agent. The caller holds the bot's lock.
-    fn refresh(&self, mut binding: Binding) -> Result<Binding, CoreError> {
+    async fn refresh(&self, mut binding: Binding) -> Result<Binding, CoreError> {
         if binding.lifecycle == Lifecycle::Created {
             return Ok(binding);
         }
-        if let Some(agent) = self.provider(&binding)?.follow(&binding) {
+        if let Some(agent) = self.provider(&binding)?.follow(&binding).await {
             binding.agent = agent;
             self.registry.save(&binding)?;
         }
@@ -211,13 +211,13 @@ impl Core {
 
     /// The same for a read, which must not wait: while something else works on
     /// the bot, the answer is followed but not stored.
-    fn followed(&self, mut binding: Binding) -> Result<Binding, CoreError> {
+    async fn followed(&self, mut binding: Binding) -> Result<Binding, CoreError> {
         match self.try_lock(&binding.bot) {
             // Read again: it may have changed before the lock was taken.
-            Some(_guard) => self.refresh(self.record(&binding.bot)?),
+            Some(_guard) => self.refresh(self.record(&binding.bot)?).await,
             None => {
                 if binding.lifecycle != Lifecycle::Created
-                    && let Some(agent) = self.provider(&binding)?.follow(&binding)
+                    && let Some(agent) = self.provider(&binding)?.follow(&binding).await
                 {
                     binding.agent = agent;
                 }
@@ -236,10 +236,10 @@ impl Core {
             Lifecycle::Stopped => StatusReason::Stopped,
             Lifecycle::Started => self.provider(&binding)?.reason(&binding).await,
         };
-        let written = self
-            .provider(&binding)
-            .ok()
-            .and_then(|p| p.last_write(&binding));
+        let written = match self.provider(&binding) {
+            Ok(provider) => provider.last_write(&binding).await,
+            Err(_) => None,
+        };
         // `None` sorts below every time.
         let last_active_at = binding.last_active_at.max(written);
         Ok(BotView {
@@ -327,7 +327,7 @@ impl Core {
         let _starting = Starting::claim(&self.starting, &bot)?;
         let _guard = self.lock(&bot).await?;
         // Before the start empties what the last run reported.
-        let binding = self.refresh(self.record(&bot)?)?;
+        let binding = self.refresh(self.record(&bot)?).await?;
         let provider = self.provider(&binding)?;
         if binding.lifecycle == Lifecycle::Started {
             match provider.reason(&binding).await {
@@ -424,7 +424,7 @@ impl Core {
 
     async fn stop(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
         let _guard = self.lock(&bot).await?;
-        let mut binding = self.refresh(self.record(&bot)?)?;
+        let mut binding = self.refresh(self.record(&bot)?).await?;
         if binding.lifecycle == Lifecycle::Started {
             binding = self.asked(binding, None).await?;
         }
@@ -472,7 +472,7 @@ impl Core {
             return Err(CoreError::new(ErrorCode::EngineFailed, detail));
         }
         self.registry.remove(&bot)?;
-        self.provider(&binding)?.forget(&binding);
+        self.provider(&binding)?.forget(&binding).await;
         Ok(CommandOutput::Removed)
     }
 
@@ -719,7 +719,7 @@ impl Core {
         };
         let mut items = Vec::with_capacity(page.len());
         for binding in page {
-            items.push(self.view(self.followed(binding)?).await?);
+            items.push(self.view(self.followed(binding).await?).await?);
         }
         Ok(CommandOutput::Bots { items, next })
     }

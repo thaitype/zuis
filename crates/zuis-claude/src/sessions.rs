@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use zuis_core::terminal::{HookLog, SessionStore, Where};
+use async_trait::async_trait;
+use zuis_core::terminal::{HookLog, SessionStore, Where, blocking};
 use zuis_core::{CoreError, ErrorCode, SessionSummary, Transcript, Window};
 
 use crate::files::SessionFiles;
@@ -15,8 +16,27 @@ use crate::transcript::{cleared_from, first_prompt, parse_transcript, reported_i
 const MAX_SESSIONS: usize = 100;
 const MAX_NAME: usize = 80;
 
+/// The reads of one store; they block, so [`Sessions`] runs them off the caller's thread.
 pub(crate) struct Store {
     pub(crate) files: Arc<dyn SessionFiles>,
+}
+
+/// What the kind offers the core: the store, asked without blocking.
+#[derive(Clone)]
+pub(crate) struct Sessions {
+    pub(crate) store: Arc<Store>,
+}
+
+impl Sessions {
+    pub(crate) fn new(files: Arc<dyn SessionFiles>) -> Self {
+        Self {
+            store: Arc::new(Store { files }),
+        }
+    }
+
+    pub(crate) fn files(&self) -> &Arc<dyn SessionFiles> {
+        &self.store.files
+    }
 }
 
 impl Store {
@@ -44,7 +64,7 @@ impl Store {
     }
 }
 
-impl SessionStore for Store {
+impl Store {
     fn exists(&self, at: Where, id: &str) -> bool {
         at.config_dir
             .is_some_and(|dir| self.files.exists(dir, at.home, id))
@@ -114,26 +134,80 @@ impl SessionStore for Store {
         let mut ids = told.into_iter().rev().chain(stored.map(str::to_owned));
         ids.find(|id| at.config_dir.is_none() || self.exists(at, id))
     }
+}
+
+#[async_trait]
+impl SessionStore for Sessions {
+    async fn exists(&self, at: Where<'_>, id: &str) -> bool {
+        let (store, at, id) = (self.store.clone(), at.to_owned(), id.to_owned());
+        blocking(move || store.exists(at.as_where(), &id)).await
+    }
+
+    async fn list(&self, at: Where<'_>) -> Vec<SessionSummary> {
+        let (store, at) = (self.store.clone(), at.to_owned());
+        blocking(move || store.list(at.as_where())).await
+    }
+
+    async fn transcript(
+        &self,
+        at: Where<'_>,
+        id: &str,
+        window: Window,
+    ) -> Result<Transcript, CoreError> {
+        let (store, at, id) = (self.store.clone(), at.to_owned(), id.to_owned());
+        blocking(move || store.transcript(at.as_where(), &id, window)).await
+    }
+
+    async fn stamp(&self, at: Where<'_>, id: &str) -> Option<(u64, SystemTime)> {
+        let (store, at, id) = (self.store.clone(), at.to_owned(), id.to_owned());
+        blocking(move || store.stamp(at.as_where(), &id)).await
+    }
+
+    async fn current(
+        &self,
+        at: Where<'_>,
+        log: Option<&str>,
+        stored: Option<&str>,
+    ) -> Option<String> {
+        let (store, at) = (self.store.clone(), at.to_owned());
+        let (log, stored) = (log.map(str::to_owned), stored.map(str::to_owned));
+        blocking(move || store.current(at.as_where(), log.as_deref(), stored.as_deref())).await
+    }
+
+    async fn resumable(
+        &self,
+        at: Where<'_>,
+        log: Option<&str>,
+        stored: Option<&str>,
+    ) -> Option<String> {
+        let (store, at) = (self.store.clone(), at.to_owned());
+        let (log, stored) = (log.map(str::to_owned), stored.map(str::to_owned));
+        blocking(move || store.resumable(at.as_where(), log.as_deref(), stored.as_deref())).await
+    }
 
     fn hook_log(&self) -> Option<&dyn HookLog> {
         Some(self)
     }
 }
 
-impl HookLog for Store {
+#[async_trait]
+impl HookLog for Sessions {
     fn path(&self, label: &str) -> Option<PathBuf> {
-        self.files.log_path(label)
+        self.store.files.log_path(label)
     }
 
-    fn clear(&self, label: &str) -> std::io::Result<()> {
-        self.files.clear_log(label)
+    async fn clear(&self, label: &str) -> std::io::Result<()> {
+        let (store, label) = (self.store.clone(), label.to_owned());
+        blocking(move || store.files.clear_log(&label)).await
     }
 
-    fn read(&self, label: &str) -> Option<String> {
-        self.files.log(label)
+    async fn read(&self, label: &str) -> Option<String> {
+        let (store, label) = (self.store.clone(), label.to_owned());
+        blocking(move || store.files.log(&label)).await
     }
 
-    fn remove(&self, label: &str) {
-        self.files.remove_log(label);
+    async fn remove(&self, label: &str) {
+        let (store, label) = (self.store.clone(), label.to_owned());
+        blocking(move || store.files.remove_log(&label)).await;
     }
 }

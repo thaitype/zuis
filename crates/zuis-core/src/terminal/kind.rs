@@ -2,6 +2,8 @@
 //! not of the others is behind [`AgentKind`], which has a crate per program.
 
 use std::path::{Path, PathBuf};
+
+use async_trait::async_trait;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -83,27 +85,84 @@ pub struct Where<'a> {
     pub home: &'a Path,
 }
 
+/// [`Where`] that owns its paths, to move into a thread that may block.
+#[derive(Debug, Clone)]
+pub struct OwnedWhere {
+    pub config_dir: Option<PathBuf>,
+    pub home: PathBuf,
+}
+
+impl OwnedWhere {
+    pub fn as_where(&self) -> Where<'_> {
+        Where {
+            config_dir: self.config_dir.as_deref(),
+            home: &self.home,
+        }
+    }
+}
+
+impl Where<'_> {
+    pub fn to_owned(&self) -> OwnedWhere {
+        OwnedWhere {
+            config_dir: self.config_dir.map(Path::to_owned),
+            home: self.home.to_owned(),
+        }
+    }
+}
+
+/// Runs a read of files on a thread made for blocking, so that the thread
+/// that asked is free for other bots meanwhile. A panic in `read` is raised
+/// again in the caller.
+pub async fn blocking<T: Send + 'static>(read: impl FnOnce() -> T + Send + 'static) -> T {
+    match tokio::task::spawn_blocking(read).await {
+        Ok(value) => value,
+        Err(e) => match e.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(e) => panic!("a read of files was cancelled: {e}"),
+        },
+    }
+}
+
 /// The log a program's hook appends to, to tell zuis which conversation it is in.
+/// The calls read files: they do not block the thread that makes them.
+#[async_trait]
 pub trait HookLog: Send + Sync {
     fn path(&self, label: &str) -> Option<PathBuf>;
     /// Empties the log before an agent is started.
-    fn clear(&self, label: &str) -> std::io::Result<()>;
-    fn read(&self, label: &str) -> Option<String>;
-    fn remove(&self, label: &str);
+    async fn clear(&self, label: &str) -> std::io::Result<()>;
+    async fn read(&self, label: &str) -> Option<String>;
+    async fn remove(&self, label: &str);
 }
 
-/// The conversations a program has saved. The calls read files, so they block.
+/// The conversations a program has saved. The calls read files, and do it
+/// without blocking the thread that makes them.
+#[async_trait]
 pub trait SessionStore: Send + Sync {
-    fn exists(&self, at: Where, id: &str) -> bool;
+    async fn exists(&self, at: Where<'_>, id: &str) -> bool;
     /// The newest first, without `is_active`, which the caller knows.
-    fn list(&self, at: Where) -> Vec<SessionSummary>;
-    fn transcript(&self, at: Where, id: &str, window: Window) -> Result<Transcript, CoreError>;
+    async fn list(&self, at: Where<'_>) -> Vec<SessionSummary>;
+    async fn transcript(
+        &self,
+        at: Where<'_>,
+        id: &str,
+        window: Window,
+    ) -> Result<Transcript, CoreError>;
     /// The size of a conversation and when it last changed.
-    fn stamp(&self, at: Where, id: &str) -> Option<(u64, SystemTime)>;
+    async fn stamp(&self, at: Where<'_>, id: &str) -> Option<(u64, SystemTime)>;
     /// The id the agent is in now: from the hook log, else from the files.
-    fn current(&self, at: Where, log: Option<&str>, stored: Option<&str>) -> Option<String>;
+    async fn current(
+        &self,
+        at: Where<'_>,
+        log: Option<&str>,
+        stored: Option<&str>,
+    ) -> Option<String>;
     /// The id `continue` resumes: the newest one of this run that was saved.
-    fn resumable(&self, at: Where, log: Option<&str>, stored: Option<&str>) -> Option<String>;
+    async fn resumable(
+        &self,
+        at: Where<'_>,
+        log: Option<&str>,
+        stored: Option<&str>,
+    ) -> Option<String>;
     /// `None` for a program zuis gives no hook.
     fn hook_log(&self) -> Option<&dyn HookLog> {
         None
