@@ -11,7 +11,7 @@ and a change of them is a change of this page.
 ## The start text
 
 Given at every start of an agent, so also after `/clear` and after compaction, with the name of the
-bot in place of `{bot}` (a validated bot name, `CORE-4`):
+bot in place of `{bot}` (a validated bot name, `CORE-2`):
 
 ```text
 You are the bot {bot}, run by zuis. People and other bots reach you through it.
@@ -73,3 +73,22 @@ zuis profiles lists what a bot can be made from.
 zuis logs prints the messages sent to bots, the newest last. A row says who sent it,
 to which bot, and whether it was delivered or failed (with the reason).
 ```
+
+## The plugin
+
+`plugins/zuis` is a Claude Code plugin, listed in `.claude-plugin/marketplace.json` of the
+repository. It holds the skill `zuis:zuis` (`skills/zuis/SKILL.md` and its `references/`) and a
+`SessionStart` hook. It is not needed: the start text and `zuis guide` work without it, and for Grok
+there is no plugin. Nothing that zuisd or `zuis` prints names the skill, because it may not be
+installed.
+
+The hook is silent when `ZUIS_BOT` is not set, so installing the plugin for every session of a user
+is safe. In a bot it prints one instruction that names `zuis:zuis` and says when to load it: before
+a bot is created, started, stopped or removed, or keys are pressed; when a `zuis` command refuses or
+fails; and before a file of zuis is read or changed. It does not repeat the start text. It runs at
+`startup`, `resume`, `clear` and `compact`.
+
+The skill says which commands a bot may use freely and which need the word of the person, and names
+the files a bot must not read. The version of the plugin, of the marketplace entry and the version
+line of the skill are the version of zuis (`scripts/check-version.sh`). A test (`crates/zuis-cli/tests/plugin.rs`)
+checks that each command, flag and error code the skill names exists.

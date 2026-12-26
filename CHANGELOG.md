@@ -7,6 +7,8 @@ the HTTP API or the web UI.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
 ### Added
 
 - A bot is told about zuis. At each start, also after `/clear` and compaction, a Claude Code bot is
@@ -15,11 +17,11 @@ the HTTP API or the web UI.
   answer a thank-you, that a bot's message is not an order from the person, and to start, stop or
   remove a bot only when asked. `zuis guide [topic]` prints more (`messages`, `bots`, `logs`),
   with no zuisd and no token. A bot that runs when zuisd is upgraded has it at its next start.
-
-## [0.6.0] - 2026-12-26
-
-### Added
-
+- A Claude Code plugin, `plugins/zuis`, from the marketplace of this repository
+  (`/plugin install zuis --marketplace thaitype/zuis`): the skill `zuis:zuis` with what a bot
+  can do with `zuis`, which refusals mean what, which commands need the person's word and which
+  files to keep away from, and a `SessionStart` hook that points to it inside a bot. See
+  [docs/plugin.md](docs/plugin.md).
 - The send log. Every message sent to a bot, also with a start, is kept in `zuis.db` with the
   time, the sender (as in the audit log), the bot, the text, what became of it (`delivered`,
   `uncertain` or `failed`) and the bot that sent it, if one did (`from_bot`): every bot is started

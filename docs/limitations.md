@@ -41,8 +41,9 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **The sending bot is a label.** `from_bot` is a label: zuisd puts the bot's name in the bot's
   environment, the CLI sends it, and zuisd records it as given. It is not proof of who sent the
   message.
-- **Bots made before 0.6 do not know the sender tag.** Their instruction file was written when
-  they were made, so it does not say what `<sender>NAME</sender>` means.
+- **A bot made before 0.6 has no word about the sender tag in its instruction file,** which was
+  written when it was made. It learns what `<sender>NAME</sender>` means from the start text that
+  zuisd gives at each start, so at its next start.
 - **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
   bot can drive another. Keep your agents asking before they act.
 
@@ -72,6 +73,9 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 
 ## Claude Code
 
+- **The plugin is optional and only for Claude Code.** Without it a bot has the instruction file,
+  the start text and `zuis guide`, which say how to answer and what the commands are, but not the
+  skill with the details, the refusals and the files to keep away from. A Grok bot has no plugin.
 - **The agent view is always off.** With it, one Left key moves the conversation to a background
   process that `zuis` does not see. A profile command that unsets
   `CLAUDE_CODE_DISABLE_AGENT_VIEW` itself is not stopped.
