@@ -27,6 +27,16 @@ pub fn kinds() -> KindTable {
 
 /// Runs until it is stopped: the link to the node and the send socket.
 pub async fn run(config: Config, engine: Arc<dyn TerminalEngine>) -> Result<(), String> {
+    run_until(config, engine, std::future::pending()).await
+}
+
+/// Like [`run`], until `stop` is ready: then the link to the node is closed,
+/// the socket for `zuis send` is removed, and this returns.
+pub async fn run_until(
+    config: Config,
+    engine: Arc<dyn TerminalEngine>,
+    stop: impl std::future::Future<Output = ()>,
+) -> Result<(), String> {
     let socket = match &config.node {
         NodeUrl::Unix(path) => path.clone(),
         other => other.refuse_unserved().map(Into::into)?,
@@ -57,6 +67,13 @@ pub async fn run(config: Config, engine: Arc<dyn TerminalEngine>) -> Result<(), 
         uid: rustix::process::geteuid().as_raw(),
         backoff: config.backoff.clone(),
     };
-    link::run(link, dispatcher, outbox).await;
+    let runner_socket = config.runner_socket.clone();
+    tokio::select! {
+        () = link::run(link, dispatcher, outbox) => {}
+        () = stop => {
+            // Dropping the link above closes its connection to the node.
+            let _ = std::fs::remove_file(&runner_socket);
+        }
+    }
     Ok(())
 }

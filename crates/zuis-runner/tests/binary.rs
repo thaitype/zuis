@@ -100,3 +100,30 @@ async fn the_program_connects_says_hello_and_keeps_its_token_out_of_sight() {
     child.kill().await.unwrap();
     let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
 }
+
+/// What `docker stop` sends: the program closes its link to the node, removes
+/// its socket, and exits 0 at once.
+#[tokio::test]
+async fn a_term_or_an_interrupt_closes_the_link_and_exits_zero() {
+    for signal in [rustix::process::Signal::TERM, rustix::process::Signal::INT] {
+        let dir = tempfile::tempdir().unwrap();
+        let node = Node::at(dir.path().join("node.sock"));
+        std::fs::write(dir.path().join("token"), "tok-1\n").unwrap();
+        let mut child = tokio::process::Command::from(runner(dir.path()))
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut conn = node.accept().await;
+        conn.welcome().await;
+        let socket = dir.path().join("run").join("runner.sock");
+        assert!(socket.exists());
+        let pid = rustix::process::Pid::from_raw(child.id().unwrap() as i32).unwrap();
+        rustix::process::kill_process(pid, signal).unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(3), child.wait())
+            .await
+            .expect("the program did not stop")
+            .unwrap();
+        assert_eq!(status.code(), Some(0), "{signal:?}");
+        assert!(!socket.exists(), "{signal:?}: the socket stays");
+    }
+}

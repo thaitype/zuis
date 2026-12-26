@@ -20,8 +20,24 @@ async fn main() {
         }
     };
     let engine = Arc::new(HerdrEngine::new(herdr));
-    if let Err(why) = zuis_runner::run(config, engine).await {
+    if let Err(why) = zuis_runner::run_until(config, engine, signalled()).await {
         eprintln!("zuis-runner: {why}");
         std::process::exit(1);
+    }
+}
+
+/// SIGTERM, which `docker stop` sends, or SIGINT.
+async fn signalled() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (Ok(mut term), Ok(mut int)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        // No handler can be set: this never ends, and the signal acts as it does.
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
     }
 }
