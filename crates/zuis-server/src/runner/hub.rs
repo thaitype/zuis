@@ -102,7 +102,9 @@ impl Slot {
 pub struct RunnerHub {
     slots: Mutex<HashMap<BotName, Arc<Slot>>>,
     timing: Timing,
-    sender: OnceLock<Arc<dyn RunnerSends>>,
+    /// Weak: the app holds the Docker runtime, which holds this hub; a strong hold would be a
+    /// cycle that keeps the state folder locked after the daemon is dropped.
+    sender: OnceLock<Weak<dyn RunnerSends>>,
     conns: AtomicU64,
     me: Weak<RunnerHub>,
     /// Why the node has no socket for runners, if it has none.
@@ -123,11 +125,11 @@ impl RunnerHub {
 
     /// Where the `bot.send` of runners goes. Set once, after the app exists.
     pub fn set_sender(&self, sender: Arc<dyn RunnerSends>) {
-        let _ = self.sender.set(sender);
+        let _ = self.sender.set(Arc::downgrade(&sender));
     }
 
     pub(super) fn sender(&self) -> Option<Arc<dyn RunnerSends>> {
-        self.sender.get().cloned()
+        self.sender.get().and_then(Weak::upgrade)
     }
 
     fn slot(&self, bot: &BotName) -> Arc<Slot> {
