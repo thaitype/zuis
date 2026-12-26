@@ -115,6 +115,12 @@ pub enum Action {
     },
     /// List the profiles a bot can be made from.
     Profiles,
+    /// What a bot needs to know about zuis: messages, bots, logs. It needs no
+    /// zuisd and no token.
+    Guide {
+        /// A topic; none lists them.
+        topic: Option<String>,
+    },
     /// How zuisd authenticates.
     #[command(subcommand)]
     Auth(AuthAction),

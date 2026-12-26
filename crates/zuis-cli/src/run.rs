@@ -506,6 +506,7 @@ async fn perform(
             };
             client.keys(&name, &request).await?;
         }
+        Action::Guide { .. } => unreachable!("answered before zuisd is asked"),
         Action::Profiles => {
             show(client.profiles(), json, |list| {
                 print(&output::profiles(&list.items));
@@ -655,6 +656,7 @@ fn target(command: &Action) -> (String, bool) {
         Action::Ls { .. }
         | Action::Logs { .. }
         | Action::Profiles
+        | Action::Guide { .. }
         | Action::Auth(_)
         | Action::Client(_) => (String::new(), false),
     }
@@ -664,8 +666,34 @@ fn fail_early(error: ClientError, url: &str, json: bool) -> u8 {
     report(error.into(), url, json, "", false, None)
 }
 
+/// `zuis guide` is fixed text (CLI-4): it reads nothing from zuisd.
+fn guide(topic: Option<&str>) -> u8 {
+    match topic {
+        None => {
+            print!("{}", zuis_core::guide::index());
+            OK
+        }
+        Some(name) => match zuis_core::guide::topic(name) {
+            Some(text) => {
+                print!("{text}");
+                OK
+            }
+            None => {
+                warn(&format!(
+                    "error: no topic {:?}\nhint: zuis guide lists them",
+                    clean(name)
+                ));
+                USAGE
+            }
+        },
+    }
+}
+
 pub async fn run(args: Args) -> u8 {
     let Args { url, json, command } = args;
+    if let Action::Guide { topic } = &command {
+        return guide(topic.as_deref());
+    }
     let (name, writes) = target(&command);
     let client = match Client::new(&url) {
         Ok(client) => client,
