@@ -3,6 +3,7 @@
 import type { Turn } from '../api/types'
 import type { TeamsDoc } from '../api/types'
 import type { BotInfo, BotStatus, NewProfile, StatusReason, ProfileInfo } from '../api/types'
+import type { LogEntry } from '../lib/logs'
 import * as fixtures from './fixtures'
 
 const PAGE = 50
@@ -37,6 +38,8 @@ export interface MockAuth {
   oidc?: boolean
   /** `false`: no password, as with ZUIS_AUTH_LOCAL=false. */
   local?: boolean
+  /** The name that the provider gave (`sub`): the session is one of sign-in through it. */
+  sub?: string
   /** Already signed in (as by the provider), with or without a password. */
   signedIn?: boolean
 }
@@ -46,12 +49,14 @@ export interface MockOptions {
   delay?: number
   bots?: BotInfo[]
   auth?: MockAuth
+  /** The send log, oldest first. Without it the log is made up. */
+  logs?: LogEntry[]
 }
 
 /** What a session of the mock sends back, and wants with each write. */
 export const MOCK_CSRF = 'mock-csrf-value'
 
-export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: MockOptions = {}) {
+export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: seeded }: MockOptions = {}) {
   let password = auth?.password
   let signedIn = auth?.signedIn ?? false
   const byName = new Map(bots.map((bot) => [bot.name, bot]))
@@ -61,6 +66,15 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: Mock
   let teams = fixtures.teams()
   /** Every request, for tests. */
   const calls: string[] = []
+  let ledger: LogEntry[] = seeded ?? fixtures.logs()
+  let epoch = 'epoch-1'
+  /** While set, every read of the log is refused with this status. */
+  let logsDown: number | null = null
+  /** While set, a read of the log waits for it. */
+  let logsHold: Promise<void> | null = null
+  const record = (bot: string, text: string, state = 'delivered') => {
+    ledger.push({ id: (ledger.at(-1)?.id ?? 0) + 1, ts: new Date().toISOString(), via: 'web-password', actor: null, from_bot: null, bot, text, state, error: null })
+  }
 
   const find = (name: string) => {
     const bot = byName.get(name)
@@ -119,6 +133,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: Mock
         if (bot.status === 'working') throw new Refused(409, 'bot_working')
         if (!running) throw new Refused(409, 'bot_not_running')
         if (bot.status !== 'idle') throw new Refused(409, 'bot_not_ready')
+        record(name, text)
         const list = history(name)
         list.push({ role: 'human', timestamp: new Date().toISOString(), text, tools: [] })
         set(bot, 'working', 'working')
@@ -165,8 +180,40 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: Mock
     throw new Refused(404, 'invalid_request', 'No such route.')
   }
 
+  /** `GET /v1/logs`, as SERVER-6 says it. */
+  function logsRoute(q: URLSearchParams): unknown {
+    if (logsDown) throw new Refused(logsDown, 'internal', 'The log could not be read.')
+    if (q.get('after') !== null && q.get('before') !== null) throw new Refused(400, 'invalid_request', 'after and before do not go together.')
+    const held = q.get('epoch')
+    if (held && held !== epoch) throw new Refused(409, 'logs_reset', 'The send log was reset.')
+    const limit = Math.min(1000, Math.max(1, Number(q.get('limit') ?? 50)))
+    const kinds = q.get('sender')?.split(',')
+    const kind = (e: LogEntry) => (e.from_bot ? 'bot' : e.via.startsWith('client-') ? 'program' : 'person')
+    const text = q.get('q')?.toLowerCase()
+    const matching = ledger.filter(
+      (e) =>
+        (!q.get('bot') || e.bot === q.get('bot')) &&
+        (!q.get('from_bot') || e.from_bot === q.get('from_bot')) &&
+        (!q.get('state') || e.state === q.get('state')) &&
+        (!kinds || kinds.includes(kind(e))) &&
+        (!text || e.text.toLowerCase().includes(text)),
+    )
+    const newest = ledger.at(-1)?.id ?? 0
+    const after = q.get('after')
+    if (after !== null) {
+      const rest = matching.filter((e) => e.id > Number(after))
+      const entries = rest.slice(0, limit)
+      return { epoch, entries, has_more: rest.length > entries.length, next: String(entries.length ? entries.at(-1)!.id : Math.max(Number(after), newest)) }
+    }
+    const before = q.get('before') ?? 'latest'
+    const older = before === 'latest' ? matching : matching.filter((e) => e.id < Number(before))
+    const entries = older.slice(-limit)
+    const next = before === 'latest' ? newest : entries.length ? entries.at(-1)!.id : Number(before) - 1
+    return { epoch, entries, has_more: older.length > entries.length, next: String(before === 'latest' ? newest : next) }
+  }
+
   function authRoute(method: string, action: string, body: unknown): unknown {
-    const session = { via: 'web-password', actor: null, csrf: MOCK_CSRF, password_set: password !== undefined }
+    const session = { via: auth?.sub ? 'web-oidc' : 'web-password', actor: auth?.sub ?? null, csrf: MOCK_CSRF, password_set: password !== undefined }
     switch (`${method} ${action}`) {
       case 'GET session':
         if (!auth) return { via: 'none', actor: null, csrf: null, password_set: null }
@@ -225,6 +272,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: Mock
     if (root === 'health') {
       return { version: '0.2.0', engines: [{ kind: 'herdr', available: true, engine_version: '0.9.5' }] }
     }
+    if (root === 'logs' && method === 'GET') return logsRoute(url.searchParams)
     if (root === 'bots' && name !== undefined) return botRoute(method, name, action, url.searchParams, body)
     if (root === 'bots' && method === 'GET') {
       const after = url.searchParams.get('after')
@@ -276,6 +324,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: Mock
     const url = new URL(request.url)
     calls.push(`${request.method} ${url.pathname}${url.search}`)
     const text = await request.text()
+    if (logsHold && url.pathname === '/v1/logs') await logsHold
     const json = (status: number, value: unknown) =>
       new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
     try {
@@ -293,6 +342,30 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth }: Mock
     fetch,
     calls,
     bot: find,
+    /** A message into the send log, as one sent by a bot or a program would be. */
+    addLog: (entry: Partial<LogEntry> & { bot: string; text: string }) => {
+      const id = (ledger.at(-1)?.id ?? 0) + 1
+      ledger.push({ id, ts: new Date().toISOString(), via: 'web-password', actor: null, from_bot: null, state: 'delivered', error: null, ...entry })
+      return id
+    },
+    /** The log is reset: another epoch, and the rows given. */
+    resetLogs: (rows: LogEntry[] = []) => {
+      ledger = rows
+      epoch = `epoch-${Number(epoch.slice(6)) + 1}`
+    },
+    /** Reads of the log wait until the function that this gives is called. */
+    holdLogs: () => {
+      let release = () => {}
+      logsHold = new Promise<void>((ok) => (release = ok))
+      return () => {
+        logsHold = null
+        release()
+      }
+    },
+    /** Reads of the log fail with this status; `null` lets them through. */
+    failLogs: (status: number | null) => {
+      logsDown = status
+    },
     /** The session ends, as it does after 12 hours idle. */
     expire: () => {
       signedIn = false

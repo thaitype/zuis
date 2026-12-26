@@ -49,8 +49,8 @@ build in the repository instead, run `cargo build --release`: the binaries are t
 `target/release/zuisd` and `target/release/zuis`. Build the web UI first either way, because
 `zuisd` takes `web/dist` in when it is compiled.
 
-`zuis --version` and `zuisd --version` print the version; so do `/v1/health/engines` and the top bar
-of the web UI. Releases are described in [docs/releasing.md](docs/releasing.md).
+`zuis --version` and `zuisd --version` print the version; so do `/v1/health/engines` and the account menu
+of the web UI (the web version and the `zuisd` version, at its end). Releases are described in [docs/releasing.md](docs/releasing.md).
 
 ## Start the daemon
 

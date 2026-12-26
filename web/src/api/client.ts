@@ -1,7 +1,7 @@
 import createClient from 'openapi-fetch'
 import type { paths } from '../../../api/schema'
 import type { ErrorEnvelope, KeyItem, TeamsDoc, Transcript } from './types'
-import type { AuthSession, AuthStatus, BotInfo, Health, NewProfile, Screen, SendResult, StartBot } from './types'
+import type { AuthSession, AuthStatus, BotInfo, Health, LogPage, LogsQuery, NewProfile, Screen, SendResult, StartBot } from './types'
 
 export class ApiError extends Error {
   readonly code: string
@@ -106,6 +106,8 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
           params: { ...at(name), query: { format: 'ansi', source: lines ? 'recent' : 'visible', lines } },
         }),
       ),
+    /** A page of the send log (SERVER-6). A wrong `epoch` is refused with `logs_reset`. */
+    logs: (query: LogsQuery) => unwrap<LogPage>(client.GET('/v1/logs', { params: { query } })),
     profiles: async () => (await unwrap(client.GET('/v1/profiles'))).items,
 
     addProfile: (profile: NewProfile) => unwrap(client.POST('/v1/profiles', { body: profile })),

@@ -55,7 +55,9 @@ describe('signing in', () => {
   it('shows no login and no sign-out while auth is off', async () => {
     open(undefined, '/bots')
     expect((await screen.findAllByText('docs-bot')).length).toBeGreaterThan(0)
-    expect(screen.queryByLabelText('Sign out')).toBeNull()
+    fireEvent.keyDown(screen.getByRole('button', { name: /Account menu/ }), { key: 'Enter' })
+    expect(await screen.findByRole('menuitem', { name: 'Logs' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Sign out' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Sign in' })).toBeNull()
   })
 
@@ -130,7 +132,8 @@ describe('signing in', () => {
     const { mock } = open({ password: PASSWORD })
     await type('Password', PASSWORD)
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
-    fireEvent.click(await screen.findByLabelText('Sign out'))
+    fireEvent.keyDown(await screen.findByRole('button', { name: /Account menu/ }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeTruthy()
     expect(mock.calls).toContain('POST /v1/auth/logout')
     cleanup()
@@ -207,11 +210,14 @@ describe('signing in', () => {
 
   it('shows the way to Settings only for a session of a browser', async () => {
     open({ password: PASSWORD, signedIn: true })
-    expect(await screen.findByLabelText('Password')).toBeTruthy()
+    fireEvent.keyDown(await screen.findByRole('button', { name: /Account menu/ }), { key: 'Enter' })
+    expect(await screen.findByRole('menuitem', { name: 'Password' })).toBeTruthy()
     cleanup()
     open(undefined, '/bots')
     await screen.findAllByText('docs-bot')
-    expect(screen.queryByLabelText('Password')).toBeNull()
+    fireEvent.keyDown(screen.getByRole('button', { name: /Account menu/ }), { key: 'Enter' })
+    await screen.findByRole('menuitem', { name: 'Logs' })
+    expect(screen.queryByRole('menuitem', { name: 'Password' })).toBeNull()
   })
 
   it('keeps the session in memory only', () => {

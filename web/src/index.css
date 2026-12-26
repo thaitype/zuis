@@ -194,3 +194,12 @@ button:not(:disabled) {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 45%, transparent); }
   50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 0%, transparent); }
 }
+
+/* A row of the logs that just came in. */
+@media (prefers-reduced-motion: no-preference) {
+  .log-fresh { animation: log-fresh 2.4s ease-out; }
+}
+@keyframes log-fresh {
+  0% { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); }
+  100% { background: transparent; }
+}
