@@ -1683,7 +1683,14 @@ async fn a_zuis_bot_zuisd_refuses_is_exit_1_and_nothing_is_typed() {
     let s = serve().await;
     s.ready("a").await;
     s.engine.script().submitted.clear();
-    for bad in ["Not A Name", "UPPER", "x".repeat(33).as_str(), "-dash"] {
+    for bad in [
+        " zed ",
+        "zed\n",
+        "Not A Name",
+        "UPPER",
+        "x".repeat(33).as_str(),
+        "-dash",
+    ] {
         let ran = s.with(&["send", "a", "hi"], &[("ZUIS_BOT", bad)]).await;
         assert_eq!(ran.code, 1, "{bad}: {}", ran.err);
         assert!(ran.err.contains("invalid_request"), "{}", ran.err);
