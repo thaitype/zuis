@@ -112,6 +112,8 @@ pub struct NewBot<'a> {
     pub bot: &'a BotName,
     /// Overrides the default place of the home.
     pub home: Option<PathBuf>,
+    /// The bot's label in its terminal, which a runtime may put on what it makes.
+    pub label: Option<&'a BotLabel>,
     pub instruction_file: &'a str,
 }
 

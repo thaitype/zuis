@@ -318,3 +318,36 @@ async fn a_profile_with_settings_of_its_own_is_refused() {
     resolve("claude-code", "claude --setting-sources project").expect("another flag");
     resolve("other", "other --settings x").expect("not its flag");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_create_that_cannot_be_saved_lets_the_runtime_go_again() {
+    let s = setup().await;
+    s.w.registry
+        .2
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(s.w.create("b", "claude").await.is_err());
+    // What the runtime made for `b` (such as a volume) is not left behind.
+    assert_eq!(*s.local.destroyed.lock().expect("lock"), ["b"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_gone_runtime_is_a_stopped_bot_with_the_reason_gone_and_rm_still_works() {
+    let s = setup().await;
+    s.start(StartMode::Fresh).await.expect("start");
+    *s.local.status.lock().expect("lock") = Some(zuis_core::RuntimeStatus::Gone);
+    let CommandOutput::Bot(view) =
+        s.w.run(Command::GetBot { bot: name("a") })
+            .await
+            .expect("get")
+    else {
+        panic!("not a bot")
+    };
+    assert_eq!(view.reason, zuis_core::StatusReason::Gone);
+    assert_eq!(view.reason.status(), zuis_core::BotStatus::Stopped);
+    s.w.run(Command::RemoveBot {
+        bot: name("a"),
+        force: false,
+    })
+    .await
+    .expect("rm of a gone bot");
+}

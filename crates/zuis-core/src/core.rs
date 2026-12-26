@@ -301,6 +301,9 @@ impl Core {
             .provision(&NewBot {
                 bot: &bot,
                 home,
+                label: match &new.agent {
+                    crate::binding::AgentBinding::Terminal(t) => Some(&t.label),
+                },
                 instruction_file: &new.instruction_file,
             })
             .await?;
@@ -317,7 +320,13 @@ impl Core {
             created_at: crate::Timestamp::now_utc(),
             last_active_at: None,
         };
-        self.registry.save(&binding)?;
+        if let Err(e) = self.registry.save(&binding) {
+            // What the runtime made for the bot goes again, such as a volume.
+            if let Ok(provider) = self.provider(&binding) {
+                provider.forget(&binding).await;
+            }
+            return Err(e);
+        }
         Ok(CommandOutput::Bot(self.view(binding).await?))
     }
 
@@ -479,7 +488,7 @@ impl Core {
         let binding = self.record(&bot)?;
         if binding.lifecycle != Lifecycle::Stopped {
             match self.provider(&binding)?.reason(&binding).await {
-                StatusReason::NotRunning | StatusReason::Missing => {}
+                StatusReason::NotRunning | StatusReason::Missing | StatusReason::Gone => {}
                 StatusReason::Ambiguous => return Err(ambiguous(&bot)),
                 // Removing now could leave an agent nobody knows about.
                 StatusReason::Unavailable if binding.lifecycle == Lifecycle::Started => {

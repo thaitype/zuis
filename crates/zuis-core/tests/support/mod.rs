@@ -211,7 +211,12 @@ impl TerminalEngine for FakeEngine {
 }
 
 #[derive(Default)]
-pub struct MemoryRegistry(pub Mutex<BTreeMap<BotName, Binding>>, Mutex<Teams>);
+pub struct MemoryRegistry(
+    pub Mutex<BTreeMap<BotName, Binding>>,
+    Mutex<Teams>,
+    /// While set, a save fails.
+    pub std::sync::atomic::AtomicBool,
+);
 
 impl BotRegistry for MemoryRegistry {
     fn get(&self, bot: &BotName) -> Option<Binding> {
@@ -223,6 +228,9 @@ impl BotRegistry for MemoryRegistry {
     }
 
     fn save(&self, binding: &Binding) -> Result<(), CoreError> {
+        if self.2.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::new(zuis_core::ErrorCode::Internal, "disk full"));
+        }
         let mut map = self.0.lock().expect("registry");
         map.insert(binding.bot.clone(), binding.clone());
         Ok(())
@@ -522,6 +530,8 @@ impl MemoryLog {
 
 /// The Local runtime of the tests: the world's fake engine, its homes and files.
 pub struct TestLocal {
+    /// What `status` says; `Running` when unset.
+    pub status: Mutex<Option<zuis_core::RuntimeStatus>>,
     pub engine: Arc<FakeEngine>,
     pub homes: Arc<dyn HomeMaker>,
     pub files: Arc<dyn zuis_core::BotFiles>,
@@ -583,7 +593,10 @@ impl zuis_core::Runtime for TestLocal {
         Ok(None)
     }
     async fn status(&self, _bot: &zuis_core::BotRef<'_>) -> zuis_core::RuntimeStatus {
-        zuis_core::RuntimeStatus::Running
+        self.status
+            .lock()
+            .expect("lock")
+            .unwrap_or(zuis_core::RuntimeStatus::Running)
     }
     async fn engine(
         &self,
@@ -622,6 +635,7 @@ pub fn local_set(
     files: Arc<dyn zuis_core::BotFiles>,
 ) -> (Arc<zuis_core::RuntimeSet>, Arc<TestLocal>) {
     let local = Arc::new(TestLocal {
+        status: Mutex::default(),
         engine: engine.clone(),
         homes,
         files,
@@ -648,6 +662,7 @@ impl World {
         logs: PathBuf,
     ) -> Arc<zuis_core::RuntimeSet> {
         let local = Arc::new(TestLocal {
+            status: Mutex::default(),
             engine: self.engine.clone(),
             homes: self.homes.clone(),
             files,
@@ -664,6 +679,7 @@ impl World {
         files: Arc<Saved>,
     ) -> (Arc<zuis_core::RuntimeSet>, Arc<TestLocal>) {
         let local = Arc::new(TestLocal {
+            status: Mutex::default(),
             engine: self.engine.clone(),
             homes: self.homes.clone(),
             files: files.clone(),
