@@ -6,7 +6,7 @@ follows: [PRN-12, PRN-10, PRN-13, PRN-14]
 
 A draft for 0.7. Sections whose heading starts with "Proposed" are open; the rest is decided.
 
-The Docker runtime runs one bot per container in 0.7. A container image is added for it. The
+The Docker runtime runs one bot per container in 0.7. A base image is added for it. The
 container opens no port: the runner inside connects out to the node (`RUNNER-1`).
 
 ## The crate and Docker
@@ -35,7 +35,7 @@ the runtime is unavailable: `GET /v1/runtimes` says why, a create with it is
 
 | What | How |
 | --- | --- |
-| Image | `ZUIS_DOCKER_IMAGE`, by default `zuis-runtime:<zuis version>` |
+| Image | `ZUIS_DOCKER_IMAGE`, the user's image built from the base image; there is no default (see the image below) |
 | Volume | one per container, holding the home folder of the container's user (see the layout below) |
 | User, rights, network | see the hardening below |
 | Node socket | the folder `node/state/runner/`, which holds only zuisd's `node.sock`, mounted at `/run/zuis/node/`; `ZUIS_NODE_URL` is `unix:/run/zuis/node/node.sock` (`RUNNER-1`) |
@@ -208,17 +208,23 @@ What was tried in a container:
 
 ## The image
 
-0.7 publishes no image. `docker/runtime/Dockerfile` is in the repository, and the user builds the
-image with one `docker build`. The node accepts only a runner of its own version (`RUNNER-1`), so
-the image is built again after an upgrade. Before zuis hands out an image, the terms of each agent
-program in it and of Herdr are checked.
+0.7 publishes no image, and zuis installs no agent program in one. `docker/runtime/Dockerfile` is
+in the repository, and the user builds the base image from it with one `docker build`. The user
+then writes a Dockerfile `FROM` the base image that installs the agent programs they use, and sets
+`ZUIS_DOCKER_IMAGE` to the image it builds.
+
+- zuis has no default image. Until `ZUIS_DOCKER_IMAGE` is set, the Docker runtime is unavailable,
+  and `GET /v1/runtimes` says why.
+- A start whose agent command is not in the image fails with an error that says so.
+- The node accepts only a runner of its own version (`RUNNER-1`), so both images are built again
+  after an upgrade.
 
 ## Proposed: what the image holds
 
-- What it holds: a slim Debian base, `zuis-runner`, Herdr, `git`, `bash`, `ca-certificates`, and
-  the agent programs Claude Code and Grok.
-- The image is built from the source tree of the same zuis version, and tagged
-  `zuis-runtime:<version>`.
+- What the base image holds: a slim Debian base, `zuis-runner`, Herdr, `git`, `bash`,
+  `ca-certificates`, and the user `zuis`, whose home folder `/home/zuis` is its `HOME`.
+- The base image is built from the source tree of the same zuis version, and tagged
+  `zuis-runtime-base:<version>`.
 
 ## Proposed: later runtimes
 
@@ -230,7 +236,7 @@ same three things.
 
 | Runs | Without Docker | With Docker |
 | --- | --- | --- |
-| What | the adapter's contract against the Local runtime and a fake runtime; the runner and the node over a socket pair, the runner with a fake engine; the request sent to a fake Docker API; the migration of a 0.6 `zuis.db`; the `runtime` field in the API and the CLI | the image built; a bot made, started, sent a message, read, stopped and removed in a container; a runner that reconnects; a version gap |
-| Agent | a fake agent | a fake agent program in the image, since a real one needs a sign-in |
+| What | the adapter's contract against the Local runtime and a fake runtime; the runner and the node over a socket pair, the runner with a fake engine; the request sent to a fake Docker API; the migration of a 0.6 `zuis.db`; the `runtime` field in the API and the CLI | the base image built, and a test image from it with a fake agent program; a bot made, started, sent a message, read, stopped and removed in a container; a runner that reconnects; a version gap |
+| Agent | a fake agent | a fake agent program in the test image, since a real one needs a sign-in |
 | When | every test run | only when `ZUIS_TEST_DOCKER=1` |
 | Leaves | nothing | nothing: names start with `zuis-test-`, and the clean-up removes only those |
