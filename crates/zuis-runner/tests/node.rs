@@ -56,6 +56,8 @@ struct Rig {
     hub: Arc<RunnerHub>,
     sends: Arc<Sends>,
     socket: PathBuf,
+    state: PathBuf,
+    serving: tokio::task::JoinHandle<()>,
 }
 
 impl Rig {
@@ -133,7 +135,7 @@ async fn rig() -> Rig {
     hub.set_sender(sends.clone());
     let listener = RunnerListener::bind(&state).unwrap();
     let socket = listener.path().to_owned();
-    tokio::spawn(listener.serve(hub.clone(), tokens.clone()));
+    let serving = tokio::spawn(listener.serve(hub.clone(), tokens.clone()));
     Rig {
         dir,
         _registry: registry,
@@ -141,6 +143,8 @@ async fn rig() -> Rig {
         hub,
         sends,
         socket,
+        state,
+        serving,
     }
 }
 
@@ -297,4 +301,31 @@ async fn a_runner_with_the_old_token_never_joins_and_one_with_the_new_does() {
     let _fresh = rig.runner(&new);
     assert!(rig.hub.wait_hello(&bot, Duration::from_secs(10)).await);
     assert!(rig.hub.connected(&bot));
+}
+
+/// zuisd stops and starts again: the runner finds the new one by itself, with
+/// the token it has, and the new node counts the first hello as a gap.
+#[tokio::test]
+async fn a_runner_joins_again_after_the_node_restarts() {
+    let mut rig = rig().await;
+    let _child = up(&rig).await;
+    let bot = name("bot-a");
+    assert_eq!(rig.hub.gaps(&bot), 1);
+    // The node goes: its connections end with it.
+    rig.serving.abort();
+    let _ = (&mut rig.serving).await;
+    // A new node on the same state: the tokens are kept, the hub is new.
+    let hub = RunnerHub::new(Timing::default());
+    hub.set_sender(rig.sends.clone());
+    let listener = RunnerListener::bind(&rig.state).unwrap();
+    assert_eq!(listener.path(), rig.socket);
+    rig.serving = tokio::spawn(listener.serve(hub.clone(), rig.tokens.clone()));
+    hub.arm(&bot);
+    assert!(
+        hub.wait_hello(&bot, Duration::from_secs(10)).await,
+        "the runner did not come back"
+    );
+    assert!(hub.connected(&bot));
+    // A node that has just started knows nothing of what the runner numbered.
+    assert_eq!(hub.gaps(&bot), 1);
 }

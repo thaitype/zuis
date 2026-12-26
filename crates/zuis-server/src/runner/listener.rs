@@ -80,15 +80,18 @@ impl RunnerListener {
         &self.path
     }
 
-    /// Accepts connections for as long as it runs.
+    /// Accepts connections for as long as it runs. The connections end with it.
     pub async fn serve(self, hub: Arc<RunnerHub>, tokens: Arc<RunnerTokenStore>) {
+        let mut connections = tokio::task::JoinSet::new();
         loop {
             let Ok((stream, _)) = self.listener.accept().await else {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             };
+            // Those that ended are let go.
+            while connections.try_join_next().is_some() {}
             let (hub, tokens) = (hub.clone(), tokens.clone());
-            tokio::spawn(async move { connection(stream, hub, tokens).await });
+            connections.spawn(async move { connection(stream, hub, tokens).await });
         }
     }
 }
