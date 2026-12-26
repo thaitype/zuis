@@ -70,10 +70,11 @@ fn yes(flag: bool) -> &'static str {
     if flag { "yes" } else { "no" }
 }
 
-/// The user the agent runs as: its uid, `you` when it is the user of zuisd.
+/// The user the agent runs as: its uid, and `(you)` after it when that is the
+/// user of zuisd. `-` when the uid is not known.
 fn user(bot: &BotInfo) -> String {
     match (bot.run_as.uid, bot.run_as.same_user) {
-        (_, Some(true)) => "you".into(),
+        (Some(uid), Some(true)) => format!("{uid} (you)"),
         (Some(uid), _) => uid.to_string(),
         (None, _) => "-".into(),
     }

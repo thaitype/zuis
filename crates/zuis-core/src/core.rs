@@ -287,9 +287,13 @@ impl Core {
         let _guard = self.lock(&bot).await?;
         let runtime_name = runtime.unwrap_or_default();
         let runtime = self.runtimes.get(&runtime_name).ok_or_else(|| {
+            let names: Vec<String> = self.runtimes.iter().map(|r| r.name().to_string()).collect();
             CoreError::new(
                 ErrorCode::RuntimeUnknown,
-                format!("no runtime {runtime_name}"),
+                format!(
+                    "no runtime {runtime_name}; the runtimes are {}",
+                    names.join(", ")
+                ),
             )
         })?;
         if self.registry.get(&bot).is_some() {

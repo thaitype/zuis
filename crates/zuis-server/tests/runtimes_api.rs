@@ -194,6 +194,13 @@ fn create(name: &str, runtime: Option<&str>, home: Option<&str>) -> CreateBot {
     }
 }
 
+fn api_message<T: std::fmt::Debug>(result: Result<T, ClientError>) -> String {
+    match result {
+        Err(ClientError::Api { error, .. }) => error.message,
+        other => panic!("{other:?}"),
+    }
+}
+
 fn api_error<T: std::fmt::Debug>(result: Result<T, ClientError>) -> (u16, String) {
     match result {
         Err(ClientError::Api { status, error, .. }) => (status, error.code),
@@ -240,6 +247,15 @@ async fn a_runtime_that_is_not_known_is_422_and_one_that_cannot_be_used_is_503()
         ),
         (422, "runtime_unknown".into())
     );
+    // The message names the runtimes of the node, as the node has them.
+    assert_eq!(
+        api_message(
+            s.client
+                .create(&create("a", Some("kubernetes"), None))
+                .await
+        ),
+        "no runtime kubernetes; the runtimes are local, docker"
+    );
     assert_eq!(
         api_error(s.client.create(&create("a", Some("docker"), None)).await),
         (503, "runtime_unavailable".into())
@@ -258,6 +274,10 @@ async fn a_runtime_that_is_not_known_is_422_and_one_that_cannot_be_used_is_503()
     assert_eq!(
         api_error(none.client.create(&create("a", Some("docker"), None)).await),
         (422, "runtime_unknown".into())
+    );
+    assert_eq!(
+        api_message(none.client.create(&create("a", Some("docker"), None)).await),
+        "no runtime docker; the runtimes are local"
     );
 }
 

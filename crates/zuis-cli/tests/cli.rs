@@ -1958,16 +1958,22 @@ async fn t45_ls_shows_runtime_sandbox_and_user() {
     let page = format!(r#"{{"items":[{}],"next":null}}"#, rows.join(","));
     let (url, _) = stub(move |_| Some(page.clone())).await;
     let ran = zuis(&url, &["ls"], "").await;
+    // The columns are two or more spaces apart; a USER value has one inside.
     let rows: Vec<Vec<&str>> = ran
         .out
         .lines()
-        .map(|l| l.split_whitespace().collect())
+        .map(|l| {
+            l.split("  ")
+                .filter(|c| !c.trim().is_empty())
+                .map(str::trim)
+                .collect()
+        })
         .collect();
     let shown: Vec<_> = rows[1..].iter().map(|r| (r[0], r[5], r[6], r[7])).collect();
     assert_eq!(
         shown,
         [
-            ("a", "local", "no", "you"),
+            ("a", "local", "no", "1000 (you)"),
             ("b", "docker", "yes", "1001"),
             ("c", "docker", "yes", "-"),
         ]
