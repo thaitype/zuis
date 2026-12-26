@@ -5,7 +5,7 @@ use zuis_core::terminal::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, Launch, LaunchInput, ProfileRules,
     RefusedKey, SessionStore, quote,
 };
-use zuis_core::{CoreError, Key};
+use zuis_core::{CoreError, Key, guide};
 
 use crate::files::{ClaudeSessions, SessionFiles};
 use crate::sessions::Store;
@@ -34,9 +34,19 @@ impl ClaudeCode {
 }
 
 /// Settings that make Claude Code append what it tells a `SessionStart` hook to
-/// `log`. Passed as JSON, so there is no settings file.
-fn hook_settings(log: &str) -> String {
-    let command = format!("{{ cat; echo; }} >> {}", quote(log));
+/// `log`, and that make the same hook give the agent `text` as context
+/// (CLAUDE-1, CLI-4). Passed as JSON, so there is no settings file.
+fn hook_settings(log: Option<&str>, text: &str) -> String {
+    let context = serde_json::json!({
+        "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": text }
+    })
+    .to_string();
+    // The hook always reads its input, so Claude Code never waits on it.
+    let record = match log {
+        Some(log) => format!("{{ cat; echo; }} >> {}", quote(log)),
+        None => "cat >/dev/null".to_owned(),
+    };
+    let command = format!("{record}; printf %s {}", quote(&context));
     let hook = serde_json::json!({ "type": "command", "command": command });
     serde_json::json!({ "hooks": { "SessionStart": [{ "hooks": [hook] }] } }).to_string()
 }
@@ -104,12 +114,15 @@ impl AgentKind for ClaudeCode {
         if let Some((flag, id)) = session {
             argv.extend([flag.to_owned(), id.to_owned()]);
         }
-        // CLAUDE-1.
-        if let Some(log) = self.sessions.files.log_path(input.label)
-            && let Some(log) = log.to_str()
-        {
-            argv.extend(["--settings".to_owned(), hook_settings(log)]);
-        }
+        // CLAUDE-1, CLI-4.
+        let log = self.sessions.files.log_path(input.label);
+        argv.extend([
+            "--settings".to_owned(),
+            hook_settings(
+                log.as_deref().and_then(|l| l.to_str()),
+                &guide::start_text(input.bot),
+            ),
+        ]);
         let mut env = profile.env.clone();
         env.retain(|(key, _)| !FIXED_ENV.iter().any(|(fixed, _)| key == fixed));
         env.extend(FIXED_ENV.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())));
@@ -136,3 +149,7 @@ impl AgentKind for ClaudeCode {
         Some(&self.sessions)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/kind.rs"]
+mod tests;

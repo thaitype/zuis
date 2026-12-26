@@ -92,3 +92,16 @@ fn a_window_is_counted_from_the_end_or_starts_at_an_index() {
     // Past the end, as after `/clear`: the window of the other two.
     assert_eq!(texts(Some(2), 0, Some(12)), all[9..]);
 }
+
+#[test]
+fn the_start_text_a_hook_gives_is_no_turn() {
+    // How Claude Code 2.1.358 records what a SessionStart hook added (CLI-4).
+    let raw = concat!(
+        r#"{"type":"attachment","attachment":{"type":"hook_additional_context","content":["You are the bot a."],"hookName":"SessionStart:startup","hookEvent":"SessionStart"},"timestamp":"2026-01-01T00:00:00.000Z","sessionId":"00000000-0000-4000-8000-000000000001"}"#,
+        "\n",
+        r#"{"type":"user","message":{"role":"user","content":"hi"},"timestamp":"2026-01-01T00:00:01.000Z","sessionId":"00000000-0000-4000-8000-000000000001"}"#,
+        "\n",
+    );
+    let read = parse_transcript(raw);
+    assert_eq!(shape(&read), [(TurnRole::Human, "hi")]);
+}
