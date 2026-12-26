@@ -1189,7 +1189,7 @@ fn every_start_says_what_each_runtime_is() {
         assert_eq!(
             lines[0],
             format!(
-                "zuisd: runtime local: available, not sandboxed, agents run as uid {uid}, the user of zuisd, no user namespace"
+                "zuisd: runtime local: available, not sandboxed, bots run as uid {uid}, user namespace none, same user as zuisd: yes"
             ),
             "{said}"
         );

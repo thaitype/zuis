@@ -1944,7 +1944,7 @@ async fn t45_ls_shows_runtime_sandbox_and_user() {
         json!({"name": "a", "runtime": "local", "sandboxed": false,
                "run_as": {"uid": 1000, "same_user": true, "user_namespace": "none"}}),
         json!({"name": "b", "runtime": "docker", "sandboxed": true,
-               "run_as": {"uid": 1001, "same_user": false, "user_namespace": "userns_remap"}}),
+               "run_as": {"uid": 1001, "same_user": false, "user_namespace": "userns-remap"}}),
         json!({"name": "c", "runtime": "docker", "sandboxed": true,
                "run_as": {"uid": null, "same_user": null, "user_namespace": "none"}}),
     ]

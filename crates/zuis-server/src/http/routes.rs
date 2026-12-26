@@ -187,16 +187,10 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
 }
 
 fn run_as_info(run_as: &zuis_core::RunAs) -> zuis_api::RunAsInfo {
-    use zuis_core::UserNamespace;
     zuis_api::RunAsInfo {
         uid: run_as.uid,
         same_user: run_as.same_user,
-        user_namespace: match run_as.user_namespace {
-            UserNamespace::None => "none",
-            UserNamespace::UsernsRemap => "userns_remap",
-            UserNamespace::Rootless => "rootless",
-        }
-        .into(),
+        user_namespace: zuis_docker::namespace_name(run_as.user_namespace).into(),
     }
 }
 

@@ -897,7 +897,7 @@ export interface components {
              */
             uid: number | null;
             /**
-             * @description `none`, `userns_remap` or `rootless`: whether the agent's user is mapped
+             * @description `none`, `userns-remap` or `rootless`: whether the agent's user is mapped
              *     away from the users of the machine.
              */
             user_namespace: string;

@@ -402,7 +402,7 @@ pub struct RunAsInfo {
     /// Whether it is the user of zuisd, or `null` if that is not known.
     #[schema(required)]
     pub same_user: Option<bool>,
-    /// `none`, `userns_remap` or `rootless`: whether the agent's user is mapped
+    /// `none`, `userns-remap` or `rootless`: whether the agent's user is mapped
     /// away from the users of the machine.
     pub user_namespace: String,
 }

@@ -236,9 +236,10 @@ fn herdr_config(options: &Options, dirs: &Dirs) -> Result<HerdrConfig, StartErro
     })
 }
 
-/// What zuisd says of a runtime at every start (CORE-11).
+/// What zuisd says of a runtime at every start (CORE-11), in the words of the
+/// line `docker` has for its own user.
 pub fn runtime_line(facts: &zuis_core::RuntimeFacts) -> String {
-    use zuis_core::{Availability, UserNamespace};
+    use zuis_core::Availability;
     let can = match &facts.availability {
         Availability::Available => "available".to_owned(),
         Availability::Unavailable(why) => format!("unavailable ({why})"),
@@ -248,23 +249,19 @@ pub fn runtime_line(facts: &zuis_core::RuntimeFacts) -> String {
     } else {
         "not sandboxed"
     };
-    let uid = facts.run_as.uid.map_or_else(
-        || "agents run as an unknown uid".to_owned(),
-        |u| format!("agents run as uid {u}"),
-    );
-    let who = match facts.run_as.same_user {
-        Some(true) => ", the user of zuisd",
-        Some(false) => ", not the user of zuisd",
-        None => "",
-    };
-    let namespace = match facts.run_as.user_namespace {
-        UserNamespace::None => "no user namespace",
-        UserNamespace::UsernsRemap => "user namespace remapped",
-        UserNamespace::Rootless => "rootless user namespace",
+    let uid = facts
+        .run_as
+        .uid
+        .map_or_else(|| "unknown".to_owned(), |u| u.to_string());
+    let same = match facts.run_as.same_user {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
     };
     format!(
-        "runtime {}: {can}, {sandbox}, {uid}{who}, {namespace}",
-        facts.name
+        "runtime {}: {can}, {sandbox}, bots run as uid {uid}, user namespace {}, same user as zuisd: {same}",
+        facts.name,
+        zuis_docker::namespace_name(facts.run_as.user_namespace)
     )
 }
 

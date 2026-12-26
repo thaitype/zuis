@@ -2504,7 +2504,7 @@
           },
           "user_namespace": {
             "type": "string",
-            "description": "`none`, `userns_remap` or `rootless`: whether the agent's user is mapped\naway from the users of the machine."
+            "description": "`none`, `userns-remap` or `rootless`: whether the agent's user is mapped\naway from the users of the machine."
           }
         }
       },
