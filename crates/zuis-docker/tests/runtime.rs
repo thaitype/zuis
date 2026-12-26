@@ -30,6 +30,8 @@ struct FakeLink {
     docker: Arc<Mutex<fake_docker::Model>>,
     prepared: Mutex<Vec<PrepareReq>>,
     provisioned: Mutex<Vec<ProvisionReq>>,
+    /// Why no runner can connect, when the node has no socket for them.
+    off: Mutex<Option<String>>,
 }
 
 impl FakeLink {
@@ -41,6 +43,7 @@ impl FakeLink {
             docker: docker.model.clone(),
             prepared: Mutex::default(),
             provisioned: Mutex::default(),
+            off: Mutex::default(),
         })
     }
     fn calls(&self) -> Vec<String> {
@@ -50,6 +53,9 @@ impl FakeLink {
 
 #[async_trait]
 impl RunnerLink for FakeLink {
+    fn runner_unavailable(&self) -> Option<String> {
+        self.off.lock().unwrap().clone()
+    }
     fn arm(&self, _bot: &BotName) {
         let n = self
             .docker
@@ -656,4 +662,28 @@ async fn the_terminal_the_files_and_the_readers_are_the_links() {
 #[tokio::test]
 async fn a_container_has_a_runner() {
     assert!(world().await.rt.has_runner());
+}
+
+/// The node has no socket for runners: the runtime says why, and nothing is made.
+#[tokio::test]
+async fn a_node_with_no_socket_for_runners_makes_the_runtime_unavailable_with_the_reason() {
+    let w = world().await;
+    assert_eq!(w.rt.availability(), Availability::Available);
+    *w.link.off.lock().unwrap() = Some("state/ is not private".into());
+    assert_eq!(
+        w.rt.availability(),
+        Availability::Unavailable("state/ is not private".into())
+    );
+    let (b, l) = (bot(), label());
+    let e =
+        w.rt.provision(&NewBot {
+            bot: &b,
+            home: None,
+            label: Some(&l),
+            instruction_file: "CLAUDE.md",
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::RuntimeUnavailable);
+    assert_eq!(e.message, "state/ is not private");
 }

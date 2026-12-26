@@ -12,6 +12,11 @@ use zuis_runner_proto::calls::{PrepareReq, ProvisionReq, ProvisionRes};
 
 #[async_trait]
 pub trait RunnerLink: Send + Sync {
+    /// Why no runner can connect to this node, if that is so: the runtime is
+    /// unavailable with this reason, and a start or a provision says it.
+    fn runner_unavailable(&self) -> Option<String> {
+        None
+    }
     /// Starts watching for the `bot.hello` of this bot's next runner. Called before the container
     /// starts, so that a hello that comes at once is not missed.
     fn arm(&self, bot: &BotName);

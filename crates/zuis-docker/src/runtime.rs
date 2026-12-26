@@ -129,6 +129,9 @@ impl DockerRuntime {
 
     /// Docker as it is now: the last probe, asked again when it failed a while ago.
     async fn ready(&self) -> Result<Arc<Ready>, String> {
+        if let Some(why) = self.link.runner_unavailable() {
+            return Err(why);
+        }
         let mut p = self.probed.lock().await;
         if p.result.is_err() && p.at.elapsed() >= self.reprobe_after {
             p.result = probe(&self.cfg, self.zuisd_uid).await.map(Arc::new);
@@ -188,6 +191,9 @@ impl Runtime for DockerRuntime {
     }
 
     fn availability(&self) -> Availability {
+        if let Some(why) = self.link.runner_unavailable() {
+            return Availability::Unavailable(why);
+        }
         self.seen
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
