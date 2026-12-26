@@ -28,16 +28,45 @@ the runtime is unavailable: `GET /v1/runtimes` says why, a create with it is
 | What | How |
 | --- | --- |
 | Image | `ZUIS_DOCKER_IMAGE`, by default `zuis-runtime:<zuis version>` |
-| Volume | one per bot, at `/zuis`: `home/` (the bot's home), `config/` (the agent's config directory), `hook.jsonl` (the hook log) |
-| User | a user of the image that is not root |
-| Rights | no privileged mode, all capabilities dropped, `no-new-privileges`, no Docker socket |
-| Network | Docker's default network, out only; no port is published |
+| Volume | one per bot, at `/zuis`: `home/` (the bot's home), `config/` (the agent's config directory), `hook.jsonl` (the hook log); plain files and folders only (see below) |
+| User, rights, network | see the hardening below |
 | Node socket | `node/state/runner.sock` mounted at `/run/zuis/node.sock` |
 | Token | a file mounted read-only at `/run/zuis/token` (`RUNNER-1`) |
 | The bot's `zuis` | `ZUIS_URL` names the runner's socket, `/run/zuis/runner.sock`, for sends only (`RUNNER-1`) |
 | Limits | none set by zuis in 0.7 |
 
 The bot's home in its record is `/zuis/home`, the path inside the container.
+
+## The hardening of the container
+
+Every container zuisd makes has:
+
+- a user of the image that is not root;
+- all capabilities dropped, and no privileged mode;
+- `no-new-privileges`;
+- no published port, and no Docker socket.
+
+The network is Docker's default network. The container is not limited in what it reaches outside.
+
+## What the container keeps apart
+
+The Docker runtime is sandboxed (`CORE-11`): the agent sees its own volume, the mounts in the
+table above and nothing else of the node's disk, and runs as a user without rights. It shares the
+host's kernel with the default Docker runtime. The agent can read what is handed into its own
+container, such as its credential.
+
+## The Docker runtime to use
+
+`ZUIS_DOCKER_RUNTIME` names the runtime Docker runs the containers with, such as `runsc` (gVisor)
+or a Kata runtime, for a stronger wall around the kernel. Unset, Docker's default is used. zuis
+passes the name to Docker as it is and installs nothing. When Docker does not list it, the Docker
+runtime is unavailable, and `GET /v1/runtimes` says why.
+
+## A volume that can be copied whole
+
+The volume holds plain files and folders only: no sockets, no device files and no links that point
+outside it. The sockets live under `/run/zuis`, outside the volume. So a `tar` of `/zuis` is a
+whole bot, which a later export and import can use.
 
 ## Proposed: the lifecycle
 
@@ -53,6 +82,11 @@ The bot's home in its record is `/zuis/home`, the path inside the container.
 
 `zuis rm` on a `docker` bot removes its container and its runner token. Its volume is kept, as a
 home is kept (`PRN-10`), and the answer names the volume. There is no `--purge` in 0.7.
+
+## Not in 0.7
+
+- Export and import of a bot's home. The volume can already be copied whole (above), so that it can be added later.
+- Limits on where a container connects out.
 
 ## Proposed: hooks
 

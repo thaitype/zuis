@@ -25,9 +25,11 @@ above the nodes sees nodes only.
   one per bot, which only does what the node asks (`RUNNER-1`). There is no shared disk.
 - The Local runtime keeps the direct path: the terminal and the disk of the node's machine, and no
   runner.
+- A hosted sandbox provider is one more kind of Runtime: the adapter is where it would join.
 
 ## Where it stops
 
 - "Runtime" says where a bot runs, not how safe it is. Sandboxing is a property of some runtimes.
   The Local runtime is not sandboxed.
+- Every bot shows whether its runtime is sandboxed, so that nobody has to guess (`CORE-11`).
 - A runtime is not a security boundary unless its own spec says what it keeps apart.

@@ -29,7 +29,38 @@ For each bot, whatever the runtime:
 
 - its terminal: submit, keys, peek, resize, and what the web terminal needs to follow it live;
 - its files: the transcript, the hook log and the files of its home;
-- its status: whether the place it runs in is running or has exited.
+- its status: whether the place it runs in is running or has exited;
+- whether it is sandboxed.
+
+## Every bot shows whether it is sandboxed
+
+Each runtime says whether it is sandboxed, and every bot shows it, so that a user never has to
+guess where an agent can reach.
+
+- The Runtime gives a field `sandboxed`, true or false. `local` is false. `docker` is true, with
+  what it keeps apart and what it does not written in `DOCKER-1`.
+- A bot carries `sandboxed` from its runtime, and `GET /v1/runtimes` gives it for each runtime.
+- `zuis ls` has a column `SANDBOX`, `yes` or `no`.
+- The web UI shows a badge on the bot page, in its details and in the list: sandboxed or not
+  sandboxed.
+- Creating a `local` bot warns that the agent runs as the same user as zuisd, with the node's
+  files in reach: `zuis create` prints it on stderr, and the new-bot dialog shows it when `local` is
+  picked. The warning does not stop the create.
+
+## Lifecycle rules
+
+- `status` only reads. It never starts, makes or repairs a container, a volume, a home or a
+  runner. Only `provision`, `start`, `stop` and `destroy` change anything.
+- The truth about what exists is in the runtime, not in the record. For `docker`, zuisd finds a
+  bot's container and volume by their Docker labels `zuis.bot` and `zuis.label` every time. A
+  container id that zuisd keeps is a shortcut only: when it names nothing, or a container without
+  those labels, it is dropped and the labels decide.
+- A runtime status `gone` means that what the bot needs was removed outside zuis: for `docker`, its
+  volume is not there, or its container is not there although the bot was started before (it is
+  not `created`).
+- `start` on a bot whose runtime is `gone` is refused with 409 `runtime_gone`, which names what is
+  missing. It never makes an empty home in its place. `zuis rm` still works, and removes what is
+  left.
 
 ## Proposed: the adapter
 
@@ -42,7 +73,8 @@ the runtime in the bot's record.
 | | `start` | make the place the agent runs in ready, then start the agent as `CORE-6` says |
 | | `stop` | stop the agent as `CORE-6` says, then the place it runs in |
 | | `destroy` | forget the bot: what was made for it is let go, except its home (`PRN-10`) |
-| | `status` | `running`, `exited`, `missing` or `unavailable` |
+| | `status` | `running`, `exited`, `missing`, `gone` or `unavailable`; it only reads (see the lifecycle rules) |
+| | `sandboxed` | true or false, fixed for the runtime |
 | Terminal | `engine` | the bot's `TerminalEngine`, with the contract of `CORE-9` |
 | Files | `files` | the bot's `BotFiles`: read a file up to a size, its size and time, and a folder's list, inside the home, the agent's config directory and the hook log only |
 
@@ -58,9 +90,11 @@ The status adds to the reason of a started bot (`CORE-3`), before the engine is 
 | `running` | asked of the engine, as today |
 | `exited`, `missing` | `missing` |
 | `unavailable` | `unavailable` |
+| `gone` | `gone`, a new reason with the status `stopped` |
 
 So a bot whose container has exited is `stopped` and can be started again, and one whose runner is
-not connected is `unknown`.
+not connected is `unknown`. `gone` is checked for a `docker` bot also when its stored lifecycle is
+`created` or `stopped`, since its start would be refused.
 
 ## Proposed: what moves behind it
 
@@ -80,8 +114,8 @@ its WAL file. The send gate, the send log, auth and the registry stay where they
 
 A bot's record gains `runtime`, `local` or `docker`, set at create and never changed. The table
 `bots` gets the column `runtime` in the schema file after the one of 0.6; every bot of 0.6 gets
-`local`. The container and the volume of a `docker` bot are named after its label (`CORE-2`), so
-nothing else is stored.
+`local`. The container and the volume of a `docker` bot are named after its label (`CORE-2`) and found by their
+Docker labels, so nothing else needs to be stored (see the lifecycle rules).
 
 A bot cannot change its runtime in 0.7: its home would have to move.
 
@@ -90,11 +124,12 @@ A bot cannot change its runtime in 0.7: its home would have to move.
 - `POST /v1/bots` takes an optional `runtime`, `local` by default. An unknown one is 422
   `runtime_unknown`; one that this node does not offer now is 503 `runtime_unavailable`. `home`
   with `docker` is `invalid_request`, since the home is in the container.
-- A bot carries `runtime`, an open string like `provider` (`API-1`).
+- A bot carries `runtime`, an open string like `provider` (`API-1`), and `sandboxed`.
+- `start` can answer 409 `runtime_gone`.
 - `GET /v1/runtimes` lists the runtimes of the node, each with whether it is available and why
   not.
-- `zuis create <name> --profile <p> [--runtime local|docker]`. `zuis ls` gets a column
-  `RUNTIME`.
+- `zuis create <name> --profile <p> [--runtime local|docker]`. `zuis ls` gets the columns
+  `RUNTIME` and `SANDBOX`.
 - The web UI's new-bot dialog offers the runtimes the node has, `local` first. The bot page and
   its details show the runtime.
 
@@ -107,8 +142,8 @@ A bot cannot change its runtime in 0.7: its home would have to move.
 
 ## Proposed: the active specs that change when this is built
 
-`CORE-2` (the record), `CORE-3` (the runtime's status), `CORE-6` (start and stop through the
+`CORE-2` (the record), `CORE-3` (the runtime's status and the reason `gone`), `CORE-6` (start and stop through the
 runtime), `CORE-10` (the hook log and the conversations are read through `files`), `SERVER-1`
-(`/v1/runtimes`, the new codes), `SERVER-2` (the column), `SERVER-3` (the Docker variables),
+(`/v1/runtimes`, the new codes, `runtime_gone`), `SERVER-2` (the column), `SERVER-3` (the Docker variables),
 `SERVER-4` (homes of `docker` bots), `API-1`, `CLI-1` and `CLI-2`. They stay as they are until then,
 so that they keep saying what the code does.
