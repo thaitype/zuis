@@ -308,7 +308,9 @@ impl Engine {
 
     pub async fn container_stop(&self, id: &str, seconds: u32) -> Result<(), DockerError> {
         let t = seconds.to_string();
-        let r = self
+        let slow =
+            self.with_timeout(self.timeout() + std::time::Duration::from_secs(seconds.into()));
+        let r = slow
             .call(
                 Method::POST,
                 &format!("/containers/{id}/stop"),

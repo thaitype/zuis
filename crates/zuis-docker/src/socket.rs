@@ -117,6 +117,19 @@ impl Engine {
         }
     }
 
+    /// The same engine with another time to wait for one answer: a stop is answered after
+    /// the seconds it gives the program to end.
+    pub fn with_timeout(&self, timeout: Duration) -> Self {
+        Self {
+            timeout,
+            ..self.clone()
+        }
+    }
+
+    pub fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
     pub fn socket(&self) -> &Path {
         &self.socket
     }

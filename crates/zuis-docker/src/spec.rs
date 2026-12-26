@@ -88,6 +88,8 @@ pub fn container_spec(plan: &Plan<'_>) -> Result<Value, SpecError> {
         "Tmpfs": { RUN_DIR: format!("uid={},gid={},mode=0700", plan.image_uid, plan.image_gid) },
         "CapDrop": ["ALL"],
         "Privileged": false,
+        // The runner is the first process; an init passes the stop signal on and reaps.
+        "Init": true,
         "SecurityOpt": ["no-new-privileges:true"],
         "PublishAllPorts": false,
         "RestartPolicy": { "Name": "no" },

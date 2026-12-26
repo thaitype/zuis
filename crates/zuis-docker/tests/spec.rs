@@ -32,6 +32,7 @@ fn hardening_fields() {
     let h = &v["HostConfig"];
     assert_eq!(h["CapDrop"], serde_json::json!(["ALL"]));
     assert_eq!(h["Privileged"], Value::Bool(false));
+    assert_eq!(h["Init"], Value::Bool(true));
     assert_eq!(
         h["SecurityOpt"],
         serde_json::json!(["no-new-privileges:true"])
