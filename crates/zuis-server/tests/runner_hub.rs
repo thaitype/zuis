@@ -167,13 +167,33 @@ impl Rig {
         protocol: u32,
         resume_from: u64,
     ) -> (Ws, Frame) {
+        self.join_as(
+            token,
+            frame_bot,
+            hello_bot,
+            protocol,
+            env!("CARGO_PKG_VERSION"),
+            resume_from,
+        )
+        .await
+    }
+
+    async fn join_as(
+        &self,
+        token: &str,
+        frame_bot: &str,
+        hello_bot: &str,
+        protocol: u32,
+        runner_version: &str,
+        resume_from: u64,
+    ) -> (Ws, Frame) {
         let mut ws = self.connect(token).await;
         let hello = Frame::request::<BotHello>(
             frame_bot,
             1,
             &HelloReq {
                 protocol,
-                runner_version: "0.7.0".into(),
+                runner_version: runner_version.into(),
                 bot: hello_bot.into(),
                 uid: 1000,
                 resume_from,
@@ -576,4 +596,22 @@ async fn a_token_is_not_in_what_the_node_says_of_a_failure() {
     assert!(!why.contains(&token));
     let bound = RunnerListener::bind(&r.state).err().map(|e| e.to_string());
     assert!(!bound.unwrap_or_default().contains(&token));
+}
+
+/// A runner of another version than the node's is closed too, with the version wanted.
+#[tokio::test]
+async fn a_runner_of_another_version_is_closed_with_the_version_wanted() {
+    let r = rig().await;
+    let token = r.token("alice").await;
+    let (mut ws, answer) = r
+        .join_as(&token, "alice", "alice", PROTOCOL_VERSION, "0.0.1", 1)
+        .await;
+    let error = answer.answer::<BotHello>().unwrap().unwrap_err();
+    assert_eq!(error.code, Code::UnsupportedVersion);
+    assert_eq!(
+        error.wanted.unwrap().runner_version,
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(ends(&mut ws).await);
+    assert!(r.hub.unavailable(&name("alice")).unwrap().contains("0.0.1"));
 }

@@ -337,18 +337,23 @@ fn hello_of(frame: &Frame, bot: &BotName) -> Result<HelloReq, Box<(ErrorBody, St
             "this token is of another bot".into(),
         )));
     }
-    if hello.protocol != PROTOCOL_VERSION {
+    if hello.protocol != PROTOCOL_VERSION || hello.runner_version != env!("CARGO_PKG_VERSION") {
         let mut error = ErrorBody::new(
             Code::UnsupportedVersion,
-            format!("the node speaks protocol {PROTOCOL_VERSION}"),
+            format!(
+                "the node speaks protocol {PROTOCOL_VERSION} and runner {}",
+                env!("CARGO_PKG_VERSION")
+            ),
         );
         error.wanted = Some(Wanted {
             protocol: PROTOCOL_VERSION,
             runner_version: env!("CARGO_PKG_VERSION").to_owned(),
         });
         let reason = format!(
-            "protocol {} is not {PROTOCOL_VERSION}; runner {}",
-            hello.protocol, hello.runner_version
+            "protocol {} and runner {}, not protocol {PROTOCOL_VERSION} and runner {}",
+            hello.protocol,
+            hello.runner_version,
+            env!("CARGO_PKG_VERSION")
         );
         return Err(Box::new((error, reason)));
     }
