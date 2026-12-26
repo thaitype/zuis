@@ -7,6 +7,8 @@ the HTTP API or the web UI.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
 ### Added
 
 - The send log. Every message sent to a bot, also with a start, is kept in `zuis.db` with the
@@ -129,6 +131,7 @@ The first tagged release.
   is kept.
 - Interrupt sends the key of the bot's own kind.
 
-[Unreleased]: https://github.com/thaitype/zuis/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/thaitype/zuis/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/thaitype/zuis/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/thaitype/zuis/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/thaitype/zuis/tree/v0.4.0

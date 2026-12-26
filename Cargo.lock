@@ -1981,7 +1981,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zuis-api"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "reqwest",
  "rustls",
@@ -1994,7 +1994,7 @@ dependencies = [
 
 [[package]]
 name = "zuis-claude"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "regex",
  "serde_json",
@@ -2006,7 +2006,7 @@ dependencies = [
 
 [[package]]
 name = "zuis-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "zuis-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -2041,7 +2041,7 @@ dependencies = [
 
 [[package]]
 name = "zuis-grok"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "zuis-herdr"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "libc",
@@ -2068,7 +2068,7 @@ dependencies = [
 
 [[package]]
 name = "zuis-server"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2098,7 +2098,7 @@ dependencies = [
 
 [[package]]
 name = "zuis-store"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "rusqlite",
