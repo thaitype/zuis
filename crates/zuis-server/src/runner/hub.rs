@@ -105,12 +105,15 @@ pub struct RunnerHub {
     sender: OnceLock<Arc<dyn RunnerSends>>,
     conns: AtomicU64,
     me: Weak<RunnerHub>,
+    /// Why the node has no socket for runners, if it has none.
+    off: Mutex<Option<String>>,
 }
 
 impl RunnerHub {
     pub fn new(timing: Timing) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
+            off: Mutex::default(),
             slots: Mutex::default(),
             timing,
             sender: OnceLock::new(),
@@ -132,6 +135,12 @@ impl RunnerHub {
             .entry(bot.clone())
             .or_insert_with(|| Arc::new(Slot::new()))
             .clone()
+    }
+
+    /// The node has no socket for runners: every call is unavailable with this
+    /// reason, and the runtime says so.
+    pub fn set_off(&self, why: String) {
+        *lock(&self.off) = Some(why);
     }
 
     fn arc(&self) -> Arc<RunnerHub> {
@@ -168,6 +177,7 @@ impl RunnerHub {
         let Some(conn) = conn else {
             let why = lock(&slot.unavailable)
                 .clone()
+                .or_else(|| lock(&self.off).clone())
                 .unwrap_or_else(|| format!("no runner of {bot} is connected"));
             return Err(CallError::Unavailable(why));
         };
@@ -265,6 +275,10 @@ fn core(error: CallError) -> CoreError {
 
 #[async_trait]
 impl RunnerLink for RunnerHub {
+    fn runner_unavailable(&self) -> Option<String> {
+        lock(&self.off).clone()
+    }
+
     fn arm(&self, bot: &BotName) {
         self.slot(bot).helloed.send_replace(false);
     }

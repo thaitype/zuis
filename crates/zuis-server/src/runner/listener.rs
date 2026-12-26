@@ -36,7 +36,7 @@ const HELLO_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListenError {
-    #[error("{0} must be accessible to its owner only (0700) before runners can connect")]
+    #[error("{0} is not private (0700) and zuisd cannot make it so")]
     StateNotPrivate(PathBuf),
     #[error("the socket of runners at {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
@@ -48,6 +48,27 @@ pub struct RunnerListener {
 }
 
 impl RunnerListener {
+    /// Makes `state` 0700 if it is not and `owner` owns it; says so, once.
+    /// A folder of another user, or one that cannot be changed, is an error.
+    pub fn tighten(state: &Path, owner: u32) -> Result<Option<String>, ListenError> {
+        let meta = std::fs::metadata(state).map_err(|source| ListenError::Io {
+            path: state.to_owned(),
+            source,
+        })?;
+        if meta.permissions().mode() & 0o077 == 0 {
+            return Ok(None);
+        }
+        if meta.uid() != owner
+            || std::fs::set_permissions(state, std::fs::Permissions::from_mode(0o700)).is_err()
+        {
+            return Err(ListenError::StateNotPrivate(state.to_owned()));
+        }
+        Ok(Some(format!(
+            "{} was open to others: made it 0700, as the socket of runners needs",
+            state.display()
+        )))
+    }
+
     /// Makes the folder and the socket under `state`, which must be 0700.
     pub fn bind(state: &Path) -> Result<Self, ListenError> {
         let io_error = |path: &Path| {

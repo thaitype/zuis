@@ -241,10 +241,11 @@ pub struct Daemon {
     app: Arc<App>,
     /// The socket of runners, and what serves it.
     runners: Runners,
+    hub: Arc<crate::runner::RunnerHub>,
 }
 
 struct Runners {
-    listener: crate::runner::RunnerListener,
+    listener: Option<crate::runner::RunnerListener>,
     hub: Arc<crate::runner::RunnerHub>,
     tokens: Arc<crate::tokens::RunnerTokenStore>,
 }
@@ -294,6 +295,12 @@ async fn start_oidc(
 /// Does everything that can refuse to start. An engine that is not there does
 /// not: it may come later.
 pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartError> {
+    prepare_as(options, dirs, rustix::process::geteuid().as_raw()).await
+}
+
+/// [`prepare`] for a zuisd that runs as `owner`: the user whose folders it may
+/// make private.
+pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Daemon, StartError> {
     if !(1..=MAX_MESSAGE_CAP).contains(&options.max_message) {
         return Err(StartError::MaxMessage);
     }
@@ -380,10 +387,27 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         source,
     };
     let listener = TcpListener::bind(options.listen).await.map_err(listen)?;
-    // The socket of runners: it is made here, so that a state folder that is
-    // not private stops zuisd before anything is served.
-    let runner_listener = crate::runner::RunnerListener::bind(&dirs.state)?;
     let hub = crate::runner::RunnerHub::new(crate::runner::Timing::default());
+    // The socket of runners needs a private state folder. One that can be made
+    // so is; one that cannot leaves zuisd without the socket, and every runtime
+    // with a runner says why. Local bots work as before.
+    let runner_listener =
+        match crate::runner::RunnerListener::tighten(&dirs.state, owner).and_then(|note| {
+            crate::runner::RunnerListener::bind(&dirs.state).map(|listener| (note, listener))
+        }) {
+            Ok((note, listener)) => {
+                if let Some(note) = note {
+                    eprintln!("zuisd: {note}");
+                }
+                Some(listener)
+            }
+            Err(why) => {
+                let why = format!("{why}, so no runner can connect");
+                eprintln!("zuisd: runtimes with a runner are unavailable: {why}");
+                hub.set_off(why);
+                None
+            }
+        };
     let tokens = Arc::new(registry.runner_tokens());
     let address = listener.local_addr().map_err(listen)?;
 
@@ -426,6 +450,7 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         drain: DRAIN,
         listener,
         app,
+        hub: hub.clone(),
         runners: Runners {
             listener: runner_listener,
             hub,
@@ -435,6 +460,11 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
 }
 
 impl Daemon {
+    /// The runners' side of this node. It says why there is none, if so.
+    pub fn runner_hub(&self) -> Arc<crate::runner::RunnerHub> {
+        self.hub.clone()
+    }
+
     /// Serves until `shutdown` resolves, then lets running commands finish so
     /// that what they did is stored.
     pub async fn serve(
@@ -448,7 +478,7 @@ impl Daemon {
             hub,
             tokens,
         } = self.runners;
-        let runners = tokio::spawn(listener.serve(hub, tokens));
+        let runners = listener.map(|listener| tokio::spawn(listener.serve(hub, tokens)));
         let server = axum::serve(self.listener, router(Arc::clone(&self.app)))
             .with_graceful_shutdown(async move {
                 shutdown.await;
@@ -466,7 +496,9 @@ impl Daemon {
             served = server.into_future() => served?,
             () = give_up => {}
         }
-        runners.abort();
+        if let Some(runners) = runners {
+            runners.abort();
+        }
         if !self.app.drain(self.drain).await {
             eprintln!("zuisd: gave up waiting for a running command");
         }

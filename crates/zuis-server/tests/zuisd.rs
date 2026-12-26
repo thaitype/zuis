@@ -1145,3 +1145,23 @@ async fn a_path_outside_the_roots_of_a_bot_is_denied_in_zuisd_itself() {
     assert!(!body.contains("a secret question"), "{body}");
     stop(child);
 }
+
+/// A state folder that an earlier run left open to others (a service manager
+/// made it so): zuisd makes it private, says so once, and starts.
+#[test]
+fn a_state_folder_open_to_others_is_made_private_and_zuisd_starts() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut first = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    started(&mut first).expect("start");
+    stop(first);
+    let state = dir.path().join(".zuis/node/state");
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o755)).expect("open");
+    let mut again = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    started(&mut again).expect("starts with the folder open");
+    let said = stopped(again);
+    let mode = fs::metadata(&state).expect("state").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+    assert_eq!(said.matches("made it 0700").count(), 1, "{said}");
+    assert!(!said.contains("with a runner are unavailable"), "{said}");
+}
