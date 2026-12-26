@@ -18,6 +18,9 @@ pub const NODE_MOUNT: &str = "/run/zuis/node";
 /// `zuis` in `ZUIS_URL`.
 pub const RUNNER_SOCKET: &str = "/run/zuis/runner.sock";
 
+/// The route on the node's socket that a runner connects to, as a WebSocket.
+pub const RUNNER_ROUTE: &str = "/v1/runner";
+
 /// The environment variable that names the node's address.
 pub const NODE_URL_VAR: &str = "ZUIS_NODE_URL";
 

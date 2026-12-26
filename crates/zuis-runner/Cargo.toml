@@ -1,0 +1,39 @@
+[package]
+name = "zuis-runner"
+description = "The program inside a runtime that gives zuisd a bot's terminal and files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "zuis_runner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zuis-runner"
+path = "src/main.rs"
+
+[dependencies]
+bytes.workspace = true
+futures-util = { workspace = true, features = ["sink", "std"] }
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+zuis-botfiles.workspace = true
+zuis-claude.workspace = true
+zuis-core.workspace = true
+zuis-grok.workspace = true
+zuis-herdr.workspace = true
+zuis-runner-proto.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
