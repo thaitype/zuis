@@ -909,3 +909,52 @@ async fn a_start_whose_agent_is_not_in_the_image_names_the_program_and_the_image
         "the container is stopped"
     );
 }
+
+#[tokio::test]
+async fn a_failed_probe_is_asked_again_only_after_ten_seconds() {
+    assert_eq!(zuis_docker::REPROBE_AFTER, Duration::from_secs(10));
+    let docker = FakeDocker::start().await;
+    let state = tempfile::tempdir().unwrap();
+    docker
+        .model
+        .lock()
+        .unwrap()
+        .fail
+        .insert("GET /version".into(), 500);
+    let cfg = DockerConfig {
+        host: Some(format!("unix://{}", docker.socket().display())),
+        prefix: Some("zuis-test-".into()),
+        image: Some("zuis-test-user:1".into()),
+        ..DockerConfig::default()
+    };
+    // The default wait: no `with_reprobe_after`.
+    let rt = DockerRuntime::new(cfg, ME, state.path().to_owned(), FakeLink::new(&docker)).await;
+    docker.add_image("zuis-test-user:1", "sha256:one", "1000:1000");
+    docker.model.lock().unwrap().fail.clear();
+    let asked = |d: &FakeDocker| {
+        d.log()
+            .iter()
+            .filter(|r| r.path.ends_with("/version"))
+            .count()
+    };
+    let before = asked(&docker);
+    let (b, l) = (bot(), label());
+    let home = PathBuf::from("/h");
+    let r = BotRef {
+        bot: &b,
+        label: &l,
+        engine: EngineKind("herdr"),
+        home: &home,
+        config_dir: None,
+        boxed: None,
+    };
+    for _ in 0..3 {
+        assert_eq!(rt.status(&r).await, RuntimeStatus::Unavailable);
+    }
+    assert_eq!(
+        asked(&docker),
+        before,
+        "Docker was not asked within the ten seconds"
+    );
+    assert!(matches!(rt.availability(), Availability::Unavailable(_)));
+}

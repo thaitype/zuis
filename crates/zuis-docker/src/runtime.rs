@@ -60,6 +60,9 @@ struct Seen {
     run_as: RunAs,
 }
 
+/// How long after a failed probe the next request asks Docker again.
+pub const REPROBE_AFTER: Duration = Duration::from_secs(10);
+
 pub struct DockerRuntime {
     cfg: DockerConfig,
     zuisd_uid: u32,
@@ -93,7 +96,7 @@ impl DockerRuntime {
             node_dir,
             link,
             hello_wait: Duration::from_secs(30),
-            reprobe_after: Duration::from_secs(10),
+            reprobe_after: REPROBE_AFTER,
             probed: tokio::sync::Mutex::new(Probed {
                 at: Instant::now(),
                 result: Err(String::new()),

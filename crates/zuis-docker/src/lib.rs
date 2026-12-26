@@ -26,5 +26,6 @@ pub use norunners::NoRunners;
 pub use probe::{DockerConfig, Ready, probe};
 pub use runas::{ImageUser, image_user, log_line, namespace_name, run_as, user_namespace};
 pub use runtime::DockerRuntime;
+pub use runtime::REPROBE_AFTER;
 pub use secrets::{Credential, Secret, Secrets, SecretsError};
 pub use socket::{DockerError, Engine, parse_host};
