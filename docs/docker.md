@@ -64,7 +64,7 @@ At start `zuisd` says on its error output whether the runtime is usable. It stay
 and says why, until `ZUIS_DOCKER_IMAGE` is set and the image is on the host, or when Docker does
 not answer, when the image runs as root, or when `ZUIS_DOCKER_RUNTIME` is not one of Docker's. `zuisd`
 itself starts anyway, local bots work, and a new Docker bot is refused with `runtime_unavailable`
-until the cause is gone. Docker that comes up later is noticed within 10 seconds.
+until the cause is gone. Docker is asked again at the next request that needs it, once 10 seconds have passed since it failed, so one that comes up later is noticed without a restart.
 
 ## The credential
 
