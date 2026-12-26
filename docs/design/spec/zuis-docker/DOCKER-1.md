@@ -50,10 +50,10 @@ The network is Docker's default network. The container is not limited in what it
 
 ## What the container keeps apart
 
-The Docker runtime is sandboxed, whatever Docker runtime it uses (`CORE-11`, Proposed): the agent sees its own volume, the mounts in the
-table above and nothing else of the node's disk, and runs as a user without rights. It shares the
-host's kernel with the default Docker runtime. The agent can read what is handed into its own
-container, such as its credential.
+The Docker runtime is sandboxed, whatever Docker runtime it uses (`CORE-11`, Proposed): the agent
+sees its own volume, the mounts in the table above and nothing else of the node's disk, and runs as
+a user without rights. It shares the host's kernel with the default Docker runtime. The agent can
+read what is handed into its own container, such as its credential.
 
 ## The Docker runtime to use
 
@@ -71,9 +71,9 @@ whole bot, which a later export and import can use.
 ## Proposed: the lifecycle
 
 - **Create** makes the volume, then the record, as `created`. A failure removes the volume again.
-- **The first start** makes the container. zuisd waits up to 30 seconds for the runner's `hello`
-  (`start_timeout` otherwise), asks it to make the home (`provision`, `RUNNER-1`), then starts the
-  agent as `CORE-6` says.
+- **The first start** makes the container. zuisd waits up to 30 seconds for the runner's `bot.hello`
+  (`start_timeout` otherwise), asks it to make the home (`bot.provision`, `RUNNER-1`), then starts
+  the agent as `CORE-6` says.
 - **A later start** starts the container again. It is made again from the current image when its
   image is another.
 - **Stop** stops the agent as `CORE-6` says, then the container, with 10 seconds to end.
@@ -85,13 +85,14 @@ home is kept (`PRN-10`), and the answer names the volume. There is no `--purge` 
 
 ## Not in 0.7
 
-- Export and import of a bot's home. The volume can already be copied whole (above), so that it can be added later.
+- Export and import of a bot's home. The volume can already be copied whole (above), so that it can
+  be added later.
 - Limits on where a container connects out.
 
 ## Proposed: hooks
 
-The hook of `claude-code` (`CORE-10`) appends to `/zuis/hook.jsonl` inside the container. The
-node reads it through the runner (`read`), and empties it before a start (`clear_hook_log`).
+The hook of `claude-code` (`CORE-10`) appends to `/zuis/hook.jsonl` inside the container. The node
+reads it through the runner (`files.read`), and empties it before a start (`files.clear_hook_log`).
 Nothing in the container reaches the node except the runner.
 
 ## The agent's sign-in

@@ -99,10 +99,48 @@ guess it.
   what is left.
 - `gone` is a new reason with the status `stopped` (see the table below).
 
-## Proposed: the adapter
+## The code: three traits
 
-One trait, `Runtime`, in `zuis-core`, with one implementation per runtime. The core picks it by
-the runtime in the bot's record.
+`zuis-core` has three traits:
+
+| Trait | Gives |
+| --- | --- |
+| `Runtime` | the lifecycle, `sandboxed`, `run_as`, `engine(bot)` and `files(bot)` |
+| `TerminalEngine` | the terminal, as it is today (`CORE-9`) |
+| `BotFiles` | reads with a size limit, inside the home, the agent's config directory and the hook log only |
+
+The terminal and the files are written once: `HerdrEngine` and `DiskFiles`. The node uses them
+directly for `local`, and `zuis-runner` uses the same code inside the container for `docker`.
+
+Per runtime only two things are written:
+
+- the lifecycle: `LocalRuntime` and `DockerRuntime`;
+- the runner's transport, for a runtime with a runner: `RemoteEngine` and `RemoteFiles` in the
+  node, a dispatcher in the runner, and wire types that both share (`RUNNER-1`).
+
+The parsing of transcripts and hook logs stays in the node, over `BotFiles`. The runner hands over
+bytes.
+
+## One way in, one way to read
+
+- `deliver(bot, Message { from, text })` is the only caller of `submit`, and the only writer of the
+  sender tag (`CORE-4`).
+- `bot_state(bot)` is the only reader of the hook log and of the terminal's text.
+
+## No "screen" in public names
+
+No name in the public API or the web UI says "screen". The route `GET /v1/bots/{name}/screen`
+(`SERVER-1`) is one today; what 0.7 does with it is open.
+
+## Proposed: the crates
+
+`BotFiles` is in `zuis-core`. `DiskFiles` is in a crate `zuis-botfiles`, and the wire types in a
+crate `zuis-runner-proto`, so that the node and `zuis-runner` share them without depending on each
+other. `HerdrEngine` stays in `zuis-herdr`.
+
+## Proposed: the methods of `Runtime`
+
+The core picks the implementation by the runtime in the bot's record.
 
 | Group | Method | Must do |
 | --- | --- | --- |
@@ -112,11 +150,13 @@ the runtime in the bot's record.
 | | `destroy` | forget the bot: what was made for it is let go, except its home (`PRN-10`) |
 | | `status` | `running`, `exited`, `missing`, `gone` or `unavailable`; it only reads (see the lifecycle rules) |
 | | `sandboxed` | true or false, fixed for the runtime |
+| | `run_as` | the uid the agent runs as, and whether it is zuisd's user (see above) |
 | Terminal | `engine` | the bot's `TerminalEngine`, with the contract of `CORE-9` |
 | Files | `files` | the bot's `BotFiles`: read a file up to a size, its size and time, and a folder's list, inside the home, the agent's config directory and the hook log only |
 
-The terminal reuses `TerminalEngine` as it is. The Local runtime gives the Herdr engine; the
-Docker runtime gives an engine whose calls go through the runner, to a Herdr inside the container.
+The Local runtime gives `HerdrEngine` and `DiskFiles`; the Docker runtime gives `RemoteEngine` and
+`RemoteFiles`, whose calls go through the runner to the same `HerdrEngine` and `DiskFiles` inside
+the container.
 
 Each method can fail as an engine call fails (`CORE-9`), and the core maps it the same way.
 
@@ -143,16 +183,16 @@ not connected is `unknown`. `gone` is checked for a `docker` bot also when its s
 | `SessionStore` of `zuis-claude` and `zuis-grok` reads the disk | `files`; the store becomes async |
 | starting the Herdr server (`HERDR-3`) | the Local runtime |
 
-What a kind reads stays in the kind, in the node: the runner hands over bytes, and the node parses
-the transcript and the sessions. Grok's `session.sqlite` is read from a copy of the database and
-its WAL file. The send gate, the send log, auth and the registry stay where they are.
+What a kind reads stays in the kind, in the node, over `BotFiles` (above). Grok's `session.sqlite`
+is read from a copy of the database and its WAL file. The send gate, the send log, auth and the
+registry stay where they are.
 
 ## Proposed: the record
 
 A bot's record gains `runtime`, `local` or `docker`, set at create and never changed. The table
 `bots` gets the column `runtime` in the schema file after the one of 0.6; every bot of 0.6 gets
-`local`. The container and the volume of a `docker` bot are named after its label (`CORE-2`) and found by their
-Docker labels, so nothing else needs to be stored (see the lifecycle rules).
+`local`. The container and the volume of a `docker` bot are named after its label (`CORE-2`) and
+found by their Docker labels, so nothing else needs to be stored (see the lifecycle rules).
 
 A bot cannot change its runtime in 0.7: its home would have to move.
 
@@ -169,6 +209,13 @@ A bot cannot change its runtime in 0.7: its home would have to move.
   `RUNTIME` and `SANDBOX`.
 - The web UI's new-bot dialog offers the runtimes the node has, `local` first. The bot page and
   its details show the runtime.
+
+## Not in 0.7
+
+- A trait for an agent session, and drivers that speak to an agent through its SDK or an agent
+  protocol instead of a terminal.
+- A web UI for approvals.
+- Switching a live bot from one kind to another.
 
 ## Proposed: the order of work
 

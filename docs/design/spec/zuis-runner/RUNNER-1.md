@@ -26,11 +26,28 @@ runner. The node sets `from_bot` to the bot the runner belongs to, and stores it
 as for a bot of the Local runtime (`SERVER-6`). 0.7 adds no column for a verified sender, and
 `from_bot` stays a label for every bot. A later design of who a sender is may use this path.
 
+## The code
+
+Inside the runtime, the runner uses `HerdrEngine` and `DiskFiles`, the same code the node uses for
+the Local runtime (`CORE-11`), so panes, keys, hints and file reads behave as they do on the node
+(`HERDR-1`, `HERDR-2`). The runner adds a dispatcher, which turns each message into a call of
+them. The node's side is `RemoteEngine` and `RemoteFiles`. The wire types are shared by both.
+
+## Messages
+
+The protocol is two-way from the start.
+
+- Every message is framed `{ bot, kind, id?, seq? }`, with its own fields beside them.
+- `kind` names the message, in groups: `term.*` for the terminal, `files.*` for files, `bot.*`
+  for the bot and the runner. A group `session.*` can be added later without changing the others.
+- An answer carries the `id` of its request. The runner may also send a message nobody asked for.
+- `seq` numbers the messages a side sends unasked, so that the other side can see a gap.
+- On a reconnect, `bot.hello` carries `resume_from`.
+
 ## Proposed: the crate
 
-`zuis-runner` is the binary and the protocol types, which the node uses too. Inside the runtime,
-the runner drives a Herdr server with `zuis-herdr`, the same code the Local runtime uses, so
-panes, keys and hints behave as they do on the node (`HERDR-1`, `HERDR-2`).
+`zuis-runner` is the binary. The wire types are in `zuis-runner-proto`, which the node uses too
+(`CORE-11`).
 
 ## Proposed: transport
 
@@ -41,23 +58,22 @@ panes, keys and hints behave as they do on the node (`HERDR-1`, `HERDR-2`).
 - For `docker`, zuisd listens on `node/state/runner.sock` for runners only. This listener serves
   the runner route and nothing else: a runner token is refused on the API, and an API credential
   is refused here.
-- Every frame is one JSON text message.
-- The node sends requests, each with an `id`, and the runner answers each one with that `id`.
-- The runner also sends notices of its own: `hello` first, then `changed`.
+- Every frame is one JSON text message, framed as above.
+- The runner sends `bot.hello` first. Later it may send `term.changed` unasked.
 - A file is sent as base64, at most 16 MiB a request, the limit of a Herdr answer (`HERDR-1`).
 
 ## Proposed: what the node can ask
 
 | Request | Does |
 | --- | --- |
-| `find`, `start_session`, `stop_session`, `submit`, `send_keys`, `resize`, `peek` | the `TerminalEngine` call of the same name (`CORE-9`), on the Herdr in the runtime |
-| `provision` | make the home: `git init`, the instruction file, `.gitignore` (`SERVER-4`) |
-| `read`, `stat`, `list` | a file up to a size, its size and time, a folder's entries |
-| `clear_hook_log` | empty the hook log before a start (`CORE-10`) |
-| `status` | the runner's version, and whether Herdr answers |
+| `term.find`, `term.start_session`, `term.stop_session`, `term.submit`, `term.send_keys`, `term.resize`, `term.peek` | the `TerminalEngine` call of the same name (`CORE-9`), on the Herdr in the runtime |
+| `bot.provision` | make the home: `git init`, the instruction file, `.gitignore` (`SERVER-4`) |
+| `files.read`, `files.stat`, `files.list` | a file up to a size, its size and time, a folder's entries |
+| `files.clear_hook_log` | empty the hook log before a start (`CORE-10`) |
+| `bot.status` | the runner's version, and whether Herdr answers |
 
-The runner also sends one request of its own: a send of its bot's `zuis send`, which the node
-runs as `POST /v1/bots/{name}/messages` with `from_bot` set to the bot (above), and answers.
+The runner also sends one request of its own, `bot.send`: a send of its bot's `zuis send`, which the
+node runs as `POST /v1/bots/{name}/messages` with `from_bot` set to the bot (above), and answers.
 The bot's `zuis` reaches the runner on a socket inside the runtime, `/run/zuis/runner.sock`, given
 in `ZUIS_URL`. There the runner takes a send and nothing else; any other command is refused.
 
@@ -72,7 +88,7 @@ resolved; anything else is refused. The runner writes nothing else.
 - The runtime hands the token to the runner as a read-only file, never in the environment or on
   a command line, so that it is not in `docker inspect`.
 - The runner sends it in `Authorization: Bearer` when it connects.
-- zuisd finds the bot by the token. A `hello` that names another bot closes the connection.
+- zuisd finds the bot by the token. A `bot.hello` that names another bot closes the connection.
 - The token is void when the bot is removed or started again. It is never accepted on the API.
 
 The agent runs as the same user as the runner, so it can read the token. With it, it can only be
@@ -80,8 +96,9 @@ its own runner: show the node its own screen and files. This goes in `docs/limit
 
 ## Proposed: connecting and reconnecting
 
-- `hello` holds the protocol version, the runner's version, the bot's name and the uid the runner
-  runs as (`CORE-11`).
+- `bot.hello` holds the protocol version, the runner's version, the bot's name and the uid the
+  runner runs as (`CORE-11`). On a reconnect, its `resume_from` is the next `seq` the runner will
+  send; a gap since the last one the node saw makes the node read the bot's state again.
 - zuisd keeps one connection per bot. A new one replaces the old, which is closed.
 - A runner that loses the connection tries again after 1 second, then twice as long each time,
   up to 30 seconds, for as long as it runs.
@@ -99,7 +116,7 @@ While no runner is connected and the runtime runs:
 ## Proposed: versions
 
 - The protocol has a version, a whole number. The node speaks exactly its own.
-- A `hello` with another protocol version gets a close that names the version wanted. The bot is
+- A `bot.hello` with another protocol version gets a close that names the version wanted. The bot is
   `unavailable`, with the reason in `detail`.
 - The node starts every container from the image of its own version (`DOCKER-1`). So a version
   gap comes only from a container made before an upgrade.
@@ -111,5 +128,8 @@ While no runner is connected and the runtime runs:
 ## Proposed: following the terminal live
 
 The events socket keeps its contract (`SERVER-1`). For a bot with a runner, zuisd looks every
-250 ms through the runner, as it looks at Herdr today. A `changed` notice from the runner may
+250 ms through the runner, as it looks at Herdr today. A `term.changed` message from the runner may
 replace this later; it is not needed in 0.7.
+
+The names of the messages in each group, the fields beside the frame, and what the node does with
+a gap are Proposed; the frame and the groups are decided (above).
