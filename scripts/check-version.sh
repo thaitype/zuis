@@ -28,6 +28,15 @@ web=$(web_version)
 api=$(openapi_version)
 [[ $api == "$want" ]] || fail "api/openapi.json is '$api', workspace is $want"
 
+plugin=$(plugin_version)
+[[ $plugin == "$want" ]] || fail "plugins/zuis/.claude-plugin/plugin.json is '$plugin', workspace is $want"
+
+market=$(marketplace_version)
+[[ $market == "$want" ]] || fail ".claude-plugin/marketplace.json is '$market', workspace is $want"
+
+skill=$(skill_version)
+[[ $skill == "$want" ]] || fail "the version line of plugins/zuis/skills/zuis/SKILL.md is '$skill', workspace is $want"
+
 newest=$(newest_changelog_version)
 [[ $newest == "$want" ]] || fail "newest CHANGELOG.md version is '$newest', workspace is $want"
 grep -q "^\[$want\]: " CHANGELOG.md || fail "CHANGELOG.md has no [$want]: link at the bottom"
