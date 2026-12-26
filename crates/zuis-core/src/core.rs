@@ -237,6 +237,11 @@ impl Core {
         self.bot_lock(bot).try_lock_owned().ok()
     }
 
+    /// What the runtime keeps of the bot after a remove.
+    fn kept_name(&self, binding: &Binding) -> Option<String> {
+        self.provider(binding).ok()?.kept_name(binding)
+    }
+
     /// What the runtime of a bot says of itself.
     fn facts(&self, runtime: &RuntimeName) -> RuntimeFacts {
         self.runtimes
@@ -264,6 +269,7 @@ impl Core {
         let last_active_at = binding.last_active_at.max(written);
         Ok(BotView {
             runtime: self.facts(&binding.runtime),
+            volume: self.kept_name(&binding),
             binding,
             reason,
             last_active_at,
@@ -438,6 +444,7 @@ impl Core {
                     let last_active_at = binding.last_active_at;
                     return Ok(CommandOutput::Bot(BotView {
                         runtime: self.facts(&binding.runtime),
+                        volume: self.kept_name(&binding),
                         binding,
                         reason,
                         last_active_at,
@@ -452,6 +459,7 @@ impl Core {
                 let last_active_at = binding.last_active_at;
                 let bot = BotView {
                     runtime: self.facts(&binding.runtime),
+                    volume: self.kept_name(&binding),
                     binding,
                     reason,
                     last_active_at,

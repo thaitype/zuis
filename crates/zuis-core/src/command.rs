@@ -139,6 +139,8 @@ pub struct BotView {
     pub last_active_at: Option<crate::Timestamp>,
     /// Where the bot runs.
     pub runtime: crate::RuntimeFacts,
+    /// What the runtime keeps after a remove, if it keeps something.
+    pub volume: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

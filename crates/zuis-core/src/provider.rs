@@ -94,6 +94,12 @@ pub trait AgentProvider: Send + Sync {
     async fn ask_session(&self, _binding: &Binding, _sent: Option<&str>) -> Option<AgentBinding> {
         None
     }
+    /// What would be left behind if the bot were removed now: a name, such as a
+    /// volume. `None` when nothing is.
+    fn kept_name(&self, _binding: &Binding) -> Option<String> {
+        None
+    }
+
     /// The bot is gone: whatever was kept for it can go. A note says what was
     /// left behind or could not be removed.
     async fn forget(&self, _binding: &Binding) -> Option<String> {

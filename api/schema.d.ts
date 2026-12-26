@@ -686,6 +686,11 @@ export interface components {
             sandboxed: boolean;
             sent?: null | components["schemas"]["SendResult"];
             status: components["schemas"]["BotStatus"];
+            /**
+             * @description What the runtime keeps after a remove (the name of a docker volume), or
+             *     `null` when it keeps nothing.
+             */
+            volume: string | null;
         };
         BotList: {
             items: components["schemas"]["BotInfo"][];

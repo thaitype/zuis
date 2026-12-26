@@ -365,6 +365,10 @@ pub struct BotInfo {
     pub sandboxed: bool,
     /// Who the agent runs as.
     pub run_as: RunAsInfo,
+    /// What the runtime keeps after a remove (the name of a docker volume), or
+    /// `null` when it keeps nothing.
+    #[schema(required)]
+    pub volume: Option<String>,
     pub status: BotStatus,
     /// The detail behind `status`.
     pub reason: StatusReason,

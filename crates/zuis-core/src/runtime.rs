@@ -199,6 +199,11 @@ pub trait Runtime: Send + Sync {
     fn has_runner(&self) -> bool {
         false
     }
+    /// What the runtime keeps after the bot is removed, by the name that
+    /// `destroy` gives it in its note (a docker volume). `None` keeps nothing.
+    fn kept_name(&self, _bot: &BotRef<'_>) -> Option<String> {
+        None
+    }
     /// What this runtime says of itself now.
     fn facts(&self) -> RuntimeFacts {
         RuntimeFacts {

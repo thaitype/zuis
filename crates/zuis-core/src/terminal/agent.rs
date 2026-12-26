@@ -754,6 +754,12 @@ impl AgentProvider for TerminalAgent {
         None
     }
 
+    fn kept_name(&self, binding: &Binding) -> Option<String> {
+        let AgentBinding::Terminal(terminal) = &binding.agent;
+        let runtime = self.runtime(binding).ok()?;
+        runtime.kept_name(&bot_ref(binding, terminal, config_path(terminal)))
+    }
+
     async fn forget(&self, binding: &Binding) -> Option<String> {
         let AgentBinding::Terminal(terminal) = &binding.agent;
         let Ok(runtime) = self.runtime(binding) else {

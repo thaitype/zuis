@@ -75,7 +75,7 @@ impl Runtime for Boxed {
         std::fs::create_dir_all(&self.home).unwrap();
         Ok(Provisioned {
             home: self.home.clone(),
-            boxed: Some("zuis-box-1".into()),
+            boxed: Some(format!("zuis-box-{}", new.bot)),
         })
     }
     async fn start(&self, _: &BotRef<'_>, _: &StartContext) -> Result<(), CoreError> {
@@ -87,10 +87,14 @@ impl Runtime for Boxed {
     async fn stop(&self, _: &BotRef<'_>) -> Result<(), CoreError> {
         Ok(())
     }
-    async fn destroy(&self, _: &BotRef<'_>) -> Result<Option<String>, CoreError> {
-        Ok(Some(
-            "the volume zuis-box-1 was kept; remove it with `docker volume rm zuis-box-1`".into(),
-        ))
+    fn kept_name(&self, bot: &BotRef<'_>) -> Option<String> {
+        bot.boxed.map(str::to_owned)
+    }
+    async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<String>, CoreError> {
+        let volume = bot.boxed.unwrap_or("?");
+        Ok(Some(format!(
+            "the volume {volume} was kept; remove it with `docker volume rm {volume}`"
+        )))
     }
     async fn status(&self, _: &BotRef<'_>) -> RuntimeStatus {
         RuntimeStatus::Gone
@@ -345,7 +349,7 @@ async fn removing_a_bot_that_left_a_volume_says_so_and_a_plain_remove_is_204() {
     assert_eq!(s.client.remove("a", false).await.unwrap(), None);
     let left = s.client.remove("b", true).await.unwrap().expect("a detail");
     assert!(
-        left.contains("zuis-box-1") && left.contains("docker volume rm"),
+        left.contains("zuis-box-b") && left.contains("docker volume rm"),
         "{left}"
     );
     // On the wire: 204 with no body, and 200 with the detail.
@@ -367,7 +371,7 @@ async fn removing_a_bot_that_left_a_volume_says_so_and_a_plain_remove_is_204() {
         .unwrap();
     assert_eq!(kept.status(), StatusCode::OK);
     let body: Value = kept.json().await.unwrap();
-    assert!(body["detail"].as_str().unwrap().contains("zuis-box-1"));
+    assert!(body["detail"].as_str().unwrap().contains("zuis-box-d"));
     assert_eq!(json!(body.as_object().unwrap().len()), 1);
 }
 
@@ -420,5 +424,49 @@ async fn a_docker_bot_made_with_the_runner_socket_off_is_503_naming_the_folder()
             .unwrap()
             .runtime,
         "local"
+    );
+}
+
+/// What a bot says it keeps after a remove is what the remove then names.
+#[tokio::test]
+async fn the_volume_of_a_bot_is_the_one_its_remove_names() {
+    let s = serve(true).await;
+    *s.boxed.unavailable.lock().unwrap() = None;
+    for name in ["x", "y"] {
+        let made = s
+            .client
+            .create(&create(name, Some("docker"), None))
+            .await
+            .unwrap();
+        let expected = format!("zuis-box-{name}");
+        assert_eq!(made.volume.as_deref(), Some(expected.as_str()));
+        let got = s.client.bot(name).await.unwrap();
+        assert_eq!(got.volume.as_deref(), Some(expected.as_str()));
+        let listed = s.client.bots(None, None, None).await.unwrap();
+        let listed = listed.items.iter().find(|b| b.name == name).unwrap();
+        assert_eq!(listed.volume, got.volume);
+        let detail = s
+            .client
+            .remove(name, true)
+            .await
+            .unwrap()
+            .expect("a detail");
+        let volume = got.volume.expect("volume");
+        assert!(
+            detail.contains(&format!("the volume {volume} was kept")),
+            "{detail}"
+        );
+    }
+    // Local keeps nothing: null on the wire, not left out.
+    s.client.create(&create("l", None, None)).await.unwrap();
+    let raw: Value = reqwest::get(format!("{}/v1/bots/l", s.url))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        raw["volume"].is_null() && raw.get("volume").is_some(),
+        "{raw}"
     );
 }

@@ -1820,6 +1820,7 @@
           "runtime",
           "sandboxed",
           "run_as",
+          "volume",
           "status",
           "reason",
           "epoch",
@@ -1922,6 +1923,13 @@
           },
           "status": {
             "$ref": "#/components/schemas/BotStatus"
+          },
+          "volume": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the runtime keeps after a remove (the name of a docker volume), or\n`null` when it keeps nothing."
           }
         }
       },

@@ -175,6 +175,7 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         runtime: view.runtime.name.to_string(),
         sandboxed: view.runtime.sandboxed,
         run_as: run_as_info(&view.runtime.run_as),
+        volume: view.volume,
         epoch: binding.epoch,
         created_at: time(binding.created_at)?,
         last_active_at: view.last_active_at.map(time).transpose()?,
