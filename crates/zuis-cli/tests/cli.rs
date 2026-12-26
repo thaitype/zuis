@@ -138,7 +138,7 @@ async fn t14_a_bot_from_create_to_remove() {
     let s = serve().await;
     let out = s.ok(&["create", "a", "--profile", "claude"]).await;
     assert!(
-        out.starts_with("created a (profile claude)\nhome: "),
+        out.starts_with("created a (profile claude, runtime local)\nhome: "),
         "{out}"
     );
     s.engine.play([vec![], vec![agent(StateHint::Idle)]]);
@@ -363,7 +363,9 @@ fn named(name: &str, status: &str, reason: &str, home: &str) -> String {
     json!({
         "name": name, "profile": "p", "home": home, "epoch": 3,
         "status": status, "reason": reason,
-        "provider": "sdk", "kind": "later", "agent": {}, "created_at": "2026-01-01T00:00:00Z", "last_active_at": null, "machine": "m", "later": 1
+        "provider": "sdk", "kind": "later", "agent": {},
+        "runtime": "local", "sandboxed": false,
+        "run_as": { "uid": 1000, "same_user": true, "user_namespace": "none" }, "created_at": "2026-01-01T00:00:00Z", "last_active_at": null, "machine": "m", "later": 1
     })
     .to_string()
 }
@@ -417,7 +419,9 @@ async fn t27_ls_sorts_by_status_and_shows_a_reason_that_says_more() {
         .collect();
     assert_eq!(
         rows[0],
-        ["NAME", "STATUS", "REASON", "PROFILE", "KIND", "HOME"]
+        [
+            "NAME", "STATUS", "REASON", "PROFILE", "KIND", "RUNTIME", "SANDBOX", "USER", "HOME"
+        ]
     );
     let shown: Vec<_> = rows[1..].iter().map(|r| (r[0], r[1], r[2])).collect();
     assert_eq!(
@@ -1891,4 +1895,105 @@ async fn the_request_that_is_tried_again_carries_the_new_token() {
     assert!(lines.len() >= 3, "{lines:?}");
     // It was still running: only the test ended it.
     assert_ne!(code, Some(1), "{lines:?}");
+}
+
+#[tokio::test]
+async fn t45_create_for_a_local_bot_warns_on_standard_error_and_still_creates() {
+    let s = serve().await;
+    // `local` is the default and says so; the warning is on standard error only.
+    let ran = s.run(&["create", "a", "--profile", "claude"]).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(ran.err.contains("the runtime is local"), "{}", ran.err);
+    assert!(ran.err.contains("no sandbox"), "{}", ran.err);
+    assert!(!ran.out.contains("no sandbox"), "{}", ran.out);
+    assert!(ran.out.contains("runtime local"), "{}", ran.out);
+    // Named, it is the same.
+    let named = s
+        .run(&["create", "b", "--profile", "claude", "--runtime", "local"])
+        .await;
+    assert_eq!(named.code, 0, "{}", named.err);
+    assert!(named.err.contains("the runtime is local"), "{}", named.err);
+    // The bot is there, with its runtime, and `--json` stays one document.
+    let json = s.run(&["ls", "--json"]).await;
+    let list = Server::json(&json.out);
+    assert_eq!(list["items"][0]["runtime"], "local");
+}
+
+#[tokio::test]
+async fn t45_a_runtime_that_zuisd_does_not_have_is_refused_with_no_local_warning() {
+    let s = serve().await;
+    // This zuisd has no docker runtime: 422 runtime_unknown.
+    let ran = s
+        .run(&["create", "a", "--profile", "claude", "--runtime", "docker"])
+        .await;
+    assert_ne!(ran.code, 0, "{}", ran.out);
+    assert!(ran.err.contains("runtime_unknown"), "{}", ran.err);
+    assert!(!ran.err.contains("the runtime is local"), "{}", ran.err);
+    assert_eq!(s.ok(&["ls"]).await.lines().count(), 1, "no bot was made");
+    // The CLI refuses a runtime of another name before asking zuisd.
+    let ran = s
+        .run(&["create", "a", "--profile", "claude", "--runtime", "vm"])
+        .await;
+    assert_ne!(ran.code, 0);
+    assert!(ran.err.contains("vm"), "{}", ran.err);
+}
+
+#[tokio::test]
+async fn t45_ls_shows_runtime_sandbox_and_user() {
+    let rows = [
+        json!({"name": "a", "runtime": "local", "sandboxed": false,
+               "run_as": {"uid": 1000, "same_user": true, "user_namespace": "none"}}),
+        json!({"name": "b", "runtime": "docker", "sandboxed": true,
+               "run_as": {"uid": 1001, "same_user": false, "user_namespace": "userns_remap"}}),
+        json!({"name": "c", "runtime": "docker", "sandboxed": true,
+               "run_as": {"uid": null, "same_user": null, "user_namespace": "none"}}),
+    ]
+    .map(|facts| {
+        let mut bot: Value = Server::json(&named("x", "idle", "ready", "/srv/x"));
+        for (k, v) in facts.as_object().unwrap() {
+            bot[k] = v.clone();
+        }
+        bot.to_string()
+    });
+    let page = format!(r#"{{"items":[{}],"next":null}}"#, rows.join(","));
+    let (url, _) = stub(move |_| Some(page.clone())).await;
+    let ran = zuis(&url, &["ls"], "").await;
+    let rows: Vec<Vec<&str>> = ran
+        .out
+        .lines()
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    let shown: Vec<_> = rows[1..].iter().map(|r| (r[0], r[5], r[6], r[7])).collect();
+    assert_eq!(
+        shown,
+        [
+            ("a", "local", "no", "you"),
+            ("b", "docker", "yes", "1001"),
+            ("c", "docker", "yes", "-"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn t45_rm_of_a_bot_that_left_a_volume_names_it_and_a_plain_rm_says_nothing_more() {
+    let kept = r#"{"detail":"the volume zuis-box-1 was kept; remove it with `docker volume rm zuis-box-1`"}"#;
+    let (url, _) = stub(move |line| {
+        line.starts_with("DELETE /v1/bots/b")
+            .then(|| kept.to_owned())
+    })
+    .await;
+    let ran = zuis(&url, &["rm", "b"], "").await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(
+        ran.out,
+        "removed b; its home is kept\n\
+         the volume zuis-box-1 was kept; remove it with `docker volume rm zuis-box-1`\n"
+    );
+    // With `--json` nothing but the answer of the call is said.
+    let ran = zuis(&url, &["--json", "rm", "b"], "").await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.out, "");
+    let (url, _) = stub(|line| line.starts_with("DELETE ").then(|| "!204 ".to_owned())).await;
+    let ran = zuis(&url, &["rm", "a"], "").await;
+    assert_eq!(ran.out, "removed a; its home is kept\n");
 }

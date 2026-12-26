@@ -429,18 +429,25 @@ async fn perform(
             name,
             profile,
             home,
+            runtime,
         } => {
             let home = home.as_deref().map(absolute).transpose()?;
+            if runtime == "local" {
+                // Said, and nothing more: the bot is made.
+                eprintln!("{}", output::LOCAL_WARNING);
+            }
             let bot = CreateBot {
                 name,
                 profile,
                 home,
+                runtime: Some(runtime),
             };
             show(client.create(&bot), json, |bot| {
                 print(&format!(
-                    "created {} (profile {})\nhome: {}",
+                    "created {} (profile {}, runtime {})\nhome: {}",
                     word(&bot.name),
                     word(&bot.profile),
+                    word(&bot.runtime),
                     word(&bot.home)
                 ));
             })
@@ -463,9 +470,12 @@ async fn perform(
         }
         Action::Stop { name } => show(client.stop(&name), json, say_bot).await?,
         Action::Rm { name, force } => {
-            client.remove(&name, force).await?;
+            let left = client.remove(&name, force).await?;
             if !json {
                 print(&format!("removed {}; its home is kept", word(&name)));
+                if let Some(detail) = left {
+                    print(&word(&detail));
+                }
             }
         }
         Action::Ls { search } => list(client, search.as_deref(), json).await?,
