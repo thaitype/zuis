@@ -2,7 +2,7 @@
 //! the bytes added since (large-files rule 4).
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
@@ -99,26 +99,21 @@ impl Tail {
 
 /// The tails of the hook logs of the bots.
 #[derive(Default)]
-pub(crate) struct Tails(Mutex<HashMap<String, Arc<AsyncMutex<Tail>>>>);
+pub(crate) struct Tails(Mutex<HashMap<PathBuf, Arc<AsyncMutex<Tail>>>>);
 
 impl Tails {
     /// The newest of the log: all of it if it is under 64 KiB.
-    pub(crate) async fn read(
-        &self,
-        files: &dyn BotFiles,
-        label: &str,
-        path: &Path,
-    ) -> Option<String> {
+    pub(crate) async fn read(&self, files: &dyn BotFiles, path: &Path) -> Option<String> {
         let Seen::File(stamp) = seen(files, path).await else {
             // No log, or something that is not one.
-            self.forget(label);
+            self.forget(path);
             return None;
         };
         let tail = self
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .entry(label.to_owned())
+            .entry(path.to_owned())
             .or_default()
             .clone();
         let mut tail = tail.lock().await;
@@ -127,7 +122,7 @@ impl Tails {
                 && !tail.restart(files, path, stamp.0).await
             {
                 drop(tail);
-                self.forget(label);
+                self.forget(path);
                 return None;
             }
             tail.stamp = Some(stamp);
@@ -135,10 +130,10 @@ impl Tails {
         Some(tail.text())
     }
 
-    pub(crate) fn forget(&self, label: &str) {
+    pub(crate) fn forget(&self, path: &Path) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(label);
+            .remove(path);
     }
 }

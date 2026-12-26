@@ -13,6 +13,7 @@ pub mod name;
 pub mod profile;
 pub mod provider;
 pub mod registry;
+pub mod runtime;
 pub mod sendlog;
 pub mod status;
 pub mod teams;
@@ -31,6 +32,10 @@ pub use name::{BotName, ProfileName, SessionId};
 pub use profile::{KindName, Profile, ProfileInfo, ProfileSet, ProfileSource, ProfileSpec};
 pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl};
 pub use registry::{BotRegistry, HomeMaker, ProfileStore};
+pub use runtime::{
+    BotRef, NewBot, Provisioned, RunAs, RunnerToken, Runtime, RuntimeName, RuntimeSet,
+    RuntimeStatus, StartContext, UserNamespace,
+};
 pub use sendlog::{LogState, SendLog, SendRecord, sender_text};
 pub use status::{BotStatus, Delivery, SendOutcome, SendResult, StatusReason};
 pub use teams::{Team, Teams};

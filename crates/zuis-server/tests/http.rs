@@ -81,7 +81,7 @@ async fn serve_full(
     cap: Option<usize>,
 ) -> Server {
     let engine = Arc::new(FakeEngine::default());
-    let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new(dir.path().join("logs")))]);
+    let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new())]);
     let profiles = builtin_profiles(&kinds).expect("profiles");
     let base_profiles = ProfileBase {
         fixed: profiles,
@@ -113,24 +113,26 @@ async fn serve_full(
         Logs::new(registry.db(), warn_size)
             .with_say(move |line| lines.lock().expect("lines").push(line.to_owned())),
     );
+    let runtimes = Arc::new(zuis_core::RuntimeSet::new(vec![Arc::new(
+        zuis_server::local::LocalRuntime::new(
+            vec![engine.clone()],
+            Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
+            dir.path().join("logs"),
+        ),
+    )]));
     let core = Core::new(
         registry.clone(),
-        Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
+        runtimes.clone(),
         registry,
-        vec![Arc::new(
-            TerminalAgent::new(vec![engine.clone()], kinds)
-                .with_files(Arc::new(zuis_botfiles::DiskFiles::new(
-                    [std::path::PathBuf::from("/")],
-                    dir.path().join("logs"),
-                )))
-                .with_host(Host {
-                    user_home: dir.path().to_owned(),
-                    env: vec![(
-                        "CLAUDE_CONFIG_DIR".into(),
-                        dir.path().join("config").to_str().expect("utf8").into(),
-                    )],
-                }),
-        )],
+        vec![Arc::new(TerminalAgent::new(runtimes, kinds).with_host(
+            Host {
+                user_home: dir.path().to_owned(),
+                env: vec![(
+                    "CLAUDE_CONFIG_DIR".into(),
+                    dir.path().join("config").to_str().expect("utf8").into(),
+                )],
+            },
+        ))],
     )
     .with_send_log(logs.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

@@ -520,21 +520,178 @@ impl MemoryLog {
     }
 }
 
+/// The Local runtime of the tests: the world's fake engine, its homes and files.
+pub struct TestLocal {
+    pub engine: Arc<FakeEngine>,
+    pub homes: Arc<dyn HomeMaker>,
+    pub files: Arc<dyn zuis_core::BotFiles>,
+    /// If the files are `Saved`, a destroyed bot's hook log goes from them.
+    pub saved: Option<Arc<Saved>>,
+    /// The bots `destroy` was called for.
+    pub destroyed: Mutex<Vec<String>>,
+    /// The folder of the hook logs.
+    pub logs: PathBuf,
+}
+
+#[async_trait::async_trait]
+impl zuis_core::Runtime for TestLocal {
+    fn name(&self) -> zuis_core::RuntimeName {
+        zuis_core::RuntimeName::local()
+    }
+    fn sandboxed(&self) -> bool {
+        false
+    }
+    fn run_as(&self) -> zuis_core::RunAs {
+        zuis_core::RunAs {
+            uid: 0,
+            same_user: Some(true),
+            user_namespace: None,
+        }
+    }
+    fn engine_kind(&self) -> Option<zuis_core::terminal::EngineKind> {
+        Some(zuis_core::terminal::TerminalEngine::kind(&*self.engine))
+    }
+    async fn provision(
+        &self,
+        new: &zuis_core::NewBot<'_>,
+    ) -> Result<zuis_core::Provisioned, CoreError> {
+        let home = self
+            .homes
+            .create(new.bot, new.home.clone(), new.instruction_file)?;
+        Ok(zuis_core::Provisioned { home, boxed: None })
+    }
+    async fn start(
+        &self,
+        _bot: &zuis_core::BotRef<'_>,
+        _ctx: &zuis_core::StartContext,
+    ) -> Result<(), CoreError> {
+        zuis_core::terminal::TerminalEngine::ensure_running(&*self.engine)
+            .await
+            .map_err(zuis_core::terminal::engine_error)
+    }
+    async fn stop(&self, _bot: &zuis_core::BotRef<'_>) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn destroy(&self, bot: &zuis_core::BotRef<'_>) -> Result<Option<String>, CoreError> {
+        self.destroyed
+            .lock()
+            .expect("lock")
+            .push(bot.bot.to_string());
+        if let Some(saved) = &self.saved {
+            saved.logs.lock().expect("lock").remove(&bot.label.0);
+        }
+        Ok(None)
+    }
+    async fn status(&self, _bot: &zuis_core::BotRef<'_>) -> zuis_core::RuntimeStatus {
+        zuis_core::RuntimeStatus::Running
+    }
+    async fn engine(
+        &self,
+        bot: &zuis_core::BotRef<'_>,
+    ) -> Result<Arc<dyn zuis_core::terminal::TerminalEngine>, zuis_core::terminal::EngineError>
+    {
+        if bot.engine == zuis_core::terminal::TerminalEngine::kind(&*self.engine) {
+            Ok(self.engine.clone())
+        } else {
+            Err(zuis_core::terminal::EngineError::NotFound)
+        }
+    }
+    async fn files(
+        &self,
+        _bot: &zuis_core::BotRef<'_>,
+    ) -> Result<Arc<dyn zuis_core::BotFiles>, zuis_core::terminal::EngineError> {
+        Ok(self.files.clone())
+    }
+    async fn sessions(
+        &self,
+        _bot: &zuis_core::BotRef<'_>,
+        kind: &Arc<dyn zuis_core::terminal::AgentKind>,
+    ) -> Result<Option<Arc<dyn zuis_core::terminal::SessionStore>>, zuis_core::terminal::EngineError>
+    {
+        Ok(kind.sessions())
+    }
+    fn hook_log_dir(&self, _bot: &zuis_core::BotRef<'_>) -> PathBuf {
+        self.logs.clone()
+    }
+}
+
+/// The set of runtimes of a test: the Local one over `files`.
+pub fn local_set(
+    engine: &Arc<FakeEngine>,
+    homes: Arc<dyn HomeMaker>,
+    files: Arc<dyn zuis_core::BotFiles>,
+) -> (Arc<zuis_core::RuntimeSet>, Arc<TestLocal>) {
+    let local = Arc::new(TestLocal {
+        engine: engine.clone(),
+        homes,
+        files,
+        saved: None,
+        destroyed: Mutex::default(),
+        logs: PathBuf::from(LOGS),
+    });
+    (
+        Arc::new(zuis_core::RuntimeSet::new(vec![local.clone()])),
+        local,
+    )
+}
+
+impl World {
+    /// The runtimes over `files`, with this world's engine and homes.
+    pub fn runtimes(&self, files: Arc<dyn zuis_core::BotFiles>) -> Arc<zuis_core::RuntimeSet> {
+        local_set(&self.engine, self.homes.clone(), files).0
+    }
+
+    /// The runtimes over `files`, with the hook logs in `logs`.
+    pub fn runtimes_in(
+        &self,
+        files: Arc<dyn zuis_core::BotFiles>,
+        logs: PathBuf,
+    ) -> Arc<zuis_core::RuntimeSet> {
+        let local = Arc::new(TestLocal {
+            engine: self.engine.clone(),
+            homes: self.homes.clone(),
+            files,
+            saved: None,
+            destroyed: Mutex::default(),
+            logs,
+        });
+        Arc::new(zuis_core::RuntimeSet::new(vec![local]))
+    }
+
+    /// The runtimes over a `Saved` that goes with a destroyed bot's hook log.
+    pub fn runtimes_saved(
+        &self,
+        files: Arc<Saved>,
+    ) -> (Arc<zuis_core::RuntimeSet>, Arc<TestLocal>) {
+        let local = Arc::new(TestLocal {
+            engine: self.engine.clone(),
+            homes: self.homes.clone(),
+            files: files.clone(),
+            saved: Some(files),
+            destroyed: Mutex::default(),
+            logs: PathBuf::from(LOGS),
+        });
+        (
+            Arc::new(zuis_core::RuntimeSet::new(vec![local.clone()])),
+            local,
+        )
+    }
+}
+
 fn world_with(log: Option<Arc<MemoryLog>>) -> World {
     let engine = Arc::new(FakeEngine::default());
     let registry = Arc::new(MemoryRegistry::default());
     let homes = Arc::new(MemoryHomes::default());
     let kinds = kinds();
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let agent = TerminalAgent::new(vec![engine.clone()], kinds)
-        .with_files(Arc::new(Saved::everything()))
-        .with_host(Host {
-            user_home: "/".into(),
-            env: Vec::new(),
-        });
+    let (runtimes, _) = local_set(&engine, homes.clone(), Arc::new(Saved::everything()));
+    let agent = TerminalAgent::new(runtimes.clone(), kinds).with_host(Host {
+        user_home: "/".into(),
+        env: Vec::new(),
+    });
     let core = Core::new(
         registry.clone(),
-        homes.clone(),
+        runtimes,
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(agent)],
     );
@@ -571,6 +728,7 @@ impl World {
             bot: name(bot),
             profile: ProfileName::new(profile).expect("profile"),
             home: None,
+            runtime: None,
         })
         .await
     }
@@ -677,18 +835,12 @@ pub fn env(config_dir: Option<String>) -> Vec<(String, String)> {
     config_dir.into_iter().map(var).collect()
 }
 
-/// Claude Code with its hook logs in `logs`, and [`Other`].
-pub fn kinds_for(logs: &Path) -> KindTable {
-    KindTable::new(vec![
-        Arc::new(ClaudeCode::new(logs.to_owned())),
-        Arc::new(Other),
-    ])
+/// Claude Code and [`Other`].
+pub fn kinds_for() -> KindTable {
+    KindTable::new(vec![Arc::new(ClaudeCode::new()), Arc::new(Other)])
 }
 
 /// For a test that does not look at saved conversations.
 pub fn kinds() -> KindTable {
-    KindTable::new(vec![
-        Arc::new(ClaudeCode::new(LOGS.into())),
-        Arc::new(Other),
-    ])
+    KindTable::new(vec![Arc::new(ClaudeCode::new()), Arc::new(Other)])
 }

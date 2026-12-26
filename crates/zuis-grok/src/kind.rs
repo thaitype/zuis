@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use zuis_core::terminal::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, Launch, LaunchInput, ProfileRules,
     SessionQuery, SessionStore,
@@ -122,8 +123,8 @@ impl AgentKind for Grok {
         Key::Ctrl('c')
     }
 
-    fn sessions(&self) -> Option<&dyn SessionStore> {
-        Some(&self.sessions)
+    fn sessions(&self) -> Option<Arc<dyn SessionStore>> {
+        Some(Arc::new(self.sessions.clone()))
     }
 
     fn session_query(&self) -> Option<&dyn SessionQuery> {

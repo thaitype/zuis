@@ -29,6 +29,7 @@ fn cleared(parent: &str, via: &str) -> String {
 struct Setup {
     w: World,
     files: Arc<Saved>,
+    local: Arc<TestLocal>,
 }
 
 async fn setup() -> Setup {
@@ -36,20 +37,19 @@ async fn setup() -> Setup {
     let files = Arc::new(Saved::default());
     let kinds = kinds();
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
-        .with_files(files.clone())
-        .with_host(Host {
-            user_home: "/srv/u".into(),
-            env: Vec::new(),
-        });
+    let (runtimes, local) = w.runtimes_saved(files.clone());
+    let agent = TerminalAgent::new(runtimes.clone(), kinds).with_host(Host {
+        user_home: "/srv/u".into(),
+        env: Vec::new(),
+    });
     w.core = Core::new(
         w.registry.clone(),
-        w.homes.clone(),
+        runtimes,
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(agent)],
     );
     w.create("a", "claude").await.expect("create");
-    Setup { w, files }
+    Setup { w, files, local }
 }
 
 impl Setup {
@@ -281,7 +281,7 @@ async fn another_kind_of_agent_has_no_transcript() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_removed_bot_leaves_its_log_to_the_runtime() {
+async fn a_removed_bot_has_no_log_left_because_the_runtime_destroyed_it() {
     let s = setup().await;
     s.start(StartMode::Fresh).await.expect("start");
     s.w.engine.set(vec![]);
@@ -292,9 +292,10 @@ async fn a_removed_bot_leaves_its_log_to_the_runtime() {
     s.w.run(Command::RemoveBot { bot, force: false })
         .await
         .expect("rm");
-    // The kind only forgets what it kept; the file goes with the bot when the
-    // runtime destroys it (R2d), since `BotFiles` writes nothing else.
-    assert_eq!(s.files.logs.lock().expect("lock").len(), 1);
+    // The kind only forgets what it kept; the file goes with `Runtime::destroy`
+    // (CORE-11), since `BotFiles` writes nothing else.
+    assert_eq!(*s.local.destroyed.lock().expect("lock"), ["a"]);
+    assert!(s.files.logs.lock().expect("lock").is_empty());
 }
 
 #[tokio::test(start_paused = true)]

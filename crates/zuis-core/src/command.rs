@@ -19,6 +19,8 @@ pub enum Command {
         bot: BotName,
         profile: ProfileName,
         home: Option<PathBuf>,
+        /// Where the bot runs; `local` if absent.
+        runtime: Option<crate::RuntimeName>,
     },
     StartBot {
         bot: BotName,

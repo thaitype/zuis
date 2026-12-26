@@ -5,9 +5,11 @@ mod cmdline;
 mod engine;
 mod kind;
 mod profiles;
+mod state;
 mod text;
+mod typing;
 
-pub use agent::{Host, TerminalAgent, Timing};
+pub use agent::{Host, TerminalAgent, Timing, engine_error};
 pub use cmdline::{command_line, quote};
 pub use engine::{
     EngineError, EngineInfo, Found, SessionRef, SessionSpec, StateHint, TerminalEngine,

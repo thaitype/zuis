@@ -15,15 +15,13 @@ fn host() -> (World, Arc<Saved>) {
     let files = Arc::new(Saved::everything());
     let kinds = kinds();
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
-        .with_files(files.clone())
-        .with_host(Host {
-            user_home: "/".into(),
-            env: Vec::new(),
-        });
+    let agent = TerminalAgent::new(w.runtimes(files.clone()), kinds).with_host(Host {
+        user_home: "/".into(),
+        env: Vec::new(),
+    });
     w.core = Core::new(
         w.registry.clone(),
-        w.homes.clone(),
+        w.runtimes(Arc::new(Saved::everything())),
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(agent)],
     );

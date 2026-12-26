@@ -17,7 +17,8 @@ use crate::key::{Input, Key};
 use crate::name::{BotName, ProfileName};
 use crate::profile::ProfileSpec;
 use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
-use crate::registry::{BotRegistry, HomeMaker, ProfileStore};
+use crate::registry::{BotRegistry, ProfileStore};
+use crate::runtime::{NewBot, RuntimeName, RuntimeSet};
 use crate::sendlog::{LogState, SendLog, SendRecord};
 use crate::status::{SendOutcome, SendResult, StatusReason};
 
@@ -37,7 +38,7 @@ type Locks = Mutex<HashMap<BotName, Arc<tokio::sync::Mutex<()>>>>;
 
 pub struct Core {
     registry: Arc<dyn BotRegistry>,
-    homes: Arc<dyn HomeMaker>,
+    runtimes: Arc<RuntimeSet>,
     profiles: Arc<dyn ProfileStore>,
     /// Read while a bot is made from a profile, written while one is removed:
     /// a bot not yet recorded would otherwise not count as using it.
@@ -53,13 +54,13 @@ pub struct Core {
 impl Core {
     pub fn new(
         registry: Arc<dyn BotRegistry>,
-        homes: Arc<dyn HomeMaker>,
+        runtimes: Arc<RuntimeSet>,
         profiles: Arc<dyn ProfileStore>,
         providers: Vec<Arc<dyn AgentProvider>>,
     ) -> Self {
         Self {
             registry,
-            homes,
+            runtimes,
             profiles,
             profile_use: tokio::sync::RwLock::new(()),
             providers,
@@ -89,7 +90,12 @@ impl Core {
         command: Command,
     ) -> Result<CommandOutput, CoreError> {
         match command {
-            Command::CreateBot { bot, profile, home } => self.create(bot, profile, home).await,
+            Command::CreateBot {
+                bot,
+                profile,
+                home,
+                runtime,
+            } => self.create(bot, profile, home, runtime).await,
             Command::StartBot {
                 bot,
                 mode,
@@ -261,8 +267,16 @@ impl Core {
         bot: BotName,
         profile: ProfileName,
         home: Option<PathBuf>,
+        runtime: Option<RuntimeName>,
     ) -> Result<CommandOutput, CoreError> {
         let _guard = self.lock(&bot).await?;
+        let runtime_name = runtime.unwrap_or_default();
+        let runtime = self.runtimes.get(&runtime_name).ok_or_else(|| {
+            CoreError::new(
+                ErrorCode::InvalidRequest,
+                format!("no runtime {runtime_name}"),
+            )
+        })?;
         if self.registry.get(&bot).is_some() {
             return Err(CoreError::new(
                 ErrorCode::BotExists,
@@ -276,20 +290,28 @@ impl Core {
         let new = self
             .providers
             .iter()
-            .find_map(|p| p.bind(&bot, &profile))
+            .find_map(|p| p.bind(&bot, &profile, &runtime_name))
             .ok_or_else(|| {
                 CoreError::new(
                     ErrorCode::ProfileUnknownKind,
                     format!("unknown kind {}", profile.kind.0),
                 )
             })?;
-        let home = self.homes.create(&bot, home, &new.instruction_file)?;
+        let made = runtime
+            .provision(&NewBot {
+                bot: &bot,
+                home,
+                instruction_file: &new.instruction_file,
+            })
+            .await?;
         let binding = Binding {
             bot,
             profile: profile.name.clone(),
             kind: profile.kind.clone(),
-            home,
+            home: made.home,
             agent: new.agent,
+            runtime: runtime_name,
+            boxed: made.boxed,
             lifecycle: Lifecycle::Created,
             epoch: 0,
             created_at: crate::Timestamp::now_utc(),

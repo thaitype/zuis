@@ -60,9 +60,9 @@ pub(crate) async fn seen(files: &dyn BotFiles, path: &Path) -> Seen {
     }
 }
 
-/// Claude Code names the directory after the resolved path.
-async fn directory(files: &dyn BotFiles, config_dir: &Path, home: &Path) -> Option<PathBuf> {
-    let home = files.realpath(home).await.ok()?;
+/// Claude Code names the directory after the resolved path of the home, which
+/// is what `home` is.
+fn directory(config_dir: &Path, home: &Path) -> Option<PathBuf> {
     let slug = home.to_str().and_then(slug)?;
     Some(config_dir.join("projects").join(slug))
 }
@@ -73,11 +73,8 @@ pub(crate) async fn transcript(
     home: &Path,
     id: &str,
 ) -> Option<PathBuf> {
-    Some(
-        directory(files, config_dir, home)
-            .await?
-            .join(format!("{id}.jsonl")),
-    )
+    let _ = files;
+    Some(directory(config_dir, home)?.join(format!("{id}.jsonl")))
 }
 
 /// The start of a transcript, enough for what the person first said.
@@ -92,7 +89,7 @@ pub(crate) async fn list(
     config_dir: &Path,
     home: &Path,
 ) -> Vec<(String, Timestamp)> {
-    let Some(dir) = directory(files, config_dir, home).await else {
+    let Some(dir) = directory(config_dir, home) else {
         return Vec::new();
     };
     let Ok(entries) = files.list(&dir).await else {

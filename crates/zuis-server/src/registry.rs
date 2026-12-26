@@ -15,8 +15,8 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, CoreError, ErrorCode, KindName, Lifecycle,
-    Profile, ProfileInfo, ProfileName, ProfileSet, ProfileSource, ProfileSpec, ProfileStore, Team,
-    Teams, Timestamp,
+    Profile, ProfileInfo, ProfileName, ProfileSet, ProfileSource, ProfileSpec, ProfileStore,
+    RuntimeName, Team, Teams, Timestamp,
 };
 use zuis_store::{Db, DbError, Row, SqliteDb, Stmt};
 
@@ -39,8 +39,9 @@ pub enum RegistryError {
 /// with it what refers to the bot.
 const SAVE: &str = "\
 INSERT INTO bots (name, profile, home, provider, kind, engine, label, expect_process,
-  agent_session, config_dir, config_dir_explicit, lifecycle, epoch, created_at, last_active_at)
-VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  agent_session, config_dir, config_dir_explicit, lifecycle, epoch, created_at, last_active_at,
+  runtime, box)
+VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (name) DO UPDATE SET
   profile = excluded.profile, home = excluded.home, provider = excluded.provider,
   kind = excluded.kind,
@@ -48,7 +49,7 @@ ON CONFLICT (name) DO UPDATE SET
   expect_process = excluded.expect_process, agent_session = excluded.agent_session,
   config_dir = excluded.config_dir, config_dir_explicit = excluded.config_dir_explicit,
   lifecycle = excluded.lifecycle, epoch = excluded.epoch, created_at = excluded.created_at,
-  last_active_at = excluded.last_active_at";
+  last_active_at = excluded.last_active_at, runtime = excluded.runtime, box = excluded.box";
 
 fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
     let AgentBinding::Terminal(t) = &binding.agent else {
@@ -86,7 +87,9 @@ fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
         .bind(lifecycle)
         .bind(i64::from(binding.epoch))
         .bind(created_at)
-        .bind(last_active_at))
+        .bind(last_active_at)
+        .bind(binding.runtime.as_str())
+        .bind(binding.boxed.clone()))
 }
 
 fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
@@ -120,6 +123,8 @@ fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
             agent_session: optional("agent_session")?,
             config_dir,
         }),
+        runtime: RuntimeName::new(text("runtime")?),
+        boxed: optional("box")?,
         lifecycle: match text("lifecycle")? {
             "created" => Lifecycle::Created,
             "started" => Lifecycle::Started,

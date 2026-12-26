@@ -32,17 +32,16 @@ async fn a_list_of_50_bots_with_transcripts_and_hook_logs() {
     fs::create_dir_all(&logs).expect("logs");
     let files = Arc::new(DiskFiles::new([PathBuf::from("/")], logs.clone()));
     let mut w = world();
-    let kinds = support::kinds_for(&logs);
+    let kinds = support::kinds_for();
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
-        .with_files(files)
-        .with_host(Host {
-            user_home: dir.path().join("u"),
-            env: Vec::new(),
-        });
+    let runtimes = w.runtimes_in(files, logs.clone());
+    let agent = TerminalAgent::new(runtimes.clone(), kinds).with_host(Host {
+        user_home: dir.path().join("u"),
+        env: Vec::new(),
+    });
     w.core = Core::new(
         w.registry.clone(),
-        w.homes.clone(),
+        runtimes,
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(agent)],
     );

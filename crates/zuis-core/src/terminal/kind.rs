@@ -1,7 +1,7 @@
 //! One agent program in a terminal. Everything that is true of one program and
 //! not of the others is behind [`AgentKind`], which has a crate per program.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -63,8 +63,8 @@ pub enum Conversation<'a> {
 pub struct LaunchInput<'a> {
     pub profile: &'a Profile,
     pub conversation: Conversation<'a>,
-    /// Names the bot's hook log.
-    pub label: &'a str,
+    /// Where the hook log of the bot is, as the runtime says (CORE-11).
+    pub hook_log: &'a Path,
     /// The name of the bot, which the agent is told (CLI-4).
     pub bot: &'a str,
 }
@@ -127,12 +127,12 @@ pub async fn try_blocking<T: Send + 'static>(
 /// The log a program's hook appends to, to tell zuis which conversation it is in.
 #[async_trait]
 pub trait HookLog: Send + Sync {
-    fn path(&self, label: &str) -> Option<PathBuf>;
     /// Empties the log before an agent is started.
-    async fn clear(&self, files: &dyn BotFiles, label: &str) -> Result<(), FilesError>;
-    async fn read(&self, files: &dyn BotFiles, label: &str) -> Option<String>;
-    /// The bot is gone: what is kept of its log goes.
-    async fn remove(&self, label: &str);
+    async fn clear(&self, files: &dyn BotFiles, path: &Path) -> Result<(), FilesError>;
+    async fn read(&self, files: &dyn BotFiles, path: &Path) -> Option<String>;
+    /// The bot is gone: what is kept of its log goes. The file goes with the
+    /// runtime's `destroy`.
+    fn forget(&self, path: &Path);
 }
 
 /// The conversations a program has saved. The calls read files, and do it
@@ -209,7 +209,7 @@ pub trait AgentKind: Send + Sync {
         &[]
     }
     /// `None`: no transcript and no list of sessions.
-    fn sessions(&self) -> Option<&dyn SessionStore> {
+    fn sessions(&self) -> Option<Arc<dyn SessionStore>> {
         None
     }
     fn session_query(&self) -> Option<&dyn SessionQuery> {

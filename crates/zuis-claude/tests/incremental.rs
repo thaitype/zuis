@@ -392,7 +392,7 @@ async fn a_transcript_the_files_do_not_reach_is_unreadable_and_not_an_empty_one(
         home: t.home(),
         files: &narrow,
     };
-    let kind = ClaudeCode::new(t.dir().join("logs"));
+    let kind = ClaudeCode::new();
     let refused = kind
         .sessions()
         .expect("sessions")

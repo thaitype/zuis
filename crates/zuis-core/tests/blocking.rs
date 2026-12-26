@@ -28,15 +28,13 @@ async fn a_slow_read_of_one_bots_log_does_not_hold_up_another_bot() {
     *files.slow.lock().expect("lock") = Some(("zuis-slow-".into(), SLOW));
     let kinds = kinds();
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
-        .with_files(files)
-        .with_host(Host {
-            user_home: "/srv/u".into(),
-            env: Vec::new(),
-        });
+    let agent = TerminalAgent::new(w.runtimes(files), kinds).with_host(Host {
+        user_home: "/srv/u".into(),
+        env: Vec::new(),
+    });
     w.core = Core::new(
         w.registry.clone(),
-        w.homes.clone(),
+        w.runtimes(Arc::new(Saved::everything())),
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(agent)],
     );

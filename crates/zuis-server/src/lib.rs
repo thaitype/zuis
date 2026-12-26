@@ -5,6 +5,7 @@ pub mod config;
 pub mod daemon;
 pub mod home;
 pub mod http;
+pub mod local;
 pub mod logs;
 pub mod migrate;
 pub mod registry;

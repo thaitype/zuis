@@ -121,7 +121,7 @@ impl Transcripts {
             grow: Mutex::default(),
         });
         let log = logs.join(format!("{LABEL}.jsonl"));
-        let kind = ClaudeCode::new(logs.clone());
+        let kind = ClaudeCode::new();
         Self {
             file: project.join(format!("{ID}.jsonl")),
             dir,
@@ -224,7 +224,7 @@ impl Transcripts {
         store
             .hook_log()
             .expect("hook log")
-            .clear(&*self.files, LABEL)
+            .clear(&*self.files, &self.log)
             .await
             .expect("clear");
     }
@@ -251,7 +251,7 @@ impl Transcripts {
         store
             .hook_log()
             .expect("hook log")
-            .read(&*self.files, LABEL)
+            .read(&*self.files, &self.log)
             .await
     }
 }

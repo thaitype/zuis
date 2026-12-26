@@ -19,7 +19,7 @@ fn a_missing_file_has_no_turns_and_an_unreadable_one_is_an_error() {
         .join("projects")
         .join(slug(home.to_str().expect("utf8")).expect("slug"));
     std::fs::create_dir_all(&project).expect("project");
-    let kind = ClaudeCode::new(dir.path().join("logs"));
+    let kind = ClaudeCode::new();
     let store = kind.sessions().expect("sessions");
     let disk = DiskFiles::new([dir.path().to_owned()], dir.path().join("logs"));
     let at = Where {

@@ -329,6 +329,8 @@ async fn create(
         bot: bot_name(body.name)?,
         profile: ProfileName::new(body.profile)?,
         home: body.home.map(Into::into),
+        // The API names a runtime in R4a.
+        runtime: None,
     };
     let info = one_bot(&app, command).await?;
     Ok((StatusCode::CREATED, info))

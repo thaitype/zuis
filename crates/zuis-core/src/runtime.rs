@@ -1,0 +1,175 @@
+//! Where a bot runs (CORE-11): the lifecycle of the place, and the terminal, the
+//! files and the readers of the agent's files that go with it.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+
+use crate::error::CoreError;
+use crate::files::BotFiles;
+use crate::name::BotName;
+use crate::terminal::{AgentKind, BotLabel, EngineError, EngineKind, SessionStore, TerminalEngine};
+
+/// The name of a runtime, such as `local`: an open string, like a provider.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RuntimeName(String);
+
+impl RuntimeName {
+    pub const LOCAL: &'static str = "local";
+
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(name.into())
+    }
+
+    pub fn local() -> Self {
+        Self(Self::LOCAL.to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Default for RuntimeName {
+    fn default() -> Self {
+        Self::local()
+    }
+}
+
+impl std::fmt::Display for RuntimeName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// What a runtime says of the place a bot runs in. It only reads (CORE-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeStatus {
+    Running,
+    Exited,
+    Missing,
+    Gone,
+    Unavailable,
+}
+
+/// The ids an agent runs as inside a user namespace, when there is one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UserNamespace {
+    pub inside: u32,
+    pub outside: u32,
+}
+
+/// Who the agent runs as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunAs {
+    pub uid: u32,
+    /// Whether it is the user of zuisd; `None` if that is not known.
+    pub same_user: Option<bool>,
+    pub user_namespace: Option<UserNamespace>,
+}
+
+/// A secret a runner proves itself with. It is never printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RunnerToken(String);
+
+impl RunnerToken {
+    pub fn new(secret: impl Into<String>) -> Self {
+        Self(secret.into())
+    }
+
+    /// For the one place that writes it where the runner reads it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for RunnerToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RunnerToken(..)")
+    }
+}
+
+/// What a start gives the runtime besides the bot.
+#[derive(Debug, Clone, Default)]
+pub struct StartContext {
+    /// New at each start, for a runtime with a runner.
+    pub runner_token: Option<RunnerToken>,
+}
+
+/// What a runtime makes for a new bot.
+#[derive(Debug, Clone)]
+pub struct NewBot<'a> {
+    pub bot: &'a BotName,
+    /// Overrides the default place of the home.
+    pub home: Option<PathBuf>,
+    pub instruction_file: &'a str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provisioned {
+    pub home: PathBuf,
+    /// The name of the box (container and volume) it made, if any.
+    pub boxed: Option<String>,
+}
+
+/// One bot, as a runtime is asked about it.
+#[derive(Debug, Clone, Copy)]
+pub struct BotRef<'a> {
+    pub bot: &'a BotName,
+    pub label: &'a BotLabel,
+    pub engine: EngineKind,
+    pub home: &'a Path,
+    pub config_dir: Option<&'a Path>,
+    pub boxed: Option<&'a str>,
+}
+
+#[async_trait]
+pub trait Runtime: Send + Sync {
+    fn name(&self) -> RuntimeName;
+    /// Fixed for the runtime.
+    fn sandboxed(&self) -> bool;
+    fn run_as(&self) -> RunAs;
+    /// What a binding needs before the bot exists.
+    fn engine_kind(&self) -> Option<EngineKind>;
+
+    /// Makes what a new bot needs: its home first.
+    async fn provision(&self, new: &NewBot<'_>) -> Result<Provisioned, CoreError>;
+    /// Makes the place the agent runs in ready.
+    async fn start(&self, bot: &BotRef<'_>, ctx: &StartContext) -> Result<(), CoreError>;
+    /// After the agent was stopped as CORE-6 says: the place it ran in.
+    async fn stop(&self, bot: &BotRef<'_>) -> Result<(), CoreError>;
+    /// Forgets the bot: what was made for it is let go, except its home. A note
+    /// says what was left behind.
+    async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<String>, CoreError>;
+    async fn status(&self, bot: &BotRef<'_>) -> RuntimeStatus;
+
+    async fn engine(&self, bot: &BotRef<'_>) -> Result<Arc<dyn TerminalEngine>, EngineError>;
+    async fn files(&self, bot: &BotRef<'_>) -> Result<Arc<dyn BotFiles>, EngineError>;
+    /// The kind's reader of the bot's files, where they are.
+    async fn sessions(
+        &self,
+        bot: &BotRef<'_>,
+        kind: &Arc<dyn AgentKind>,
+    ) -> Result<Option<Arc<dyn SessionStore>>, EngineError>;
+    /// The folder of the bot's hook log, as a path in the runtime.
+    fn hook_log_dir(&self, bot: &BotRef<'_>) -> PathBuf;
+}
+
+/// The runtimes of a node, by name.
+#[derive(Default, Clone)]
+pub struct RuntimeSet(Vec<Arc<dyn Runtime>>);
+
+impl RuntimeSet {
+    pub fn new(runtimes: Vec<Arc<dyn Runtime>>) -> Self {
+        Self(runtimes)
+    }
+
+    pub fn get(&self, name: &RuntimeName) -> Option<&Arc<dyn Runtime>> {
+        self.0.iter().find(|r| r.name() == *name)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn Runtime>> {
+        self.0.iter()
+    }
+}

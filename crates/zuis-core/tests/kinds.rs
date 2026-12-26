@@ -76,10 +76,10 @@ async fn setup() -> (World, Arc<MemoryProfiles>) {
     let stand = resolve_profile(&name, spec("stand-in", "stand"), &kinds, "/".as_ref());
     profiles.insert(stand.expect("profile"));
     let profiles = Arc::new(MemoryProfiles::new(profiles));
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds);
+    let agent = TerminalAgent::new(w.runtimes(Arc::new(Saved::everything())), kinds);
     w.core = Core::new(
         w.registry.clone(),
-        w.homes.clone(),
+        w.runtimes(Arc::new(Saved::everything())),
         profiles.clone(),
         vec![Arc::new(agent)],
     );

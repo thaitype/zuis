@@ -162,16 +162,16 @@ impl Store {
     }
 
     async fn find(&self, at: Where<'_>, id: &str) -> Option<Owned> {
-        let home = at.files.realpath(at.home).await.ok()?;
         let id = Uuid::try_parse(id).ok()?;
-        self.owned(at.files, &root(at).await?, &home, id).await
+        self.owned(at.files, &root(at).await?, at.home, id).await
     }
 
     /// The bot's conversations that are not archived, the newest first.
     async fn all(&self, at: Where<'_>) -> Vec<Owned> {
-        let (Some(root), Ok(home)) = (root(at).await, at.files.realpath(at.home).await) else {
+        let Some(root) = root(at).await else {
             return Vec::new();
         };
+        let home = at.home;
         let Ok(entries) = at.files.list(&root).await else {
             return Vec::new();
         };
@@ -180,7 +180,7 @@ impl Store {
             let Ok(id) = Uuid::try_parse(&entry.name) else {
                 continue;
             };
-            if let Some(session) = self.owned(at.files, &root, &home, id).await
+            if let Some(session) = self.owned(at.files, &root, home, id).await
                 && !session.meta.is_archived
             {
                 found.push(session);

@@ -9,6 +9,7 @@ use crate::error::{CoreError, ErrorCode};
 use crate::key::Input;
 use crate::name::{BotName, SessionId};
 use crate::profile::Profile;
+use crate::runtime::RuntimeName;
 use crate::status::{Delivery, StatusReason};
 use crate::transcript::{SessionSummary, Transcript, Window};
 
@@ -48,7 +49,8 @@ pub trait AgentProvider: Send + Sync {
     /// Matches [`AgentBinding::provider`] of the bots it drives.
     fn provider_kind(&self) -> &'static str;
     /// `None` if this provider does not run the profile's kind.
-    fn bind(&self, bot: &BotName, profile: &Profile) -> Option<NewAgent>;
+    /// `runtime` is where the bot will run.
+    fn bind(&self, bot: &BotName, profile: &Profile, runtime: &RuntimeName) -> Option<NewAgent>;
     /// An error means nothing about the bot's record should change.
     async fn start(
         &self,

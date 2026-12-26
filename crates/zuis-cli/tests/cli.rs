@@ -43,7 +43,7 @@ async fn serve_auth() -> Server {
 async fn serve_with(auth_on: bool) -> Server {
     let dir = tempfile::tempdir().expect("dir");
     let engine = Arc::new(FakeEngine::default());
-    let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new(dir.path().join("logs")))]);
+    let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new())]);
     let profiles = builtin_profiles(&kinds).expect("profiles");
     let base_profiles = ProfileBase {
         fixed: profiles,
@@ -61,18 +61,18 @@ async fn serve_with(auth_on: bool) -> Server {
     );
     let db = registry.db();
     let logs = Arc::new(zuis_server::logs::Logs::new(db.clone(), 0));
+    let runtimes = Arc::new(zuis_core::RuntimeSet::new(vec![Arc::new(
+        zuis_server::local::LocalRuntime::new(
+            vec![engine.clone()],
+            Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
+            dir.path().join("logs"),
+        ),
+    )]));
     let core = Core::new(
         registry.clone(),
-        Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
+        runtimes.clone(),
         registry,
-        vec![Arc::new(
-            TerminalAgent::new(vec![engine.clone()], kinds).with_files(Arc::new(
-                zuis_botfiles::DiskFiles::new(
-                    [std::path::PathBuf::from("/")],
-                    dir.path().join("logs"),
-                ),
-            )),
-        )],
+        vec![Arc::new(TerminalAgent::new(runtimes, kinds))],
     )
     .with_send_log(logs.clone());
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

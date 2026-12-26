@@ -198,7 +198,7 @@ impl Bot {
         tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("runtime")
-            .block_on(read(store, at))
+            .block_on(read(&*store, at))
     }
 
     fn ids(&self) -> Vec<String> {
@@ -445,4 +445,109 @@ fn files_that_cannot_hand_out_a_path_cannot_open_the_database() {
     assert_eq!(refused.code, ErrorCode::TranscriptUnreadable);
     // It lists, since that needs no path.
     assert_eq!(runtime.block_on(store.list(at)).len(), 1);
+}
+
+/// Files whose paths are made up: `/zuis-virtual/x` is `x` under the real
+/// folder of the bot, so a read that skips these files finds nothing. It counts
+/// the calls it is given, by name.
+struct Virtual {
+    real: PathBuf,
+    inner: DiskFiles,
+    calls: std::sync::Mutex<Vec<&'static str>>,
+}
+
+const VIRTUAL: &str = "/zuis-virtual";
+
+impl Virtual {
+    fn new(real: &Path) -> Self {
+        let real = real.canonicalize().expect("real");
+        Self {
+            inner: DiskFiles::new([real.clone()], real.join("logs")),
+            real,
+            calls: std::sync::Mutex::default(),
+        }
+    }
+
+    fn on_disk(&self, path: &Path) -> Result<PathBuf, zuis_core::FilesError> {
+        let rest = path
+            .strip_prefix(VIRTUAL)
+            .map_err(|_| zuis_core::FilesError::Denied(path.display().to_string()))?;
+        Ok(self.real.join(rest))
+    }
+
+    fn made_up(&self, path: &Path) -> PathBuf {
+        Path::new(VIRTUAL).join(path.strip_prefix(&self.real).unwrap_or(path))
+    }
+
+    fn called(&self, name: &'static str) {
+        self.calls.lock().expect("calls").push(name);
+    }
+
+    fn count(&self, name: &str) -> usize {
+        self.calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .filter(|c| **c == name)
+            .count()
+    }
+}
+
+#[async_trait::async_trait]
+impl zuis_core::BotFiles for Virtual {
+    async fn realpath(&self, p: &Path) -> Result<PathBuf, zuis_core::FilesError> {
+        self.called("realpath");
+        Ok(self.made_up(&self.inner.realpath(&self.on_disk(p)?).await?))
+    }
+    async fn stat(&self, p: &Path) -> Result<zuis_core::Stat, zuis_core::FilesError> {
+        self.called("stat");
+        self.inner.stat(&self.on_disk(p)?).await
+    }
+    async fn list(&self, p: &Path) -> Result<Vec<zuis_core::Entry>, zuis_core::FilesError> {
+        self.called("list");
+        self.inner.list(&self.on_disk(p)?).await
+    }
+    async fn read(&self, p: &Path, o: u64, m: u64) -> Result<Vec<u8>, zuis_core::FilesError> {
+        self.called("read");
+        self.inner.read(&self.on_disk(p)?, o, m).await
+    }
+    async fn clear_hook_log(&self, p: &Path) -> Result<(), zuis_core::FilesError> {
+        self.called("clear_hook_log");
+        self.inner.clear_hook_log(&self.on_disk(p)?).await
+    }
+    fn local_path(&self, p: &Path) -> Option<PathBuf> {
+        self.called("local_path");
+        self.on_disk(p).ok()
+    }
+}
+
+/// Every look the store takes at the bot goes through the files it is given:
+/// the paths it is given do not exist on this disk, so one look that goes to
+/// the disk finds nothing and the answer is wrong.
+#[tokio::test]
+async fn every_call_of_the_grok_store_goes_through_the_files() {
+    let bot = Bot::new();
+    let files = Virtual::new(bot.dir.path());
+    let home = Path::new(VIRTUAL).join("home");
+    let config = Path::new(VIRTUAL).join("grok");
+    assert!(!home.exists(), "the paths are made up");
+    fill(&bot.session(A, &home, serde_json::json!({})), A);
+    let at = Where {
+        config_dir: Some(&config),
+        home: &home,
+        files: &files,
+    };
+    let store = Grok::new().sessions().expect("sessions");
+    let listed: Vec<_> = store.list(at).await.into_iter().map(|s| s.id).collect();
+    assert_eq!(listed, [A]);
+    assert!(store.exists(at, A).await);
+    let read = store
+        .transcript(at, A, Window::default())
+        .await
+        .expect("read");
+    assert_eq!(read.total, 6);
+    assert!(store.stamp(at, A).await.is_some());
+    for call in ["realpath", "stat", "list", "read", "local_path"] {
+        assert!(files.count(call) > 0, "no {call} went through the files");
+    }
 }

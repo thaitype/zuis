@@ -9,10 +9,9 @@ use std::time::Duration;
 
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use zuis_botfiles::DiskFiles;
 use zuis_claude::ClaudeCode;
 use zuis_core::terminal::{Host, KindTable, TerminalAgent, TerminalEngine};
-use zuis_core::{BotRegistry, Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
+use zuis_core::{BotRegistry, Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP, RuntimeSet};
 use zuis_grok::Grok;
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 
@@ -24,6 +23,7 @@ use crate::auth::{Auth, start_local};
 use crate::config::{ConfigError as ProfilesError, load_profiles, load_tries_per_minute};
 use crate::home::HomeDirs;
 use crate::http::{App, HostRule, Ui, router};
+use crate::local::LocalRuntime;
 use crate::logs::Logs;
 use crate::migrate::{MoveError, Moves, move_files};
 use crate::registry::{ProfileBase, RegistryError, SqliteRegistry};
@@ -142,7 +142,7 @@ impl Dirs {
             config: node.join("config"),
             state: state.clone(),
         };
-        let config_dirs = kinds(&state)
+        let config_dirs = kinds()
             .iter()
             .filter_map(|kind| {
                 let name = kind.config_dir()?.var;
@@ -182,11 +182,8 @@ pub fn bot_env(address: SocketAddr, home: &Path) -> Vec<(String, String)> {
 }
 
 /// The kinds of agent this zuisd knows.
-fn kinds(state: &Path) -> KindTable {
-    KindTable::new(vec![
-        Arc::new(ClaudeCode::new(state.join("sessions"))),
-        Arc::new(Grok::new()),
-    ])
+fn kinds() -> KindTable {
+    KindTable::new(vec![Arc::new(ClaudeCode::new()), Arc::new(Grok::new())])
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -299,7 +296,7 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     };
     let herdr = herdr_config(options, dirs)?;
     move_files(&dirs.old, &mut |line| eprintln!("zuisd: {line}"))?;
-    let kinds = kinds(&dirs.state);
+    let kinds = kinds();
     let config_file = dirs.config.join("config.toml");
     let profiles = load_profiles(&config_file, &kinds, &dirs.user_home)?;
     let tries_per_minute = load_tries_per_minute(&config_file)?;
@@ -376,23 +373,22 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     let address = listener.local_addr().map_err(listen)?;
 
     let logs = Arc::new(Logs::new(registry.db(), options.logs_warn_size));
+    let runtimes = Arc::new(RuntimeSet::new(vec![Arc::new(LocalRuntime::new(
+        vec![engine.clone()],
+        Arc::new(homes),
+        dirs.state.join("sessions"),
+    ))]));
     let core = Core::new(
         registry.clone(),
-        Arc::new(homes),
+        runtimes.clone(),
         registry,
         vec![Arc::new(
-            TerminalAgent::new(vec![engine.clone()], kinds)
+            TerminalAgent::new(runtimes, kinds)
                 .with_host(Host {
                     user_home: dirs.user_home.clone(),
                     env: dirs.config_dirs.clone(),
                 })
-                .with_defaults(bot_env(address, &dirs.home))
-                // Every path, as before: a bot's config directory may be anywhere.
-                // A root for each bot comes with the runtime (CORE-11).
-                .with_files(Arc::new(DiskFiles::new(
-                    [PathBuf::from("/")],
-                    dirs.state.join("sessions"),
-                ))),
+                .with_defaults(bot_env(address, &dirs.home)),
         )],
     )
     .with_max_message(options.max_message)

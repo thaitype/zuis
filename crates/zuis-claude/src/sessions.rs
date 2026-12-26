@@ -24,8 +24,6 @@ const MAX_NAME: usize = 80;
 
 /// What is kept between looks at the files of the bots.
 pub(crate) struct Store {
-    /// Where the hook logs of the bots are.
-    logs: PathBuf,
     indexes: Indexes,
     tails: Tails,
     heads: Heads,
@@ -38,19 +36,14 @@ pub(crate) struct Sessions {
 }
 
 impl Sessions {
-    pub(crate) fn new(logs: PathBuf) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             store: Arc::new(Store {
-                logs,
                 indexes: Indexes::default(),
                 tails: Tails::default(),
                 heads: Heads::default(),
             }),
         }
-    }
-
-    pub(crate) fn log_path(&self, label: &str) -> PathBuf {
-        self.store.logs.join(format!("{label}.jsonl"))
     }
 }
 
@@ -281,25 +274,16 @@ impl SessionStore for Sessions {
 
 #[async_trait]
 impl HookLog for Sessions {
-    fn path(&self, label: &str) -> Option<PathBuf> {
-        Some(self.log_path(label))
+    async fn clear(&self, files: &dyn BotFiles, path: &Path) -> Result<(), FilesError> {
+        self.store.tails.forget(path);
+        files.clear_hook_log(path).await
     }
 
-    async fn clear(&self, files: &dyn BotFiles, label: &str) -> Result<(), FilesError> {
-        self.store.tails.forget(label);
-        files.clear_hook_log(&self.log_path(label)).await
+    async fn read(&self, files: &dyn BotFiles, path: &Path) -> Option<String> {
+        self.store.tails.read(files, path).await
     }
 
-    async fn read(&self, files: &dyn BotFiles, label: &str) -> Option<String> {
-        self.store
-            .tails
-            .read(files, label, &self.log_path(label))
-            .await
-    }
-
-    /// Only what is kept here: the file goes with the bot, which is the
-    /// runtime's to do.
-    async fn remove(&self, label: &str) {
-        self.store.tails.forget(label);
+    fn forget(&self, path: &Path) {
+        self.store.tails.forget(path);
     }
 }

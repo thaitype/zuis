@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::sync::Arc;
 
 use zuis_core::terminal::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, Launch, LaunchInput, ProfileRules,
@@ -17,11 +17,16 @@ pub struct ClaudeCode {
     sessions: Sessions,
 }
 
+impl Default for ClaudeCode {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ClaudeCode {
-    /// `logs` is where the hook logs of the bots are kept.
-    pub fn new(logs: PathBuf) -> Self {
+    pub fn new() -> Self {
         Self {
-            sessions: Sessions::new(logs),
+            sessions: Sessions::new(),
         }
     }
 }
@@ -108,13 +113,9 @@ impl AgentKind for ClaudeCode {
             argv.extend([flag.to_owned(), id.to_owned()]);
         }
         // CLAUDE-1, CLI-4.
-        let log = Some(self.sessions.log_path(input.label));
         argv.extend([
             "--settings".to_owned(),
-            hook_settings(
-                log.as_deref().and_then(|l| l.to_str()),
-                &guide::start_text(input.bot),
-            ),
+            hook_settings(input.hook_log.to_str(), &guide::start_text(input.bot)),
         ]);
         let mut env = profile.env.clone();
         env.retain(|(key, _)| !FIXED_ENV.iter().any(|(fixed, _)| key == fixed));
@@ -138,8 +139,8 @@ impl AgentKind for ClaudeCode {
         }]
     }
 
-    fn sessions(&self) -> Option<&dyn SessionStore> {
-        Some(&self.sessions)
+    fn sessions(&self) -> Option<Arc<dyn SessionStore>> {
+        Some(Arc::new(self.sessions.clone()))
     }
 }
 

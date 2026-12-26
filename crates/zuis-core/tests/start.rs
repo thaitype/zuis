@@ -31,15 +31,13 @@ fn host(inherited: Option<&str>) -> (World, Arc<Saved>) {
     };
     let work = ProfileName::new("work").expect("name");
     profiles.insert(resolve_profile(&work, spec, &kinds, Path::new("/srv/u")).expect("profile"));
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
-        .with_files(files.clone())
-        .with_host(Host {
-            user_home: "/srv/u".into(),
-            env: env(inherited.map(str::to_owned)),
-        });
+    let agent = TerminalAgent::new(w.runtimes(files.clone()), kinds).with_host(Host {
+        user_home: "/srv/u".into(),
+        env: env(inherited.map(str::to_owned)),
+    });
     w.core = Core::new(
         w.registry.clone(),
-        w.homes.clone(),
+        w.runtimes(Arc::new(Saved::everything())),
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(agent)],
     );
@@ -205,11 +203,10 @@ async fn claude_code_always_starts_without_the_agent_view() {
     let on = ProfileName::new("on").expect("name");
     profiles.insert(resolve_profile(&on, spec, &kinds, Path::new("/srv/u")).expect("profile"));
     let mut w = world();
-    let provider =
-        TerminalAgent::new(vec![w.engine.clone()], kinds).with_files(Arc::new(Saved::everything()));
+    let provider = TerminalAgent::new(w.runtimes(Arc::new(Saved::everything())), kinds);
     w.core = Core::new(
         w.registry.clone(),
-        w.homes.clone(),
+        w.runtimes(Arc::new(Saved::everything())),
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(provider)],
     );
@@ -278,15 +275,13 @@ async fn a_conversation_is_looked_for_where_it_was_written() {
     // zuisd comes back with another variable.
     let kinds = kinds();
     let profiles = builtin_profiles(&kinds).expect("profiles");
-    let provider = TerminalAgent::new(vec![w.engine.clone()], kinds)
-        .with_files(files.clone())
-        .with_host(Host {
-            user_home: "/srv/u".into(),
-            env: env(Some("/srv/second".into())),
-        });
+    let provider = TerminalAgent::new(w.runtimes(files.clone()), kinds).with_host(Host {
+        user_home: "/srv/u".into(),
+        env: env(Some("/srv/second".into())),
+    });
     w.core = Core::new(
         w.registry.clone(),
-        w.homes.clone(),
+        w.runtimes(Arc::new(Saved::everything())),
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(provider)],
     );
@@ -345,8 +340,7 @@ async fn zuisd_says_where_it_is_at_every_start_and_the_profile_wins() {
         profiles
             .insert(resolve_profile(&name, spec, &kinds, Path::new("/srv/u")).expect("profile"));
     }
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
-        .with_files(files)
+    let agent = TerminalAgent::new(w.runtimes(files), kinds)
         .with_host(Host {
             user_home: "/srv/u".into(),
             env: Vec::new(),
@@ -357,7 +351,7 @@ async fn zuisd_says_where_it_is_at_every_start_and_the_profile_wins() {
         ]);
     w.core = Core::new(
         w.registry.clone(),
-        w.homes.clone(),
+        w.runtimes(Arc::new(Saved::everything())),
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(agent)],
     );

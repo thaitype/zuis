@@ -46,10 +46,10 @@ async fn setup() -> World {
     let mut w = world();
     let kinds = kinds().with(Arc::new(Grok::new()));
     let profiles = MemoryProfiles::new(builtin_profiles(&kinds).expect("profiles"));
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds);
+    let agent = TerminalAgent::new(w.runtimes(Arc::new(Saved::everything())), kinds);
     w.core = Core::new(
         w.registry.clone(),
-        w.homes.clone(),
+        w.runtimes(Arc::new(Saved::everything())),
         Arc::new(profiles),
         vec![Arc::new(agent)],
     );
