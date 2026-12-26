@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 /// Where the volume is mounted: the home of the container's user.
-pub const HOME: &str = "/var/zuis-home";
+pub const HOME: &str = "/home/zuis";
 /// The folder of zuisd's runner socket, mounted from the node (the folder, not the socket
 /// file: zuisd makes its socket again at each start, and a mounted file would go stale).
 pub const NODE_DIR: &str = "/run/zuis/node";
