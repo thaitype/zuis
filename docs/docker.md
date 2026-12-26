@@ -66,6 +66,18 @@ not answer, when the image runs as root, or when `ZUIS_DOCKER_RUNTIME` is not on
 itself starts anyway, local bots work, and a new Docker bot is refused with `runtime_unavailable`
 until the cause is gone. Docker is asked again at the next request that needs it, once 10 seconds have passed since it failed, so one that comes up later is noticed without a restart.
 
+## Make a bot in Docker
+
+```sh
+zuis create alice --profile docker-claude --runtime docker
+zuis start alice
+```
+
+`--runtime` is `local` unless you say `docker`; a local bot prints a warning that it runs as you
+with no sandbox. `zuis ls` shows each bot's `RUNTIME`, whether it is a `SANDBOX` (a container is)
+and the `USER` it runs as. `GET /v1/runtimes` lists the runtimes of this `zuisd` and, for one that is
+unavailable, why.
+
 ## The credential
 
 A Docker bot does not see your home folder, so it needs its own sign-in. Give it a token as a file:
