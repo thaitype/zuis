@@ -129,8 +129,9 @@ bytes.
 
 ## No "screen" in public names
 
-No name in the public API or the web UI says "screen". The route `GET /v1/bots/{name}/screen`
-(`SERVER-1`) is one today; what 0.7 does with it is open.
+No name in the public API or the web UI that fits every kind of bot, such as the bot's state or
+its conversation, says "screen". A route that exists only for terminal bots may use terminal
+words, so `GET /v1/bots/{name}/screen` (`SERVER-1`) stays as it is.
 
 ## Proposed: the crates
 
