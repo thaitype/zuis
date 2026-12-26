@@ -78,6 +78,13 @@ guess it.
     zuisd: yes|no|unknown`
   - `docker: unavailable, <why>` when Docker does not answer.
 
+## A provider behaves as it does on its own
+
+zuis does not change how a provider's agent behaves unless it must. It does not move the agent's
+paths: the agent keeps its default config directory, unless the profile names one (`CORE-6`). This
+holds in every runtime. What zuis needs of its own, such as the hook log, lives in zuis's own state,
+never in the agent's folders.
+
 ## Lifecycle rules
 
 - `status` only reads. It never starts, makes or repairs a container, a volume, a home or a

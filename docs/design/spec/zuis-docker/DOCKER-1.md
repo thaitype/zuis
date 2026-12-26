@@ -32,14 +32,35 @@ the runtime is unavailable: `GET /v1/runtimes` says why, a create with it is
 | What | How |
 | --- | --- |
 | Image | `ZUIS_DOCKER_IMAGE`, by default `zuis-runtime:<zuis version>` |
-| Volume | one per bot, at `/zuis`: `home/` (the bot's home), `config/` (the agent's config directory), `hook.jsonl` (the hook log); plain files and folders only (see below) |
+| Volume | one per bot, holding the home folder of the container's user (see the layout below) |
 | User, rights, network | see the hardening below |
 | Node socket | `node/state/runner.sock` mounted at `/run/zuis/node.sock` |
 | Token | a file mounted read-only at `/run/zuis/token` (`RUNNER-1`) |
 | The bot's `zuis` | `ZUIS_URL` names the runner's socket, `/run/zuis/runner.sock`, for sends only (`RUNNER-1`) |
 | Limits | none set by zuis in 0.7 |
 
-The bot's home in its record is `/zuis/home`, the path inside the container.
+## The same rules as on the node
+
+Inside a container a bot runs by the same rules as a bot of the Local runtime (`CORE-6`, `CORE-10`,
+`SERVER-3`, `CORE-11`):
+
+- The bot has an ordinary home, made as `SERVER-4` says.
+- The agent uses its default config directory. For Claude Code, `CLAUDE_CONFIG_DIR` is set only
+  when the profile names one; zuisd's own environment does not reach the container.
+- The hook log is in zuis's own state inside the container, as `node/state/sessions/<label>.jsonl`
+  is on the node, never in the agent's folders.
+
+## Proposed: the layout of the volume
+
+The volume is mounted at the home folder of the container's user, `/home/zuis`, so that what the
+agent keeps in its default places, such as `~/.claude` and `~/.claude.json`, is kept with the
+volume. Inside it, zuis keeps the layout of a node, with `ZUIS_HOME` at `~/.zuis`:
+
+| What | Where in the container |
+| --- | --- |
+| The bot's home | `~/.zuis/node/bots/<name>`, stored in the record as the absolute path |
+| The hook log | `~/.zuis/node/state/sessions/<label>.jsonl` (folder `0700`, file `0600`) |
+| The agent's config | where the agent puts it by default, or the profile's directory |
 
 ## The hardening of the container
 
@@ -69,9 +90,10 @@ runtime is unavailable, and `GET /v1/runtimes` says why.
 
 ## A volume that can be copied whole
 
-The volume holds plain files and folders only: no sockets, no device files and no links that point
-outside it. The sockets live under `/run/zuis`, outside the volume. So a `tar` of `/zuis` is a
-whole bot, which a later export and import can use.
+zuis puts plain files and folders only in the volume: no sockets, no device files and no links that
+point outside it. The sockets of zuis and Herdr live under `/run/zuis`, outside the volume. So a
+`tar` of the volume is a whole bot, which a later export and import can use. What an agent writes
+in its own folders is the agent's (`CORE-11`), and has not been checked.
 
 ## Proposed: the lifecycle
 
@@ -96,9 +118,9 @@ home is kept (`PRN-10`), and the answer names the volume. There is no `--purge` 
 
 ## Proposed: hooks
 
-The hook of `claude-code` (`CORE-10`) appends to `/zuis/hook.jsonl` inside the container. The node
-reads it through the runner (`files.read`), and empties it before a start (`files.clear_hook_log`).
-Nothing in the container reaches the node except the runner.
+The hook of `claude-code` (`CORE-10`) appends to the bot's hook log in zuis's state inside the
+container (above). The node reads it through the runner (`files.read`), and empties it before a
+start (`files.clear_hook_log`). Nothing in the container reaches the node except the runner.
 
 ## The agent's sign-in
 
