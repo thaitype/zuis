@@ -425,7 +425,7 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
         options.docker.clone(),
         rustix::process::geteuid().as_raw(),
         dirs.state.clone(),
-        Arc::new(zuis_docker::NoRunners),
+        hub.clone(),
     )
     .await;
     // One line per runtime, always, at the normal level: how a node is set up decides what it

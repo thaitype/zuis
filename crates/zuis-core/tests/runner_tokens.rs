@@ -218,6 +218,7 @@ fn a_token_is_never_in_its_debug_text() {
     assert!(!format!("{token:?}").contains("super-secret"));
     let ctx = StartContext {
         runner_token: Some(token),
+        profile: None,
     };
     assert!(!format!("{ctx:?}").contains("super-secret"));
 }
