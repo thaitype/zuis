@@ -26,7 +26,9 @@ impl Drop for Daemon {
 async fn t16_a_bot_over_http() {
     let herdr = common::Herdr::new();
     let stand_in = herdr.stand_in();
-    let config = herdr.base().join("h/.zuis/node/config");
+    // Another home than the default one, and a port that zuisd picks itself.
+    let home = herdr.base().join("zuis-home");
+    let config = home.join("node/config");
     fs::create_dir_all(&config).expect("dir");
     fs::write(
         config.join("config.toml"),
@@ -48,6 +50,7 @@ async fn t16_a_bot_over_http() {
             .env_clear()
             .envs(herdr.env.clone())
             .env("PATH", path)
+            .env("ZUIS_HOME", &home)
             .stdout(Stdio::piped())
             .spawn()
             .expect("zuisd"),
@@ -61,8 +64,7 @@ async fn t16_a_bot_over_http() {
         .strip_prefix("zuisd listening on ")
         .expect("url");
     let token = {
-        let file =
-            fs::read_to_string(herdr.base().join("h/.zuis/node/state/client")).expect("client");
+        let file = fs::read_to_string(home.join("node/state/client")).expect("client");
         let part = |key: &str| {
             let prefix = format!("{key}=");
             file.lines()
@@ -107,7 +109,20 @@ async fn t16_a_bot_over_http() {
     assert_eq!((started.reason, started.epoch), (StatusReason::Ready, 1));
     // The variable reached the program in the pane, over what Herdr's own has.
     let env = fs::read_to_string(herdr.base().join("env")).expect("env");
-    assert_eq!(env.trim(), "CLAUDE_CODE_DISABLE_AGENT_VIEW=1");
+    // Herdr's own environment has neither ZUIS_URL nor ZUIS_HOME (CORE-8): zuisd
+    // says where it is and where its home is, and the address answers.
+    assert_eq!(
+        env.lines().collect::<Vec<_>>(),
+        [
+            "CLAUDE_CODE_DISABLE_AGENT_VIEW=1".to_owned(),
+            format!("ZUIS_URL={url}"),
+            format!("ZUIS_HOME={}", home.display()),
+        ]
+    );
+    client
+        .health()
+        .await
+        .expect("health at the address the bot got");
     assert!(client.health().await.expect("health").engines[0].available);
 
     let sent = client.send("a", "hello from http").await.expect("send");

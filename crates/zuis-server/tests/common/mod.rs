@@ -22,6 +22,8 @@ with open(here + "/argv", "a") as f:
 with open(here + "/env", "w") as f:
     view = "CLAUDE_CODE_DISABLE_AGENT_VIEW"
     f.write(view + "=" + os.environ.get(view, "") + "\n")
+    for name in ("ZUIS_URL", "ZUIS_HOME"):
+        f.write(name + "=" + os.environ.get(name, "") + "\n")
 tty.setraw(0)
 # The size the program really has, after each change.
 def sized(*_):

@@ -98,6 +98,8 @@ fn parse_size(text: &str) -> Option<u64> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {
     pub user_home: PathBuf,
+    /// `ZUIS_HOME`, or `~/.zuis`.
+    pub home: PathBuf,
     /// `$XDG_CONFIG_HOME`: it places the socket of Herdr (HERDR-3) and nothing
     /// else of zuisd.
     pub config_home: PathBuf,
@@ -147,6 +149,7 @@ impl Dirs {
             })
             .collect();
         Ok(Self {
+            home,
             config_home,
             config: node.join("config"),
             state,
@@ -156,6 +159,25 @@ impl Dirs {
             user_home,
         })
     }
+}
+
+/// `ZUIS_URL` and `ZUIS_HOME` for the bots (CORE-8): where this zuisd answers,
+/// as the machine itself reaches it, and its home. An address that takes any
+/// local one is reached by the loopback of its kind.
+pub fn bot_env(address: SocketAddr, home: &Path) -> Vec<(String, String)> {
+    let host = match address.ip() {
+        std::net::IpAddr::V4(ip) if ip.is_unspecified() => "127.0.0.1".to_owned(),
+        std::net::IpAddr::V6(ip) if ip.is_unspecified() => "[::1]".to_owned(),
+        std::net::IpAddr::V4(ip) => ip.to_string(),
+        std::net::IpAddr::V6(ip) => format!("[{ip}]"),
+    };
+    vec![
+        (
+            "ZUIS_URL".to_owned(),
+            format!("http://{host}:{}", address.port()),
+        ),
+        ("ZUIS_HOME".to_owned(), home.display().to_string()),
+    ]
 }
 
 /// The kinds of agent this zuisd knows.
@@ -358,10 +380,12 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         Arc::new(homes),
         registry,
         vec![Arc::new(
-            TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
-                user_home: dirs.user_home.clone(),
-                env: dirs.config_dirs.clone(),
-            }),
+            TerminalAgent::new(vec![engine.clone()], kinds)
+                .with_host(Host {
+                    user_home: dirs.user_home.clone(),
+                    env: dirs.config_dirs.clone(),
+                })
+                .with_defaults(bot_env(address, &dirs.home)),
         )],
     )
     .with_max_message(options.max_message)

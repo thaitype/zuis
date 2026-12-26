@@ -99,3 +99,52 @@ mod tries_per_minute {
         assert!(load(Some("[auth]\ntries = 3\n")).is_err());
     }
 }
+
+mod bot_env {
+    use std::net::SocketAddr;
+    use std::path::Path;
+
+    use zuis_server::daemon::bot_env;
+
+    fn url(address: &str) -> String {
+        let address: SocketAddr = address.parse().expect("address");
+        let env = bot_env(address, Path::new("/srv/zuis"));
+        assert_eq!(env[1], ("ZUIS_HOME".to_owned(), "/srv/zuis".to_owned()));
+        env[0].1.clone()
+    }
+
+    #[test]
+    fn an_address_that_takes_any_is_reached_by_the_loopback_of_its_kind() {
+        assert_eq!(url("0.0.0.0:7430"), "http://127.0.0.1:7430");
+        assert_eq!(url("[::]:7430"), "http://[::1]:7430");
+    }
+
+    #[test]
+    fn another_address_is_said_as_it_is() {
+        assert_eq!(url("127.0.0.1:1234"), "http://127.0.0.1:1234");
+        assert_eq!(url("192.168.1.5:80"), "http://192.168.1.5:80");
+        assert_eq!(url("[fd00::7]:7430"), "http://[fd00::7]:7430");
+    }
+
+    /// The real bound port is what is said, when 0 was asked for; and a
+    /// listener on `[::]` really answers on `[::1]`.
+    #[tokio::test]
+    async fn the_address_said_is_one_that_answers() {
+        for (listen, reach) in [("0.0.0.0:0", "127.0.0.1"), ("[::]:0", "::1")] {
+            let Ok(listener) = tokio::net::TcpListener::bind(listen).await else {
+                continue; // no IPv6 on this machine
+            };
+            let address = listener.local_addr().expect("address");
+            let said = url(&address.to_string());
+            assert!(!said.ends_with(":0"), "{said}");
+            let host = said.strip_prefix("http://").expect("http");
+            let accept = tokio::spawn(async move { listener.accept().await.is_ok() });
+            let connected = tokio::net::TcpStream::connect(host).await;
+            assert!(
+                connected.is_ok(),
+                "{listen}: {said} ({reach}): {connected:?}"
+            );
+            assert!(accept.await.expect("accept"));
+        }
+    }
+}

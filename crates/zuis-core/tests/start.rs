@@ -334,3 +334,66 @@ fn the_variable_inside_the_command_is_refused() {
     let failed = resolve_profile(&name, spec, &kinds(), Path::new("/srv/u"));
     assert!(failed.is_err_and(|e| e.reason.contains("before the program")));
 }
+
+#[tokio::test(start_paused = true)]
+async fn zuisd_says_where_it_is_at_every_start_and_the_profile_wins() {
+    let (mut w, files) = host(None);
+    let kinds = kinds_with(files);
+    let mut profiles = builtin_profiles(&kinds).expect("profiles");
+    for (name, command) in [
+        ("claude", "claude".to_owned()),
+        ("own", "ZUIS_URL=http://own:1 claude".to_owned()),
+        (
+            "both",
+            "ZUIS_HOME=/own ZUIS_URL=http://own:1 claude".to_owned(),
+        ),
+    ] {
+        let spec = ProfileSpec {
+            kind: "claude-code".into(),
+            command,
+            ..ProfileSpec::default()
+        };
+        let name = ProfileName::new(name).expect("name");
+        profiles
+            .insert(resolve_profile(&name, spec, &kinds, Path::new("/srv/u")).expect("profile"));
+    }
+    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds)
+        .with_host(Host {
+            user_home: "/srv/u".into(),
+            env: Vec::new(),
+        })
+        .with_defaults(vec![
+            ("ZUIS_URL".into(), "http://127.0.0.1:7430".into()),
+            ("ZUIS_HOME".into(), "/srv/zuis".into()),
+        ]);
+    w.core = Core::new(
+        w.registry.clone(),
+        w.homes.clone(),
+        Arc::new(MemoryProfiles::new(profiles)),
+        vec![Arc::new(agent)],
+    );
+    for (profile, url, home) in [
+        ("claude", "http://127.0.0.1:7430", "/srv/zuis"),
+        ("own", "http://own:1", "/srv/zuis"),
+        ("both", "http://own:1", "/own"),
+    ] {
+        w.create(profile, profile).await.expect("create");
+        // Two starts: the second is of a bot that was stopped.
+        for mode in [StartMode::Fresh, StartMode::Fresh] {
+            comes_up(&w, StateHint::Idle);
+            start(&w, profile, mode, None).await.expect("start");
+            let (env, _) = typed(&w);
+            let get = |key: &str| {
+                let all: Vec<_> = env.iter().filter(|(k, _)| k == key).collect();
+                assert_eq!(all.len(), 1, "{profile}: {key} once: {env:?}");
+                all[0].1.clone()
+            };
+            assert_eq!(get("ZUIS_URL"), url, "{profile}");
+            assert_eq!(get("ZUIS_HOME"), home, "{profile}");
+            assert_eq!(get("ZUIS_BOT"), profile);
+            w.run(Command::StopBot { bot: name(profile) })
+                .await
+                .expect("stop");
+        }
+    }
+}

@@ -69,6 +69,8 @@ pub struct TerminalAgent {
     kinds: KindTable,
     timing: Timing,
     host: Host,
+    /// Variables every start sets unless the profile sets them (CORE-8).
+    defaults: Vec<(String, String)>,
 }
 
 fn runs(found: &Found, process: &str) -> bool {
@@ -116,7 +118,16 @@ impl TerminalAgent {
                 user_home: PathBuf::from("/"),
                 env: Vec::new(),
             },
+            defaults: Vec::new(),
         }
+    }
+
+    /// Variables for every start, next to `ZUIS_BOT`: those of `zuisd` that the
+    /// `zuis` command of the agent needs (`ZUIS_URL`, `ZUIS_HOME`). A variable
+    /// that the profile sets stays as the profile has it.
+    pub fn with_defaults(mut self, defaults: Vec<(String, String)>) -> Self {
+        self.defaults = defaults;
+        self
     }
 
     pub fn with_host(mut self, host: Host) -> Self {
@@ -440,6 +451,11 @@ impl AgentProvider for TerminalAgent {
         // So that the CLI the agent runs names the bot it runs in (CORE-8).
         env.retain(|(key, _)| key != ZUIS_BOT);
         env.insert(0, (ZUIS_BOT.to_owned(), binding.bot.to_string()));
+        for (key, value) in &self.defaults {
+            if key != ZUIS_BOT && !env.iter().any(|(set, _)| set == key) {
+                env.push((key.clone(), value.clone()));
+            }
+        }
         if let StartMode::Resume(id) = &mode {
             let found = kind.sessions().is_some_and(|s| s.exists(at, id.as_str()));
             if !found {
