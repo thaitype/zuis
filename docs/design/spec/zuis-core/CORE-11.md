@@ -12,7 +12,7 @@ the adapter hides from the rest of the node which runtime a bot is in (`PRN-12`)
 | Runtime | Where the bot runs | How the node reaches it |
 | --- | --- | --- |
 | `local` | a Herdr pane on the node's own machine | directly: Herdr's socket and the disk |
-| `docker` | its own container, one bot per container (`DOCKER-1`) | the helper in the container (`HELPER-1`) |
+| `docker` | its own container, one bot per container (`DOCKER-1`) | the runner in the container (`RUNNER-1`) |
 
 There is no Kubernetes runtime in 0.7. Nothing here may block a later runtime with one pod per
 bot.
@@ -47,7 +47,7 @@ the runtime in the bot's record.
 | Files | `files` | the bot's `BotFiles`: read a file up to a size, its size and time, and a folder's list, inside the home, the agent's config directory and the hook log only |
 
 The terminal reuses `TerminalEngine` as it is. The Local runtime gives the Herdr engine; the
-Docker runtime gives an engine whose calls go through the helper, to a Herdr inside the container.
+Docker runtime gives an engine whose calls go through the runner, to a Herdr inside the container.
 
 Each method can fail as an engine call fails (`CORE-9`), and the core maps it the same way.
 
@@ -59,7 +59,7 @@ The status adds to the reason of a started bot (`CORE-3`), before the engine is 
 | `exited`, `missing` | `missing` |
 | `unavailable` | `unavailable` |
 
-So a bot whose container has exited is `stopped` and can be started again, and one whose helper is
+So a bot whose container has exited is `stopped` and can be started again, and one whose runner is
 not connected is `unknown`.
 
 ## Proposed: what moves behind it
@@ -72,7 +72,7 @@ not connected is `unknown`.
 | `SessionStore` of `zuis-claude` and `zuis-grok` reads the disk | `files`; the store becomes async |
 | starting the Herdr server (`HERDR-3`) | the Local runtime |
 
-What a kind reads stays in the kind, in the node: the helper hands over bytes, and the node parses
+What a kind reads stays in the kind, in the node: the runner hands over bytes, and the node parses
 the transcript and the sessions. Grok's `session.sqlite` is read from a copy of the database and
 its WAL file. The send gate, the send log, auth and the registry stay where they are.
 
@@ -102,7 +102,7 @@ A bot cannot change its runtime in 0.7: its home would have to move.
 
 1. R1: these specs.
 2. R2: the Local runtime through the adapter, with no change a user can see.
-3. R3: the helper and the Docker runtime.
+3. R3: the runner and the Docker runtime.
 4. R4: end-to-end tests and the docs.
 
 ## Proposed: the active specs that change when this is built

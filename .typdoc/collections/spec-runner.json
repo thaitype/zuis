@@ -1,0 +1,1 @@
+{ "match": "docs/design/spec/zuis-runner/{key}.md", "schema": ".typdoc/schemas/spec-runner.json" }

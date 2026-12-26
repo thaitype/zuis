@@ -21,10 +21,10 @@ above the nodes sees nodes only.
 - The runtime is chosen per bot, when the bot is made. The profile still picks the agent.
 - The rest of the node, from the core to the HTTP routes, the send log and auth, does not know
   which runtime a bot is in (`CORE-11`).
-- A runtime away from the node's own files and terminal is reached through a helper inside it,
-  one per bot, which only does what the node asks (`HELPER-1`). There is no shared disk.
+- A runtime away from the node's own files and terminal is reached through a runner inside it,
+  one per bot, which only does what the node asks (`RUNNER-1`). There is no shared disk.
 - The Local runtime keeps the direct path: the terminal and the disk of the node's machine, and no
-  helper.
+  runner.
 
 ## Where it stops
 

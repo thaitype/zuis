@@ -13,7 +13,7 @@ a spec.
 | `zuis-api` | `spec/zuis-api/` | `API-<n>` |
 | `zuis-server` | `spec/zuis-server/` | `SERVER-<n>` |
 | `zuis-cli` | `spec/zuis-cli/` | `CLI-<n>` |
-| `zuis-helper` (proposed for 0.7) | `spec/zuis-helper/` | `HELPER-<n>` |
+| `zuis-runner` (proposed for 0.7) | `spec/zuis-runner/` | `RUNNER-<n>` |
 | `zuis-docker` (proposed for 0.7) | `spec/zuis-docker/` | `DOCKER-<n>` |
 
 Three crates have no folder of their own. `zuis-claude` and `zuis-grok`, the agent kinds, are in
