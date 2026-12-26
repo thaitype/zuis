@@ -215,6 +215,21 @@ async fn a_body_that_does_not_fit_is_bad_request_and_the_runner_goes_on() {
     ask::<TermCheck>(&p, &Empty {}).await.unwrap();
 }
 
+/// The node names the home it wants: the one the runner derives, and the runner
+/// makes it, as it does when no path is named.
+#[tokio::test]
+async fn bot_provision_makes_the_derived_home_when_the_node_names_it() {
+    let p = place();
+    let req = ProvisionReq {
+        home: Some(text(&p.home)),
+        instruction_file: "CLAUDE.md".into(),
+    };
+    let made = ask::<BotProvision>(&p, &req).await.unwrap();
+    assert_eq!(made.home, text(&p.home));
+    assert!(p.home.join(".git").is_dir());
+    assert!(p.home.join("CLAUDE.md").is_file());
+}
+
 #[tokio::test]
 async fn bot_provision_makes_the_home_once_and_refuses_a_home_with_files() {
     let p = place();
@@ -229,15 +244,6 @@ async fn bot_provision_makes_the_home_once_and_refuses_a_home_with_files() {
     assert_eq!(
         std::fs::read_to_string(p.home.join(".gitignore")).unwrap(),
         ".env\n*.log\n"
-    );
-    // The path the node names is the derived one, or nothing.
-    let named = ProvisionReq {
-        home: Some(text(&p.home)),
-        instruction_file: "CLAUDE.md".into(),
-    };
-    assert_eq!(
-        ask::<BotProvision>(&p, &named).await.unwrap_err().code,
-        Code::FilesDenied
     );
     // A second time: the home has files now (PRN-10), and they are left alone.
     std::fs::write(p.home.join("work.txt"), "mine").unwrap();
