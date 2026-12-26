@@ -1391,7 +1391,7 @@ async fn json_is_one_entry_per_line_as_zuisd_sent_it() {
     let (url, _) = stub(|_| Some(page("e1", &[], false, 0))).await;
     assert_eq!(zuis(&url, &["--json", "logs"], "").await.out, "");
     let ran = zuis(&url, &["logs"], "").await;
-    assert_eq!(ran.out.trim_end().split_whitespace().next(), Some("ID"));
+    assert_eq!(ran.out.split_whitespace().next(), Some("ID"));
     assert_eq!(ran.out.lines().count(), 1);
 }
 
@@ -1530,7 +1530,7 @@ async fn follow_starts_again_from_the_newest_page_when_the_log_was_reset() {
             }
             3 => {
                 assert!(
-                    q.get("epoch").is_none() && q.get("after").is_none(),
+                    !q.contains_key("epoch") && !q.contains_key("after"),
                     "{q:?}"
                 );
                 page("e2", &[entry(1, None, "none", None, "fresh")], false, 1)
