@@ -3,7 +3,6 @@ title: Security boundaries catalog
 content_type: json
 explained_by: [PRN-15]
 ---
-
 {
   "boundaries": [
     {
@@ -18,13 +17,16 @@ explained_by: [PRN-15]
       "guarantees": [
         {
           "id": "container-host.non-root",
-          "claim": "The image's user is not root; an image whose user is root, by name, by uid 0 or by none, cannot start.",
+          "claim": "An image whose user is root, by name, by uid 0 or by none, makes the runtime unavailable.",
           "tests": [
             {
               "test": "crates/zuis-docker/tests/imageuser.rs::what_cannot_be_resolved_is_unknown_and_root_is_root"
             },
             {
               "test": "crates/zuis-docker/tests/runtime.rs::an_image_whose_named_user_is_root_cannot_start"
+            },
+            {
+              "test": "crates/zuis-docker/tests/probe.rs::an_image_that_runs_as_root_is_refused"
             }
           ]
         },
@@ -61,7 +63,7 @@ explained_by: [PRN-15]
         },
         {
           "id": "container-host.mounts",
-          "claim": "The mounts are the volume and three folders, each read-only, with the sockets on a tmpfs.",
+          "claim": "The mounts are the volume, which the bot can write, and three folders of the node, each read-only. The sockets are on a tmpfs.",
           "tests": [
             {
               "test": "crates/zuis-docker/tests/spec.rs::mounts_are_the_volume_and_three_folders"
@@ -100,6 +102,9 @@ explained_by: [PRN-15]
           "id": "container-host.image-user-unrun",
           "claim": "The image's user is read from the image's own files without running the image.",
           "tests": [
+            {
+              "test": "crates/zuis-docker/tests/probe.rs::a_user_given_by_name_is_read_from_the_image_without_running_it"
+            },
             {
               "test": "crates/zuis-docker/tests/real.rs::an_image_whose_user_is_a_name_is_resolved_from_its_own_files",
               "needs": "docker"
@@ -196,9 +201,6 @@ explained_by: [PRN-15]
           "tests": [
             {
               "test": "crates/zuis-server/tests/http.rs::a_send_of_a_runner_to_a_name_that_is_not_one_is_refused"
-            },
-            {
-              "test": "crates/zuis-runner/tests/send_socket.rs::a_bad_body_is_invalid_request_and_nothing_is_sent"
             }
           ]
         },
@@ -274,6 +276,9 @@ explained_by: [PRN-15]
           "claim": "A token is kept only as its sha256, and is never printed, in an error or in the environment.",
           "tests": [
             {
+              "test": "crates/zuis-server/tests/runner_tokens.rs::only_the_sha256_is_kept"
+            },
+            {
               "test": "crates/zuis-server/tests/runner_tokens.rs::a_token_is_never_printed_or_in_an_error"
             },
             {
@@ -319,6 +324,9 @@ explained_by: [PRN-15]
             },
             {
               "test": "crates/zuis-docker/tests/secrets.rs::remove_takes_only_that_box"
+            },
+            {
+              "test": "crates/zuis-docker/tests/runtime.rs::a_credential_is_a_file_in_a_read_only_folder_never_in_the_create_body"
             }
           ]
         },
@@ -359,6 +367,10 @@ explained_by: [PRN-15]
       ],
       "limits": [
         {
+          "id": "bot-bot.local-same-user",
+          "text": "Two local bots run as the same user, so one can read and change the other's files and drive it."
+        },
+        {
           "id": "bot-bot.from-bot-label",
           "text": "from_bot over HTTP is a label that the caller gives, not proof of who sent a message."
         },
@@ -387,7 +399,7 @@ explained_by: [PRN-15]
           "claim": "Every route but the public few needs a credential.",
           "tests": [
             {
-              "test": "crates/zuis-server/tests/http.rs::t10_with_auth_on_every_host_is_served_and_the_credential_decides"
+              "test": "crates/zuis-server/tests/http.rs::t30_every_route_needs_a_credential_except_the_public_ones"
             }
           ]
         },
