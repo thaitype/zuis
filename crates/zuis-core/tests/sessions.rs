@@ -468,6 +468,11 @@ async fn a_runtime_with_its_own_home_gets_its_config_dir_there_not_zuisds() {
 /// A node with these profiles (`name`, command), whose runtime has a home of its own once
 /// `agent_home` is set.
 async fn setup_profiles(commands: &[(&str, &str)]) -> Setup {
+    setup_profiles_at("/srv/u", commands).await
+}
+
+/// The same, for a zuisd whose user home is `user_home`.
+async fn setup_profiles_at(user_home: &str, commands: &[(&str, &str)]) -> Setup {
     let mut w = world();
     let files = Arc::new(Saved::default());
     let kinds = kinds();
@@ -480,14 +485,14 @@ async fn setup_profiles(commands: &[(&str, &str)]) -> Setup {
         };
         let name = ProfileName::new(*name).expect("name");
         profiles.insert(
-            zuis_core::terminal::resolve_profile(&name, spec, &kinds, Path::new("/srv/u"))
+            zuis_core::terminal::resolve_profile(&name, spec, &kinds, Path::new(user_home))
                 .expect("profile"),
         );
     }
     let (runtimes, local) = w.runtimes_saved(files.clone());
     let agent = TerminalAgent::new(runtimes.clone(), kinds)
         .with_host(Host {
-            user_home: "/srv/u".into(),
+            user_home: user_home.into(),
             env: Vec::new(),
         })
         .with_defaults(vec![("ZUIS_HOME".into(), "/srv/zuis".into())]);
@@ -561,6 +566,23 @@ async fn a_runtime_with_a_home_of_its_own_refuses_a_profile_with_a_path_of_zuisd
         s.w.create(&format!("b-{pname}"), pname).await.expect(pname);
         s.start_bot(&format!("l-{pname}")).await.expect(pname);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_zuisd_whose_user_home_is_the_root_does_not_refuse_every_path() {
+    // Some service users have `/` as their home: every absolute path is under it.
+    let s = setup_profiles_at(
+        "/",
+        &[
+            ("ca", "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/x.pem claude"),
+            ("cfg", "CLAUDE_CONFIG_DIR=/srv/own claude"),
+        ],
+    )
+    .await;
+    *s.local.agent_home.lock().expect("lock") = Some("/in/box".into());
+    s.w.create("a-ca", "ca").await.expect("a path of the image");
+    let e = s.w.create("a-cfg", "cfg").await.unwrap_err();
+    assert_eq!(e.code, zuis_core::ErrorCode::ProfileNotForRuntime);
 }
 
 #[tokio::test(start_paused = true)]
