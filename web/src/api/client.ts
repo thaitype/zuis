@@ -1,7 +1,7 @@
 import createClient from 'openapi-fetch'
 import type { paths } from '../../../api/schema'
 import type { ErrorEnvelope, KeyItem, TeamsDoc, Transcript } from './types'
-import type { AuthSession, AuthStatus, BotInfo, Health, LogPage, LogsQuery, NewProfile, Screen, SendResult, StartBot } from './types'
+import type { AuthSession, AuthStatus, BotInfo, BotRemoved, Health, LogPage, LogsQuery, NewProfile, RuntimeInfo, Screen, SendResult, StartBot } from './types'
 
 export class ApiError extends Error {
   readonly code: string
@@ -86,13 +86,17 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
         after = page.next
       }
     },
-    createBot: (name: string, profile: string) => unwrap<BotInfo>(client.POST('/v1/bots', { body: { name, profile } })),
+    /** `runtime` is `local` (zuisd's default) or `docker`. */
+    createBot: (name: string, profile: string, runtime?: string) =>
+      unwrap<BotInfo>(client.POST('/v1/bots', { body: { name, profile, ...(runtime ? { runtime } : {}) } })),
+    /** Where bots can run, and whether each place can be used now. */
+    runtimes: async (): Promise<RuntimeInfo[]> => (await unwrap(client.GET('/v1/runtimes'))).items,
     start: (name: string, body: StartBot) =>
       unwrap<BotInfo>(client.POST('/v1/bots/{name}/start', { params: at(name), body })),
     stop: (name: string) => unwrap<BotInfo>(client.POST('/v1/bots/{name}/stop', { params: at(name) })),
-    remove: (name: string) =>
-      // 204, or 200 with what the runtime left behind; the page does not show it.
-      unwrap<unknown>(client.DELETE('/v1/bots/{name}', { params: { ...at(name), query: { force: true } } })),
+    /** `undefined` for a 204; else what the runtime left behind (a docker volume). */
+    remove: (name: string): Promise<BotRemoved | undefined> =>
+      unwrap<BotRemoved | undefined>(client.DELETE('/v1/bots/{name}', { params: { ...at(name), query: { force: true } } })),
     send: (name: string, text: string) =>
       unwrap<SendResult>(client.POST('/v1/bots/{name}/messages', { params: at(name), body: { text } })),
     interrupt: (name: string) => unwrap<void>(client.POST('/v1/bots/{name}/interrupt', { params: at(name), body: undefined })),

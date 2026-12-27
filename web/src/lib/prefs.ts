@@ -8,6 +8,16 @@ const GROUPED = 'zuis-bots-group-by-team'
 export const readGrouped = (): boolean => readFlag(GROUPED, true)
 export const writeGrouped = (value: boolean): void => writeFlag(GROUPED, value)
 
+const SHOW_PROFILE = 'zuis-bots-show-profile'
+/** The kind of agent under each name in the list. Off unless asked. */
+export const readShowProfile = (): boolean => readFlag(SHOW_PROFILE, false)
+export const writeShowProfile = (value: boolean): void => writeFlag(SHOW_PROFILE, value)
+
+const SHOW_RUNTIME = 'zuis-bots-show-runtime'
+/** The runtime under each name in the list. Off unless asked. */
+export const readShowRuntime = (): boolean => readFlag(SHOW_RUNTIME, false)
+export const writeShowRuntime = (value: boolean): void => writeFlag(SHOW_RUNTIME, value)
+
 const SESSIONS = 'zuis-bots-sessions-open'
 export const readSessionsOpen = (): boolean => readFlag(SESSIONS, false)
 export const writeSessionsOpen = (value: boolean): void => writeFlag(SESSIONS, value)

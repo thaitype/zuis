@@ -2,7 +2,7 @@
 import type { LogEntry } from '../lib/logs'
 import type { SessionInfo, Turn } from '../api/types'
 import type { TeamsDoc } from '../api/types'
-import type { BotInfo, BotStatus, ProfileInfo, StatusReason } from '../api/types'
+import type { BotInfo, BotStatus, ProfileInfo, RuntimeInfo, StatusReason } from '../api/types'
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString()
 
@@ -30,6 +30,25 @@ export function makeBot(name: string, status: BotStatus, reason: StatusReason, e
   }
 }
 
+/** A bot of the docker runtime: sandboxed, with a volume for a home. */
+export function makeDockerBot(name: string, status: BotStatus, reason: StatusReason, extra: Partial<BotInfo> = {}): BotInfo {
+  const box = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(16).padStart(8, '0').slice(-8)
+  return makeBot(name, status, reason, {
+    runtime: 'docker',
+    sandboxed: true,
+    volume: `zuis-box-${box}`,
+    home: `/home/zuis/.zuis/node/bots/${name}`,
+    run_as: status === 'created' ? { uid: null, same_user: null, user_namespace: 'none' } : { uid: 1000, same_user: false, user_namespace: 'none' },
+    ...extra,
+  })
+}
+
+/** What `GET /v1/runtimes` says in the mock until a test changes it. */
+export const runtimes = (): RuntimeInfo[] => [
+  { name: 'local', available: true, sandboxed: false, run_as: { uid: 1000, same_user: true, user_namespace: 'none' } },
+  { name: 'docker', available: true, sandboxed: true, run_as: { uid: 1000, same_user: false, user_namespace: 'none' } },
+]
+
 export const bots = (): BotInfo[] => [
   makeBot('planner', 'blocked', 'blocked', { last_active_at: ago(120) }),
   makeBot('reviewer-1', 'working', 'working', { last_active_at: ago(20) }),
@@ -39,6 +58,9 @@ export const bots = (): BotInfo[] => [
   makeBot('scout', 'idle', 'ready', { last_active_at: ago(4_000), kind: 'grok', profile: 'grok' }),
   makeBot('helper', 'created', 'created'),
   makeBot('old-scraper', 'stopped', 'stopped', { last_active_at: ago(90_000) }),
+  makeDockerBot('sandbox-bot', 'idle', 'ready', { last_active_at: ago(1_500) }),
+  // Its volume was removed outside zuis.
+  makeDockerBot('lost-bot', 'stopped', 'gone', { last_active_at: ago(80_000), missing: 'volume' }),
   // A name of 31 characters, for the chat and the logs at a phone's width.
   makeBot('release-notes-and-changelog-bot', 'idle', 'ready', { last_active_at: ago(7_000) }),
 ]

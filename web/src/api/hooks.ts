@@ -24,6 +24,15 @@ export function useProfiles() {
   return useQuery({ queryKey: ['profiles'], queryFn: api.profiles })
 }
 
+/**
+ * Where bots can run. Asked each time the Add bot dialog opens, and not
+ * retried: a failure is shown with a button to ask again.
+ */
+export function useRuntimes() {
+  const api = useApi()
+  return useQuery({ queryKey: ['runtimes'], queryFn: api.runtimes, retry: false, staleTime: 0, gcTime: 0 })
+}
+
 export function useTeams() {
   const api = useApi()
   // Not polled: read again after anything done here, and when the window is looked at.
