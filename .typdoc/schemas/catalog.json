@@ -1,0 +1,22 @@
+{
+  "name": "catalog",
+  "fields": {
+    "title": { "type": "string", "required": true },
+    "content_type": { "type": "enum", "values": ["json"], "required": true },
+    "explained_by": {
+      "type": "ref[]",
+      "target": [
+        "principle",
+        "spec-api",
+        "spec-claude",
+        "spec-cli",
+        "spec-core",
+        "spec-docker",
+        "spec-grok",
+        "spec-herdr",
+        "spec-runner",
+        "spec-server"
+      ]
+    }
+  }
+}

@@ -61,8 +61,13 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
   runtime if you have one.
 - **The agent can read its own runner token and its credential.** Both are files in the container,
   and the agent runs as the same user as the runner. Use a token made for this, and revoke it when
-  a bot is not yours any more. A bot cannot read another bot's token or credential: each container
-  has its own folders.
+  a bot is not yours any more. With its token the agent can act as its own runner: it can show
+  zuisd a false screen, false files or a false status of its own bot, but never act as another bot.
+  A bot cannot read another bot's token or credential: each container has its own folders.
+- **A sandboxed bot can send text to a local bot, which is not sandboxed.** The text is typed into
+  an agent that runs as you. The escape of the sender tag stops the text from naming a false
+  sender, not the request it makes. Keep local agents asking before they act.
+- **zuis sets no CPU, memory or process limit on a container,** so a bot can load the machine.
 - **The agent can reach the network** the way any program in a default Docker container can. If
   `zuisd` listens on an address the container can reach, such as `0.0.0.0`, it can reach `zuisd`
   there too, and needs a credential for it as any client does.
