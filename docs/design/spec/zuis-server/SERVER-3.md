@@ -13,6 +13,7 @@ and `node/`. 0.6 has no control plane and uses `node/` only.
 | --- | --- |
 | Config | `node/config/config.toml` |
 | Database, lock, Herdr log, hook logs, signing key, JWKS file, client file | `node/state/`: `zuis.db`, `zuisd.lock`, `herdr.log`, `sessions/`, `token-key`, `oidc-jwks.json`, `client` |
+| The socket of runners, the folders of each container, the credential files (`RUNNER-1`, `DOCKER-1`) | `node/state/`: `runner/node.sock`, `boxes/<box>/`, `secrets/` |
 | Homes of new bots | `node/bots/` |
 
 `ZUIS_HOME` must be an absolute path; a relative one stops zuisd, naming the variable. `HOME` must
@@ -68,6 +69,18 @@ Two more variables, read once:
 
 A bad value of either stops zuisd, naming the variable.
 
+The Docker runtime reads these, once (`DOCKER-1`):
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `DOCKER_HOST` | the Docker Engine socket, `unix://<path>` or an absolute path; 0.7 takes only a unix socket | `/var/run/docker.sock` |
+| `ZUIS_DOCKER_IMAGE` | the image a `docker` bot's container is made from: the user's own, built from the base image | none |
+| `ZUIS_DOCKER_PREFIX` | replaces the leading `zuis-` of every name zuisd gives in Docker | `zuis-` |
+| `ZUIS_DOCKER_RUNTIME` | the runtime Docker runs the containers with, such as `runsc` | Docker's default |
+
+None of them stops zuisd. A missing image (`ZUIS_DOCKER_IMAGE is not set`), a bad value, or a Docker
+that does not answer makes the Docker runtime unavailable, and `GET /v1/runtimes` says why.
+
 Auth is set by these environment variables, read once, and one entry of `config.toml` (below):
 
 | Variable | Meaning | Default |
@@ -118,13 +131,21 @@ An IdP that does not answer does not stop it; zuisd warns, and keeps trying (`SE
 file is read at start, and a file that is a link, that is not a plain file or that others can
 read stops zuisd.
 
-zuisd reads its own config directory variable of each kind once (`CORE-6`, `CORE-8`).
+zuisd reads its own config directory variable of each kind once (`CORE-6`, `CORE-8`). Only bots
+of the local runtime use it.
 
-The hook log of a bot is `sessions/<pane label>.jsonl` in `node/state/`: the directory has
-mode 0700 and the file 0600. It is emptied at each start and removed with the bot.
+The folder of a bot's hook log comes from its runtime (`CORE-11`). For the local runtime the hook log
+is `sessions/<pane label>.jsonl` in `node/state/`: the directory has mode 0700 and the file 0600;
+a `docker` bot's is in its container (`DOCKER-1`). It is emptied at each start, and the runtime
+removes it when the bot is removed (`CORE-6`).
 
 At start-up zuisd checks the flags and the auth variables, moves the files of 0.5, loads the profiles, locks `node/state/` and loads the database (`SERVER-2`), makes the signing key and the client `local` if they are missing (`SERVER-5`), asks each
-engine for its version and listens. An engine that does not answer does not stop it.
+engine for its version, makes the socket of runners (`RUNNER-1`), asks Docker (`DOCKER-1`), writes
+one line for each runtime (`CORE-11`) and listens. An engine that does not answer does not stop it.
+
+The socket of runners needs `node/state/` to be 0700. zuisd makes it so when the folder is its own,
+and says so once. When it cannot, or the socket cannot be made, zuisd says why and starts without
+it: every runtime with a runner is unavailable, and local bots work as before.
 
 On SIGINT or SIGTERM it stops taking requests and gives running commands time to finish, so that
 what they did is stored.

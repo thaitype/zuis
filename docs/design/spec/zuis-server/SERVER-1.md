@@ -12,9 +12,9 @@ follows: [PRN-6, PRN-11]
 | `POST /v1/profiles` | store a profile | 201 |
 | `DELETE /v1/profiles/{name}` | remove a stored profile | 204 |
 | `GET /v1/bots` | list, with `q`, `after`, `limit` | 200 |
-| `POST /v1/bots` | create | 201 |
+| `POST /v1/bots` | create; `runtime` is optional, `local` by default (`CORE-11`) | 201 |
 | `GET /v1/bots/{name}` | get | 200 |
-| `DELETE /v1/bots/{name}` | remove, with `force` | 204 |
+| `DELETE /v1/bots/{name}` | remove, with `force`; 204, or 200 with `{detail, volume: {name, kept}}` when the runtime left something, such as a `docker` bot's volume (`CORE-6`) | 204 or 200 |
 | `POST /v1/bots/{name}/start` | start; `continue`, `session` and `message` are optional | 200 |
 | `POST /v1/bots/{name}/stop` | stop | 200 |
 | `POST /v1/bots/{name}/messages` | send, with an optional `from_bot` (`SERVER-6`) | 200 |
@@ -25,6 +25,7 @@ follows: [PRN-6, PRN-11]
 | `GET /v1/bots/{name}/screen` | peek, `lines` 1 to 1000, 80 by default | 200 |
 | `GET /v1/bots/{name}/transcript` | read the conversation, with `limit`, `offset`, `since` | 200 |
 | `GET /v1/bots/{name}/sessions` | list the conversations of the home | 200 |
+| `GET /v1/runtimes` | the runtimes of the node, each with `name`, `sandboxed`, `run_as`, `available` and, when it is not, `reason` (`CORE-11`) | 200 |
 | `GET /v1/logs` | read the send log (`SERVER-6`) | 200 |
 | `GET /v1/teams` | read the teams | 200 |
 | `PUT /v1/teams` | replace them | 200 |
@@ -54,14 +55,14 @@ follows: [PRN-6, PRN-11]
 | 403 | `forbidden_host`, `forbidden_origin`, `csrf_failed` |
 | 404 | `bot_not_found`, `profile_not_found`, `client_not_found`, `not_found` |
 | 405 | `method_not_allowed` |
-| 409 | `setup_done`, `home_not_allowed`, `client_exists`, `client_in_use`, `bot_exists`, `profile_exists`, `profile_read_only`, `profile_in_use`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `stale_rev`, `logs_reset`, `key_not_allowed`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found` |
+| 409 | `setup_done`, `home_not_allowed`, `client_exists`, `client_in_use`, `bot_exists`, `profile_exists`, `profile_read_only`, `profile_in_use`, `home_not_empty`, `bot_running`, `bot_not_started`, `stale_epoch`, `stale_rev`, `logs_reset`, `key_not_allowed`, `bot_missing`, `bot_ambiguous`, `bot_not_running`, `bot_blocked`, `bot_not_ready`, `bot_working`, `no_session`, `session_not_found`, `runtime_gone` |
 | 413 | `message_too_large` |
 | 415 | `unsupported_media_type` |
-| 422 | `profile_unknown`, `profile_unknown_kind`, `unsupported`, `transcript_unreadable` |
+| 422 | `profile_unknown`, `profile_unknown_kind`, `profile_not_for_runtime`, `runtime_unknown`, `unsupported`, `transcript_unreadable` |
 | 429 | `bot_busy`, `too_many_attempts` |
 | 500 | `internal` |
 | 502 | `engine_failed`, `start_failed`, `continue_failed`, `oidc_failed` |
-| 503 | `engine_unavailable`, `idp_unavailable` |
+| 503 | `engine_unavailable`, `idp_unavailable`, `runtime_unavailable` |
 | 504 | `start_timeout` |
 
 Every error uses the same body, also for a bad query, a bad body or an unknown route.

@@ -4,7 +4,8 @@ status: draft
 follows: [PRN-12, PRN-10, PRN-13, PRN-14]
 ---
 
-A draft for 0.7. Sections whose heading starts with "Proposed" are open; the rest is decided.
+A draft for 0.7, now built. Sections whose heading starts with "Proposed" are designed and not
+built; the rest says what the code does.
 
 The Docker runtime runs one bot per container in 0.7. A base image is added for it. The
 container opens no port: the runner inside connects out to the node (`RUNNER-1`).
@@ -12,9 +13,13 @@ container opens no port: the runner inside connects out to the node (`RUNNER-1`)
 ## The crate and Docker
 
 `zuis-docker` speaks to the Docker Engine API on its socket: `DOCKER_HOST`, else
-`/var/run/docker.sock`. At start zuisd asks Docker for its version. When Docker does not answer,
-the runtime is unavailable: `GET /v1/runtimes` says why, a create with it is
-`runtime_unavailable`, and zuisd still starts.
+`/var/run/docker.sock`; 0.7 takes only a unix socket. At start zuisd asks Docker for its version
+(API 1.41 or newer; zuis speaks up to 1.47), for its info, and for the image. When Docker does not
+answer, `ZUIS_DOCKER_IMAGE` is not set, the image is not on the host, its user is root, or
+`ZUIS_DOCKER_RUNTIME` names a runtime Docker does not have, the runtime is unavailable:
+`GET /v1/runtimes` says why, a create or a start with it is `runtime_unavailable`, and zuisd still
+starts (`SERVER-3`). A runtime that was unavailable is asked again at a request at most every 10
+seconds.
 
 ## Names
 
@@ -24,25 +29,30 @@ the runtime is unavailable: `GET /v1/runtimes` says why, a create with it is
   (`CORE-11`).
 - The record keeps the name in the column `box`, added in `0004_runtime.sql` with `runtime`
   (`CORE-11`).
-- zuisd touches no container or volume without these labels.
+- zuisd touches no container or volume without these labels and its own prefix.
+- To read the user of an image (below), zuisd makes a container `zuis-probe-<8 hex digits>` with
+  the labels `zuis.prefix` and `zuis.probe`, never starts it, and removes it at once.
 
 ## The prefix
 
 `ZUIS_DOCKER_PREFIX` replaces the leading `zuis-` of every name zuisd gives in Docker; the tests use
 `zuis-test-`.
 
-## Proposed: the container
+## The container
 
 | What | How |
 | --- | --- |
-| Image | `ZUIS_DOCKER_IMAGE`, the user's image built from the base image; there is no default (see the image below) |
+| Image | `ZUIS_DOCKER_IMAGE`, the user's image built from the base image; there is no default (see the image below). A container made from another image than the one the name now gives is made again at the next start |
 | Volume | one per container, holding the home folder of the container's user (see the layout below) |
 | User, rights, network | see the hardening below |
-| Node socket | the folder `node/state/runner/`, which holds only zuisd's `node.sock`, mounted at `/run/zuis/node/`; `ZUIS_NODE_URL` is `unix:/run/zuis/node/node.sock` (`RUNNER-1`) |
+| Node socket | the folder `node/state/runner/`, which holds only zuisd's `node.sock`, mounted read-only at `/run/zuis/node/`; `ZUIS_NODE_URL` is `unix:/run/zuis/node/node.sock` (`RUNNER-1`) |
+| Runtime folder | a tmpfs at `/run/zuis`, owned by the image's user, mode `0700`: the sockets of the runner and of Herdr, outside the volume. Herdr's session folder under its config is a link into `/run/zuis/herdr/` |
 | Tokens | the container's own folder `node/state/boxes/<box>/tokens/`, with a file per bot of that container, mounted read-only at `/run/zuis/tokens/` (`RUNNER-1`), so no container sees another bot's token |
-| Credentials | the container's own folder `node/state/boxes/<box>/secrets/`, mounted read-only at `/run/secrets/` (below) |
-| The bot's `zuis` | `ZUIS_URL` names the runner's socket, `/run/zuis/runner.sock`, for sends only (`RUNNER-1`) |
+| Credentials | the container's own folder `node/state/boxes/<box>/secrets/`, mounted read-only at `/run/secrets/` (below), only when the bot has a credential |
+| The runner's environment | `ZUIS_NODE_URL`, `ZUIS_TOKEN_FILE` (`/run/zuis/tokens/<label>`), `ZUIS_BOT` and `ZUIS_HOME` (`/home/zuis/.zuis`); no credential (`RUNNER-1`) |
+| The bot's `zuis` | `ZUIS_URL` names the runner's socket, `unix:/run/zuis/runner.sock`, for sends only, and `ZUIS_HOME` is `/home/zuis/.zuis`: both set in the agent's environment at each start, over the profile's (`CORE-8`, `RUNNER-1`) |
 | Limits | none set by zuis in 0.7 |
+| Restart | never: Docker does not restart a container by itself |
 
 ## The same rules as on the node
 
@@ -50,8 +60,10 @@ Inside a container a bot runs by the same rules as a bot of the Local runtime (`
 `SERVER-3`, `CORE-11`):
 
 - The bot has an ordinary home, made as `SERVER-4` says.
-- The agent uses its default config directory. For Claude Code, `CLAUDE_CONFIG_DIR` is set only
-  when the profile names one; zuisd's own environment does not reach the container.
+- The agent uses its default config directory, in the home of the container's user. For Claude
+  Code, `CLAUDE_CONFIG_DIR` is set only when the profile names one, as a path relative to the bot's
+  home; zuisd's own environment does not reach the container. A profile that names a path of
+  zuisd's machine is refused at create and at start (`profile_not_for_runtime`, `CORE-11`).
 - The hook log is in zuis's own state inside the container, as `node/state/sessions/<label>.jsonl`
   is on the node, never in the agent's folders.
 
@@ -71,17 +83,37 @@ volume. Inside it, zuis keeps the layout of a node, with `ZUIS_HOME` at `~/.zuis
 
 Every container zuisd makes has:
 
-- a user of the image that is not root;
+- a user of the image that is not root: zuisd sets no user, and an image whose user is root, by
+  name, by uid 0 or by none at all, makes the runtime unavailable;
 - all capabilities dropped, and no privileged mode;
 - `no-new-privileges`;
-- no published port, and no Docker socket.
+- an init as the first process, which passes the stop signal on to the runner;
+- no published port, and no Docker socket: zuisd refuses to mount a path named like one.
+
+## The user of the image
+
+The uid of the image's user is known before the first start, so that a bot shows it (`CORE-11`) and
+the files zuisd hands in get the right modes. A `Config.User` whose user and group are numbers is taken as it is.
+A name in either place is looked up in the image's own `/etc/passwd` and `/etc/group`, read through a
+probe container that is made and never started (names above), so nothing of the image runs. The
+answer is kept by image id, and read again for an image that was built again under the same name.
+A name that cannot be resolved leaves the uid unknown; a name that comes to uid 0 is root, and
+refused.
+
+## The modes of what zuisd hands in
+
+The folders and files under `node/state/boxes/<box>/` are `0700` and `0600` only when the image's
+uid is zuisd's uid and Docker maps no user namespace. Otherwise they are `0755` and `0644`, so that
+the container's user can read them; `node/state/` stays `0700` on the host, which keeps the other
+users of the node out. The tmpfs at `/run/zuis` gets the uid and gid of the image's user, or 1000
+when they are not known.
 
 The network is Docker's default network. The container is not limited in what it reaches outside.
 zuis sets no CPU or memory limit in 0.7.
 
 ## What the container keeps apart
 
-The Docker runtime is sandboxed, whatever Docker runtime it uses (`CORE-11`, Proposed): the agent
+The Docker runtime is sandboxed, whatever Docker runtime it uses (`CORE-11`): the agent
 sees its container's volume, the mounts in the table above and nothing else of the node's disk, and
 runs as a user without rights. It shares the host's kernel with the default Docker runtime. The
 agent can read what is handed into its own container, such as its credential.
@@ -101,20 +133,26 @@ later export and import can use. Real Claude Code and Grok homes were checked: t
 sockets, and their links point inside `HOME`. A later export may skip what is not a plain file or
 folder.
 
-## Proposed: the lifecycle
+## The lifecycle
 
 - **Create** makes the volume, then the record, as `created`. A failure removes the volume again.
 - **The first start** makes the container. zuisd waits up to 30 seconds for the runner's `bot.hello`
-  (`start_timeout` otherwise), asks it to make the home (`bot.provision`, `RUNNER-1`), then starts
-  the agent as `CORE-6` says.
+  (`start_timeout` otherwise, and the container is stopped), asks it to make the home
+  (`bot.provision`, `RUNNER-1`), then starts the agent as `CORE-6` says.
+- **Every start** writes the container's token and credential folders again, sends `bot.prepare`
+  (`RUNNER-1`), and has the runner start the Herdr in the container. Before the agent is typed,
+  zuisd checks in the container that the agent's program is there (`check_command`, `CORE-11`).
 - **A later start** starts the container again. It is made again from the current image when its
-  image is another.
+  image is another; the volume stays.
 - **Stop** stops the agent as `CORE-6` says, then the container, with 10 seconds to end.
 
 ## Removing a bot
 
-`zuis rm` on a `docker` bot removes its container and its runner token. Its volume is kept, as a
-home is kept (`PRN-10`), and the answer names the volume. There is no `--purge` in 0.7.
+`zuis rm` on a `docker` bot removes its container, its folders under `node/state/boxes/<box>/` and
+its runner token. Its volume is kept, as a home is kept (`PRN-10`), and the answer names the volume
+and says whether it was kept or was already gone. A bot whose runtime is `gone` can be removed;
+`gone` names what is missing, the container or the volume (`CORE-3`). There is no `--purge` in
+0.7.
 
 ## One bot per container
 
@@ -194,17 +232,24 @@ What was tried in a container:
   before the agent starts. It is never given with `docker run -e`.
 - This keeps the credential out of `docker inspect`, not from the bot: the agent can read the
   mounted file and its own environment.
-- When zuis hands Claude Code a token, it also sets `hasCompletedOnboarding` in the agent's
-  `.claude.json`, through `bot.prepare` at every start (`RUNNER-1`): an option of the provider,
-  which zuis may set (`PRN-14`). Trusting a folder stays the user's answer (`PRN-3`).
+- When zuis hands Claude Code a token, it also sets `hasCompletedOnboarding: true` and, when there
+  is none, a `lastOnboardingVersion` (Claude Code 2.1.358 needs both), through `bot.prepare` at
+  every start (`RUNNER-1`): options of the provider, which zuis may set (`PRN-14`). They go to the
+  `.claude.json` the agent reads: `~/.claude.json` by default, `<config folder>/.claude.json` when
+  the profile sets `CLAUDE_CONFIG_DIR` (relative to the bot's home). Trusting a folder stays the
+  user's answer (`PRN-3`).
 
-## Proposed: where the credential is kept
+## Where the credential is kept
 
 - The files are kept in `ZUIS_HOME/node/state/secrets/<profile>/` (folder `0700`, files `0600`),
-  and a bot's own in a folder of the bot.
+  and a bot's own in `node/state/secrets/bots/<label>/`, which overrides the profile's.
+- zuis knows two files: `claude-oauth-token`, read into `CLAUDE_CODE_OAUTH_TOKEN`, and
+  `xai-api-key`, read into `XAI_API_KEY`. A file that is not a plain file, or that others can read,
+  fails the start, naming the file and never its value.
 - A container gets its own folder, `node/state/boxes/<box>/secrets/`, mounted read-only at
   `/run/secrets/`, with a file per credential it needs, so that a later shared container can add a
-  file without a new mount (see above).
+  file without a new mount (see above). It is written again before each start and removed with the
+  container.
 
 ## The image
 
@@ -219,10 +264,12 @@ then writes a Dockerfile `FROM` the base image that installs the agent programs 
 - The node accepts only a runner of its own version (`RUNNER-1`), so both images are built again
   after an upgrade.
 
-## Proposed: what the image holds
+## What the image holds
 
-- What the base image holds: a slim Debian base, `zuis-runner`, Herdr, `git`, `bash`,
-  `ca-certificates`, and the user `zuis`, whose home folder `/home/zuis` is its `HOME`.
+- What the base image holds: a slim Debian base, `zuis-runner` as its entry point, `zuis`, Herdr
+  (a pinned version, checked by its SHA-256), `git`, `bash`, `curl`, `ca-certificates`, and the user
+  `zuis` (uid 1000 unless the build says otherwise), whose home folder `/home/zuis` is its `HOME`.
+  The image's user is that uid by number.
 - The base image is built from the source tree of the same zuis version, and tagged
   `zuis-runtime-base:<version>`.
 

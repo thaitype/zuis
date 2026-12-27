@@ -7,12 +7,17 @@ follows: [PRN-5, PRN-6]
 `zuis` turns each command into requests to zuisd. The address is `--url` or `ZUIS_URL`, by
 default `http://127.0.0.1:7420`.
 
+An address `unix:<path>` is the runner's socket of a bot in a container (`RUNNER-1`). There `zuis`
+can only send: `send` goes with the text alone, with no credential and no `from_bot`, since the node
+sets the sender. Any other command is refused before anything is sent, with `this zuis can only send
+from a bot in a container` (exit 1), and the runner refuses any other request with 403.
+
 | Command | Does |
 | --- | --- |
-| `create <name> --profile <p> [--home <dir>]` | creates a bot; a relative home is made absolute here |
+| `create <name> --profile <p> [--runtime local\|docker] [--home <dir>]` | creates a bot; `--runtime` is `local` by default, and a `local` bot gets a warning on standard error that it is not sandboxed, which does not stop the create (`CORE-11`); a relative home is made absolute here |
 | `start <name> [<message>] [--continue \| --session <id>]` | starts, continues or resumes; `-` reads the message from standard input |
 | `stop <name>` | stops |
-| `rm <name> [--force]` | removes the record; the home is kept |
+| `rm <name> [--force]` | removes the record; the home is kept; for a `docker` bot a second line names its volume, kept or already gone |
 | `ls [--search <text>]` | lists every page |
 | `send <name> <text>` | sends; `-` reads the text from standard input, up to 5 MiB |
 | `logs [--bot <name>] [--from-bot <name>] [--sender <kinds>] [-n <rows>] [--follow] [--json]` | prints the newest entries of the send log, with the filters of `GET /v1/logs`, 50 by default (`SERVER-6`); `--follow` then polls every 500 ms until stopped |

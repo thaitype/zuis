@@ -34,7 +34,7 @@ is never the newest one (`crates/zuis-grok/src/sessions.rs`).
 
 ## The start text
 
-Proposed. Every start of Grok has `--rules` with the start text of `CLI-4` on one line, the sentences
+Every start of Grok has `--rules` with the start text of `CLI-4` on one line, the sentences
 joined by spaces. Grok takes `--rules` into its system prompt when a conversation begins, and
 ignores new ones when the conversation is continued (measured on 2.0.25: begun with one text and
 continued with another, it knew the first). So a changed start text, or changed `--rules` of the

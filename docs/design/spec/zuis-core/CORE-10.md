@@ -15,10 +15,15 @@ its sessions are read. A read that finds the bot busy answers with the id but do
 
 ## Transcript
 
-The current session is read whole and then cut to a window. With `limit` it is that
-many turns before the `offset` newest; with `since` all turns from that index, unless it is past
+A window of the current session is read. With `limit` it is that many turns before the
+`offset` newest; with `since` all turns from that index, unless it is past
 the end; `total` counts all of them. Without a conversation the transcript is empty; one that is
 there and cannot be read is `transcript_unreadable`.
+
+Each kind reads what the window needs in its own way: Claude Code keeps where each turn starts and
+reads only the turns of the window (`CLAUDE-1`), and Grok reads the whole conversation and cuts it
+(`GROK-1`). The reader runs where the files are: on the node for `local`, in the runner for a
+runtime that has one, and only the result crosses (`CORE-11`, `RUNNER-1`).
 
 A turn is `human`, `agent`, `event` or `compact_summary`.
 

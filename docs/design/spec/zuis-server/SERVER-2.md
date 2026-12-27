@@ -6,7 +6,13 @@ follows: [PRN-2, PRN-10]
 
 Everything zuisd writes about bots, profiles, auth and sent messages is in `zuis.db`, a SQLite database in `node/state/` (`SERVER-3`). The
 table `bots` has one row per bot with every field of its record (`CORE-2`), the session id and the
-config directory included. There is no pane id.
+config directory included. There is no pane id. `0004_runtime.sql` added the columns `runtime`,
+`local` for every older row, and `box`, the name of a `docker` bot's container and volume
+(`CORE-11`).
+
+The table `runner_tokens` (`0005_runner_tokens.sql`) has one row per bot with the sha256 of the
+token its runner was given at its last start, never the token (`RUNNER-1`). The row goes with the
+bot.
 
 `zuis-store` holds the database. A write is one transaction, all or none, with `synchronous=FULL`. The files have mode 0600 and a new directory 0700.
 

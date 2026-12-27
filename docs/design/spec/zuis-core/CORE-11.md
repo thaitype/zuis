@@ -4,7 +4,7 @@ status: draft
 follows: [PRN-12, PRN-13, PRN-14]
 ---
 
-A draft for 0.7. Sections whose heading starts with "Proposed" are open; the rest is decided.
+A draft for 0.7, now built: this page says what the code does.
 
 A runtime is where a bot runs. The node reaches every runtime through the Runtime adapter, and
 the adapter hides from the rest of the node which runtime a bot is in (`PRN-12`).
@@ -20,8 +20,7 @@ bot.
 The runtime is chosen per bot, when the bot is made, not per profile. The profile still picks the
 agent (`CORE-8`).
 
-The first step is a refactor: today's terminal runs through the adapter as the Local runtime,
-and nothing changes that a user can see.
+The Local runtime is the terminal of 0.6 run through the adapter: a local bot behaves as before.
 
 ## Shared and single sandboxes
 
@@ -69,21 +68,23 @@ guess it.
 - At every start zuisd logs one line per runtime that says it. The line is always written, at the
   normal log level, since how a node is set up decides what it says.
 
-## Proposed: the fields and the log line
+## The fields and the log line
 
-- The Runtime and `GET /v1/runtimes` give `run_as`: `uid` (a number), `same_user` (true, false,
-  or null when it cannot be told), and for `docker` also `user_namespace` (`none`,
-  `userns-remap` or `rootless`). A bot carries the `run_as` of its runtime.
-- `docker` reads the uid from the image's user before any container runs, and the runner reports
-  the uid it really has in `hello` (`RUNNER-1`); when the two differ, the bot shows the runner's.
+- The Runtime and `GET /v1/runtimes` give `run_as`: `uid` (a number, or null while it is not
+  known), `same_user` (true, false, or null when it cannot be told), and `user_namespace` (`none`,
+  `userns-remap` or `rootless`), given for every runtime and `none` for `local`. A bot carries the
+  `run_as` of its runtime.
+- `docker` reads the uid from the image's user before any container runs, also for a user given by
+  name, which is looked up in the image's own files (`DOCKER-1`), and again at each start, since the
+  image may have been built again. The runner sends its uid in `bot.hello` (`RUNNER-1`); 0.7 does
+  not use it.
 - `same_user` for `docker`: with `none`, true when the uid equals zuisd's; with `userns-remap`,
   false; with `rootless`, null.
-- `zuis ls` has a column `USER`, such as `1000 same`, `1000 other` or `1000 ?`.
-- The log lines, with `<uid>` and `<namespace>` filled in:
-  - `local: bots run as uid <uid>, same user as zuisd`
-  - `docker: bots run as uid <uid> in the container, user namespace <namespace>, same user as
-    zuisd: yes|no|unknown`
-  - `docker: unavailable, <why>` when Docker does not answer.
+- `zuis ls` has a column `USER`: the uid, followed by `(you)` when `same_user` is true, as in
+  `1000 (you)`, and `-` while the uid is not known (`CLI-2`).
+- The log line, one per runtime, with the values filled in: `runtime <name>: available` or
+  `unavailable (<why>)`, `sandboxed` or `not sandboxed`, `bots run as uid <uid>` (or `unknown`),
+  `user namespace <namespace>`, `same user as zuisd: yes|no|unknown`.
 
 ## A provider keeps its own structure
 
@@ -94,8 +95,8 @@ is laid out (`PRN-14`). This holds in every runtime.
   not move the agent's paths or split Claude Code's one home directory.
 - What zuis needs of its own, such as the hook log, lives in zuis's own state, never in the agent's
   folders.
-- zuis may set an option, such as `hasCompletedOnboarding` in `.claude.json` when it hands in a
-  token (`DOCKER-1`), and may turn off a provider's feature through the agent's environment when
+- zuis may set an option, such as `hasCompletedOnboarding` and `lastOnboardingVersion` in
+  `.claude.json` when it hands in a token (`DOCKER-1`), and may turn off a provider's feature through the agent's environment when
   zuis offers its own.
 - Trusting a folder stays the user's answer (`PRN-3`).
 
@@ -104,20 +105,21 @@ is laid out (`PRN-14`). This holds in every runtime.
 - `status` only reads. It never starts, makes or repairs a container, a volume, a home or a
   runner. Only `provision`, `start`, `stop` and `destroy` change anything.
 - The truth about what exists is in the runtime, not in the record. For `docker`, zuisd finds a
-  bot's container and volume by their Docker labels `zuis.bot` and `zuis.label` every time. A
-  container id that zuisd keeps is a shortcut only: when it names nothing, or a container without
-  those labels, it is dropped and the labels decide.
+  bot's container and volume by their Docker labels every time: all four of `DOCKER-1`, its own
+  prefix, and the bot's `zuis.label`. The box name kept in the record is a shortcut only: when it
+  names nothing, or a container without those labels, it is dropped and the labels decide.
 - A runtime status `gone` means that the container or the volume was removed outside zuis.
 - `start` on a bot whose runtime is `gone` is refused with a clear error that names what is
   missing. It never makes an empty home in its place.
 
-## Proposed: the details of `sandboxed` and `gone`
+## The details of `sandboxed` and `gone`
 
 - `docker` is sandboxed, whatever Docker runtime it uses (`DOCKER-1` says what it keeps apart).
 - `gone` is for `docker` only in 0.7: its volume is not there, or its container is not there
   although the bot was started before (it is not `created`).
-- The error of a `start` on a `gone` bot is 409 `runtime_gone`. `zuis rm` still works, and removes
-  what is left.
+- The error of a `start` on a `gone` bot is 409 `runtime_gone`, and its message names what is
+  missing. `zuis rm` still works, and removes what is left.
+- A bot whose reason is `gone` carries `missing`: `volume` or `container`.
 - `gone` is a new reason with the status `stopped` (see the table below).
 
 ## The code: three traits
@@ -128,7 +130,7 @@ is laid out (`PRN-14`). This holds in every runtime.
 | --- | --- |
 | `Runtime` | the lifecycle, `sandboxed`, `run_as`, `engine(bot)`, `files(bot)` and `sessions(bot)` |
 | `TerminalEngine` | the terminal, as it is today (`CORE-9`) |
-| `BotFiles` | raw access to files, inside the home, the agent's config directory and the hook log only (below) |
+| `BotFiles` | raw access to files, inside the home, the agent's config directory and the folder of the hook logs only (below) |
 
 The terminal, the files and the readers of each agent's files are written once: `HerdrEngine`,
 `DiskFiles` and the `SessionStore` of `zuis-claude` and `zuis-grok`. The node uses them directly
@@ -160,14 +162,15 @@ No name in the public API or the web UI that fits every kind of bot, such as the
 its conversation, says "screen". A route that exists only for terminal bots may use terminal
 words, so `GET /v1/bots/{name}/screen` (`SERVER-1`) stays as it is.
 
-## Proposed: the crates
+## The crates
 
-`BotFiles` is in `zuis-core`. `DiskFiles` is in a crate `zuis-botfiles`, and the wire types in a
-crate `zuis-runner-proto`, so that the node and `zuis-runner` share them without depending on each
-other. `HerdrEngine` stays in `zuis-herdr`. `zuis-runner` uses `zuis-claude` and `zuis-grok` for the
-readers.
+`BotFiles` is in `zuis-core`. `DiskFiles` is in a crate `zuis-botfiles`, with the code that makes a
+home, and the wire types in a crate `zuis-runner-proto`, so that the node and `zuis-runner` share
+them without depending on each other. `HerdrEngine` stays in `zuis-herdr`. `zuis-runner` uses
+`zuis-claude` and `zuis-grok` for the readers. `LocalRuntime` is in `zuis-server`, and
+`DockerRuntime` in `zuis-docker`.
 
-## Proposed: the methods of `Runtime`
+## The methods of `Runtime`
 
 The core picks the implementation by the runtime in the bot's record.
 
@@ -176,11 +179,17 @@ The core picks the implementation by the runtime in the bot's record.
 | Lifecycle | `provision` | make what a new bot needs: its home, with `git init`, the instruction file and `.gitignore` (`SERVER-4`), and for `docker` its volume |
 | | `start` | make the place the agent runs in ready, then start the agent as `CORE-6` says |
 | | `stop` | stop the agent as `CORE-6` says, then the place it runs in |
-| | `destroy` | forget the bot: what was made for it is let go, except its home (`PRN-10`) |
-| | `status` | `running`, `exited`, `missing`, `gone` or `unavailable`; it only reads (see the lifecycle rules) |
+| | `destroy` | forget the bot: what was made for it is let go, except its home (`PRN-10`); it says what it left, such as a `docker` volume, kept or already gone |
+| | `status` | `running`, `exited`, `missing`, `gone` (with what is missing) or `unavailable`; it only reads (see the lifecycle rules) |
 | | `sandboxed` | true or false, fixed for the runtime |
 | | `run_as` | the uid the agent runs as, and whether it is zuisd's user (see above) |
+| | `availability` | whether the runtime can be used now, and why not (`GET /v1/runtimes`) |
+| | `has_runner` | whether the bot runs behind a runner, which gets a new token at each start (`RUNNER-1`) |
+| | `kept_name` | the name of what `destroy` keeps, such as the volume, shown on the bot as `volume` |
 | | `engine_kind` | the engine kind of the runtime, which binding a bot needs before the bot exists |
+| Start | `agent_env` | what the runtime puts in the agent's environment over zuisd's: values, and variables the shell fills from a file right before the agent starts (`CORE-6`) |
+| | `agent_home` | the home of the user the agent runs as, when it is not zuisd's: the place of the agent's default config folder; none for `local` |
+| | `check_command` | whether the agent's program is in the runtime, asked after `start` and before the agent is typed; for `docker` a missing one is `start_failed`, naming it |
 | Terminal | `engine` | the bot's `TerminalEngine`, with the contract of `CORE-9` |
 | Files | `files` | the bot's `BotFiles` (see what `BotFiles` gives below) |
 | | `hook_log_dir` | the folder of the bot's hook log, as a path in the runtime, asked before the agent is launched |
@@ -202,7 +211,7 @@ The status adds to the reason of a started bot (`CORE-3`), before the engine is 
 | `gone` | `gone`, a new reason with the status `stopped` |
 
 So a bot whose container has exited is `stopped` and can be started again, and one whose runner is
-not connected is `unknown`. `gone` is checked for a `docker` bot also when its stored lifecycle is
+not connected is `unknown`, since every call through it is `Unavailable`. `gone` is checked for a `docker` bot also when its stored lifecycle is
 `created` or `stopped`, since its start would be refused.
 
 ## An agent's files are read where they live
@@ -246,12 +255,12 @@ not connected is `unknown`. `gone` is checked for a `docker` bot also when its s
   Grok's `session.sqlite` can be opened as a file. `DiskFiles` gives it; `RemoteFiles` gives none,
   since the runner opens the database in place.
 
-Every path lies in the home, the agent's config directory or the hook log, after links are
-resolved: a link inside them to a file outside is refused, while `stat` of the link itself
+Every path lies in the home, the agent's config directory or the folder of the hook logs, after
+links are resolved: a link inside them to a file outside is refused, while `stat` of the link itself
 answers.
 
-The node keeps the realpath of a bot's home, read once (for `docker`, when its runner connects),
-since a home does not move. There is no call that stats several files at once.
+The node keeps the realpath of a bot's home, read once, at the first read that finds it, since a
+home does not move. There is no call that stats several files at once.
 
 ## The hook log belongs to the runtime
 
@@ -260,8 +269,28 @@ runtime, before the agent is launched, and the kind puts that path in the hook c
 does not build it. In the spike before R2, a kind that built the path itself and a runtime that read
 another one left hook logs in the wrong place.
 
+The hook log is emptied before each start. When the bot is removed, the Local runtime removes its
+hook log (`destroy`); a `docker` bot's stays in its volume, which is kept.
+
 `Runtime::engine_kind()` gives the engine kind of the runtime, since binding a bot needs it before
 the bot exists.
+
+## A profile that fits the runtime
+
+A runtime with a home of its own (`agent_home`, such as `docker`) cannot see the paths of zuisd's
+machine. `AgentProvider::check_profile(profile, runtime)` checks the profile at create and at
+start; it is not a method of `Runtime`. For such a runtime it refuses, with 422
+`profile_not_for_runtime`:
+
+- a config-directory variable of any kind (`CLAUDE_CONFIG_DIR`, `GROK_HOME`) whose value is
+  absolute;
+- any variable whose value lies under zuisd's user home or under `ZUIS_HOME`, which is where a value
+  that starts with `~/` goes. Paths are compared by their parts; `/` is not taken as such a root, and
+  a list such as `PATH` is not split.
+
+Any other absolute value passes: it may be a path in the image. The message is: `profile <p> sets
+<VAR> to a path on the zuisd machine, which a <runtime> bot cannot see; use a path relative to the
+bot's home, or leave it out`.
 
 ## What the spike before R2 measured
 
@@ -275,9 +304,9 @@ A throwaway spike ran the adapter through a fake runner on a socket pair, releas
 - A call over the pair added about 25 to 30 µs, against 0.2 to 0.3 ms for a Herdr call. A real
   WebSocket and a container network were not measured.
 
-## Proposed: what moves behind it
+## What moved behind it
 
-| Today | Moves to |
+| In 0.6 | In 0.7 |
 | --- | --- |
 | `TerminalAgent` picks its engine by the engine kind in the binding | the engine of the bot's runtime |
 | `HomeMaker` in `zuis-server` makes the home on the node's disk | `provision` |
@@ -303,12 +332,15 @@ A bot cannot change its runtime in 0.7: its home would have to move.
 - `POST /v1/bots` takes an optional `runtime`, `local` by default. An unknown one is 422
   `runtime_unknown`; one that this node does not offer now is 503 `runtime_unavailable`. `home`
   with `docker` is `invalid_request`, since the home is in the container.
-- A bot carries `runtime`, an open string like `provider` (`API-1`), and `sandboxed`.
-- `start` can answer 409 `runtime_gone`.
-- `GET /v1/runtimes` lists the runtimes of the node, each with whether it is available and why
-  not.
+- A bot carries `runtime`, an open string like `provider` (`API-1`), `sandboxed`, `run_as`,
+  `volume` and `missing`.
+- `start` can answer 409 `runtime_gone`, and create and start 422 `profile_not_for_runtime`.
+- A remove answers 204, or 200 with `{detail, volume: {name, kept}}` when the runtime left
+  something (`SERVER-1`).
+- `GET /v1/runtimes` lists the runtimes of the node, each with `sandboxed`, `run_as`, whether it is
+  available and why not.
 - `zuis create <name> --profile <p> [--runtime local|docker]`. `zuis ls` gets the columns
-  `RUNTIME` and `SANDBOX`.
+  `RUNTIME`, `SANDBOX` and `USER`.
 - The web UI's new-bot dialog offers the runtimes the node has, `local` first. The bot page and
   its details show the runtime.
 
@@ -328,14 +360,16 @@ A bot cannot change its runtime in 0.7: its home would have to move.
 4. R3: the runner and the Docker runtime.
 5. R4: end-to-end tests and the docs.
 
-Step 2 is done: a throwaway spike showed that the three traits are enough, with what this spec
-now says of `BotFiles`, the readers and the hook log, and the frame and the gap rule of `RUNNER-1`.
+Steps 1 to 4 are done, and so is the part of step 5 for the API and the CLI; the web UI and the
+docs are still to come. The spike of step 2 showed that the three traits are enough, with what this
+spec now says of `BotFiles`, the readers and the hook log, and the frame and the gap rule of
+`RUNNER-1`.
 
-## Proposed: the active specs that change when this is built
+## The active specs that changed with it
 
-`CORE-2` (the record), `CORE-3` (the runtime's status and the reason `gone`), `CORE-6` (start and
-stop through the runtime), `CORE-10` (the hook log and the conversations are read through `files`),
-`SERVER-1` (`/v1/runtimes`, the new codes, `runtime_gone`, `run_as`), `SERVER-2` (the columns),
-`SERVER-3` (the Docker variables, the log line at start), `SERVER-4` (homes of `docker` bots),
-`API-1`, `CLI-1` and `CLI-2`. They stay as they are until then, so that they keep saying what the
-code does.
+`CORE-2` (the record), `CORE-3` (the runtime's status and the reason `gone`), `CORE-6` (create,
+start, stop and remove through the runtime), `CORE-8` (`ZUIS_URL`, `ZUIS_HOME` and the config folder
+in a runtime of its own), `CORE-10` and `CLAUDE-1` (reading a window, through the runtime's reader),
+`SERVER-1` (`/v1/runtimes`, the new codes, the answer of a remove), `SERVER-2` (the columns and
+`runner_tokens`), `SERVER-3` (the Docker variables, the folders, the start-up), `SERVER-4` (homes of
+`docker` bots), `API-1`, `CLI-1`, `CLI-2` and `CLI-4` (what the skill covers).

@@ -91,6 +91,7 @@ fails; and before a file of zuis is read or changed. It does not repeat the star
 `startup`, `resume`, `clear` and `compact`.
 
 The skill says which commands a bot may use freely and which need the word of the person, and names
-the files a bot must not read. The version of the plugin, of the marketplace entry and the version
+the files a bot must not read. It also covers the runtimes (`CORE-11`): where a bot runs, `local`
+or `docker`, what each keeps apart, the refusals a `docker` bot can meet and what a remove keeps. The version of the plugin, of the marketplace entry and the version
 line of the skill are the version of zuis (`scripts/check-version.sh`). A test (`crates/zuis-cli/tests/plugin.rs`)
 checks that each command, flag and error code the skill names exists.

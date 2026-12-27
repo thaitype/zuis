@@ -17,6 +17,15 @@ command, errors included. `source` is `builtin`, `config` or `stored`, open like
 A bot carries `provider`, how it runs (`terminal`), and `kind`, the agent program (`claude-code` or `grok`, `CORE-8`),
 both open like the values above. `agent` has the details of the provider.
 
+A bot carries where it runs (`CORE-11`): `runtime`, an open string like the values above (`local`
+or `docker`); `sandboxed`; `run_as`, with `uid` and `same_user`, each `null` while it is not known,
+and `user_namespace` (`none`, `userns-remap` or `rootless`, `none` for `local`); `volume`, the name
+of what the runtime keeps after a remove, or `null`; and `missing`, `volume` or `container` for a
+bot whose reason is `gone`, else `null`. `POST /v1/bots` takes an optional `runtime`; `home` goes
+only with `local`. `GET /v1/runtimes` is `{"items"}`, each with `name`, `sandboxed`, `run_as`,
+`available` and, when it is not available, `reason`. A remove that left something answers
+`{"detail", "volume": {"name", "kept"}}` (`SERVER-1`).
+
 A bot also carries `last_active_at` (RFC 3339, or `null`; `CORE-2`) and `machine`, the host name
 zuisd runs on, which is the same for every bot.
 
