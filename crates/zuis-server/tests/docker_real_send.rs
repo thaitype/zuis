@@ -47,8 +47,9 @@ impl Drop for Clean {
     }
 }
 
-fn put_token(home: &Path) {
-    let dir = home.join("node/state/secrets/claude");
+/// The credential of a profile: it is looked for by the name of the profile.
+fn put_token(home: &Path, profile: &str) {
+    let dir = home.join("node/state/secrets").join(profile);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("claude-oauth-token");
     std::fs::write(&file, "REAL-SEND-TEST-VALUE").unwrap();
@@ -123,7 +124,8 @@ async fn a_bot_in_a_container_sends_to_another_bot_and_both_rows_are_in_the_log(
     let mut clean = Clean(None);
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("zuis-home");
-    put_token(&home);
+    put_token(&home, "claude");
+    put_token(&home, "rel");
     // A profile that names its config folder, relative to the bot's home.
     std::fs::create_dir_all(home.join("node/config")).unwrap();
     std::fs::write(
