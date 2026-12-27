@@ -7,6 +7,49 @@ the HTTP API or the web UI.
 
 ## [Unreleased]
 
+### Added
+
+- **The Docker runtime.** A bot can run in a container of its own, with a volume as its home: `zuis
+  create NAME --profile P --runtime docker` (`local` stays the default and prints a warning that it
+  is not sandboxed). zuis publishes no image: you build the base image from `docker/runtime/Dockerfile`,
+  write your own `FROM` it with the agent program, and set `ZUIS_DOCKER_IMAGE` (also `DOCKER_HOST`,
+  `ZUIS_DOCKER_PREFIX`, `ZUIS_DOCKER_RUNTIME`). The container runs as the image's user (a number, or
+  a name that zuis reads from the image's own files), with every capability dropped,
+  `no-new-privileges`, no published port, no Docker socket and Docker's init. Its Herdr and a small
+  program, the runner, run inside and connect out to `zuisd` over a socket in the node folder, which
+  the container sees read-only. See [docs/docker.md](docs/docker.md) and
+  [the limits](docs/limitations.md#the-docker-runtime).
+- **Credentials as files.** A Docker bot gets its token from `<ZUIS_HOME>/node/state/secrets/<profile>/`
+  (or `.../bots/<label>/`) as a read-only file, mode `0600`, which the shell turns into the variable
+  the agent expects. The value is not in `docker inspect`, the container's settings or the typed
+  line. With a Claude token zuis also writes `hasCompletedOnboarding` and `lastOnboardingVersion` into
+  the bot's `.claude.json`.
+- **`zuis send` from a bot in a container** reaches `zuisd` over the runner's unix socket
+  (`ZUIS_URL=unix:/run/zuis/runner.sock`); any other command there is refused.
+- **`GET /v1/runtimes`** lists the runtimes and whether each is available, and why not. `POST /v1/bots`
+  takes `runtime`; a bot says its `runtime`, `sandboxed`, `run_as` (uid, whether it is the user of
+  zuisd, the user namespace), `volume` and, for a bot that is `gone`, what is `missing`. `DELETE
+  /v1/bots/{name}` answers 200 with the volume that was kept (or was already gone) for a Docker bot,
+  else 204. New codes: `runtime_unavailable` (503), `runtime_gone` (409) and `profile_not_for_runtime`
+  (422); the new reason `gone`.
+- **`zuis ls`** shows `RUNTIME`, `SANDBOX` and `USER` (`1000 (you)` for the user of zuisd); `zuis rm`
+  names a kept volume.
+- **The web UI.** Add bot has a Runtime choice (Local or Docker, with the reason when Docker is
+  off); one **List options** menu replaces the two buttons above the list and adds **Show profile**
+  and **Show runtime**; the bot's page has a runtime chip and Details has Runtime, Sandboxed, Runs as
+  and Volume; a bot that is gone says what was removed and can only be removed; removing a Docker
+  bot names the volume it keeps.
+- **The agent skill** explains runtimes, and that a Docker bot's `zuis` can only send.
+
+### Changed
+
+- A profile used for a Docker bot must not name a path on the machine of `zuisd`: a relative
+  `CLAUDE_CONFIG_DIR` or `GROK_HOME` is taken from the bot's home in the container; an absolute one,
+  or any value under zuisd's home or `ZUIS_HOME`, is refused with `profile_not_for_runtime`.
+- In the web UI the line with the agent under each bot's name is off until **Show profile** is on.
+- `zuisd` starts when its state folder cannot be made private; the runtime for Docker is then
+  unavailable and local bots work as before.
+
 ## [0.6.0] - 2026-12-26
 
 ### Added
