@@ -36,8 +36,13 @@ async fn setup() -> Setup {
     setup_with(Vec::new()).await
 }
 
-/// The same, with the defaults zuisd gives every bot (`ZUIS_URL`, `ZUIS_HOME`).
 async fn setup_with(defaults: Vec<(String, String)>) -> Setup {
+    setup_host(defaults, Vec::new()).await
+}
+
+/// The same, with the defaults zuisd gives every bot (`ZUIS_URL`, `ZUIS_HOME`) and the
+/// variables of zuisd's own environment.
+async fn setup_host(defaults: Vec<(String, String)>, env: Vec<(String, String)>) -> Setup {
     let mut w = world();
     let files = Arc::new(Saved::default());
     let kinds = kinds();
@@ -46,7 +51,7 @@ async fn setup_with(defaults: Vec<(String, String)>) -> Setup {
     let agent = TerminalAgent::new(runtimes.clone(), kinds)
         .with_host(Host {
             user_home: "/srv/u".into(),
-            env: Vec::new(),
+            env,
         })
         .with_defaults(defaults);
     w.core = Core::new(
@@ -420,6 +425,40 @@ async fn what_a_runtime_sets_replaces_the_defaults_of_zuisd_in_the_typed_line() 
         assert_eq!(all.len(), 1, "{key} once: {env:?}");
         assert_eq!(all[0].1, value);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_runtime_with_its_own_home_gets_its_config_dir_there_not_zuisds() {
+    let s = setup_host(
+        Vec::new(),
+        vec![("CLAUDE_CONFIG_DIR".into(), "/srv/zuisd-own".into())],
+    )
+    .await;
+    *s.local.agent_home.lock().expect("lock") = Some("/in/box".into());
+    s.start(StartMode::Fresh).await.expect("start");
+    let zuis_core::AgentBinding::Terminal(t) = s.w.record("a").agent else {
+        panic!("no terminal bot")
+    };
+    let dir = t.config_dir.expect("a config dir");
+    assert_eq!(
+        (dir.path.as_str(), dir.explicit),
+        ("/in/box/.claude", false)
+    );
+    let spec = s.w.engine.script().specs.last().expect("spec").clone();
+    assert!(!format!("{spec:?}").contains("zuisd-own"), "{spec:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_profile_the_runtime_refuses_stops_a_create_and_a_start() {
+    let s = setup().await;
+    *s.local.profile_refusal.lock().expect("lock") = Some("profile claude: no".into());
+    let e = s.w.create("b", "claude").await.expect_err("create");
+    assert_eq!(e.code, zuis_core::ErrorCode::ProfileNotForRuntime);
+    assert_eq!(e.message, "profile claude: no");
+    assert!(zuis_core::BotRegistry::get(&*s.w.registry, &name("b")).is_none());
+    let e = s.start(StartMode::Fresh).await.expect_err("start");
+    assert_eq!(e.code, zuis_core::ErrorCode::ProfileNotForRuntime);
+    assert!(s.w.engine.script().specs.is_empty(), "nothing was typed");
 }
 
 #[tokio::test(start_paused = true)]

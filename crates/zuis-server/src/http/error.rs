@@ -37,6 +37,7 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
         C::MessageTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         C::ProfileUnknown
         | C::ProfileUnknownKind
+        | C::ProfileNotForRuntime
         | C::RuntimeUnknown
         | C::Unsupported
         | C::TranscriptUnreadable => StatusCode::UNPROCESSABLE_ENTITY,

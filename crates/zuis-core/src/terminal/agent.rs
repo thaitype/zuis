@@ -154,7 +154,13 @@ impl TerminalAgent {
     /// The profile's variable, else zuisd's, else unset. The answer is always
     /// written into the command, because the environment of the pane is the
     /// engine's and may be anything.
-    fn config_dir(&self, profile: &Profile, var: ConfigDirVar, home: &Path) -> ConfigDir {
+    fn config_dir(
+        &self,
+        profile: &Profile,
+        var: ConfigDirVar,
+        home: &Path,
+        agent_home: Option<&Path>,
+    ) -> ConfigDir {
         let set = profile
             .env
             .iter()
@@ -162,14 +168,18 @@ impl TerminalAgent {
             .find(|(key, _)| key == var.var)
             .map(|(_, value)| value)
             .or_else(|| {
+                // zuisd's own variables name places on its machine, not in another runtime.
                 let own = self.host.env.iter().find(|(key, _)| key == var.var);
-                own.map(|(_, value)| value)
+                own.filter(|_| agent_home.is_none()).map(|(_, value)| value)
             })
             .filter(|value| !value.is_empty());
         let (path, explicit) = match set {
             // The agent runs in the home, so a relative path starts there.
             Some(value) => (home.join(value), true),
-            None => (self.host.user_home.join(var.default), false),
+            None => (
+                agent_home.unwrap_or(&self.host.user_home).join(var.default),
+                false,
+            ),
         };
         ConfigDir {
             path: path.to_string_lossy().into_owned(),
@@ -440,6 +450,7 @@ impl AgentProvider for TerminalAgent {
         mode: StartMode,
     ) -> Result<Started, CoreError> {
         let (terminal, engine) = self.terminal(binding).await?;
+        self.runtime(binding)?.check_profile(profile)?;
         // The profile may have been changed to another kind since create.
         let kind = self
             .kind_of(binding)
@@ -453,7 +464,10 @@ impl AgentProvider for TerminalAgent {
         // A conversation stays where it was written.
         let config = kind.config_dir().map(|var| {
             let config = match (&mode, &terminal.config_dir) {
-                (StartMode::Fresh, _) | (_, None) => self.config_dir(profile, var, &binding.home),
+                (StartMode::Fresh, _) | (_, None) => {
+                    let agent_home = self.runtime(binding).ok().and_then(|r| r.agent_home());
+                    self.config_dir(profile, var, &binding.home, agent_home.as_deref())
+                }
                 (_, Some(stored)) => stored.clone(),
             };
             (var, config)

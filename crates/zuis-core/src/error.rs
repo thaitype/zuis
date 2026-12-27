@@ -24,6 +24,8 @@ pub enum ErrorCode {
     ProfileNotFound,
     ProfileReadOnly,
     ProfileInUse,
+    /// A profile that a runtime cannot run, such as a host path in a profile of a docker bot.
+    ProfileNotForRuntime,
     Unsupported,
     TranscriptUnreadable,
     BotBusy,
@@ -97,6 +99,7 @@ impl ErrorCode {
             Self::ProfileNotFound => "profile_not_found",
             Self::ProfileReadOnly => "profile_read_only",
             Self::ProfileInUse => "profile_in_use",
+            Self::ProfileNotForRuntime => "profile_not_for_runtime",
             Self::Unsupported => "unsupported",
             Self::TranscriptUnreadable => "transcript_unreadable",
             Self::BotBusy => "bot_busy",

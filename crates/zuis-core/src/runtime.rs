@@ -297,6 +297,17 @@ pub trait Runtime: Send + Sync {
     ) -> Result<AgentEnv, CoreError> {
         Ok(AgentEnv::default())
     }
+    /// Whether this runtime can run a bot of `profile`: asked at create and again at start (the
+    /// profile may have changed). An error is `profile_not_for_runtime` and names the profile.
+    fn check_profile(&self, _profile: &crate::Profile) -> Result<(), CoreError> {
+        Ok(())
+    }
+    /// The home of the user the agent runs as, in the runtime, when it is not zuisd's own: the
+    /// place of the agent's default config folder (`~/.claude`). `None` means the home and the
+    /// config variables of zuisd, which a bot on the same machine shares.
+    fn agent_home(&self) -> Option<PathBuf> {
+        None
+    }
     /// Whether `command` can be run in the runtime: asked after `start`, before the agent is
     /// typed, so that a missing program is named and not left to a shell's "not found".
     async fn check_command(&self, _bot: &BotRef<'_>, _command: &str) -> Result<(), CoreError> {

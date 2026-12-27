@@ -535,6 +535,10 @@ pub struct TestLocal {
     pub command_error: Mutex<Option<CoreError>>,
     /// What `agent_env` gives.
     pub agent_env: Mutex<zuis_core::AgentEnv>,
+    /// What `agent_home` gives.
+    pub agent_home: Mutex<Option<std::path::PathBuf>>,
+    /// Why `check_profile` refuses every profile, if it does.
+    pub profile_refusal: Mutex<Option<String>>,
     /// The profile the last start was given.
     pub started_with: Mutex<Option<zuis_core::ProfileName>>,
     /// What `status` says; `Running` when unset.
@@ -588,6 +592,15 @@ impl zuis_core::Runtime for TestLocal {
             .expect("lock")
             .clone()
             .map_or(Ok(()), Err)
+    }
+    fn check_profile(&self, _: &zuis_core::Profile) -> Result<(), CoreError> {
+        match self.profile_refusal.lock().expect("lock").clone() {
+            Some(why) => Err(CoreError::new(ErrorCode::ProfileNotForRuntime, why)),
+            None => Ok(()),
+        }
+    }
+    fn agent_home(&self) -> Option<std::path::PathBuf> {
+        self.agent_home.lock().expect("lock").clone()
     }
     fn agent_env(
         &self,
@@ -668,6 +681,8 @@ pub fn local_set(
         checked: Mutex::default(),
         command_error: Mutex::default(),
         agent_env: Mutex::default(),
+        agent_home: Mutex::default(),
+        profile_refusal: Mutex::default(),
         started_with: Mutex::default(),
         status: Mutex::default(),
         engine: engine.clone(),
@@ -699,6 +714,8 @@ impl World {
             checked: Mutex::default(),
             command_error: Mutex::default(),
             agent_env: Mutex::default(),
+            agent_home: Mutex::default(),
+            profile_refusal: Mutex::default(),
             started_with: Mutex::default(),
             status: Mutex::default(),
             engine: self.engine.clone(),
@@ -720,6 +737,8 @@ impl World {
             checked: Mutex::default(),
             command_error: Mutex::default(),
             agent_env: Mutex::default(),
+            agent_home: Mutex::default(),
+            profile_refusal: Mutex::default(),
             started_with: Mutex::default(),
             status: Mutex::default(),
             engine: self.engine.clone(),
