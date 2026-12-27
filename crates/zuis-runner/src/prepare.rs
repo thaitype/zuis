@@ -1,6 +1,7 @@
 //! `bot.prepare { seed_claude_onboarding }` (PRN-14): the agent's own
-//! `.claude.json` is given `hasCompletedOnboarding: true`, and every other key
-//! is kept. No folder trust is set.
+//! `.claude.json` is given `hasCompletedOnboarding: true` and a `lastOnboardingVersion`
+//! (Claude Code 2.1.358 shows its theme and security screens again without that one, whatever the
+//! first key says), and every other key is kept. No folder trust is set.
 
 use std::fs;
 use std::io::Write;
@@ -8,6 +9,9 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use serde_json::{Map, Value};
+
+/// Any value does: the agent only looks whether there is one.
+const ONBOARDING_VERSION: &str = "1.0.0";
 
 pub fn seed_claude_onboarding(file: &Path) -> Result<(), String> {
     let mut object = match fs::read(file) {
@@ -21,10 +25,14 @@ pub fn seed_claude_onboarding(file: &Path) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Map::new(),
         Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
     };
-    if object.get("hasCompletedOnboarding") == Some(&Value::Bool(true)) {
+    let done = object.get("hasCompletedOnboarding") == Some(&Value::Bool(true));
+    if done && object.contains_key("lastOnboardingVersion") {
         return Ok(());
     }
     object.insert("hasCompletedOnboarding".into(), Value::Bool(true));
+    object
+        .entry("lastOnboardingVersion")
+        .or_insert_with(|| Value::String(ONBOARDING_VERSION.into()));
     let text = serde_json::to_vec_pretty(&Value::Object(object)).map_err(|e| e.to_string())?;
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;

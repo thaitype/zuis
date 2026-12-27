@@ -417,7 +417,19 @@ async fn bot_prepare_seeds_the_onboarding_and_keeps_every_other_key() {
     assert_eq!(now["theme"], "dark");
     assert_eq!(now["projects"]["/x"]["hasTrustDialogAccepted"], false);
     // No folder is trusted by it.
-    assert_eq!(now.as_object().unwrap().len(), 3);
+    assert!(now["lastOnboardingVersion"].is_string());
+    assert_eq!(now.as_object().unwrap().len(), 4);
+    // One the agent wrote itself is kept.
+    std::fs::write(
+        &file,
+        r#"{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.0.0"}"#,
+    )
+    .unwrap();
+    ask::<BotPrepare>(&p, &req).await.unwrap();
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(kept["lastOnboardingVersion"], "2.0.0");
+    std::fs::write(&file, serde_json::to_string(&now).unwrap()).unwrap();
     // Again: the same.
     ask::<BotPrepare>(&p, &req).await.unwrap();
     assert_eq!(
