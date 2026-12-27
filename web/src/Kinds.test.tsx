@@ -44,6 +44,7 @@ function transcriptAnswers(status: number, body: unknown) {
 
 describe('the kind of a bot', () => {
   it('is named in its row of the list, and in its details', async () => {
+    localStorage.setItem('zuis-bots-show-profile', '1')
     open('/bots/scout')
     await waitFor(async () => expect((await row('scout')).textContent).toContain('Grok'))
     expect((await row('docs-bot')).textContent).toContain('Claude Code')
@@ -53,6 +54,7 @@ describe('the kind of a bot', () => {
   })
 
   it('follows from the profile picked for a new bot', async () => {
+    localStorage.setItem('zuis-bots-show-profile', '1')
     open('/bots')
     fireEvent.click(await screen.findByRole('button', { name: 'Add bot' }))
     const dialog = screen.getByRole('dialog', { name: 'Add bot' })

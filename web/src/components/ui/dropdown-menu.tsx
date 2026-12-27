@@ -27,9 +27,15 @@ export function DropdownMenuItem({ className, ...props }: React.ComponentProps<t
   return <Menu.Item className={cn(ITEM, className)} {...props} />
 }
 
-export function DropdownMenuCheckboxItem({ children, ...props }: React.ComponentProps<typeof Menu.CheckboxItem>) {
+export function DropdownMenuCheckboxItem({
+  children,
+  icon,
+  className,
+  ...props
+}: React.ComponentProps<typeof Menu.CheckboxItem> & { icon?: React.ReactNode }) {
   return (
-    <Menu.CheckboxItem className={ITEM} {...props}>
+    <Menu.CheckboxItem className={cn(ITEM, className)} {...props}>
+      {icon && <span aria-hidden="true">{icon}</span>}
       <span className="flex-1">{children}</span>
       <Menu.ItemIndicator className="text-accent-ink">
         <Check className="h-4 w-4" aria-hidden="true" />

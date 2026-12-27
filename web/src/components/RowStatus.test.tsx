@@ -41,10 +41,11 @@ describe('the status of a list row', () => {
     ['idle', { ...quiet, faded: false }],
     ['stopped', { ...quiet, faded: true }],
   ])('%s', (status, expected) => {
-    expect(row(status)).toEqual({ ...expected, status, word: status, title: `${status} · ready` })
+    // The tooltip carries what the lines under the name would say, for a list that hides them.
+    expect(row(status)).toEqual({ ...expected, status, word: status, title: `${status} · ready · Claude Code · local · not sandboxed` })
   })
 
   it('shows a status it does not know as unknown, with its own word', () => {
-    expect(row('paused')).toEqual({ status: 'unknown', dot: true, tag: null, faded: false, word: 'paused', title: 'paused · ready' })
+    expect(row('paused')).toEqual({ status: 'unknown', dot: true, tag: null, faded: false, word: 'paused', title: 'paused · ready · Claude Code · local · not sandboxed' })
   })
 })

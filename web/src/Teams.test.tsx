@@ -60,7 +60,8 @@ async function manage(path = '/bots') {
     </ApiContext.Provider>,
   )
   await screen.findByRole('button', { name: /^Docs/ })
-  fireEvent.click(screen.getByRole('button', { name: 'Manage teams' }))
+  fireEvent.keyDown(screen.getByRole('button', { name: 'List options' }), { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Manage teams…' }))
   const dialog = within(await screen.findByRole('alertdialog', { name: /Manage teams/ }))
   const save = () => dialog.getByRole('button', { name: 'Save' }) as HTMLButtonElement
   const team = (name: string) => fireEvent.click(dialog.getByRole('button', { name: new RegExp(`^${name}`) }))
