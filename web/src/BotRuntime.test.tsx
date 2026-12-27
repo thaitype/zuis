@@ -64,6 +64,7 @@ describe('the runtime of a bot, on its page', () => {
     const shown = rows(dialog)
     expect(shown.Runtime).toBe('docker')
     expect(shown.Sandboxed).toBe('yesIts own container: it sees only its volume.')
+    expect(dialog.querySelector('dd span.text-status-idle, dd span.text-status-working')).toBeNull()
     expect(shown['Runs as']).toBe('uid 1000Not the same OS user as zuis')
     expect(shown.Volume).toMatch(/^zuis-box-[0-9a-f]{8}$/)
     expect(shown.Home).toBe('/home/zuis/.zuis/node/bots/sandbox-bot')
@@ -72,17 +73,19 @@ describe('the runtime of a bot, on its page', () => {
   it('is told in the details of a local bot, with no volume', async () => {
     open('/bots/docs-bot')
     expect((await chip()).textContent).toBe('local · not sandboxed')
-    const shown = rows(await details())
+    const dialog = await details()
+    const shown = rows(dialog)
+    expect(dialog.querySelector('dd span.text-status-working')?.textContent).toBe('no')
     expect(shown.Runtime).toBe('local')
     expect(shown.Sandboxed).toBe('noIt shares this machine and the OS user of zuis.')
     expect(shown['Runs as']).toBe('uid 1000The same OS user as zuis')
     expect('Volume' in shown).toBe(false)
   })
 
-  it('says the user is not known until the first start', async () => {
+  it('says the user is unknown, and why, when zuis could not tell it from the image', async () => {
     open('/bots/fresh-box', undefined, [makeDockerBot('fresh-box', 'created', 'created')])
     const shown = rows(await details())
-    expect(shown['Runs as']).toBe('unknown until the first start')
+    expect(shown['Runs as']).toBe('unknownzuis could not tell the user from the image')
     expect(shown.Volume).toMatch(/^zuis-box-/)
   })
 

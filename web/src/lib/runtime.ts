@@ -18,7 +18,10 @@ export const missingWord = (bot: Pick<BotInfo, 'missing'>): string => bot.missin
 /** Who the agent runs as, for the details: the uid, and what is known about it. */
 export function runAsText(run: RunAs): { main: string; sub: string } {
   const space = run.user_namespace === 'none' ? '' : `user namespace ${run.user_namespace}`
-  if (run.uid === null) return { main: 'unknown until the first start', sub: space }
+  if (run.uid === null) {
+    const tell = 'zuis could not tell the user from the image'
+    return { main: 'unknown', sub: space ? `${tell} · ${space}` : tell }
+  }
   const who =
     run.same_user === true
       ? 'The same OS user as zuis'

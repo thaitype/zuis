@@ -580,7 +580,8 @@ try {
   const members = async () => (await teams()).teams.map((t) => [t.name, t.members])
   const dialog = () => page.js(`document.querySelector('[role=alertdialog]')?.innerText ?? ''`)
   const manage = async () => {
-    await page.click('[aria-label="Manage teams"]')
+    await page.click('[aria-label="List options"]')
+    await page.click('=Manage teams…')
     await until(async () => (await dialog()).includes('Manage teams'), 'the dialog')
   }
   const tick = (label) => page.click(`[aria-label="${label}"]`)
@@ -635,7 +636,14 @@ try {
   await isStatus('blocked')
   await screenHas('Do you trust the contents of this directory?')
   const row = () => page.js(`document.querySelector('a[href="/bots/grok-1"]').innerText`)
-  assert.match(await row(), /Grok[\s\S]*blocked/)
+  // The kind of agent and the runtime are under the name only when asked for, in the list options.
+  assert.doesNotMatch(await row(), /Grok|local/)
+  for (const item of ['Show profile', 'Show runtime']) {
+    await page.click('[aria-label="List options"]')
+    await page.click(`=${item}`)
+    await page.press('Escape', { keyCode: 27 })
+  }
+  assert.match(await row(), /Grok[\s\S]*local[\s\S]*blocked/)
   // Nothing is saved yet: that is no error.
   await page.click('=transcript')
   await see('Nothing here yet.')

@@ -18,7 +18,7 @@ export function BotDetailsModal({ bot, onClose }: { bot: BotInfo; onClose: () =>
     [
       'Sandboxed',
       <>
-        <span className={bot.sandboxed ? 'text-status-idle' : 'text-status-working'}>{bot.sandboxed ? 'yes' : 'no'}</span>
+        <span className={bot.sandboxed ? undefined : 'font-medium text-status-working'}>{bot.sandboxed ? 'yes' : 'no'}</span>
         <small className="block text-xs text-muted-fg">
           {bot.sandboxed ? 'Its own container: it sees only its volume.' : 'It shares this machine and the OS user of zuis.'}
         </small>

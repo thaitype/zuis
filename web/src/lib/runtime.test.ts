@@ -17,8 +17,14 @@ describe('runtime words', () => {
 })
 
 describe('who the agent runs as', () => {
-  it('is unknown until the first start', () => {
-    expect(runAsText({ uid: null, same_user: null, user_namespace: 'none' })).toEqual({ main: 'unknown until the first start', sub: '' })
+  it('is unknown, with the reason, when the image does not say', () => {
+    expect(runAsText({ uid: null, same_user: null, user_namespace: 'none' })).toEqual({
+      main: 'unknown',
+      sub: 'zuis could not tell the user from the image',
+    })
+    expect(runAsText({ uid: null, same_user: null, user_namespace: 'rootless' }).sub).toBe(
+      'zuis could not tell the user from the image · user namespace rootless',
+    )
   })
   it('names the uid, and whether it is the user of zuis', () => {
     expect(runAsText({ uid: 1000, same_user: true, user_namespace: 'none' })).toEqual({ main: 'uid 1000', sub: 'The same OS user as zuis' })
