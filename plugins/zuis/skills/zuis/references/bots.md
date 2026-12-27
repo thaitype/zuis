@@ -19,6 +19,7 @@ is a git repository that `zuisd` made for the bot, with the instruction file of 
 | `blocked` | it waits at a question | the person answers; `zuis peek` shows the question |
 | `unknown` | zuis cannot tell what the screen says | `zuis peek`; sends are refused (`bot_not_ready`) |
 | `stopped` | no agent runs (reason `not_running` when the agent exited by itself) | the person decides to start it |
+| `stopped`, reason `gone` | a Docker bot whose container or volume was removed outside zuis | `zuis start` is `runtime_gone`; tell the person; `zuis rm NAME` clears it |
 
 Each start raises the bot's **epoch** (1, 2, …). `zuis keys --epoch N` refuses keys meant for an
 earlier start.
@@ -38,8 +39,16 @@ earlier start.
 ## Stop and remove
 
 `zuis stop` asks the agent to leave and ends its pane; the conversation stays and can be continued.
-`zuis rm` forgets the record, not the home; `zuis rm --force` stops a running bot first. Neither is
-done to a bot the person did not name.
+`zuis rm` forgets the record, not the home; `zuis rm --force` stops a running bot first. For a bot
+of the `docker` runtime the container is removed and its volume (the home) stays; the answer names
+it. Neither is done to a bot the person did not name.
+
+## Runtimes
+
+A bot runs `local` (on this machine, as the user of `zuisd`, not sandboxed) or in `docker` (a
+container of its own with a volume as its home, sandboxed). `zuis create --runtime` chooses; make
+Docker bots when the person did not say otherwise and Docker is available (`runtime_unavailable`
+says it is not). See section 5a of SKILL.md.
 
 ## Keys and the questions a bot waits at
 

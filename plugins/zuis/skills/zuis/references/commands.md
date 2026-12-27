@@ -12,7 +12,7 @@ reached; 4 a message or keys may or may not have arrived. A refusal prints
 
 | Command | Does |
 | --- | --- |
-| `zuis ls [--search TEXT]` | lists the bots: name, status, reason, profile, kind, home |
+| `zuis ls [--search TEXT]` | lists the bots: name, status, reason, profile, kind, runtime, sandbox, user (the uid; `-` when not known), home |
 | `zuis peek NAME [-n LINES]` | prints the screen of a bot, 80 lines unless `-n` says otherwise |
 | `zuis logs [--bot NAME] [--from-bot NAME] [--sender KINDS] [-n ROWS] [--follow]` | prints the send log, the newest last: 50 rows unless `-n` (1 to 1000) says otherwise; `--sender` takes `person`, `program` and `bot`, joined by commas; `--follow` keeps printing new rows until stopped |
 | `zuis profiles` | lists the profiles a bot can be made from |
@@ -36,10 +36,10 @@ the next.
 
 | Command | Does |
 | --- | --- |
-| `zuis create NAME --profile P [--home DIR]` | makes a bot; DIR must be absolute and empty or missing; the default is a folder of `zuisd` |
+| `zuis create NAME --profile P [--runtime local\|docker] [--home DIR]` | makes a bot; `--runtime` is where it runs: `local` (the default; prints a warning that it is not sandboxed) or `docker` (a container, with a volume as its home); DIR goes only with `local`, must be absolute and empty or missing; the default is a folder of `zuisd` |
 | `zuis start NAME [MESSAGE] [--continue \| --session ID]` | starts the agent; MESSAGE is sent when it is ready, `-` reads it from standard input; `--continue` resumes the conversation of the last start; `--session` resumes a conversation of the home (a UUID) |
 | `zuis stop NAME` | ends the agent; stopping a stopped bot is exit 0 |
-| `zuis rm NAME [--force]` | forgets the bot and keeps its home; `--force` stops it first, else a running bot is `bot_running` |
+| `zuis rm NAME [--force]` | forgets the bot and keeps its home; for a `docker` bot the container goes, the volume stays, and a second line names it; `--force` stops it first, else a running bot is `bot_running` |
 
 A start with a message: exit 0 if the message was delivered, 4 if it may or may not have arrived,
 1 if the bot started but the message was not sent.
@@ -68,4 +68,6 @@ These are for the person who runs `zuisd`. See [auth.md](auth.md).
 | `bot_not_running`, `bot_missing` | `zuis start NAME --continue` |
 | `bot_blocked`, `bot_not_ready`, `start_timeout` | `zuis peek NAME` |
 | `bot_working` | wait, then try again |
+| `runtime_unavailable` (503) | the runtime of the bot cannot be used now (Docker is not set up or not running); the message says why: tell the person |
+| `runtime_gone` (409) | the container or the volume of a Docker bot was removed outside zuis; `zuis rm NAME` clears it; tell the person |
 | `client_not_found` | `zuis client ls` |
