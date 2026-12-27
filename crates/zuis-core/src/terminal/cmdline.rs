@@ -13,7 +13,7 @@ pub(crate) fn is_env_key(key: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Builds the one line that is typed into a shell to start an agent (CORE-8).
+/// Builds the one line that is typed into a shell to start an agent (@ref CORE-8).
 /// Everything is quoted, so none of it is read as shell syntax. Control
 /// characters are refused: a newline would run a second command and a tab would
 /// start completion.

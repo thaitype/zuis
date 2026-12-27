@@ -1,4 +1,4 @@
-//! What a runner is told when it starts, by its environment (RUNNER-1). The
+//! What a runner is told when it starts, by its environment (@ref RUNNER-1). The
 //! token is read from a file, never from here.
 
 use std::path::PathBuf;

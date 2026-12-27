@@ -1,4 +1,4 @@
-//! OIDC against a fake identity provider of the test's own (SERVER-5, SERVER-7). The
+//! OIDC against a fake identity provider of the test's own (@ref SERVER-5, @ref SERVER-7). The
 //! provider signs with ES256 keys it makes, serves discovery and a JWKS, and
 //! checks the code, the PKCE verifier and the client secret like a real one.
 
@@ -697,7 +697,7 @@ async fn t51_a_token_of_the_provider_that_does_not_check_is_refused() {
     assert_eq!(answer.code(), "unauthenticated");
 }
 
-// proves api.one-checker
+// @proves api.one-checker
 #[tokio::test]
 async fn t51_the_checker_is_chosen_by_the_issuer_and_each_takes_its_own_algorithm_only() {
     let issuer = Issuer::start().await;

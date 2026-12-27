@@ -141,7 +141,7 @@ async fn t1_every_command_and_flag_the_skill_names_is_in_help() {
 
 #[tokio::test]
 async fn t2_every_error_code_the_skill_names_is_one_zuis_can_give() {
-    // The codes are the ones of CORE-7, in the code of `zuis-core`.
+    // The codes are the ones of @ref CORE-7, in the code of `zuis-core`.
     let known: BTreeSet<&str> = [
         "bot_not_found",
         "bot_not_started",

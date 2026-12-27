@@ -1,5 +1,5 @@
-//! The security boundaries catalog (PRN-15): each guarantee it lists is proved by a test that
-//! names it in a line `// proves <id>`, or says in `not_tested` why none does. This reads the
+//! The security boundaries catalog (@ref PRN-15): each guarantee it lists is proved by a test that
+//! names it in a line `// @proves <id>`, or says in `not_tested` why none does. This reads the
 //! ids of the catalog and scans the test files, never the prose, and it does not run the tests:
 //! `cargo test` does.
 
@@ -147,7 +147,7 @@ fn scan(
     let mut lines = source.lines().map(str::trim).enumerate();
     while let Some((at, line)) = lines.next() {
         let number = at + 1;
-        if line.starts_with("// proves") || line.starts_with("/// proves") {
+        if begins_as_marker(line) {
             let Some((id, docker)) = marker(line) else {
                 report
                     .errors
@@ -223,9 +223,17 @@ fn check_marked(
     }
 }
 
-/// The id of `// proves <id>` or `// proves <id> (docker)`, and whether it says `(docker)`.
+/// Whether `line` is a marker, or looks like one: the form without `@` and the one in a doc
+/// comment are errors, so that no marker is lost in silence.
+fn begins_as_marker(line: &str) -> bool {
+    ["// @proves", "/// @proves", "// proves", "/// proves"]
+        .iter()
+        .any(|start| line.starts_with(start))
+}
+
+/// The id of `// @proves <id>` or `// @proves <id> (docker)`, and whether it says `(docker)`.
 fn marker(line: &str) -> Option<(&str, bool)> {
-    let rest = line.strip_prefix("// proves ")?;
+    let rest = line.strip_prefix("// @proves ")?;
     let (id, docker) = match rest.strip_suffix(" (docker)") {
         Some(id) => (id, true),
         None => (rest, false),
@@ -333,20 +341,20 @@ fn refused(source: &str, part: &str) {
     );
 }
 
-const GOOD: &str = "// proves b.a\n#[test]\nfn plain() {}\n";
+const GOOD: &str = "// @proves b.a\n#[test]\nfn plain() {}\n";
 
 #[test]
 fn a_good_catalog_has_no_error_and_no_note() {
     let source = "
 /// A doc comment above the marker.
-// proves b.a
+// @proves b.a
 #[tokio::test(
     flavor = \"multi_thread\"
 )]
 // A comment between.
 async fn of_tokio() {}
 
-    // proves b.a (docker)
+    // @proves b.a (docker)
     #[test]
     fn indented() {}
 ";
@@ -357,7 +365,7 @@ async fn of_tokio() {}
 
 #[test]
 fn a_guarantee_that_only_docker_proves_is_a_note() {
-    let source = "// proves b.a (docker)\n#[test]\nfn f() {}\n";
+    let source = "// @proves b.a (docker)\n#[test]\nfn f() {}\n";
     let report = report_of("", &guarantee("a", ""), source);
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert_eq!(report.notes, ["b.a: proved only in a run with Docker"]);
@@ -386,7 +394,7 @@ fn a_guarantee_with_no_test_is_a_note_with_its_reason_and_no_error() {
 #[test]
 fn a_marker_names_a_guarantee() {
     for id in ["b.gone", "b.l", "b"] {
-        let source = format!("{GOOD}// proves {id}\n#[test]\nfn f() {{}}\n");
+        let source = format!("{GOOD}// @proves {id}\n#[test]\nfn f() {{}}\n");
         refused(&source, &format!("t.rs:4: no guarantee {id}"));
     }
 }
@@ -394,13 +402,13 @@ fn a_marker_names_a_guarantee() {
 #[test]
 fn a_marker_is_on_a_test() {
     for not_a_test in [
-        "// proves b.a\nfn helper() {}\n",
-        "// proves b.a\n\n#[test]\nfn parted() {}\n",
-        "// proves b.a\n#[test]\nstruct S;\n",
-        "#[test]\n// proves b.a\n\nfn parted() {}\n",
-        "// proves b.a\n",
+        "// @proves b.a\nfn helper() {}\n",
+        "// @proves b.a\n\n#[test]\nfn parted() {}\n",
+        "// @proves b.a\n#[test]\nstruct S;\n",
+        "#[test]\n// @proves b.a\n\nfn parted() {}\n",
+        "// @proves b.a\n",
         // The test it was on is gone, and the next one has no marker of its own.
-        "// proves b.a\n\n#[test]\nfn next() {}\n",
+        "// @proves b.a\n\n#[test]\nfn next() {}\n",
     ] {
         refused(not_a_test, "the marker is not on a test");
     }
@@ -409,11 +417,11 @@ fn a_marker_is_on_a_test() {
 #[test]
 fn a_marker_is_not_on_an_ignored_test() {
     for ignored in [
-        "// proves b.a\n#[test]\n#[ignore]\nfn f() {}\n",
-        "// proves b.a\n#[ignore = \"needs [herdr\"]\n#[test]\nfn f() {}\n",
-        "#[ignore]\n// proves b.a\n#[test]\nfn f() {}\n",
-        "#[ignore]\n\n// proves b.a\n#[test]\nfn f() {}\n",
-        "// proves b.a\n#[test]\n#[cfg_attr(unix, ignore)]\nfn f() {}\n",
+        "// @proves b.a\n#[test]\n#[ignore]\nfn f() {}\n",
+        "// @proves b.a\n#[ignore = \"needs [herdr\"]\n#[test]\nfn f() {}\n",
+        "#[ignore]\n// @proves b.a\n#[test]\nfn f() {}\n",
+        "#[ignore]\n\n// @proves b.a\n#[test]\nfn f() {}\n",
+        "// @proves b.a\n#[test]\n#[cfg_attr(unix, ignore)]\nfn f() {}\n",
     ] {
         refused(ignored, "on an ignored test");
     }
@@ -422,12 +430,14 @@ fn a_marker_is_not_on_an_ignored_test() {
 #[test]
 fn a_line_that_begins_as_a_marker_is_one() {
     for line in [
-        "// proves",
+        "// @proves",
+        "/// @proves b.a",
+        "// proves b.a",
         "/// proves b.a",
-        "// proves b.a b.l",
-        "// proves b.a (Docker)",
-        "// proves  b.a",
-        "// proves: b.a",
+        "// @proves b.a b.l",
+        "// @proves b.a (Docker)",
+        "// @proves  b.a",
+        "// @proves: b.a",
     ] {
         refused(&format!("{GOOD}{line}\n"), "t.rs:4: not a marker");
     }
@@ -436,7 +446,7 @@ fn a_line_that_begins_as_a_marker_is_one() {
 #[test]
 fn a_marker_is_once_on_a_test() {
     refused(
-        &format!("// proves b.a (docker)\n{GOOD}"),
+        &format!("// @proves b.a (docker)\n{GOOD}"),
         "twice on one test",
     );
 }

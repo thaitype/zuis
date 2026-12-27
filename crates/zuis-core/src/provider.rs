@@ -26,7 +26,7 @@ pub enum StartMode {
     Fresh,
     /// Resume the conversation zuis started for this bot.
     Continue,
-    /// Resume a conversation of this bot's home that the user names (PRN-4).
+    /// Resume a conversation of this bot's home that the user names (@ref PRN-4).
     Resume(SessionId),
 }
 
@@ -70,7 +70,7 @@ pub trait AgentProvider: Send + Sync {
     fn check_message(&self, _text: &str) -> Result<(), CoreError> {
         Ok(())
     }
-    /// `from_bot` is the bot the message is from, which tags it (CORE-4).
+    /// `from_bot` is the bot the message is from, which tags it (@ref CORE-4).
     async fn send(
         &self,
         binding: &Binding,
@@ -78,7 +78,7 @@ pub trait AgentProvider: Send + Sync {
         from_bot: Option<&BotName>,
     ) -> Result<Delivery, CoreError>;
     async fn reason(&self, binding: &Binding) -> StatusReason;
-    /// Whether the place the bot ran in was removed outside zuis (CORE-11). Asked also for a
+    /// Whether the place the bot ran in was removed outside zuis (@ref CORE-11). Asked also for a
     /// bot that is created or stopped, since its start would be refused.
     async fn runtime_gone(&self, _binding: &Binding) -> Option<crate::Missing> {
         None

@@ -1,4 +1,4 @@
-//! The Local runtime (CORE-11): the bot runs on this machine, in the terminal
+//! The Local runtime (@ref CORE-11): the bot runs on this machine, in the terminal
 //! engine of zuisd, and its files are read on this disk.
 
 use std::collections::HashMap;
@@ -81,7 +81,7 @@ impl Runtime for LocalRuntime {
         Ok(Provisioned { home, boxed: None })
     }
 
-    /// Brings the engine's server up if it is not (HERDR-3). The runner token
+    /// Brings the engine's server up if it is not (@ref HERDR-3). The runner token
     /// is for a runtime with a runner and is not used here.
     async fn start(&self, bot: &BotRef<'_>, _ctx: &StartContext) -> Result<(), CoreError> {
         let engine = self.engine_of(bot.engine).ok_or_else(|| {
@@ -96,13 +96,13 @@ impl Runtime for LocalRuntime {
             .map_err(zuis_core::terminal::engine_error)
     }
 
-    /// The agent is stopped by the provider (CORE-6); there is no place to stop.
+    /// The agent is stopped by the provider (@ref CORE-6); there is no place to stop.
     async fn stop(&self, _bot: &BotRef<'_>) -> Result<(), CoreError> {
         Ok(())
     }
 
     /// Lets go of what was made for the bot: its hook log, and what is kept of
-    /// its files. The home stays (PRN-10).
+    /// its files. The home stays (@ref PRN-10).
     async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<zuis_core::Leftover>, CoreError> {
         self.kept().remove(bot.bot);
         let log = self.hook_logs.join(format!("{}.jsonl", bot.label.0));
@@ -120,7 +120,7 @@ impl Runtime for LocalRuntime {
     }
 
     /// There is no place apart from this machine to ask about: whether the
-    /// agent runs is the engine's to say (CORE-3).
+    /// agent runs is the engine's to say (@ref CORE-3).
     async fn status(&self, _bot: &BotRef<'_>) -> RuntimeStatus {
         RuntimeStatus::Running
     }

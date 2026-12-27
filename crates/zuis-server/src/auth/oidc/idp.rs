@@ -1,5 +1,5 @@
 //! The identity provider as zuisd knows it: its discovery document, its keys,
-//! and whether it answered the last time (SERVER-7).
+//! and whether it answered the last time (@ref SERVER-7).
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;

@@ -1,4 +1,4 @@
-//! The two routes of the OIDC login (SERVER-7): the browser is sent to the
+//! The two routes of the OIDC login (@ref SERVER-7): the browser is sent to the
 //! identity provider, and comes back with a code.
 
 use std::sync::Arc;

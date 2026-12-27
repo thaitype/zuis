@@ -1,5 +1,5 @@
 //! The connection to the node: one WebSocket, opened from here, kept open, and
-//! opened again after a break (RUNNER-1).
+//! opened again after a break (@ref RUNNER-1).
 
 use std::collections::HashMap;
 use std::path::PathBuf;

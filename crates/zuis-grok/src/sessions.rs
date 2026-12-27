@@ -264,7 +264,7 @@ impl SessionStore for Sessions {
             return Ok(transcript.window(window));
         }
         // SQLite opens a file of its own: where the files are not on this
-        // machine, the bot's side reads it (CORE-13).
+        // machine, the bot's side reads it (@ref CORE-13).
         let Some(database) = at
             .files
             .local_path(&session.directory.join("session.sqlite"))

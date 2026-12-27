@@ -60,7 +60,7 @@ fn config_of(url: &str) -> PathBuf {
 }
 
 /// `zuis` with the config home of the `zuisd` it talks to, so that it finds the
-/// client file and gets a token (CLI-3).
+/// client file and gets a token (@ref CLI-3).
 async fn zuis(url: &str, args: &[&str], input: &str) -> Ran {
     let config = config_of(url);
     let env = [("ZUIS_HOME", config.to_str().expect("utf8"))];

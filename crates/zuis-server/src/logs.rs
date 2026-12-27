@@ -1,4 +1,4 @@
-//! The send log of zuisd (SERVER-6): the rows the core reports, and the pages
+//! The send log of zuisd (@ref SERVER-6): the rows the core reports, and the pages
 //! `GET /v1/logs` reads. The tables are in `zuis-store`.
 
 use std::collections::HashSet;

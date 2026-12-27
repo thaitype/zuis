@@ -1,4 +1,4 @@
-//! The send log (SERVER-6): `logs` and its epoch. Storage only. Nothing here
+//! The send log (@ref SERVER-6): `logs` and its epoch. Storage only. Nothing here
 //! changes or removes a row of `logs`; the one writer is [`insert`].
 
 use crate::db::{Db, DbError, Row, Stmt};
@@ -31,7 +31,7 @@ pub struct LogRow {
     pub error: Option<String>,
 }
 
-/// A kind of sender (SERVER-6), told by `from_bot` and `via`.
+/// A kind of sender (@ref SERVER-6), told by `from_bot` and `via`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sender {
     Person,

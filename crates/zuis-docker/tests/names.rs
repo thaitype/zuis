@@ -30,7 +30,7 @@ fn labels_carry_all_four_and_filters_name_the_prefix() {
     assert!(n.filter(Some("alice")).contains("zuis.label=alice"));
 }
 
-// proves container-host.labels
+// @proves container-host.labels
 #[test]
 fn owns_needs_our_prefix_and_labels() {
     let a = Names::new(Some("zuis-test-")).unwrap();

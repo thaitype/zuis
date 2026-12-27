@@ -1,7 +1,7 @@
 //! The zuis command line. It does nothing zuisd does not: each command is a
 //! request or two to its HTTP API.
 //!
-//! Exit codes: CLI-1.
+//! Exit codes: @ref CLI-1.
 
 mod output;
 mod prompt;

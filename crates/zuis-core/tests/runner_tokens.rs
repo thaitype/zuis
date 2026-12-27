@@ -1,5 +1,5 @@
 //! A runtime with a runner is given a new token at every start, and a bot that
-//! is removed has no token (RUNNER-1).
+//! is removed has no token (@ref RUNNER-1).
 
 mod support;
 

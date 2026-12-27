@@ -51,7 +51,7 @@ fn hint(code: &str, name: &str) -> Option<String> {
     })
 }
 
-/// Prints a failure and picks the exit code (CLI-1). `writes` is set when the
+/// Prints a failure and picks the exit code (@ref CLI-1). `writes` is set when the
 /// request that failed would have typed into a bot.
 pub(crate) fn report(
     failure: Failure,
@@ -295,7 +295,7 @@ fn absolute(home: &Path) -> Result<String, Failure> {
 }
 
 /// `ZUIS_BOT`, when set and not empty, names the bot this program runs in. It
-/// is sent as it is: zuisd refuses a bad one (CLI-1).
+/// is sent as it is: zuisd refuses a bad one (@ref CLI-1).
 fn from_bot(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     env("ZUIS_BOT").filter(|name| !name.is_empty())
 }
@@ -319,7 +319,7 @@ fn show_page(body: &str, page: &LogPage, json: bool, header: bool) -> Result<boo
     Ok(text.is_empty() || print_open(&text))
 }
 
-/// What it takes to get a token again (CLI-3).
+/// What it takes to get a token again (@ref CLI-3).
 struct Renew<'a> {
     /// The client as it was before it had a token.
     base: Client,
@@ -681,7 +681,7 @@ fn fail_early(error: ClientError, url: &str, json: bool) -> u8 {
     report(error.into(), url, json, "", false, None)
 }
 
-/// `zuis guide` is fixed text (CLI-4): it reads nothing from zuisd.
+/// `zuis guide` is fixed text (@ref CLI-4): it reads nothing from zuisd.
 fn guide(topic: Option<&str>) -> u8 {
     match topic {
         None => {

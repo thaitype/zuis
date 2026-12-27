@@ -1,5 +1,5 @@
 //! What a bot's terminal says of it. The only place that reads the screen of a
-//! pane: what is on it decides whether a message may be typed (PRN-2, PRN-3),
+//! pane: what is on it decides whether a message may be typed (@ref PRN-2, @ref PRN-3),
 //! so there is one reading, not several.
 
 use std::sync::Arc;

@@ -1,4 +1,4 @@
-//! Where the sockets of a runner are (RUNNER-1).
+//! Where the sockets of a runner are (@ref RUNNER-1).
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +16,7 @@ pub const NODE_MOUNT: &str = "/run/zuis/node";
 
 /// The folder in a runtime for what must not outlive it: the sockets of the
 /// runner and of Herdr, the tokens. It is a tmpfs; no socket lives under the
-/// home (DOCKER-2).
+/// home (@ref DOCKER-2).
 pub const RUNTIME_DIR: &str = "/run/zuis";
 
 /// The send-only socket of the runner inside a runtime, given to the bot's
@@ -53,7 +53,7 @@ pub fn token_file(label: &str) -> PathBuf {
 }
 
 /// The home of a bot, under the zuis home of the runtime:
-/// `<zuis_home>/node/bots/<bot>` (DOCKER-1).
+/// `<zuis_home>/node/bots/<bot>` (@ref DOCKER-1).
 pub fn home_of(zuis_home: &Path, bot: &str) -> PathBuf {
     zuis_home.join("node").join("bots").join(bot)
 }

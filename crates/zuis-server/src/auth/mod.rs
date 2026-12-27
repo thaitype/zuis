@@ -1,5 +1,6 @@
-//! Who may call zuisd (PRN-11, SERVER-5, SERVER-7, SERVER-8): zuisd's own tokens for machine
-//! clients, and the password with its sessions for browsers. and OIDC, where an identity provider lets browsers and machines in.
+//! Who may call zuisd (@ref PRN-11, @ref SERVER-5, @ref SERVER-7, @ref SERVER-8): zuisd's own
+//! tokens for machine clients, and the password with its sessions for browsers. and OIDC, where an
+//! identity provider lets browsers and machines in.
 
 pub mod browser;
 pub mod clients;
@@ -75,7 +76,7 @@ struct On {
     /// Tries of passwords and of client secrets share the limit of the minute.
     attempts: Mutex<Attempts>,
     /// One check of the password at a time, from the try to its outcome
-    /// (SERVER-8).
+    /// (@ref SERVER-8).
     password_check: tokio::sync::Mutex<()>,
     /// How many are waiting for it.
     password_queue: std::sync::atomic::AtomicUsize,
@@ -326,7 +327,7 @@ impl Auth {
             .map_err(|e| TokenRefusal::Failed(internal("cannot read the client", e)))?;
         let Some(client) = found else {
             // Only a name that is a client keeps its wait out of the reach of
-            // names made up (SERVER-8).
+            // names made up (@ref SERVER-8).
             let exists = store::client(&*self.db, id).await.ok().flatten().is_some();
             lock(&on.attempts).failed(id, exists, now);
             return Err(TokenRefusal::InvalidClient);
@@ -361,7 +362,7 @@ pub struct Local {
 }
 
 /// Makes the signing key and the client `local` if they are missing, and writes
-/// the client file (SERVER-5). A new `local` gets a secret and the file. When
+/// the client file (@ref SERVER-5). A new `local` gets a secret and the file. When
 /// the file is gone and `local` exists, `local` is rotated, since its secret
 /// was only ever in that file.
 pub async fn start_local(db: &SqliteDb, state: &Path) -> Result<Local, RegistryError> {

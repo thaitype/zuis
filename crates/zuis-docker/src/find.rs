@@ -1,4 +1,4 @@
-//! Finding what zuisd made for a bot, by Docker labels every time (CORE-11). A name that is
+//! Finding what zuisd made for a bot, by Docker labels every time (@ref CORE-11). A name that is
 //! stored is a shortcut: it is checked, and dropped when it is wrong. Nothing without our labels
 //! and our prefix is ever returned, so nothing else is ever touched.
 

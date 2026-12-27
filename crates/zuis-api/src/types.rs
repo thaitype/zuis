@@ -120,7 +120,8 @@ open_enum! {
 }
 
 /// How to authenticate to this zuisd (`GET /v1/auth/status`). Open on the same
-/// terms as the status of a bot (API-1): a client keeps a way it does not know.
+/// terms as the status of a bot: a client keeps a way it does not know.
+// @ref API-1
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AuthStatus {
     /// `false` when auth is off and no route needs a credential.
@@ -501,7 +502,8 @@ pub struct SendMessage {
     pub from_bot: Option<String>,
 }
 
-/// One row of the send log (SERVER-6).
+/// One row of the send log.
+// @ref SERVER-6
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct LogEntry {
     pub id: i64,
@@ -520,7 +522,7 @@ pub struct LogEntry {
     pub error: Option<String>,
 }
 
-/// What `GET /v1/logs` takes (SERVER-6).
+/// What `GET /v1/logs` takes (@ref SERVER-6).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct LogsQuery {

@@ -39,5 +39,9 @@ An upgrade keeps the data of an older zuisd. A database that zuisd cannot read s
 the path: one made by a newer zuisd, one holding other tables, one that is not a database, or one
 with a row that cannot be read. It is never read as an empty list.
 
+Each schema file is recorded with its sha256 when it is applied. A database whose record of a file
+differs from the file in this zuisd stops zuisd too, so a schema file that has shipped never
+changes, not even in a comment.
+
 `zuisd.lock` in the same directory is locked while zuisd runs, so two daemons cannot share the
 records.

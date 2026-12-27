@@ -1,4 +1,4 @@
-//! Which client `zuis` is and how it gets a token (CLI-3). The token lives in
+//! Which client `zuis` is and how it gets a token (@ref CLI-3). The token lives in
 //! memory for one run.
 
 use std::fs;
@@ -63,7 +63,7 @@ fn variable(env: Env, name: &str) -> Option<String> {
     env(name).filter(|v| !v.is_empty())
 }
 
-/// CLI-3, "Which client". Nothing is read from a disk here.
+/// @ref CLI-3, "Which client". Nothing is read from a disk here.
 pub fn identity(env: Env) -> Result<Identity, Problem> {
     let Some(name) = variable(env, "ZUIS_CLIENT_ID") else {
         return Ok(Identity {
@@ -252,7 +252,7 @@ fn parse_client_file(text: &str) -> Option<(String, String)> {
         .filter(|(n, s)| !n.is_empty() && !s.is_empty())
 }
 
-/// CLI-3, "Getting it": a token, or none when auth is off.
+/// @ref CLI-3, "Getting it": a token, or none when auth is off.
 pub async fn get(identity: &Identity, status: &AuthStatus) -> Result<Option<String>, Failed> {
     if !status.auth {
         return Ok(None);

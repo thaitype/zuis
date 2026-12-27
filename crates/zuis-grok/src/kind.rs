@@ -94,7 +94,7 @@ impl AgentKind for Grok {
         if let Some((flag, id)) = session {
             argv.extend([flag.to_owned(), id.to_owned()]);
         }
-        // CLI-4, GROK-1.
+        // @ref CLI-4, @ref GROK-1.
         let argv = with_rules(argv, &guide::start_line(input.bot));
         let mut env = profile.env.clone();
         env.retain(|(key, _)| !FIXED_ENV.iter().any(|(fixed, _)| key == fixed));
@@ -149,7 +149,7 @@ impl SessionQuery for Grok {
 /// `argv` with one `--rules` that holds the rules of the profile, if it has any,
 /// then `text`. Grok keeps only the last `--rules` it is given, so two would
 /// lose the first. Of two in the profile, the last counts, as it does in Grok.
-/// Both `--rules X` and `--rules=X` are read (GROK-1).
+/// Both `--rules X` and `--rules=X` are read (@ref GROK-1).
 pub(crate) fn with_rules(argv: Vec<String>, text: &str) -> Vec<String> {
     let mut kept = Vec::with_capacity(argv.len() + 2);
     let mut own: Option<String> = None;

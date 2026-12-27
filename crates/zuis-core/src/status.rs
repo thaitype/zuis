@@ -1,5 +1,5 @@
 //! Values that travel to clients. New agent kinds and engines add values, so
-//! decoding never fails on an unknown one (PRN-9).
+//! decoding never fails on an unknown one (@ref PRN-9).
 
 use serde::{Deserialize, Serialize};
 
@@ -42,7 +42,7 @@ macro_rules! open_enum {
 
 open_enum! {
     /// The status at a glance, the same six words for every kind of agent. The
-    /// variants are in the order of what needs a person first (CORE-3).
+    /// variants are in the order of what needs a person first (@ref CORE-3).
     BotStatus {
         Blocked => "blocked",
         Working => "working",

@@ -1,4 +1,4 @@
-//! What a bot is told at every start (CLI-4).
+//! What a bot is told at every start (@ref CLI-4).
 
 use zuis_core::guide::{start_line, start_text};
 

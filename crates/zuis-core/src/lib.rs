@@ -1,6 +1,6 @@
 //! Core types and command handling.
 //!
-//! Everything outside the [`terminal`] module knows nothing about terminals (PRN-7).
+//! Everything outside the [`terminal`] module knows nothing about terminals (@ref PRN-7).
 
 pub mod binding;
 pub mod command;

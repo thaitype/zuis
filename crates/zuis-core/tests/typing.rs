@@ -1,4 +1,4 @@
-//! Where text is typed into a pane and where a screen is read (CORE-4, PRN-2):
+//! Where text is typed into a pane and where a screen is read (@ref CORE-4, @ref PRN-2):
 //! one place for each, found by looking at the source.
 
 use std::fs;
@@ -49,7 +49,7 @@ fn a_screen_is_read_in_state_and_nowhere_else() {
     assert_eq!(files_with("engine.peek("), ["terminal/state.rs"]);
 }
 
-// proves bot-bot.tag-only-from-bot
+// @proves bot-bot.tag-only-from-bot
 #[test]
 fn the_sender_tag_is_written_in_typing_and_nowhere_else() {
     // Its definition is in `sendlog`.

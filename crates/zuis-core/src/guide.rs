@@ -1,4 +1,4 @@
-//! What a bot is told about zuis (CLI-4): a short text at every start of its
+//! What a bot is told about zuis (@ref CLI-4): a short text at every start of its
 //! agent, and the topics `zuis guide` prints. Both are fixed text, so they need
 //! no zuisd and no token.
 
@@ -20,7 +20,7 @@ pub fn start_text(bot: &str) -> String {
 }
 
 /// The start text on one line, for an agent that takes it as an argument: the
-/// line that starts an agent may hold no control character (CORE-8).
+/// line that starts an agent may hold no control character (@ref CORE-8).
 pub fn start_line(bot: &str) -> String {
     START.join(" ").replace("{bot}", bot)
 }

@@ -1,5 +1,5 @@
 //! `ZUIS_URL=unix:<path>`: the address of the runner of a bot in a container
-//! (RUNNER-1). There the `zuis` of the bot can send, and nothing else: the
+//! (@ref RUNNER-1). There the `zuis` of the bot can send, and nothing else: the
 //! runner takes `POST /v1/bots/{name}/messages` and refuses the rest. No
 //! credential is sent and none is needed; the node says who the sender is.
 

@@ -1,6 +1,6 @@
 //! Everything typed into a pane. The only place that submits text to an engine,
 //! so that a message is never typed without the checks that come before it, and
-//! the only place that writes the sender tag (CORE-4).
+//! the only place that writes the sender tag (@ref CORE-4).
 
 use std::sync::Arc;
 

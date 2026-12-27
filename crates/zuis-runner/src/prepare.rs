@@ -1,4 +1,4 @@
-//! `bot.prepare { seed_claude_onboarding }` (PRN-14): the agent's own
+//! `bot.prepare { seed_claude_onboarding }` (@ref PRN-14): the agent's own
 //! `.claude.json` is given `hasCompletedOnboarding: true` and a `lastOnboardingVersion`
 //! (Claude Code 2.1.358 shows its theme and security screens again without that one, whatever the
 //! first key says), and every other key is kept. No folder trust is set.

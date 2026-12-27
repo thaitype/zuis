@@ -328,7 +328,7 @@ async fn t10_with_auth_on_every_host_is_served_and_the_credential_decides() {
 }
 
 /// The token a runner proves itself with opens nothing of the API.
-// proves node-socket.credentials-apart
+// @proves node-socket.credentials-apart
 #[tokio::test]
 async fn a_token_of_a_runner_is_refused_on_the_api() {
     use zuis_core::RunnerTokens;
@@ -357,7 +357,7 @@ async fn a_token_of_a_runner_is_refused_on_the_api() {
     assert_eq!(status, StatusCode::OK);
 }
 
-// proves send-socket.bad-recipient
+// @proves send-socket.bad-recipient
 #[tokio::test]
 async fn a_send_of_a_runner_to_a_name_that_is_not_one_is_refused() {
     let s = serve().await;
@@ -1130,7 +1130,7 @@ async fn teams_are_read_and_replaced_as_one_document() {
     );
 }
 
-// ---- auth (PRN-11, SERVER-1, SERVER-5, SERVER-8) ----
+// ---- auth (@ref PRN-11, @ref SERVER-1, @ref SERVER-5, @ref SERVER-8) ----
 
 const ANON: (&str, &str) = ("anonymous", "");
 const JSON: (&str, &str) = ("content-type", "application/json");
@@ -1194,7 +1194,7 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
-// proves api.credential
+// @proves api.credential
 #[tokio::test]
 async fn t30_every_route_needs_a_credential_except_the_public_ones() {
     let files = [("index.html", "<p>page</p>")];
@@ -1377,7 +1377,7 @@ async fn t30_the_token_endpoint_is_the_client_credentials_grant() {
     assert_eq!(body["expires_in"], 900);
     let token = body["access_token"].as_str().expect("token");
     assert_eq!(s.status_with(token).await.0, StatusCode::OK, "it works");
-    // The claims of SERVER-5.
+    // The claims of @ref SERVER-5.
     let claims: Value = {
         let payload = token.split('.').nth(1).expect("payload");
         let bytes = zuis_server::auth::crypto::unbase64(payload).expect("base64");
@@ -1725,7 +1725,7 @@ async fn t30_the_events_socket_needs_a_token_and_ends_with_it() {
     assert!(closed.is_ok(), "the socket stayed open");
 }
 
-// ---- machine clients (SERVER-5) ----
+// ---- machine clients (@ref SERVER-5) ----
 
 impl Server {
     async fn clients(&self, method: Method, path: &str, body: &str) -> (StatusCode, Value) {
@@ -2058,7 +2058,7 @@ async fn t32_client_changes_are_audited_by_name_and_never_with_a_secret() {
     }
 }
 
-// ---- browsers: the password, sessions and CSRF (SERVER-5, SERVER-8) ----
+// ---- browsers: the password, sessions and CSRF (@ref SERVER-5, @ref SERVER-8) ----
 
 const PASSWORD: &str = "a long enough password";
 
@@ -2210,7 +2210,7 @@ async fn t40_five_wrong_tries_void_the_code() {
     );
 }
 
-// proves api.csrf
+// @proves api.csrf
 #[tokio::test]
 async fn t40_a_session_reads_and_a_write_needs_the_csrf_value_and_an_own_origin() {
     let s = serve().await;
@@ -2688,7 +2688,7 @@ async fn t40_an_open_events_socket_does_not_count_as_use_of_the_session() {
     assert_eq!(row.last_used_at, long_ago);
 }
 
-// ---- the send log (SERVER-6) ----
+// ---- the send log (@ref SERVER-6) ----
 
 fn is_ts(ts: &str) -> bool {
     // 2026-12-25T10:00:00.000000000Z

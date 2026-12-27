@@ -3,7 +3,7 @@ use std::str::FromStr;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// A key of `CORE-9` with the name it has on the wire. The names are the ones
+/// A key of @ref CORE-9 with the name it has on the wire. The names are the ones
 /// `zuis keys` takes: `Enter`, `BackTab`, `M-Enter`, `C-a`, `M-x`, `F5`, or
 /// one printable character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

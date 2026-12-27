@@ -1,11 +1,11 @@
 import type { DisplayItem } from '@/lib/displayItems'
 import type { Turn } from '@/api/types'
 
-/** The bot name rule of CORE-2. */
+/** The bot name rule of @ref CORE-2. */
 const BOT_MESSAGE = /^<sender>([a-z][a-z0-9-]{0,31})<\/sender>\n([\s\S]*)$/
 
 /**
- * A message that zuisd typed for another bot starts with its tag and a newline (CORE-4).
+ * A message that zuisd typed for another bot starts with its tag and a newline (@ref CORE-4).
  * zuisd escapes a tag typed by a person, so that one does not match and stays the person's.
  */
 export function parseBotMessage(text: string | null | undefined): { bot: string; body: string } | null {

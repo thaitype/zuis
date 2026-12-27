@@ -107,7 +107,7 @@ pub(super) async fn events(
 }
 
 /// Samples one bot for as long as its socket is open.
-/// It ends when its token does (SERVER-8): each look asks again whether the
+/// It ends when its token does (@ref SERVER-8): each look asks again whether the
 /// credential the socket was opened with still holds.
 async fn watch(app: Arc<App>, bot: BotName, headers: HeaderMap, mut socket: WebSocket) {
     let mut closing = app.closing.subscribe();

@@ -1,6 +1,6 @@
 //! `DockerRuntime`: a bot in a container of its own, reached through the runner in it
-//! (DOCKER-1, CORE-11, CORE-12). The lifecycle, the status and the facts of the runtime are here;
-//! the terminal, the files and the readers are the runner link's (R3c).
+//! (@ref DOCKER-1, @ref CORE-11, @ref CORE-12). The lifecycle, the status and the facts of the
+//! runtime are here; the terminal, the files and the readers are the runner link's (R3c).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -26,7 +26,7 @@ use crate::secrets::{Secrets, SecretsError};
 use crate::socket::DockerError;
 use crate::spec::{HOME, Plan, container_spec};
 
-/// Where a bot's home is in its container (SERVER-4).
+/// Where a bot's home is in its container (@ref SERVER-4).
 fn home_of(bot: &str) -> PathBuf {
     PathBuf::from(format!("{HOME}/.zuis/node/bots/{bot}"))
 }
@@ -182,7 +182,7 @@ impl DockerRuntime {
             .map_err(docker_error)
     }
 
-    /// The first thing missing from what a started bot needs, by what it was (CORE-11).
+    /// The first thing missing from what a started bot needs, by what it was (@ref CORE-11).
     fn gone(&self, found: &FoundBox, bot: &BotRef<'_>) -> Option<(Missing, String)> {
         let name = found.box_name.as_deref().or(bot.boxed).unwrap_or("?");
         if found.volume.is_none() {
@@ -412,7 +412,7 @@ impl Runtime for DockerRuntime {
             )
             .await?;
         // The terminal server of the container, which the runner starts when it is asked to
-        // (HERDR-3): the same step the local runtime takes at a start.
+        // (@ref HERDR-3): the same step the local runtime takes at a start.
         self.link
             .engine(bot.bot)
             .ensure_running()
@@ -431,7 +431,7 @@ impl Runtime for DockerRuntime {
         Ok(())
     }
 
-    /// The container and what zuisd noted for it go; the volume, the home, is kept (PRN-10).
+    /// The container and what zuisd noted for it go; the volume, the home, is kept (@ref PRN-10).
     async fn destroy(&self, bot: &BotRef<'_>) -> Result<Option<Leftover>, CoreError> {
         let r = self.ready_or_refuse().await?;
         let found = self.find(&r, bot).await?;
@@ -462,7 +462,7 @@ impl Runtime for DockerRuntime {
         bot.boxed.map(str::to_owned)
     }
 
-    /// Only reads (CORE-11): nothing is made, started or repaired.
+    /// Only reads (@ref CORE-11): nothing is made, started or repaired.
     async fn status(&self, bot: &BotRef<'_>) -> RuntimeStatus {
         let Ok(r) = self.ready().await else {
             return RuntimeStatus::Unavailable;
@@ -499,7 +499,7 @@ impl Runtime for DockerRuntime {
         Ok(self.link.sessions(bot.bot, kind, log))
     }
 
-    /// Credentials are files the shell reads right before the agent starts (DOCKER-3), never
+    /// Credentials are files the shell reads right before the agent starts (@ref DOCKER-3), never
     /// values in the line that is typed.
     async fn check_command(&self, bot: &BotRef<'_>, command: &str) -> Result<(), CoreError> {
         let r = self.ready_or_refuse().await?;

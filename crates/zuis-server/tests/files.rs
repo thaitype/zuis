@@ -326,7 +326,7 @@ async fn a_session_is_found_only_in_the_homes_directory_it_is_given() {
     assert!(!exists(&config, &home).await);
     std::fs::write(there.join(format!("{id}.jsonl")), "").expect("file");
     assert!(exists(&config, &home).await);
-    // Resolving the home is the agent's, once for a bot (CORE-13 `BotFiles`).
+    // Resolving the home is the agent's, once for a bot (@ref CORE-13 `BotFiles`).
     assert!(!exists(&config, &base.join("link")).await);
     assert!(!exists(&config, &base.join("config")).await);
     assert!(!exists(&base, &home).await);

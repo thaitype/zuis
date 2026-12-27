@@ -26,7 +26,7 @@ const SECRETS: [&str; 6] = [
     "HERDR_SOCKET_PATH",
 ];
 
-// proves api.herdr-env
+// @proves api.herdr-env
 #[test]
 fn t17_no_herdr_process_gets_an_auth_variable_from_our_environment_or_the_caller() {
     let all = || {

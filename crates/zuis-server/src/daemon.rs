@@ -1,4 +1,4 @@
-//! Putting `zuisd` together from its options and directories (SERVER-3).
+//! Putting `zuisd` together from its options and directories (@ref SERVER-3).
 
 use std::ffi::OsString;
 use std::io;
@@ -34,7 +34,7 @@ const DRAIN: Duration = Duration::from_secs(35);
 #[derive(Debug, Clone)]
 pub struct Options {
     pub listen: SocketAddr,
-    /// The auth variables, read once (SERVER-9).
+    /// The auth variables, read once (@ref SERVER-9).
     pub auth: AuthConfig,
     pub herdr_session: String,
     /// Talk to this socket and never start a server.
@@ -42,11 +42,11 @@ pub struct Options {
     pub start_herdr: bool,
     pub max_message: usize,
     /// The size of `zuis.db` above which each new message logs a warning; 0 is
-    /// off (`ZUIS_LOGS_WARN_SIZE`, SERVER-9).
+    /// off (`ZUIS_LOGS_WARN_SIZE`, @ref SERVER-9).
     pub logs_warn_size: u64,
     /// Serve the web UI from here, not the one built into the program.
     pub web_dir: Option<PathBuf>,
-    /// `DOCKER_HOST` and `ZUIS_DOCKER_*` (SERVER-9).
+    /// `DOCKER_HOST` and `ZUIS_DOCKER_*` (@ref SERVER-9).
     pub docker: zuis_docker::DockerConfig,
 }
 
@@ -97,14 +97,14 @@ fn parse_size(text: &str) -> Option<u64> {
     number.parse::<u64>().ok()?.checked_mul(times)
 }
 
-/// Where zuisd keeps things (SERVER-3): under `ZUIS_HOME`, and the socket of
+/// Where zuisd keeps things (@ref SERVER-3): under `ZUIS_HOME`, and the socket of
 /// Herdr under `XDG_CONFIG_HOME`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {
     pub user_home: PathBuf,
     /// `ZUIS_HOME`, or `~/.zuis`.
     pub home: PathBuf,
-    /// `$XDG_CONFIG_HOME`: it places the socket of Herdr (HERDR-3) and nothing
+    /// `$XDG_CONFIG_HOME`: it places the socket of Herdr (@ref HERDR-3) and nothing
     /// else of zuisd.
     pub config_home: PathBuf,
     /// `node/config`: `config.toml`.
@@ -165,7 +165,7 @@ impl Dirs {
     }
 }
 
-/// `ZUIS_URL` and `ZUIS_HOME` for the bots (CORE-8): where this zuisd answers,
+/// `ZUIS_URL` and `ZUIS_HOME` for the bots (@ref CORE-8): where this zuisd answers,
 /// as the machine itself reaches it, and its home. An address that takes any
 /// local one is reached by the loopback of its kind.
 pub fn bot_env(address: SocketAddr, home: &Path) -> Vec<(String, String)> {
@@ -236,7 +236,7 @@ fn herdr_config(options: &Options, dirs: &Dirs) -> Result<HerdrConfig, StartErro
     })
 }
 
-/// What zuisd says of a runtime at every start (CORE-12), in the words of the
+/// What zuisd says of a runtime at every start (@ref CORE-12), in the words of the
 /// line `docker` has for its own user.
 pub fn runtime_line(facts: &zuis_core::RuntimeFacts) -> String {
     use zuis_core::Availability;
@@ -284,7 +284,7 @@ struct Runners {
 
 /// The identity provider: its secret is read, the keys of the JWKS file are
 /// loaded, and one fetch is tried. A provider that does not answer does not stop
-/// zuisd: it is tried again in the background (SERVER-7).
+/// zuisd: it is tried again in the background (@ref SERVER-7).
 async fn start_oidc(
     config: &OidcConfig,
     public: &PublicUrl,
@@ -462,7 +462,7 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
         Arc::new(docker_runtime),
     ]));
     // One line per runtime, always, at the normal level: how a node is set up decides what it
-    // says (CORE-12).
+    // says (@ref CORE-12).
     for facts in runtimes.facts() {
         eprintln!("zuisd: {}", runtime_line(&facts));
     }

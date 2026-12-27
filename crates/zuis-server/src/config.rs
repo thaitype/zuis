@@ -54,7 +54,7 @@ fn read(path: &Path) -> Result<Config, ConfigError> {
     }
 }
 
-/// `[auth] tries_per_minute` (SERVER-8, SERVER-9): at most this many tries a minute in
+/// `[auth] tries_per_minute` (@ref SERVER-8, @ref SERVER-9): at most this many tries a minute in
 /// all. Left out: no limit. Not a whole number of 1 or more is an error.
 pub fn load_tries_per_minute(path: &Path) -> Result<Option<usize>, ConfigError> {
     let Some(value) = read(path)?.auth.tries_per_minute else {

@@ -1,4 +1,4 @@
-//! The audit log (SERVER-5): every `POST`, `PUT` and `DELETE` that reaches a
+//! The audit log (@ref SERVER-5): every `POST`, `PUT` and `DELETE` that reaches a
 //! handler adds a row, also when it fails. A row holds the way, the actor, the
 //! action, the bot and the size of a message or keys, never their text.
 

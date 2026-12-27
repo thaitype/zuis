@@ -4,7 +4,7 @@ pub struct Cleaned {
     pub removed: usize,
 }
 
-/// Makes text safe to type into a terminal (CORE-4): a control character can end
+/// Makes text safe to type into a terminal (@ref CORE-4): a control character can end
 /// a paste early or interrupt the agent.
 pub fn clean_text(text: &str) -> Cleaned {
     let mut removed = 0;

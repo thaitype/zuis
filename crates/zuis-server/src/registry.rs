@@ -1,5 +1,5 @@
 //! The registry: a record per bot, and the profiles users stored, in `zuis.db`
-//! (SERVER-2). It never holds a pane id, because engines give old ids to new
+//! (@ref SERVER-2). It never holds a pane id, because engines give old ids to new
 //! panes.
 
 use std::collections::BTreeMap;

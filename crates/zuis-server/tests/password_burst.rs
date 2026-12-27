@@ -1,5 +1,5 @@
 //! Tries of the password that come together are checked one at a time
-//! (SERVER-8): a burst is one guess, not as many as were sent.
+//! (@ref SERVER-8): a burst is one guess, not as many as were sent.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -35,7 +35,7 @@ fn count(answers: Vec<Result<(), TryRefusal>>) -> (usize, usize, usize) {
     (wrong, too_many, other)
 }
 
-// proves api.tries
+// @proves api.tries
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn fifty_wrong_logins_at_once_are_one_check_and_the_rest_wait() {
     let (_dir, auth) = auth().await;

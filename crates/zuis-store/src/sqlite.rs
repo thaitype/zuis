@@ -18,7 +18,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 #[cfg(test)]
 const PANIC_SQL: &str = "-- panic";
 
-/// One writer connection and a few read-only ones, in WAL mode (SERVER-2).
+/// One writer connection and a few read-only ones, in WAL mode (@ref SERVER-2).
 pub struct SqliteDb {
     writer: Arc<Mutex<Connection>>,
     readers: Vec<Arc<Mutex<Connection>>>,

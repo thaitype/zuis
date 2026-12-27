@@ -1,4 +1,4 @@
-//! Printing (CLI-2). Text from zuisd can hold what an agent put on its screen, so
+//! Printing (@ref CLI-2). Text from zuisd can hold what an agent put on its screen, so
 //! for people it is printed without control characters.
 
 use std::io::{self, Write};
@@ -80,7 +80,7 @@ fn user(bot: &BotInfo) -> String {
     }
 }
 
-/// Order and columns: CLI-2.
+/// Order and columns: @ref CLI-2.
 pub fn bots(bots: &[BotInfo]) -> String {
     let mut bots: Vec<&BotInfo> = bots.iter().collect();
     bots.sort_by_key(|b| (b.status.rank(), &b.name));

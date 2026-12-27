@@ -108,7 +108,7 @@ async fn the_record_says_the_kind_and_the_command_is_the_kinds_own() {
     // Claude Code, found by the same process, would add its flags.
     let spec = w.engine.script().specs.remove(0);
     assert_eq!(spec.argv, ["stand"]);
-    // Only the name of the bot, which every start gives (CORE-8).
+    // Only the name of the bot, which every start gives (@ref CORE-8).
     assert_eq!(spec.env, [("ZUIS_BOT".to_owned(), "a".to_owned())]);
 }
 

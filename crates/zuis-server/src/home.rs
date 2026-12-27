@@ -1,4 +1,4 @@
-//! The home of a bot: a git repository the bot works in (SERVER-4). zuis never
+//! The home of a bot: a git repository the bot works in (@ref SERVER-4). zuis never
 //! commits in it and never deletes it.
 
 use std::fs;
@@ -13,7 +13,7 @@ pub struct HomeDirs {
     pub user_home: Option<PathBuf>,
     /// The config and state directories of zuisd: no home may be one, hold one
     /// or lie inside one, so a bot is never given the client file or the
-    /// signing key (SERVER-4, SERVER-5).
+    /// signing key (@ref SERVER-4, @ref SERVER-5).
     pub protected: Vec<PathBuf>,
 }
 

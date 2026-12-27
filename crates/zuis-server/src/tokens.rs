@@ -1,4 +1,4 @@
-//! The tokens of runners (RUNNER-1): 32 random bytes for a bot at each start,
+//! The tokens of runners (@ref RUNNER-1): 32 random bytes for a bot at each start,
 //! of which only the sha256 is kept, one row for each bot.
 
 use std::sync::Arc;

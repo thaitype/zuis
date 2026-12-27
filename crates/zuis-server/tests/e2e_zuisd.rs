@@ -110,7 +110,7 @@ async fn t16_a_bot_over_http() {
     assert_eq!((started.reason, started.epoch), (StatusReason::Ready, 1));
     // The variable reached the program in the pane, over what Herdr's own has.
     let env = fs::read_to_string(herdr.base().join("env")).expect("env");
-    // Herdr's own environment has neither ZUIS_URL nor ZUIS_HOME (CORE-8): zuisd
+    // Herdr's own environment has neither ZUIS_URL nor ZUIS_HOME (@ref CORE-8): zuisd
     // says where it is and where its home is, and the address answers.
     assert_eq!(
         env.lines().collect::<Vec<_>>(),

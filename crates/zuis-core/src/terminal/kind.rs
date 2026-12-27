@@ -52,7 +52,7 @@ pub struct RefusedKey {
 /// Which conversation a start is for. Ids are UUIDs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Conversation<'a> {
-    /// A new one, under the id zuis picked (PRN-4).
+    /// A new one, under the id zuis picked (@ref PRN-4).
     New(&'a str),
     Resume(&'a str),
     /// The one zuis started, when there is no id of it.
@@ -63,9 +63,9 @@ pub enum Conversation<'a> {
 pub struct LaunchInput<'a> {
     pub profile: &'a Profile,
     pub conversation: Conversation<'a>,
-    /// Where the hook log of the bot is, as the runtime says (CORE-13).
+    /// Where the hook log of the bot is, as the runtime says (@ref CORE-13).
     pub hook_log: &'a Path,
-    /// The name of the bot, which the agent is told (CLI-4).
+    /// The name of the bot, which the agent is told (@ref CLI-4).
     pub bot: &'a str,
 }
 
@@ -84,7 +84,7 @@ pub struct Where<'a> {
     /// Unknown before the first start, and for a program without one.
     pub config_dir: Option<&'a Path>,
     pub home: &'a Path,
-    /// The files of the bot, wherever the bot runs (CORE-13).
+    /// The files of the bot, wherever the bot runs (@ref CORE-13).
     pub files: &'a dyn BotFiles,
 }
 

@@ -1,5 +1,5 @@
 //! The schema files: a new database, an upgrade of a 0.4 one, and the
-//! refusals (SERVER-2).
+//! refusals (@ref SERVER-2).
 
 use std::path::Path;
 

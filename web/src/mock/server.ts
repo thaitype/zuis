@@ -204,7 +204,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
     throw new Refused(404, 'invalid_request', 'No such route.')
   }
 
-  /** `GET /v1/logs`, as SERVER-6 says it. */
+  /** `GET /v1/logs`, as @ref SERVER-6 says it. */
   function logsRoute(q: URLSearchParams): unknown {
     if (logsDown) throw new Refused(logsDown, 'internal', 'The log could not be read.')
     if (q.get('after') !== null && q.get('before') !== null) throw new Refused(400, 'invalid_request', 'after and before do not go together.')

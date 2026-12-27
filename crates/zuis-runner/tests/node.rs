@@ -1,5 +1,5 @@
 //! The real `zuis-runner` against the node's side of the protocol: the hub and
-//! the listener of zuisd (RUNNER-1). No Herdr runs here, so what is reached is
+//! the listener of zuisd (@ref RUNNER-1). No Herdr runs here, so what is reached is
 //! the files, the readers, the setup of the home, the send, and the refusal of a
 //! token that is not the current one.
 

@@ -33,7 +33,7 @@ impl ClaudeCode {
 
 /// Settings that make Claude Code append what it tells a `SessionStart` hook to
 /// `log`, and that make the same hook give the agent `text` as context
-/// (CLAUDE-1, CLI-4). Passed as JSON, so there is no settings file.
+/// (@ref CLAUDE-1, @ref CLI-4). Passed as JSON, so there is no settings file.
 fn hook_settings(log: Option<&str>, text: &str) -> String {
     let context = serde_json::json!({
         "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": text }
@@ -112,7 +112,7 @@ impl AgentKind for ClaudeCode {
         if let Some((flag, id)) = session {
             argv.extend([flag.to_owned(), id.to_owned()]);
         }
-        // CLAUDE-1, CLI-4.
+        // @ref CLAUDE-1, @ref CLI-4.
         argv.extend([
             "--settings".to_owned(),
             hook_settings(input.hook_log.to_str(), &guide::start_text(input.bot)),
