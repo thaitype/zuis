@@ -20,7 +20,7 @@ a spec.
 
 `zuis-store`, the database, has no folder of its own: it is in `SERVER-2`. Nor have
 `zuis-runner-proto`, the runner's wire types (`RUNNER-1`), and `zuis-botfiles`, the files of a bot on
-a disk (`CORE-11`).
+a disk (`CORE-13`).
 
 ## Frontmatter
 

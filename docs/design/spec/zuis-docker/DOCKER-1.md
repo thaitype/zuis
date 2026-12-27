@@ -40,7 +40,7 @@ Docker that comes up later needs no restart of zuisd.
 The volume is mounted at the home folder of the container's user, its `HOME`, so that what the
 agent keeps in its default places is kept with the volume. Inside it, zuis keeps the layout of a
 node, with `ZUIS_HOME` at `~/.zuis`: each bot's home is under `node/bots/`, and its hook log under
-`node/state/sessions/`, which the runtime gives as `hook_log_dir` (`CORE-11`). The hook log is
+`node/state/sessions/`, which the runtime gives as `hook_log_dir` (`CORE-13`). The hook log is
 never in the agent's folders.
 
 A bot in a container runs by the same rules as a bot of the Local runtime: it has an ordinary home

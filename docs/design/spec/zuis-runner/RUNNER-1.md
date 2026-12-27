@@ -85,7 +85,7 @@ Each name is the call it makes, in its group.
 | --- | --- |
 | `term.find`, `term.check`, `term.ensure_running`, `term.start_session`, `term.stop_session`, `term.submit`, `term.send_keys`, `term.resize`, `term.peek` | the `TerminalEngine` call of the same name (`CORE-9`), on the Herdr in the runtime |
 | `session.exists`, `session.list`, `session.transcript`, `session.stamp`, `session.current`, `session.resumable` | the `SessionStore` call of the same name, run in the runtime by the agent's reader (`CORE-11`); the answer is the result. `session.current` and `session.resumable` read the hook log in the runtime themselves, and take no log in their body |
-| `files.realpath`, `files.stat`, `files.list`, `files.read` | the `BotFiles` calls (`CORE-11`): a resolved path; an lstat with a type; entries with their stat; a part of a file from an offset, at most 16 MiB |
+| `files.realpath`, `files.stat`, `files.list`, `files.read` | the `BotFiles` calls (`CORE-13`): a resolved path; an lstat with a type; entries with their stat; a part of a file from an offset, at most 16 MiB |
 | `files.clear_hook_log` | empty the hook log before a start (`CORE-10`) |
 | `bot.provision` | make the home: `git init`, the instruction file, `.gitignore` (`SERVER-4`) |
 | `bot.prepare { config_dir, seed_claude_onboarding }` | sent by zuisd at every start, before the agent starts. `config_dir` is the agent's config directory for this start, which the file calls may then reach. `seed_claude_onboarding` is the path of the `.claude.json` to merge into, or absent: the sender names the file (`<config dir>/.claude.json` when the profile sets the folder, else `~/.claude.json`), and the runner writes the file it is given and takes no other path. It merges `hasCompletedOnboarding: true` and, when there is none, a `lastOnboardingVersion`, keeping every other key; it sets no folder trust (`PRN-3`, `PRN-14`) |
@@ -131,7 +131,7 @@ its own runner: show the node its own screen and files. This goes in `docs/limit
 
 - `bot.hello` is the runner's first frame, within 10 seconds of connecting. It holds the protocol
   version, the runner's version, the bot's name, the uid the runner runs as, and `resume_from`, the
-  next `seq` the runner will send. Its answer is empty. 0.7 does not use the uid (`CORE-11`).
+  next `seq` the runner will send. Its answer is empty. 0.7 does not use the uid (`CORE-12`).
 - The node sees a gap when `resume_from` is not the last `seq` it saw plus one. This also catches a
   runner that restarted and counts from 1 again. A node that restarted has no last `seq`, so it
   treats the first `bot.hello` as a gap. A gap makes the node read the bot's state again, and is

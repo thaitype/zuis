@@ -10,7 +10,7 @@ This page is about `claude-code`, in `zuis-claude`. What every kind keeps is in 
 
 Every start of a `claude-code` agent has `--settings` with inline JSON that sets one `SessionStart`
 hook that appends its input to the bot's hook log, at the path the bot's runtime gives
-(`CORE-11`); the kind does not choose it. Claude Code gives the hook the session id when a
+(`CORE-13`); the kind does not choose it. Claude Code gives the hook the session id when a
 conversation starts, is resumed, cleared, compacted or branched (measured on 2.1.353). The log is
 emptied before each start (`SERVER-3`).
 
@@ -40,7 +40,7 @@ that was started and sent nothing has nothing to continue (`no_session`).
 
 The first read of the current session's file is one pass, 1 MiB at a time, that keeps where each
 turn starts; later reads take only the bytes added since, and a window is read from where its first
-turn starts (`CORE-10`, and the exception for large transcripts in `CORE-11`). A file that got
+turn starts (`CORE-10`, and the exception for large transcripts in `CORE-13`). A file that got
 smaller or was replaced is read again from the start. A record over 16 MiB is passed over. Without
 a file the transcript is empty; a file that is there and cannot be read is `transcript_unreadable`.
 

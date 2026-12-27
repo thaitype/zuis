@@ -134,14 +134,14 @@ read stops zuisd.
 zuisd reads its own config directory variable of each kind once (`CORE-6`, `CORE-8`). Only bots
 of the local runtime use it.
 
-The folder of a bot's hook log comes from its runtime (`CORE-11`). For the local runtime the hook log
+The folder of a bot's hook log comes from its runtime (`CORE-13`). For the local runtime the hook log
 is `sessions/<pane label>.jsonl` in `node/state/`: the directory has mode 0700 and the file 0600;
 a `docker` bot's is in its container (`DOCKER-1`). It is emptied at each start, and the runtime
 removes it when the bot is removed (`CORE-6`).
 
 At start-up zuisd checks the flags and the auth variables, moves the files of 0.5, loads the profiles, locks `node/state/` and loads the database (`SERVER-2`), makes the signing key and the client `local` if they are missing (`SERVER-5`), asks each
 engine for its version, makes the socket of runners (`RUNNER-1`), asks Docker (`DOCKER-1`), writes
-one line for each runtime (`CORE-11`) and listens. An engine that does not answer does not stop it.
+one line for each runtime (`CORE-12`) and listens. An engine that does not answer does not stop it.
 
 The socket of runners needs `node/state/` to be 0700. zuisd makes it so when the folder is its own,
 and says so once. When it cannot, or the socket cannot be made, zuisd says why and starts without

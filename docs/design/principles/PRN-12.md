@@ -32,5 +32,5 @@ above the nodes sees nodes only.
 
 - "Runtime" says where a bot runs, not how safe it is. Sandboxing is a property of some runtimes.
   The Local runtime is not sandboxed.
-- Every bot shows whether its runtime is sandboxed, so that nobody has to guess (`CORE-11`).
+- Every bot shows whether its runtime is sandboxed, so that nobody has to guess (`CORE-12`).
 - A runtime is not a security boundary unless its own spec says what it keeps apart.

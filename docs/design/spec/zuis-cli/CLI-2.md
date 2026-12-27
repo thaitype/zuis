@@ -12,7 +12,7 @@ keeps neither.
 
 `ls` prints `NAME`, `STATUS`, `REASON`, `PROFILE`, `KIND`, `RUNTIME`, `SANDBOX` (`yes` or `no`),
 `USER` and `HOME`. `USER` is the uid the agent runs as, followed by `(you)` when that is the user of
-zuisd, as in `1000 (you)`, and `-` while it is not known (`CORE-11`). `profiles` prints `NAME`, `KIND`,
+zuisd, as in `1000 (you)`, and `-` while it is not known (`CORE-12`). `profiles` prints `NAME`, `KIND`,
 `SOURCE`, `MODEL` and `DESCRIPTION`. `client ls` prints `NAME`, `STATE` (`enabled` or `disabled`),
 `GENERATION` and `CREATED`, by name. A status, reason or outcome this build does not know is printed as it came.
 

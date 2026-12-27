@@ -29,7 +29,7 @@ follows: [PRN-12, PRN-13]
 
 ## The user of the image
 
-The uid of the image's user is known before the first start, so that a bot shows it (`CORE-11`) and
+The uid of the image's user is known before the first start, so that a bot shows it (`CORE-12`) and
 the files zuisd hands in get the right modes. A user given by name is looked up in the image's own
 files, through a container that is made and never started, so nothing of the image runs. The
 answer is read again for an image built again under the same name. A name that cannot be resolved
@@ -44,7 +44,7 @@ of the node out (`SERVER-3`).
 
 ## What the container keeps apart
 
-The Docker runtime is sandboxed, whatever Docker runtime it uses (`CORE-11`): the agent sees its
+The Docker runtime is sandboxed, whatever Docker runtime it uses (`CORE-12`): the agent sees its
 container's volume, the folders handed in above and nothing else of the node's disk, and runs as a
 user without rights. Nothing in the container reaches the node but the runner's connection. It
 shares the host's kernel with the default Docker runtime. The agent can read what is handed into
