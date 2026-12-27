@@ -81,14 +81,18 @@ async fn the_program_connects_says_hello_and_keeps_its_token_out_of_sight() {
     assert_eq!(status.runner_version, env!("CARGO_PKG_VERSION"));
     // No Herdr runs here.
     assert!(!status.engine_answers);
-    let pid = child.id().unwrap();
-    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap();
-    let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap();
-    for (name, bytes) in [("cmdline", cmdline), ("environ", environ)] {
-        assert!(
-            !String::from_utf8_lossy(&bytes).contains("tok-9f3a7c1e"),
-            "{name}"
-        );
+    // Only Linux has /proc to look in.
+    #[cfg(target_os = "linux")]
+    {
+        let pid = child.id().unwrap();
+        let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap();
+        let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap();
+        for (name, bytes) in [("cmdline", cmdline), ("environ", environ)] {
+            assert!(
+                !String::from_utf8_lossy(&bytes).contains("tok-9f3a7c1e"),
+                "{name}"
+            );
+        }
     }
     // The send socket is up, and only its user may use it.
     use std::os::unix::fs::PermissionsExt;

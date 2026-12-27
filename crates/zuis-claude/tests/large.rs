@@ -11,18 +11,17 @@ use zuis_core::Window;
 
 /// The highest the resident memory of this process has been, in bytes.
 fn peak() -> u64 {
-    let status = std::fs::read_to_string("/proc/self/status").expect("status");
-    let line = status
-        .lines()
-        .find(|l| l.starts_with("VmHWM:"))
-        .expect("VmHWM");
-    let kb: u64 = line
-        .split_whitespace()
-        .nth(1)
-        .expect("number")
-        .parse()
-        .expect("kB");
-    kb * 1024
+    // SAFETY: `getrusage` only writes into the struct it is given.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
+    assert_eq!(rc, 0, "getrusage");
+    let max = u64::try_from(usage.ru_maxrss).expect("ru_maxrss");
+    // Linux counts kilobytes, macOS counts bytes.
+    if cfg!(target_os = "macos") {
+        max
+    } else {
+        max * 1024
+    }
 }
 
 #[tokio::test]
@@ -58,6 +57,13 @@ async fn a_100_mb_transcript_is_read_in_a_bounded_memory_and_not_read_again() {
     assert!(size >= 100 * 1024 * 1024);
 
     let before = peak();
+    // A reading of zero, or one in the wrong unit, would let the bound below
+    // pass without measuring anything: a test process holds more than 1 MiB
+    // and less than 64 GiB.
+    assert!(
+        (1 << 20..64 << 30).contains(&before),
+        "the peak reads {before} bytes"
+    );
     let newest = Window {
         limit: Some(5),
         offset: 0,
