@@ -43,7 +43,10 @@ docker build -t my-zuis-agents:1 .
 ```
 
 `USER 1000:1000` is the base image's own user. Give the user of your image as a number: zuis
-then knows the uid of the agent from the image alone, which is the safest choice.
+then knows the uid of the agent from the image alone, which is the safest choice. A name (`USER
+zuis`) works too: zuis reads `/etc/passwd` and `/etc/group` of the image, without running anything
+from it, and remembers the answer for that image. A user that it cannot look up shows as unknown,
+and a user that is root is refused.
 
 The install scripts put the programs in `/home/zuis/.local/bin`, which is first on the `PATH` of
 the image. Install only what you use, and read what an install script does before you pipe it to a
@@ -100,8 +103,11 @@ The agent gets the token as the variable it expects (`CLAUDE_CODE_OAUTH_TOKEN`, 
 file is mounted read-only in the container, the shell reads it just before the agent starts, and the
 value is not in `docker inspect`, in the container's settings or in the line typed into the pane.
 
-With a Claude token, zuis also sets `hasCompletedOnboarding` in the bot's `.claude.json` at each
-start (nothing else in it is changed), so that Claude Code does not stop at its first-run screens.
+With a Claude token, zuis also sets `hasCompletedOnboarding` and `lastOnboardingVersion` in the
+bot's `.claude.json` at each start (nothing else in it is changed; a `lastOnboardingVersion` that is
+there stays), so that Claude Code does not stop at its theme and notes screens. The file is the one
+Claude reads: in the bot's `CLAUDE_CONFIG_DIR` when the profile sets one, else `~/.claude.json`. The
+question whether to trust the folder stays, as for any bot: answer it as you would for a local one.
 
 ## Where the agent lives
 
@@ -143,6 +149,29 @@ agent lives in the bot's volume and **can update itself there**.
   with its runner token, and, when there are credentials, a read-only folder with them.
 - It shares the host's kernel unless you set `ZUIS_DOCKER_RUNTIME` to a sandboxing runtime. Read the
   [limitations](limitations.md#the-docker-runtime).
+
+## In the web UI
+
+- **Add bot** has a **Runtime** choice: **Local** (the default; it says that the agent is not
+  sandboxed) or **Docker**. Docker is greyed out, with the reason zuisd gives, when the runtime is
+  unavailable, and while zuis checks. If the check itself fails you can press **Retry**. If Docker
+  stops answering after the check, Create keeps the dialog open and says so; you can then make a
+  local bot.
+- **List options** (the sliders button above the list) holds **Group by team**, **Show profile**,
+  **Show runtime** and **Manage teams…**. Show profile and Show runtime are off by default and are
+  remembered by the browser. Show profile adds a line under each name that says which agent the bot
+  runs; Show runtime adds where it runs. Hold the pointer over a row to see all of it: status,
+  reason, agent and runtime.
+- The **bot's page** has a chip by the name, a shield with `docker · sandboxed` or
+  `local · not sandboxed` (the shield alone on a phone). It opens **Details**, which now has
+  **Runtime**, **Sandboxed**, **Runs as** (the uid, and whether it is the user of zuisd; `unknown`
+  when zuis could not tell it from the image) and, for a Docker bot, **Volume**.
+- A bot that is **gone** shows a `gone` tag in the list and on its page, the page says what was
+  removed (the container or the volume), and Start and Continue stay off. **Remove** clears it from
+  the list.
+- **Remove** says first what it does to the volume. After a Docker bot is removed, a notice names
+  the volume that is kept (or says it was already gone). It stays until you press Dismiss, so that
+  you can copy the name.
 
 ## Stop, remove and what is kept
 
