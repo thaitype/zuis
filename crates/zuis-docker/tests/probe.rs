@@ -71,6 +71,7 @@ async fn a_named_user_has_no_uid_until_hello() {
     assert_eq!((r.run_as.uid, r.run_as.same_user), (None, None));
 }
 
+// proves container-host.non-root
 #[tokio::test]
 async fn an_image_that_runs_as_root_is_refused() {
     for user in ["", "root", "0", "0:0"] {
@@ -198,6 +199,7 @@ fn probe_calls(f: &FakeDocker) -> Vec<String> {
         .collect()
 }
 
+// proves container-host.image-user-unrun
 #[tokio::test]
 async fn a_user_given_by_name_is_read_from_the_image_without_running_it() {
     let f = named("zuis").await;

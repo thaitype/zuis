@@ -229,6 +229,7 @@ async fn a_fresh_volume_finds_the_agent_on_the_path_at_its_first_start() {
     assert!(caps.contains("0000000000000000"), "{caps}");
 }
 
+// proves container-host.hardening-in-a-real-container (docker)
 #[tokio::test]
 async fn a_real_container_has_no_capabilities_and_no_new_privileges() {
     if !on() {
@@ -283,6 +284,7 @@ print("own", probe(own.getsockname()[1]))
 print("node", probe(int(sys.argv[1])))
 "#;
 
+// proves container-host.node-loopback (docker)
 #[tokio::test]
 async fn the_loopback_of_the_node_cannot_be_reached_from_a_container() {
     if !on() {
@@ -331,6 +333,7 @@ async fn an_image_without_the_agent_is_named_in_the_error() {
     assert_eq!(state.trim(), "false", "the container was stopped");
 }
 
+// proves container-host.mounts (docker)
 #[tokio::test]
 async fn the_node_folder_and_the_tokens_are_under_the_tmpfs_and_read_only() {
     if !on() {
@@ -363,6 +366,7 @@ async fn the_node_folder_and_the_tokens_are_under_the_tmpfs_and_read_only() {
     assert!(ok, "connect through the read-only mount: {out}");
 }
 
+// proves credentials.file-not-env (docker)
 #[tokio::test]
 async fn a_credential_is_in_the_container_as_a_file_and_nowhere_in_its_settings() {
     if !on() {
@@ -420,6 +424,7 @@ async fn stop_start_and_destroy_keep_the_volume_and_leave_other_containers_alone
     assert!(vol, "the volume stays (DOCKER-1)");
 }
 
+// proves container-host.image-user-unrun (docker)
 #[tokio::test]
 async fn an_image_whose_user_is_a_name_is_resolved_from_its_own_files() {
     if !on() {

@@ -39,6 +39,7 @@ fn only_the_dispatcher_types_and_reads_the_screen() {
 
 /// The environment is read in `main` and handed on, and the token is never in
 /// it: the runner reads the token from its file.
+// proves node-socket.token-hidden
 #[test]
 fn the_environment_is_read_in_main_only_and_the_token_is_not_in_it() {
     for (name, text) in sources() {

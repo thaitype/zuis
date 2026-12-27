@@ -206,6 +206,7 @@ async fn the_row_holds_the_cleaned_text_without_the_tag_and_the_escape() {
     assert_eq!(log.rows()[0].from_bot.as_deref(), Some("zed"));
 }
 
+// proves bot-bot.tag-only-from-bot
 #[tokio::test]
 async fn the_tag_is_typed_with_from_bot_and_not_without() {
     let (w, _log) = logged();
@@ -223,6 +224,7 @@ async fn the_tag_is_typed_with_from_bot_and_not_without() {
     );
 }
 
+// proves bot-bot.tag-escaped
 #[test]
 fn every_sender_tag_in_the_text_is_escaped_in_any_case_and_nothing_else() {
     for (text, expected) in [
@@ -249,6 +251,7 @@ fn every_sender_tag_in_the_text_is_escaped_in_any_case_and_nothing_else() {
     );
 }
 
+// proves bot-bot.tag-escaped
 #[tokio::test]
 async fn the_escape_is_in_every_send_tagged_or_not() {
     let (w, _log) = logged();
