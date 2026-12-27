@@ -1,6 +1,6 @@
 ---
 title: zuis keeps a provider's own structure
-status: draft
+status: active
 ---
 
 **zuis may set a provider's options for the user's convenience, but it does not change how the

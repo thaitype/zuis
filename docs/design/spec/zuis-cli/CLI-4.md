@@ -1,6 +1,6 @@
 ---
 title: What a bot is told about zuis
-status: draft
+status: active
 follows: [PRN-5]
 ---
 

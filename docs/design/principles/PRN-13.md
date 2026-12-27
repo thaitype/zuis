@@ -1,6 +1,6 @@
 ---
 title: A sandbox can hold one bot or several
-status: draft
+status: active
 ---
 
 **A sandbox may hold one bot or several. 0.7 gives each container to one bot, and is designed so

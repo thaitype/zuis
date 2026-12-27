@@ -1,10 +1,8 @@
 ---
 title: The runner and its protocol
-status: draft
+status: active
 follows: [PRN-12, PRN-13]
 ---
-
-A draft for 0.7, now built. The rest of this page says what the code does.
 
 The runner is a small program that runs inside a runtime, one in each container; in 0.7 a container
 holds one bot (`DOCKER-1`, `PRN-13`). It gives the node its bot's terminal (submit, keys, peek,

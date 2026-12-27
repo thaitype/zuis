@@ -1,6 +1,6 @@
 ---
 title: A bot runs in a runtime that its node owns
-status: draft
+status: active
 ---
 
 **A node reaches each of its bots through one Runtime adapter. A bot runs in exactly one runtime,

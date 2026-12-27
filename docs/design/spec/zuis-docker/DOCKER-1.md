@@ -1,11 +1,10 @@
 ---
 title: The Docker runtime
-status: draft
+status: active
 follows: [PRN-12, PRN-10, PRN-13, PRN-14]
 ---
 
-A draft for 0.7, now built. Sections whose heading starts with "Proposed" are designed and not
-built; the rest says what the code does.
+Sections whose heading starts with "Proposed" are designed and not built in 0.7.
 
 The Docker runtime runs one bot per container in 0.7. A base image is added for it. The
 container opens no port: the runner inside connects out to the node (`RUNNER-1`).

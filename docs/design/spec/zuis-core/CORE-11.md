@@ -1,10 +1,8 @@
 ---
 title: The Runtime adapter
-status: draft
+status: active
 follows: [PRN-12, PRN-13, PRN-14]
 ---
-
-A draft for 0.7, now built: this page says what the code does.
 
 A runtime is where a bot runs. The node reaches every runtime through the Runtime adapter, and
 the adapter hides from the rest of the node which runtime a bot is in (`PRN-12`).
