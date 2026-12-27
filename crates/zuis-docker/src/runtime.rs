@@ -275,7 +275,16 @@ impl Runtime for DockerRuntime {
             .secrets
             .resolve(profile.as_str(), &bot.label.0)
             .map_err(secrets_error)?;
-        let seed = creds.iter().any(|c| c.file == "claude-oauth-token");
+        // Where Claude keeps its settings file: in the config folder when the profile names one,
+        // else `~/.claude.json`, beside the default folder `~/.claude`.
+        let seed = creds
+            .iter()
+            .any(|c| c.file == "claude-oauth-token")
+            .then(|| match (ctx.config_explicit, bot.config_dir) {
+                (true, Some(dir)) => dir.join(".claude.json"),
+                _ => PathBuf::from(HOME).join(".claude.json"),
+            })
+            .map(|file| file.to_string_lossy().into_owned());
         let modes = mount_modes(r.run_as.user_namespace, r.run_as.uid, self.zuisd_uid);
         let paths = self
             .boxes

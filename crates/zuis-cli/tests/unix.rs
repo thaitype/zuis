@@ -44,7 +44,6 @@ async fn rig() -> Rig {
             bot: "bot-a".into(),
             home: dir.path().join("home"),
             hook_dir: dir.path().join("hooks"),
-            user_home: None,
             version: "test".into(),
         },
         Arc::new(NoEngine),

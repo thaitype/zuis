@@ -46,7 +46,6 @@ pub async fn run_until(
             bot: config.bot.clone(),
             home: config.home.clone(),
             hook_dir: config.hook_dir.clone(),
-            user_home: config.user_home.clone(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
         },
         engine,

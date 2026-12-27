@@ -590,6 +590,7 @@ impl AgentProvider for TerminalAgent {
             }
             config
         });
+        let config_explicit = config.as_ref().is_some_and(|c| c.explicit);
         let bot = bot_ref(binding, &terminal, dir.as_deref());
         let runtime = self.runtime(binding)?;
         // What the runtime puts in the environment: its own values, and credentials as files.
@@ -610,10 +611,12 @@ impl AgentProvider for TerminalAgent {
             StartContext {
                 runner_token: Some(tokens.issue(&binding.bot).await?),
                 profile: Some(binding.profile.clone()),
+                config_explicit,
             }
         } else {
             StartContext {
                 profile: Some(binding.profile.clone()),
+                config_explicit,
                 ..StartContext::default()
             }
         };

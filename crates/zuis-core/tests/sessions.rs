@@ -586,6 +586,20 @@ async fn a_zuisd_whose_user_home_is_the_root_does_not_refuse_every_path() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_start_says_whether_the_profile_names_the_config_folder() {
+    let s = setup_profiles(&[("rel", "CLAUDE_CONFIG_DIR=cfg claude")]).await;
+    for (profile, explicit) in [("claude", false), ("rel", true)] {
+        s.w.create(profile, profile).await.expect("create");
+        s.start_bot(profile).await.expect("start");
+        assert_eq!(
+            *s.local.started_explicit.lock().expect("lock"),
+            explicit,
+            "{profile}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_created_or_stopped_bot_whose_runtime_is_gone_shows_gone() {
     let s = setup().await;
     assert_eq!(reason_of(&s).await, zuis_core::StatusReason::Created);

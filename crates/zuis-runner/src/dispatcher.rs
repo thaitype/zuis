@@ -28,8 +28,6 @@ pub struct Setup {
     pub home: PathBuf,
     /// The folder the hook log is in.
     pub hook_dir: PathBuf,
-    /// Where `~/.claude.json` is, when the agent has no config directory.
-    pub user_home: Option<PathBuf>,
     pub version: String,
 }
 
@@ -404,12 +402,8 @@ impl Dispatcher {
         let roots = std::iter::once(self.setup.home.clone()).chain(config.clone());
         *self.files.lock().unwrap_or_else(PoisonError::into_inner) =
             Arc::new(DiskFiles::new(roots, self.setup.hook_dir.clone()));
-        if r.seed_claude_onboarding {
-            let file = match (&config, &self.setup.user_home) {
-                (Some(dir), _) => dir.join(".claude.json"),
-                (None, Some(user)) => user.join(".claude.json"),
-                (None, None) => return Err(bad("no config directory and no home to seed")),
-            };
+        if let Some(file) = r.seed_claude_onboarding {
+            let file = PathBuf::from(file);
             tokio::task::spawn_blocking(move || prepare::seed_claude_onboarding(&file))
                 .await
                 .map_err(|e| ErrorBody::new(Code::Internal, e.to_string()))?

@@ -539,6 +539,8 @@ pub struct TestLocal {
     pub agent_home: Mutex<Option<std::path::PathBuf>>,
     /// The profile the last start was given.
     pub started_with: Mutex<Option<zuis_core::ProfileName>>,
+    /// Whether the last start said the profile sets the config folder.
+    pub started_explicit: Mutex<bool>,
     /// What `status` says; `Running` when unset.
     pub status: Mutex<Option<zuis_core::RuntimeStatus>>,
     pub engine: Arc<FakeEngine>,
@@ -607,6 +609,7 @@ impl zuis_core::Runtime for TestLocal {
         ctx: &zuis_core::StartContext,
     ) -> Result<(), CoreError> {
         *self.started_with.lock().expect("lock") = ctx.profile.clone();
+        *self.started_explicit.lock().expect("lock") = ctx.config_explicit;
         zuis_core::terminal::TerminalEngine::ensure_running(&*self.engine)
             .await
             .map_err(zuis_core::terminal::engine_error)
@@ -675,6 +678,7 @@ pub fn local_set(
         agent_env: Mutex::default(),
         agent_home: Mutex::default(),
         started_with: Mutex::default(),
+        started_explicit: Mutex::default(),
         status: Mutex::default(),
         engine: engine.clone(),
         homes,
@@ -707,6 +711,7 @@ impl World {
             agent_env: Mutex::default(),
             agent_home: Mutex::default(),
             started_with: Mutex::default(),
+            started_explicit: Mutex::default(),
             status: Mutex::default(),
             engine: self.engine.clone(),
             homes: self.homes.clone(),
@@ -729,6 +734,7 @@ impl World {
             agent_env: Mutex::default(),
             agent_home: Mutex::default(),
             started_with: Mutex::default(),
+            started_explicit: Mutex::default(),
             status: Mutex::default(),
             engine: self.engine.clone(),
             homes: self.homes.clone(),

@@ -218,7 +218,13 @@ async fn the_runner_makes_the_home_and_the_node_reads_it_through_the_runner() {
             &bot,
             PrepareReq {
                 config_dir: Some(rig.dir.path().join("agent").display().to_string()),
-                seed_claude_onboarding: true,
+                seed_claude_onboarding: Some(
+                    rig.dir
+                        .path()
+                        .join("agent/.claude.json")
+                        .display()
+                        .to_string(),
+                ),
             },
         )
         .await

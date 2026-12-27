@@ -257,7 +257,7 @@ fn every_kind_has_a_request_and_a_good_answer_that_round_trip() {
     answered::<BotProvision>(&provision, &ProvisionRes { home: "/h".into() });
     let prepare = PrepareReq {
         config_dir: Some("/c".into()),
-        seed_claude_onboarding: true,
+        seed_claude_onboarding: Some("/c/.claude.json".into()),
     };
     round::<BotPrepare>(&prepare);
     answered::<BotPrepare>(&prepare, &Empty {});

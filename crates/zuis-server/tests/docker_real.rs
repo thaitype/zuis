@@ -191,6 +191,7 @@ impl Node {
         let ctx = StartContext {
             runner_token: Some(token),
             profile: Some(ProfileName::new("claude").unwrap()),
+            ..StartContext::default()
         };
         self.rt
             .start(&self.bot_ref(&b, &l, &home, boxed), &ctx)

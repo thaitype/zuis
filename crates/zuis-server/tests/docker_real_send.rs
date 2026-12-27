@@ -124,6 +124,13 @@ async fn a_bot_in_a_container_sends_to_another_bot_and_both_rows_are_in_the_log(
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("zuis-home");
     put_token(&home);
+    // A profile that names its config folder, relative to the bot's home.
+    std::fs::create_dir_all(home.join("node/config")).unwrap();
+    std::fs::write(
+        home.join("node/config/config.toml"),
+        "[profiles.rel]\nkind = \"claude-code\"\ncommand = \"CLAUDE_CONFIG_DIR=cfg claude\"\n",
+    )
+    .unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_zuisd"));
     command
         .args(["--listen", "127.0.0.1:0", "--no-start-herdr"])
@@ -149,11 +156,11 @@ async fn a_bot_in_a_container_sends_to_another_bot_and_both_rows_are_in_the_log(
         .to_owned();
     let client = client(&url, &home).await;
 
-    for name in ["alice", "bob"] {
+    for (name, profile) in [("alice", "claude"), ("bob", "claude"), ("carol", "rel")] {
         client
             .create(&CreateBot {
                 name: name.into(),
-                profile: "claude".into(),
+                profile: profile.into(),
                 home: None,
                 runtime: Some("docker".into()),
             })
@@ -166,8 +173,32 @@ async fn a_bot_in_a_container_sends_to_another_bot_and_both_rows_are_in_the_log(
         assert_eq!(started.reason, StatusReason::Ready, "{name}");
     }
 
-    // What the pane of alice's agent got: the container's values, not those of the host.
+    // The onboarding seed is in the file the agent reads: with no config folder named, that is
+    // ~/.claude.json, beside the default folder and not in it; with one named, it is in that
+    // folder.
+    let has = |container: &str, file: &str| docker(&["exec", container, "cat", file]).1;
     let alice = container_of("alice");
+    assert!(
+        has(&alice, "/home/zuis/.claude.json").contains("\"hasCompletedOnboarding\": true"),
+        "{}",
+        has(&alice, "/home/zuis/.claude.json")
+    );
+    assert!(
+        !docker(&[
+            "exec",
+            &alice,
+            "test",
+            "-e",
+            "/home/zuis/.claude/.claude.json"
+        ])
+        .0
+    );
+    let carol = container_of("carol");
+    let named = "/home/zuis/.zuis/node/bots/carol/cfg/.claude.json";
+    assert!(has(&carol, named).contains("\"hasCompletedOnboarding\": true"));
+    assert!(!docker(&["exec", &carol, "test", "-e", "/home/zuis/.claude.json"]).0);
+
+    // What the pane of alice's agent got: the container's values, not those of the host.
     let env = pane_env(&alice);
     let get = |key: &str| {
         let all: Vec<_> = env.iter().filter(|(k, _)| k == key).collect();

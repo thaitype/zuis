@@ -195,6 +195,9 @@ pub struct StartContext {
     pub profile: Option<crate::ProfileName>,
     /// New at each start, for a runtime with a runner.
     pub runner_token: Option<RunnerToken>,
+    /// Whether the profile sets the agent's config folder itself (`CLAUDE_CONFIG_DIR`). If it
+    /// does not, the agent keeps its own settings file in its home, beside the default folder.
+    pub config_explicit: bool,
 }
 
 /// What a runtime sets in the agent's environment, over what zuisd gives.

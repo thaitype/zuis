@@ -200,9 +200,11 @@ pub struct ProvisionRes {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrepareReq {
     pub config_dir: Option<String>,
-    /// Merge `hasCompletedOnboarding: true` into the agent's `.claude.json`,
-    /// keeping every other key. It sets no folder trust.
-    pub seed_claude_onboarding: bool,
+    /// The agent's `.claude.json` to merge `hasCompletedOnboarding: true` into, keeping every
+    /// other key; none for no seed. It sets no folder trust. Where it is depends on the
+    /// agent: `<config dir>/.claude.json` when the profile sets the config folder, else
+    /// `~/.claude.json`. The sender says which, and the runner writes the file it is given.
+    pub seed_claude_onboarding: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusRes {

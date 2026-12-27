@@ -219,6 +219,7 @@ fn a_token_is_never_in_its_debug_text() {
     let ctx = StartContext {
         runner_token: Some(token),
         profile: None,
+        ..StartContext::default()
     };
     assert!(!format!("{ctx:?}").contains("super-secret"));
 }

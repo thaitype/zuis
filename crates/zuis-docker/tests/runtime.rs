@@ -266,6 +266,7 @@ fn ctx() -> StartContext {
     StartContext {
         runner_token: Some(RunnerToken::new("tok-secret-value")),
         profile: Some(zuis_core::ProfileName::new("claude").unwrap()),
+        ..StartContext::default()
     }
 }
 
@@ -847,7 +848,7 @@ async fn a_credential_is_a_file_in_a_read_only_folder_never_in_the_create_body()
             .all(|r| !r.body.to_string().contains("CRED-VALUE-1"))
     );
     // The onboarding seed is asked for, since a Claude token is handed in.
-    assert!(
+    assert_eq!(
         w.link
             .prepared
             .lock()
@@ -855,7 +856,54 @@ async fn a_credential_is_a_file_in_a_read_only_folder_never_in_the_create_body()
             .last()
             .unwrap()
             .seed_claude_onboarding
+            .as_deref(),
+        Some("/home/zuis/.claude.json"),
+        "the default: beside the folder, not in it"
     );
+}
+
+#[tokio::test]
+async fn the_seed_goes_to_where_the_agent_keeps_its_settings() {
+    let w = world().await;
+    put_secret(
+        w.state.path(),
+        "claude",
+        "claude-oauth-token",
+        "CRED-VALUE-1",
+    );
+    let boxed = create(&w).await;
+    let (b, l) = (bot(), label());
+    let home = PathBuf::from("/home/zuis/.zuis/node/bots/alice");
+    // The default: the config folder is ~/.claude, its file is ~/.claude.json, and the folder
+    // is still the one the runner is told about.
+    let default = PathBuf::from("/home/zuis/.claude");
+    let explicit = PathBuf::from("/home/zuis/.zuis/node/bots/alice/cfg");
+    for (dir, config_explicit, seed) in [
+        (&default, false, "/home/zuis/.claude.json"),
+        (
+            &explicit,
+            true,
+            "/home/zuis/.zuis/node/bots/alice/cfg/.claude.json",
+        ),
+    ] {
+        let r = BotRef {
+            bot: &b,
+            label: &l,
+            engine: EngineKind("herdr"),
+            home: &home,
+            config_dir: Some(dir),
+            boxed: Some(&boxed),
+        };
+        let ctx = StartContext {
+            config_explicit,
+            ..ctx()
+        };
+        w.rt.start(&r, &ctx).await.unwrap();
+        let sent = w.link.prepared.lock().unwrap().last().unwrap().clone();
+        assert_eq!(sent.seed_claude_onboarding.as_deref(), Some(seed));
+        assert_eq!(sent.config_dir.as_deref(), dir.to_str());
+        w.rt.stop(&r).await.unwrap();
+    }
 }
 
 #[tokio::test]
@@ -865,14 +913,15 @@ async fn no_credential_means_no_secrets_mount_and_no_seed() {
     start(&w, &boxed).await.unwrap();
     let m = w.docker.model.lock().unwrap();
     assert!(!m.containers[0].spec.to_string().contains("/run/secrets"));
-    assert!(
-        !w.link
+    assert_eq!(
+        w.link
             .prepared
             .lock()
             .unwrap()
             .last()
             .unwrap()
-            .seed_claude_onboarding
+            .seed_claude_onboarding,
+        None
     );
 }
 
@@ -882,14 +931,15 @@ async fn a_grok_key_is_handed_in_but_does_not_seed_claude() {
     put_secret(w.state.path(), "claude", "xai-api-key", "XAI-VALUE");
     let boxed = create(&w).await;
     start(&w, &boxed).await.unwrap();
-    assert!(
-        !w.link
+    assert_eq!(
+        w.link
             .prepared
             .lock()
             .unwrap()
             .last()
             .unwrap()
-            .seed_claude_onboarding
+            .seed_claude_onboarding,
+        None
     );
     let (b, l) = (bot(), label());
     let home = PathBuf::from("/h");

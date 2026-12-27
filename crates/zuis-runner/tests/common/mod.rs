@@ -109,7 +109,6 @@ pub fn place() -> Place {
             bot: "bot-a".into(),
             home: home.clone(),
             hook_dir: hooks.clone(),
-            user_home: Some(root.join("user")),
             version: "0.0.0-test".into(),
         },
         engine.clone(),

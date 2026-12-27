@@ -408,7 +408,7 @@ async fn bot_prepare_seeds_the_onboarding_and_keeps_every_other_key() {
     .unwrap();
     let req = PrepareReq {
         config_dir: Some(text(&p.config)),
-        seed_claude_onboarding: true,
+        seed_claude_onboarding: Some(text(&file)),
     };
     ask::<BotPrepare>(&p, &req).await.unwrap();
     let now: serde_json::Value =
@@ -441,7 +441,7 @@ async fn bot_prepare_seeds_the_onboarding_and_keeps_every_other_key() {
     let fresh = p.dir.path().join("fresh");
     let req = PrepareReq {
         config_dir: Some(text(&fresh)),
-        seed_claude_onboarding: true,
+        seed_claude_onboarding: Some(text(&fresh.join(".claude.json"))),
     };
     ask::<BotPrepare>(&p, &req).await.unwrap();
     assert!(
@@ -454,7 +454,7 @@ async fn bot_prepare_seeds_the_onboarding_and_keeps_every_other_key() {
     std::fs::write(broken.join(".claude.json"), "[1,2]").unwrap();
     let req = PrepareReq {
         config_dir: Some(text(&broken)),
-        seed_claude_onboarding: true,
+        seed_claude_onboarding: Some(text(&broken.join(".claude.json"))),
     };
     assert_eq!(
         ask::<BotPrepare>(&p, &req).await.unwrap_err().code,
@@ -468,10 +468,43 @@ async fn bot_prepare_seeds_the_onboarding_and_keeps_every_other_key() {
     let quiet = p.dir.path().join("quiet");
     let req = PrepareReq {
         config_dir: Some(text(&quiet)),
-        seed_claude_onboarding: false,
+        seed_claude_onboarding: None,
     };
     ask::<BotPrepare>(&p, &req).await.unwrap();
     assert!(!quiet.join(".claude.json").exists());
+}
+
+#[tokio::test]
+async fn the_seed_goes_to_the_file_it_is_given_and_the_config_folder_stays_a_files_root() {
+    // The default layout: the agent's config folder is `.claude`, and its `.claude.json` is
+    // beside the folder, not in it.
+    let p = place();
+    let (folder, beside) = (
+        p.dir.path().join(".claude"),
+        p.dir.path().join(".claude.json"),
+    );
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("note"), "x").unwrap();
+    let req = PrepareReq {
+        config_dir: Some(text(&folder)),
+        seed_claude_onboarding: Some(text(&beside)),
+    };
+    ask::<BotPrepare>(&p, &req).await.unwrap();
+    assert!(
+        std::fs::read_to_string(&beside)
+            .unwrap()
+            .contains("\"hasCompletedOnboarding\": true")
+    );
+    assert!(!folder.join(".claude.json").exists(), "not in the folder");
+    let read = ReadReq {
+        path: text(&folder.join("note")),
+        offset: 0,
+        max: 5,
+    };
+    assert_eq!(
+        decode_data(&ask::<FilesRead>(&p, &read).await.unwrap().data).unwrap(),
+        b"x"
+    );
 }
 
 #[tokio::test]
@@ -492,7 +525,7 @@ async fn prepare_lets_the_files_reach_the_config_directory() {
         &p,
         &PrepareReq {
             config_dir: Some(text(&p.config)),
-            seed_claude_onboarding: false,
+            seed_claude_onboarding: None,
         },
     )
     .await
@@ -536,7 +569,7 @@ async fn session_calls_use_the_reader_of_the_agent_and_read_its_own_hook_log() {
         &p,
         &PrepareReq {
             config_dir: Some(text(&p.config)),
-            seed_claude_onboarding: false,
+            seed_claude_onboarding: None,
         },
     )
     .await

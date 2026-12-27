@@ -84,6 +84,7 @@ fn the_token_is_ignored_when_it_runs_in_a_program_of_its_own() {
     let context = StartContext {
         runner_token: Some(token),
         profile: None,
+        ..StartContext::default()
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
