@@ -28,4 +28,5 @@ user. A rule about one crate belongs in a spec. There should be few principles.
 
 ## Pointing to one from code
 
-A comment names the key, such as `// PRN-2`. A key is never reused, so the pointer stays valid.
+A comment names the key with a tag, such as `(@ref PRN-2)`, by the rules in
+[Specs](spec.md#pointing-to-one-from-code).

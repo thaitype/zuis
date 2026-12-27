@@ -18,7 +18,7 @@ stay true, and what it does not cover must be just as plain.
 - The catalog `docs/design/catalog/security-boundaries.md` lists each boundary and each guarantee,
   by its id and its claim. It names no test: a guarantee that nothing proves has `not_tested`,
   saying why.
-- A test that proves a guarantee has a line above it, `// proves <id>`, one id a line, with
+- A test that proves a guarantee has a line above it, `// @proves <id>`, one id a line, with
   ` (docker)` after the id when it proves it only in a run with Docker, so that a run without
   Docker is not taken as proof.
 - A coverage test reads the ids of the catalog and scans the tests for these lines. It fails when a

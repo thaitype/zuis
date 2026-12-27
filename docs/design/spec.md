@@ -36,6 +36,21 @@ same change as the behaviour it describes.
 
 ## Pointing to one from code
 
-A comment names the key, such as `// CORE-4`. A key is never reused, so the pointer stays valid.
-A test that proves a guarantee of a catalog names the guarantee's id in the same way, with
-`// proves <id>` above it (`PRN-15`).
+A comment names a key with a tag in its sentence, such as
+`/// A client for one zuisd (@ref API-2).` This is how code points to any design document, a
+principle as well as a spec. Each key has its own tag: `(@ref CORE-11, @ref CORE-12)`. A key is
+never reused, so the pointer stays valid.
+
+- A tag may name a draft, since a spec is a draft while its code is being built. It may not name a
+  superseded document: that document names its replacement, and the code points to the
+  replacement.
+- A test fails when a tag names a key that has no document or a superseded one, when a key stands
+  in a comment without a tag, and when a tag cannot be read. A word is a key when it starts with
+  the code of a folder of documents, so `UTF-8` and `SHA-256` are not keys.
+- A doc comment that becomes text of the public API, such as a description in
+  `api/openapi.json`, names no key: the tag stands in a plain comment beside it.
+- The schema files of the database have no tag and are not checked. A shipped file must never
+  change, not even in a comment (`SERVER-2`).
+
+A test that proves a guarantee of a catalog names the guarantee's id with `// @proves <id>` above
+it (`PRN-15`).
