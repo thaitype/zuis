@@ -288,7 +288,7 @@ fn told(container: &str) -> Vec<String> {
         .collect()
 }
 
-// proves bot-bot.tag-escaped-end-to-end (docker)
+// @proves bot-bot.tag-escaped-end-to-end (docker)
 #[tokio::test]
 async fn a_sender_tag_in_the_text_of_a_container_bot_reaches_the_other_bot_escaped() {
     if !on() {

@@ -281,7 +281,7 @@ fn upgrade(path: &str, auth: Option<&str>) -> String {
     )
 }
 
-// proves node-socket.token-required
+// @proves node-socket.token-required
 #[tokio::test]
 async fn a_request_without_a_valid_token_gets_nothing_but_the_close() {
     let r = rig().await;
@@ -319,7 +319,7 @@ async fn a_request_without_a_valid_token_gets_nothing_but_the_close() {
 }
 
 /// A credential of the API is not a token of a runner.
-// proves node-socket.credentials-apart
+// @proves node-socket.credentials-apart
 #[tokio::test]
 async fn a_credential_of_the_api_is_refused_on_this_socket() {
     let r = rig().await;
@@ -337,7 +337,7 @@ async fn a_credential_of_the_api_is_refused_on_this_socket() {
 }
 
 /// A new token is made at each start; the one of the start before is refused.
-// proves node-socket.token-voided
+// @proves node-socket.token-voided
 #[tokio::test]
 async fn the_old_token_is_refused_after_a_new_start() {
     let r = rig().await;
@@ -355,7 +355,7 @@ async fn the_old_token_is_refused_after_a_new_start() {
 }
 
 /// The token of bot a says nothing for bot b.
-// proves node-socket.one-bot-per-token
+// @proves node-socket.one-bot-per-token
 #[tokio::test]
 async fn a_hello_for_bot_b_with_the_token_of_bot_a_is_refused() {
     let r = rig().await;
@@ -523,7 +523,7 @@ async fn the_hello_is_waited_for_from_the_arm() {
     assert!(!r.hub.wait_hello(&alice, Duration::from_millis(100)).await);
 }
 
-// proves node-socket.one-bot-per-token
+// @proves node-socket.one-bot-per-token
 #[tokio::test]
 async fn a_send_of_a_bot_reaches_the_node_as_that_bot_and_not_as_another() {
     let r = rig().await;
@@ -563,7 +563,7 @@ async fn a_send_of_a_bot_reaches_the_node_as_that_bot_and_not_as_another() {
     assert_eq!(r.sends.0.lock().unwrap().len(), 1);
 }
 
-// proves node-socket.private-state
+// @proves node-socket.private-state
 #[tokio::test]
 async fn the_socket_is_for_runners_and_needs_a_private_state_folder() {
     let r = rig().await;

@@ -200,7 +200,7 @@ async fn a_send_over_unix_works_and_names_no_sender_and_no_credential() {
     assert_eq!(said["outcome"], "delivered");
 }
 
-// proves send-socket.cli-refuses
+// @proves send-socket.cli-refuses
 #[tokio::test]
 async fn every_other_command_is_refused_and_nothing_reaches_the_node() {
     let mut rig = rig().await;

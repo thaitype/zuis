@@ -25,8 +25,8 @@ fn labels() -> BTreeMap<String, String> {
     BTreeMap::from([("zuis.box".to_owned(), "zuis-test-box-aaaaaaaa".to_owned())])
 }
 
-// proves container-host.hardening
-// proves container-host.no-docker-socket
+// @proves container-host.hardening
+// @proves container-host.no-docker-socket
 #[test]
 fn hardening_fields() {
     let l = labels();
@@ -49,7 +49,7 @@ fn hardening_fields() {
     assert!(v.get("ExposedPorts").is_none());
 }
 
-// proves container-host.mounts
+// @proves container-host.mounts
 #[test]
 fn mounts_are_the_volume_and_three_folders() {
     let l = labels();
@@ -78,7 +78,7 @@ fn mounts_are_the_volume_and_three_folders() {
     assert!(!v.to_string().contains("docker.sock"));
 }
 
-// proves container-host.mounts
+// @proves container-host.mounts
 #[test]
 fn the_socket_mount_is_the_folder() {
     let l = labels();
@@ -94,7 +94,7 @@ fn the_socket_mount_is_the_folder() {
     assert!(env.contains(&"ZUIS_BOT=alice"));
 }
 
-// proves container-host.no-docker-socket
+// @proves container-host.no-docker-socket
 #[test]
 fn the_docker_socket_is_never_mounted() {
     let l = labels();
@@ -109,7 +109,7 @@ fn the_docker_socket_is_never_mounted() {
     assert!(matches!(container_spec(&p), Err(SpecError::NotAbsolute(_))));
 }
 
-// proves container-host.environment
+// @proves container-host.environment
 #[test]
 fn no_credential_or_token_in_the_spec() {
     let l = labels();
@@ -153,7 +153,7 @@ fn runtime_name_is_passed_as_given() {
     );
 }
 
-// proves container-host.modes
+// @proves container-host.modes
 #[test]
 fn mount_modes_are_private_only_when_the_user_is_certainly_ours() {
     use UserNamespace::*;

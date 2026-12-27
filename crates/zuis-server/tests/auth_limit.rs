@@ -89,7 +89,7 @@ fn without_a_cap_the_wait_after_a_wrong_secret_stays() {
     assert_eq!(a.take("c", now).unwrap_err(), secs(1));
 }
 
-// proves api.tries
+// @proves api.tries
 #[test]
 fn names_made_up_do_not_push_out_the_wait_of_the_password_or_of_a_client() {
     for name in [PASSWORD, "local"] {

@@ -79,7 +79,7 @@ fn tighten_leaves_the_folder_of_another_user_alone() {
     assert_eq!(mode(&state), 0o755);
 }
 
-// proves container-host.modes
+// @proves container-host.modes
 #[tokio::test]
 async fn a_state_folder_open_to_others_is_tightened_and_zuisd_starts_with_the_socket() {
     let dir = tempfile::tempdir().unwrap();

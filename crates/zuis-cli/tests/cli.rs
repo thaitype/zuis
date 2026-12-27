@@ -1897,7 +1897,7 @@ async fn the_request_that_is_tried_again_carries_the_new_token() {
     assert_ne!(code, Some(1), "{lines:?}");
 }
 
-// proves local.says-so
+// @proves local.says-so
 #[tokio::test]
 async fn t45_create_for_a_local_bot_warns_on_standard_error_and_still_creates() {
     let s = serve().await;

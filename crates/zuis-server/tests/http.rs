@@ -328,7 +328,7 @@ async fn t10_with_auth_on_every_host_is_served_and_the_credential_decides() {
 }
 
 /// The token a runner proves itself with opens nothing of the API.
-// proves node-socket.credentials-apart
+// @proves node-socket.credentials-apart
 #[tokio::test]
 async fn a_token_of_a_runner_is_refused_on_the_api() {
     use zuis_core::RunnerTokens;
@@ -357,7 +357,7 @@ async fn a_token_of_a_runner_is_refused_on_the_api() {
     assert_eq!(status, StatusCode::OK);
 }
 
-// proves send-socket.bad-recipient
+// @proves send-socket.bad-recipient
 #[tokio::test]
 async fn a_send_of_a_runner_to_a_name_that_is_not_one_is_refused() {
     let s = serve().await;
@@ -1194,7 +1194,7 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
-// proves api.credential
+// @proves api.credential
 #[tokio::test]
 async fn t30_every_route_needs_a_credential_except_the_public_ones() {
     let files = [("index.html", "<p>page</p>")];
@@ -2210,7 +2210,7 @@ async fn t40_five_wrong_tries_void_the_code() {
     );
 }
 
-// proves api.csrf
+// @proves api.csrf
 #[tokio::test]
 async fn t40_a_session_reads_and_a_write_needs_the_csrf_value_and_an_own_origin() {
     let s = serve().await;
