@@ -33,7 +33,7 @@ Put the agent programs you want in an image of your own. For example:
 
 ```dockerfile
 FROM zuis-runtime-base:0.7.0
-USER zuis
+USER 1000:1000
 RUN curl -fsSL https://claude.ai/install.sh | bash
 RUN curl -fsSL https://x.ai/cli/unified/install.sh | bash
 ```
@@ -41,6 +41,9 @@ RUN curl -fsSL https://x.ai/cli/unified/install.sh | bash
 ```sh
 docker build -t my-zuis-agents:1 .
 ```
+
+`USER 1000:1000` is the base image's own user. Give the user of your image as a number: zuis
+then knows the uid of the agent from the image alone, which is the safest choice.
 
 The install scripts put the programs in `/home/zuis/.local/bin`, which is first on the `PATH` of
 the image. Install only what you use, and read what an install script does before you pipe it to a
