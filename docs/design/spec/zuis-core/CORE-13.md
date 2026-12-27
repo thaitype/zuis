@@ -47,5 +47,6 @@ The runtime owns the path of the hook log: it gives it as a path in the runtime 
 is launched (`hook_log_dir`), and the kind puts that path in the hook command. The kind does not
 build it, so the hook log is never left where the node does not read.
 
-The hook log is emptied before each start. When the bot is removed, the Local runtime removes its
-hook log; a `docker` bot's stays in its volume, which is kept.
+The hook log's folder is `0700` and the file `0600`, in every runtime. It is emptied before each
+start. When the bot is removed, the Local runtime removes its hook log; a `docker` bot's stays in
+its volume, which is kept.

@@ -83,7 +83,7 @@ its own environment, or start Herdr yourself with that `PATH`.
 > `ZUIS_CLIENT_ID` and `ZUIS_CLIENT_SECRET_FILE`. The web UI asks for a password: the first time, with
 > the setup code that `zuisd` prints to standard error when it starts, and `zuis auth setup-code`
 > makes a new one.
-> With an identity provider (`ZUIS_AUTH_OIDC_ISSUER` and the variables of `SERVER-3`) the web UI also
+> With an identity provider (`ZUIS_AUTH_OIDC_ISSUER` and the variables of `SERVER-9`) the web UI also
 > offers single sign-on, and `zuis` can get its token from the provider (`ZUIS_CLIENT_ISSUER=oidc`).
 > `ZUIS_AUTH_LOCAL=false` leaves the provider as the only way in.
 > `ZUIS_AUTH=false` turns auth off, only on a loopback address, and `zuisd` warns at every start.

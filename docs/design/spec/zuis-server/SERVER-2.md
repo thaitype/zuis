@@ -24,7 +24,7 @@ The table `profiles` has one row per stored profile, as the user wrote it (`CORE
 is a name, not a reference, because built-in and config profiles have no row.
 
 The tables `instance_password`, `machine_clients`, `web_sessions` and `audit_log` hold auth
-(`SERVER-5`). `instance_password` has one row at most. A client's secret and a session's cookie
+(`SERVER-5`, `SERVER-8`). `instance_password` has one row at most. A client's secret and a session's cookie
 value are stored only as their sha256, the password only as an argon2id hash. No code changes or
 removes a row of `audit_log`.
 

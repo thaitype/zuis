@@ -18,4 +18,5 @@ succeed.
 One case overrides the table: keys that may have arrived are `engine_failed` with `retry_safe`
 false.
 
-The HTTP status of each code is in `SERVER-1`. The auth codes are in `SERVER-5`.
+The HTTP status of each code is in `SERVER-1`. The auth codes are in `SERVER-5`, `SERVER-7` (OIDC)
+and `SERVER-8` (sessions and tries).

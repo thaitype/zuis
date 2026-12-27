@@ -21,7 +21,7 @@ follows: [PRN-12, PRN-13]
 - **Tokens and credentials**: read-only files in the container's own folders on the node, so that
   no container sees another bot's token or credential. Neither is ever in the environment Docker
   is given (`RUNNER-1`, `DOCKER-3`).
-- **A tmpfs at `/run/zuis`**, owned by the image's user, holds the sockets of the runner and of
+- **A tmpfs at `/run/zuis`**, owned by the image's user, mode `0700`, holds the sockets of the runner and of
   Herdr, outside the volume.
 - **The runner's environment** names the node, its token file, the bot and `ZUIS_HOME`, and no
   credential (`RUNNER-1`). The bot's `zuis` gets `ZUIS_URL` naming the runner's socket, for sends

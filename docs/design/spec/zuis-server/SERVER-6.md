@@ -18,16 +18,11 @@ before, and it still never holds text (`SERVER-5`).
 There is one row per message, written when its state is known. A write to the log that fails is
 logged, and the delivery goes on as if it had not been tried.
 
-| Column | Holds |
-| --- | --- |
-| `id` | `AUTOINCREMENT`, never reused; there may be gaps |
-| `ts` | the time in UTC, RFC 3339 with 9 decimals, such as `2026-12-25T10:00:00.000000000Z` |
-| `via`, `actor` | the sender, as in `audit_log` (`SERVER-5`) |
-| `from_bot` | the bot name the sender gave, or none |
-| `bot` | the bot's name |
-| `text` | the text after cleaning (`CORE-4`), without the sender tag |
-| `state` | what became of it |
-| `error` | the error code of a `failed` message, else none |
+A row holds the sender (`via` and `actor`, as in `audit_log`, `SERVER-5`, and `from_bot`), the
+bot, the text, its `state` and, for a `failed` one, the error code. Its `id` is never reused, though
+there may be gaps. Its `ts` is the time in UTC, RFC 3339 with 9 decimals, such as
+`2026-12-25T10:00:00.000000000Z`. The text is stored after cleaning (`CORE-4`), without the sender
+tag.
 
 | State | Means |
 | --- | --- |

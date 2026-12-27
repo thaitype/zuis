@@ -8,13 +8,8 @@ follows: [PRN-8, PRN-11]
 `description`, `model` and `permission_mode`. A table with the name of a built-in profile replaces
 it. A missing file is fine. An unknown field or a bad profile stops zuisd. The file is read once.
 
-| Flag | Default |
-| --- | --- |
-| `--listen` | `127.0.0.1:7420` |
-| `--herdr-session` | `default` |
-| `--herdr-socket` | none |
-| `--no-start-herdr` | off |
-| `--max-message` | 32 KiB, at most 512 KiB |
+The flags are those of `zuisd --help`. `--listen` is a loopback address by default,
+`127.0.0.1:7420` (`PRN-8`), and `--max-message` is 32 KiB by default, at most 512 KiB.
 
 Two more variables, read once:
 

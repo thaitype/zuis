@@ -28,8 +28,8 @@ client file are there too, mode 0600, in a directory of mode 0700 (`SERVER-5`).
 
 The folder of a bot's hook log comes from its runtime (`CORE-13`). For the local runtime the hook log
 is `sessions/<pane label>.jsonl` in `node/state/`: the directory has mode 0700 and the file 0600;
-a `docker` bot's is in its container (`DOCKER-1`). It is emptied at each start, and the runtime
-removes it when the bot is removed (`CORE-6`).
+a `docker` bot's is in its container (`DOCKER-1`). It is emptied at each start, and the Local
+runtime removes it when the bot is removed (`CORE-6`).
 
 ## Start-up and shutdown
 
