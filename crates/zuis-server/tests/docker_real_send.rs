@@ -1,0 +1,230 @@
+//! The real `zuisd` with a real Docker: a bot in a container sends to another bot with the
+//! `zuis` of the image, in the environment its own pane has. Off unless `ZUIS_TEST_DOCKER=1`.
+//! Only containers and volumes named `zuis-test-send-...` are made, and they are removed.
+//!
+//! - `ZUIS_TEST_IMAGE`: the test image (base + fake agent).
+
+use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+
+use zuis_api::{Client, CreateBot, LogsQuery, SendOutcome, StartBot, StatusReason};
+
+const PREFIX: &str = "zuis-test-send-";
+
+fn on() -> bool {
+    std::env::var("ZUIS_TEST_DOCKER").is_ok_and(|v| v == "1")
+}
+
+fn docker(args: &[&str]) -> (bool, String) {
+    let out = Command::new("docker").args(args).output().expect("docker");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), text)
+}
+
+/// Stops `zuisd`, then removes what the test made, by the prefix, also when it fails.
+struct Clean(Option<Child>);
+
+impl Drop for Clean {
+    fn drop(&mut self) {
+        if let Some(zuisd) = self.0.as_mut() {
+            let _ = zuisd.kill();
+            let _ = zuisd.wait();
+        }
+        let (_, names) = docker(&["ps", "-a", "--format", "{{.Names}}"]);
+        for name in names.lines().filter(|n| n.starts_with(PREFIX)) {
+            docker(&["rm", "-f", name]);
+        }
+        let (_, vols) = docker(&["volume", "ls", "--format", "{{.Name}}"]);
+        for name in vols.lines().filter(|n| n.starts_with(PREFIX)) {
+            docker(&["volume", "rm", "-f", name]);
+        }
+    }
+}
+
+fn put_token(home: &Path) {
+    let dir = home.join("node/state/secrets/claude");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("claude-oauth-token");
+    std::fs::write(&file, "REAL-SEND-TEST-VALUE").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// A client of the zuisd at `url`, with the token its client file gives.
+async fn client(url: &str, home: &Path) -> Client {
+    let file = std::fs::read_to_string(home.join("node/state/client")).expect("client file");
+    let part = |key: &str| {
+        let prefix = format!("{key}=");
+        file.lines()
+            .find_map(|l| l.strip_prefix(&prefix))
+            .expect(key)
+            .to_owned()
+    };
+    let form = format!(
+        "grant_type=client_credentials&client_id={}&client_secret={}",
+        part("client_id"),
+        part("client_secret")
+    );
+    let answer = zuis_api::tls::client()
+        .post(format!("{url}/v1/auth/token"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(form)
+        .send()
+        .await
+        .expect("token");
+    let body: serde_json::Value = answer.json().await.expect("json");
+    let token = body["access_token"].as_str().expect("token").to_owned();
+    Client::new(url).expect("client").with_bearer(token)
+}
+
+/// The container of a bot: the one whose own environment names it.
+fn container_of(bot: &str) -> String {
+    let (_, names) = docker(&["ps", "--format", "{{.Names}}"]);
+    names
+        .lines()
+        .filter(|n| n.starts_with(PREFIX))
+        .find(|n| {
+            let (_, env) = docker(&[
+                "inspect",
+                "-f",
+                "{{range .Config.Env}}{{println .}}{{end}}",
+                n,
+            ]);
+            env.lines().any(|l| l == format!("ZUIS_BOT={bot}"))
+        })
+        .unwrap_or_else(|| panic!("no container of {bot}"))
+        .to_owned()
+}
+
+/// The environment of the agent's own process in the container, as its pane gave it.
+fn pane_env(container: &str) -> Vec<(String, String)> {
+    let script = "for p in /proc/[0-9]*; do \
+        if tr '\\0' ' ' < $p/cmdline 2>/dev/null | grep -q 'bin/[c]laude'; then \
+        tr '\\0' '\\n' < $p/environ; fi; done";
+    let (ok, out) = docker(&["exec", container, "sh", "-c", script]);
+    assert!(ok, "{out}");
+    out.lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_bot_in_a_container_sends_to_another_bot_and_both_rows_are_in_the_log() {
+    if !on() {
+        return;
+    }
+    let image = std::env::var("ZUIS_TEST_IMAGE").expect("ZUIS_TEST_IMAGE names a zuis-test- image");
+    let mut clean = Clean(None);
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("zuis-home");
+    put_token(&home);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zuisd"));
+    command
+        .args(["--listen", "127.0.0.1:0", "--no-start-herdr"])
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("HOME", dir.path())
+        .env("ZUIS_HOME", &home)
+        .env("ZUIS_DOCKER_IMAGE", &image)
+        .env("ZUIS_DOCKER_PREFIX", PREFIX)
+        .stdout(Stdio::piped());
+    if let Ok(host) = std::env::var("DOCKER_HOST") {
+        command.env("DOCKER_HOST", host);
+    }
+    clean.0 = Some(command.spawn().expect("zuisd"));
+    let mut line = String::new();
+    BufReader::new(clean.0.as_mut().unwrap().stdout.take().unwrap())
+        .read_line(&mut line)
+        .expect("line");
+    let url = line
+        .trim()
+        .strip_prefix("zuisd listening on ")
+        .expect("url")
+        .to_owned();
+    let client = client(&url, &home).await;
+
+    for name in ["alice", "bob"] {
+        client
+            .create(&CreateBot {
+                name: name.into(),
+                profile: "claude".into(),
+                home: None,
+                runtime: Some("docker".into()),
+            })
+            .await
+            .expect("create");
+        let started = client
+            .start(name, &StartBot::default())
+            .await
+            .expect("start");
+        assert_eq!(started.reason, StatusReason::Ready, "{name}");
+    }
+
+    // What the pane of alice's agent got: the container's values, not those of the host.
+    let alice = container_of("alice");
+    let env = pane_env(&alice);
+    let get = |key: &str| {
+        let all: Vec<_> = env.iter().filter(|(k, _)| k == key).collect();
+        assert_eq!(
+            all.len(),
+            1,
+            "{key} once: {:?}",
+            env.iter().map(|(k, _)| k).collect::<Vec<_>>()
+        );
+        all[0].1.clone()
+    };
+    assert_eq!(get("ZUIS_URL"), "unix:/run/zuis/runner.sock");
+    assert_eq!(get("ZUIS_HOME"), "/home/zuis/.zuis");
+    assert_eq!(get("ZUIS_BOT"), "alice");
+
+    // The `zuis` of the image, in that environment, sends to the other bot.
+    let (ok, out) = docker(&[
+        "exec",
+        "-e",
+        &format!("ZUIS_URL={}", get("ZUIS_URL")),
+        "-e",
+        &format!("ZUIS_HOME={}", get("ZUIS_HOME")),
+        "-e",
+        "ZUIS_BOT=alice",
+        &alice,
+        "zuis",
+        "send",
+        "bob",
+        "hello from alice",
+    ]);
+    assert!(ok, "zuis send in the container: {out}");
+
+    // The row of that send, and the row of a send from outside to alice.
+    let sent = client
+        .send("alice", "hello from outside")
+        .await
+        .expect("send");
+    assert_eq!(sent.outcome, SendOutcome::Delivered);
+    let page = client.logs(&LogsQuery::default()).await.expect("logs");
+    let row = |bot: &str, from: Option<&str>, text: &str| {
+        page.entries.iter().any(|e| {
+            e.bot == bot
+                && e.from_bot.as_deref() == from
+                && e.text.contains(text)
+                && e.state == "delivered"
+        })
+    };
+    assert!(
+        row("bob", Some("alice"), "hello from alice"),
+        "{:?}",
+        page.entries
+    );
+    assert!(
+        row("alice", None, "hello from outside"),
+        "{:?}",
+        page.entries
+    );
+    let screen = client.screen("bob", 50).await.expect("screen");
+    assert!(screen.text.contains("hello from alice"), "{}", screen.text);
+}
