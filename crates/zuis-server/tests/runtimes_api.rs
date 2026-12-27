@@ -1,7 +1,6 @@
-//! What the API says of where a bot runs (CORE-6, CORE-11, CORE-12): the runtime of a bot, the
-//! list of runtimes, and the codes of a runtime that is not there or cannot be
-//! used. The `docker` runtime here is a stand-in that cannot be used and, when
-//! it can, keeps a volume.
+//! What the API says of where a bot runs (@ref CORE-6, @ref CORE-11, @ref CORE-12): the runtime of
+//! a bot, the list of runtimes, and the codes of a runtime that is not there or cannot be used. The
+//! `docker` runtime here is a stand-in that cannot be used and, when it can, keeps a volume.
 
 #[path = "../../zuis-core/tests/support/mod.rs"]
 mod support;

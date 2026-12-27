@@ -1,4 +1,4 @@
-//! Where a bot runs (CORE-11): the lifecycle of the place, and the terminal, the
+//! Where a bot runs (@ref CORE-11): the lifecycle of the place, and the terminal, the
 //! files and the readers of the agent's files that go with it.
 
 use std::path::{Path, PathBuf};
@@ -43,7 +43,7 @@ impl std::fmt::Display for RuntimeName {
     }
 }
 
-/// What a runtime says of the place a bot runs in. It only reads (CORE-11).
+/// What a runtime says of the place a bot runs in. It only reads (@ref CORE-11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeStatus {
     Running,
@@ -54,7 +54,7 @@ pub enum RuntimeStatus {
     Unavailable,
 }
 
-/// What a gone bot is missing (CORE-11).
+/// What a gone bot is missing (@ref CORE-11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Missing {
     Volume,
@@ -106,7 +106,7 @@ impl From<Leftover> for Removal {
     }
 }
 
-/// Whether the agent's user is mapped away from the host's users (CORE-12).
+/// Whether the agent's user is mapped away from the host's users (@ref CORE-12).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserNamespace {
     None,
@@ -152,7 +152,7 @@ impl std::fmt::Debug for RunnerToken {
     }
 }
 
-/// Where the tokens of runners are made and kept (RUNNER-1). Only a hash is
+/// Where the tokens of runners are made and kept (@ref RUNNER-1). Only a hash is
 /// kept, so a token cannot be read back.
 #[async_trait]
 pub trait RunnerTokens: Send + Sync {
@@ -251,7 +251,7 @@ pub trait Runtime: Send + Sync {
         Availability::Available
     }
     /// Whether the bot runs behind a runner, which proves itself with a token made at each
-    /// start (RUNNER-1).
+    /// start (@ref RUNNER-1).
     fn has_runner(&self) -> bool {
         false
     }
@@ -276,7 +276,7 @@ pub trait Runtime: Send + Sync {
     async fn provision(&self, new: &NewBot<'_>) -> Result<Provisioned, CoreError>;
     /// Makes the place the agent runs in ready.
     async fn start(&self, bot: &BotRef<'_>, ctx: &StartContext) -> Result<(), CoreError>;
-    /// After the agent was stopped as CORE-6 says: the place it ran in.
+    /// After the agent was stopped as @ref CORE-6 says: the place it ran in.
     async fn stop(&self, bot: &BotRef<'_>) -> Result<(), CoreError>;
     /// Forgets the bot: what was made for it is let go, except its home. A note
     /// says what was left behind.

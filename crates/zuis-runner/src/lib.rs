@@ -1,5 +1,5 @@
 //! The runner: the program inside a runtime that gives zuisd a bot's terminal
-//! and files (RUNNER-1).
+//! and files (@ref RUNNER-1).
 
 pub mod config;
 pub mod dispatcher;

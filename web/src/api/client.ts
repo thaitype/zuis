@@ -32,7 +32,7 @@ export const EVERYTHING: Served = { events: false }
 export const ZUISD: Served = { events: true }
 
 export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYTHING) {
-  // The CSRF value of the session (SERVER-8): in memory only, and sent with every write.
+  // The CSRF value of the session (@ref SERVER-8): in memory only, and sent with every write.
   let csrf: string | null = null
   const send: Fetch = (request) => {
     // zuisd refuses a POST that is not labelled as JSON, with or without a body.
@@ -111,7 +111,7 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
           params: { ...at(name), query: { format: 'ansi', source: lines ? 'recent' : 'visible', lines } },
         }),
       ),
-    /** A page of the send log (SERVER-6). A wrong `epoch` is refused with `logs_reset`. */
+    /** A page of the send log (@ref SERVER-6). A wrong `epoch` is refused with `logs_reset`. */
     logs: (query: LogsQuery) => unwrap<LogPage>(client.GET('/v1/logs', { params: { query } })),
     profiles: async () => (await unwrap(client.GET('/v1/profiles'))).items,
 

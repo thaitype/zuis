@@ -1,5 +1,5 @@
 //! One JSON line per request and per answer, on a new connection each time.
-//! Herdr promises no compatibility, so unknown fields are ignored (HERDR-1).
+//! Herdr promises no compatibility, so unknown fields are ignored (@ref HERDR-1).
 
 use std::io::ErrorKind;
 use std::path::Path;

@@ -1,4 +1,4 @@
-//! What a start of Claude Code is given (CLAUDE-1, CLI-4).
+//! What a start of Claude Code is given (@ref CLAUDE-1, @ref CLI-4).
 
 use std::io::Write;
 use std::process::{Command, Stdio};

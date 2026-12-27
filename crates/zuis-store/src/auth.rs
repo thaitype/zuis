@@ -1,4 +1,4 @@
-//! The four auth tables (SERVER-2, SERVER-5, SERVER-8). Storage only: nothing here
+//! The four auth tables (@ref SERVER-2, @ref SERVER-5, @ref SERVER-8). Storage only: nothing here
 //! decides who may do what.
 //!
 //! A client's secret and a session's cookie value come in as the secret and

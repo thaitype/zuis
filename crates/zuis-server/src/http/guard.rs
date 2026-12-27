@@ -1,4 +1,4 @@
-//! What a request must pass before any handler sees it (SERVER-1). With no auth,
+//! What a request must pass before any handler sees it (@ref SERVER-1). With no auth,
 //! these keep a web page open on the same machine from driving the bots.
 
 use std::net::IpAddr;
@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use super::App;
 use super::error::Failure;
 
-/// Which `Host` headers are served (SERVER-1). With auth off, a page that points
+/// Which `Host` headers are served (@ref SERVER-1). With auth off, a page that points
 /// its own name at this machine (DNS rebinding) would send that name, so only
 /// `localhost` and loopback addresses on the served port are accepted. With auth
 /// on, every `Host` is accepted and the credential decides. `ZUIS_PUBLIC_URL`
@@ -105,7 +105,7 @@ fn is_form(value: &str) -> bool {
         .eq_ignore_ascii_case("application/x-www-form-urlencoded")
 }
 
-/// The routes that need no credential (SERVER-1): the web UI's files, the API
+/// The routes that need no credential (@ref SERVER-1): the web UI's files, the API
 /// document, and the few that hand out credentials or say how to get one.
 fn public(method: &Method, path: &str) -> bool {
     if path != "/v1" && !path.starts_with("/v1/") {
@@ -204,7 +204,7 @@ fn csrf_failed(message: &str) -> Failure {
 }
 
 /// A write made with the session cookie: the CSRF value of the session in
-/// `X-Zuis-CSRF`, and an `Origin` of zuisd's own (SERVER-8).
+/// `X-Zuis-CSRF`, and an `Origin` of zuisd's own (@ref SERVER-8).
 fn csrf(app: &App, headers: &HeaderMap, expected: &str) -> Result<(), Failure> {
     if !own_origin(headers, app.public_url.as_deref(), true) {
         return Err(csrf_failed(

@@ -1,5 +1,5 @@
 //! The agent provider for agents in a terminal. Every write checks the pane
-//! first: text typed after an agent has gone is run by the shell (PRN-2). What
+//! first: text typed after an agent has gone is run by the shell (@ref PRN-2). What
 //! is typed goes through `typing`, and what the screen says is read in `state`.
 
 use std::path::{Path, PathBuf};
@@ -34,7 +34,7 @@ use crate::runtime::{
 use crate::status::{Delivery, SendOutcome, StatusReason};
 use crate::transcript::{SessionSummary, Transcript, TranscriptStamp, Window};
 
-/// The variable that names the bot to the program inside it (CORE-8).
+/// The variable that names the bot to the program inside it (@ref CORE-8).
 pub const ZUIS_BOT: &str = "ZUIS_BOT";
 
 #[derive(Debug, Clone, Copy)]
@@ -75,7 +75,7 @@ pub struct TerminalAgent {
     kinds: KindTable,
     timing: Timing,
     host: Host,
-    /// Variables every start sets unless the profile sets them (CORE-8).
+    /// Variables every start sets unless the profile sets them (@ref CORE-8).
     defaults: Vec<(String, String)>,
     /// The resolved home of each bot, read once: a home does not move.
     real_homes: std::sync::Mutex<std::collections::HashMap<BotName, (PathBuf, PathBuf)>>,
@@ -308,7 +308,7 @@ impl TerminalAgent {
             .ok()?
     }
 
-    /// Never answers a question the agent asks (PRN-3).
+    /// Never answers a question the agent asks (@ref PRN-3).
     async fn wait_for_start(
         &self,
         engine: &Arc<dyn TerminalEngine>,
@@ -560,7 +560,7 @@ impl AgentProvider for TerminalAgent {
             bot: binding.bot.as_str(),
         })?;
         let (mut argv, mut env, agent_session) = (launch.argv, launch.env, launch.session);
-        // So that the CLI the agent runs names the bot it runs in (CORE-8).
+        // So that the CLI the agent runs names the bot it runs in (@ref CORE-8).
         env.retain(|(key, _)| key != ZUIS_BOT);
         env.insert(0, (ZUIS_BOT.to_owned(), binding.bot.to_string()));
         for (key, value) in &self.defaults {
@@ -948,7 +948,7 @@ impl AgentProvider for TerminalAgent {
         self.check_message(text)?;
         let cleaned = clean_text(text);
         let found = self.pane(&engine, &terminal.label).await?;
-        // After the gate and the cleaning, and not counted in the size (CORE-4).
+        // After the gate and the cleaning, and not counted in the size (@ref CORE-4).
         let refuse = |code, why: &str| Err(CoreError::new(code, format!("{}: {why}", binding.bot)));
         match state::bot_state(
             &engine,
@@ -975,7 +975,7 @@ impl AgentProvider for TerminalAgent {
         .await
         {
             Ok(()) => (SendOutcome::Delivered, None),
-            // Never sent again from here: the text may already be there (PRN-5).
+            // Never sent again from here: the text may already be there (@ref PRN-5).
             Err(e @ (EngineError::Timeout | EngineError::Lost)) => {
                 (SendOutcome::Uncertain, Some(e.to_string()))
             }
@@ -1071,7 +1071,7 @@ impl TerminalControl for TerminalAgent {
             .map_err(engine_error)
     }
 
-    /// No check of the hint: keys are how a person answers a dialog (CORE-5).
+    /// No check of the hint: keys are how a person answers a dialog (@ref CORE-5).
     async fn send_keys(
         &self,
         binding: &Binding,

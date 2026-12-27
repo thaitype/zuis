@@ -1,5 +1,5 @@
 //! The calls, one type for each kind, with the body of its request and the
-//! body of its good answer. They are the bodies of RUNNER-1.
+//! body of its good answer. They are the bodies of @ref RUNNER-1.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

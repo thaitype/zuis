@@ -127,7 +127,7 @@ pub enum DbError {
     Busy,
     #[error("constraint failed: {0}")]
     Constraint(String),
-    /// The file holds something other than the schema of this build (SERVER-2).
+    /// The file holds something other than the schema of this build (@ref SERVER-2).
     #[error("{0}")]
     Schema(String),
     #[error("column {0}")]

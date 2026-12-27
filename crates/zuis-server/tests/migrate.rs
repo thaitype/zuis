@@ -1,4 +1,4 @@
-//! Moving the files of 0.5 into `ZUIS_HOME` (SERVER-10). Everything is under a
+//! Moving the files of 0.5 into `ZUIS_HOME` (@ref SERVER-10). Everything is under a
 //! temporary directory; no real directory of the user is read.
 
 use std::fs::{self, File};

@@ -38,17 +38,17 @@ pub enum ErrorCode {
     StartFailed,
     ContinueFailed,
     StartTimeout,
-    /// The place a bot ran in was removed outside zuis (CORE-11).
+    /// The place a bot ran in was removed outside zuis (@ref CORE-11).
     RuntimeGone,
     /// The runtime cannot be used now, such as Docker that does not answer.
     RuntimeUnavailable,
     /// No runtime of that name.
     RuntimeUnknown,
-    /// No credential, or one that does not hold (SERVER-5).
+    /// No credential, or one that does not hold (@ref SERVER-5).
     Unauthenticated,
     /// The client name or secret of a token request is wrong, or the client is off.
     InvalidClient,
-    /// A browser that has no session, while no password is set (SERVER-5).
+    /// A browser that has no session, while no password is set (@ref SERVER-5).
     SetupNeeded,
     /// A write made with the session cookie that lacks the CSRF value or an
     /// `Origin` of zuisd's own.
@@ -59,9 +59,9 @@ pub enum ErrorCode {
     SetupDone,
     /// The identity provider refused or sent something that does not check.
     OidcFailed,
-    /// The identity provider does not answer (SERVER-7).
+    /// The identity provider does not answer (@ref SERVER-7).
     IdpUnavailable,
-    /// Too many tries of a secret (SERVER-8).
+    /// Too many tries of a secret (@ref SERVER-8).
     TooManyAttempts,
     /// A client of that name is there already.
     ClientExists,
@@ -70,7 +70,7 @@ pub enum ErrorCode {
     ClientInUse,
     /// The home of a bot would hold, or lie inside, what zuisd keeps secret.
     HomeNotAllowed,
-    /// The reader holds the id of another send log (SERVER-6).
+    /// The reader holds the id of another send log (@ref SERVER-6).
     LogsReset,
     Internal,
 }
@@ -133,7 +133,7 @@ impl ErrorCode {
         }
     }
 
-    /// Whether the same request can be sent again without doing harm (CORE-7).
+    /// Whether the same request can be sent again without doing harm (@ref CORE-7).
     pub fn retry_safe(self) -> bool {
         matches!(
             self,

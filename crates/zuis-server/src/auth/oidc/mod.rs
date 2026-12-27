@@ -1,4 +1,4 @@
-//! OIDC (SERVER-7): the login of a browser through an identity provider, and
+//! OIDC (@ref SERVER-7): the login of a browser through an identity provider, and
 //! the bearer tokens that the provider issues to machines.
 
 pub mod idp;
@@ -129,7 +129,7 @@ impl Auth {
         Some((discovery.token_endpoint, oidc.idp.settings.audience.clone()))
     }
 
-    /// Begins a login (SERVER-7): the address of the provider to send the
+    /// Begins a login (@ref SERVER-7): the address of the provider to send the
     /// browser to.
     pub fn oidc_start(&self, return_to: Option<&str>) -> Result<Started, CoreError> {
         let oidc = self

@@ -1,5 +1,5 @@
 //! The layer every kind of bot shares. It knows bots, profiles, locks and
-//! limits, and nothing about where an agent runs (CORE-1).
+//! limits, and nothing about where an agent runs (@ref CORE-1).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -78,7 +78,7 @@ impl Core {
     }
 
     /// Gives the send log that each message after step 2 of the gate is
-    /// recorded in (SERVER-6).
+    /// recorded in (@ref SERVER-6).
     pub fn with_send_log(mut self, log: Arc<dyn SendLog>) -> Self {
         self.send_log = Some(log);
         self
@@ -386,7 +386,7 @@ impl Core {
         Ok(CommandOutput::ProfileRemoved)
     }
 
-    // Start, stop and remove: CORE-6.
+    // Start, stop and remove: @ref CORE-6.
     async fn start(
         &self,
         context: &Context,
@@ -568,7 +568,7 @@ impl Core {
         Ok(CommandOutput::KeysSent)
     }
 
-    // The order of the checks: CORE-4.
+    // The order of the checks: @ref CORE-4.
     async fn send(
         &self,
         context: &Context,
@@ -597,7 +597,7 @@ impl Core {
         self.deliver(&binding, text, from_bot).await
     }
 
-    /// Writes the row of a message whose fate is known (SERVER-6). The log
+    /// Writes the row of a message whose fate is known (@ref SERVER-6). The log
     /// reports its own failure, and nothing here depends on it.
     async fn record_send(
         &self,
@@ -611,7 +611,7 @@ impl Core {
             return;
         };
         let (via, actor) = match &context.caller {
-            // Nobody proved anything: auth is off (SERVER-5).
+            // Nobody proved anything: auth is off (@ref SERVER-5).
             Caller::Local => ("none".to_owned(), None),
             Caller::Client { via, actor } => (via.clone(), actor.clone()),
         };
@@ -672,7 +672,7 @@ impl Core {
         })
     }
 
-    // CORE-5.
+    // @ref CORE-5.
     async fn send_keys(
         &self,
         bot: BotName,
@@ -729,7 +729,7 @@ impl Core {
         Ok(CommandOutput::KeysSent)
     }
 
-    // CORE-5. Not a message: the send gate is not asked.
+    // @ref CORE-5. Not a message: the send gate is not asked.
     async fn resize(&self, bot: BotName, size: PaneSize) -> Result<CommandOutput, CoreError> {
         let (cols, rows) = (PANE_COLS, PANE_ROWS);
         if !cols.contains(&size.cols) || !rows.contains(&size.rows) {

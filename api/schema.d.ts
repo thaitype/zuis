@@ -637,7 +637,7 @@ export interface components {
         };
         /**
          * @description How to authenticate to this zuisd (`GET /v1/auth/status`). Open on the same
-         *     terms as the status of a bot (API-1): a client keeps a way it does not know.
+         *     terms as the status of a bot: a client keeps a way it does not know.
          */
         AuthStatus: {
             /** @description `false` when auth is off and no route needs a credential. */
@@ -802,7 +802,7 @@ export interface components {
         KeyText: {
             text: string;
         };
-        /** @description One row of the send log (SERVER-6). */
+        /** @description One row of the send log. */
         LogEntry: {
             actor?: string | null;
             bot: string;

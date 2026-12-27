@@ -1,4 +1,5 @@
-//! The Local runtime: what it makes, keeps, hands out and removes (CORE-11, CORE-12, CORE-13).
+//! The Local runtime: what it makes, keeps, hands out and removes (@ref CORE-11, @ref CORE-12,
+//! @ref CORE-13).
 
 #[path = "../../zuis-core/tests/support/mod.rs"]
 mod support;

@@ -1,4 +1,4 @@
-//! The security boundaries catalog (PRN-15): each guarantee it lists is proved by a test that
+//! The security boundaries catalog (@ref PRN-15): each guarantee it lists is proved by a test that
 //! names it in a line `// proves <id>`, or says in `not_tested` why none does. This reads the
 //! ids of the catalog and scans the test files, never the prose, and it does not run the tests:
 //! `cargo test` does.

@@ -1,5 +1,5 @@
 //! The node's side of the runner protocol, with a hand-written runner at the
-//! other end of the socket (RUNNER-1).
+//! other end of the socket (@ref RUNNER-1).
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

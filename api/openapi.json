@@ -1771,7 +1771,7 @@
       },
       "AuthStatus": {
         "type": "object",
-        "description": "How to authenticate to this zuisd (`GET /v1/auth/status`). Open on the same\nterms as the status of a bot (API-1): a client keeps a way it does not know.",
+        "description": "How to authenticate to this zuisd (`GET /v1/auth/status`). Open on the same\nterms as the status of a bot: a client keeps a way it does not know.",
         "required": [
           "auth",
           "ways"
@@ -2238,7 +2238,7 @@
       },
       "LogEntry": {
         "type": "object",
-        "description": "One row of the send log (SERVER-6).",
+        "description": "One row of the send log.",
         "required": [
           "id",
           "ts",

@@ -41,7 +41,7 @@ pub enum ClientError {
     /// The request may have been carried out.
     #[error("no usable answer from zuisd: {0}")]
     Lost(String),
-    /// The identity provider of a client could not be used (CLI-3).
+    /// The identity provider of a client could not be used (@ref CLI-3).
     #[error("the identity provider: {0}")]
     Issuer(String),
     #[error("{}: {}", error.code, error.message)]
@@ -101,7 +101,7 @@ impl<T: DeserializeOwned + 'static> IntoFuture for Call<T> {
     }
 }
 
-/// A client for one zuisd (API-2).
+/// A client for one zuisd (@ref API-2).
 #[derive(Debug, Clone)]
 pub struct Client {
     base: Url,
@@ -454,7 +454,7 @@ impl Client {
         self.send_from(name, text, None)
     }
 
-    /// A send that says which bot it is from (SERVER-6).
+    /// A send that says which bot it is from (@ref SERVER-6).
     pub fn send_from(&self, name: &str, text: &str, from_bot: Option<&str>) -> Call<SendResult> {
         let request = self.request(Method::POST, &["v1", "bots", name, "messages"]);
         let message = SendMessage {

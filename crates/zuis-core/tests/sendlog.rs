@@ -1,4 +1,4 @@
-//! The send log as the core feeds it (SERVER-6), and the sender tag (CORE-4).
+//! The send log as the core feeds it (@ref SERVER-6), and the sender tag (@ref CORE-4).
 
 mod support;
 

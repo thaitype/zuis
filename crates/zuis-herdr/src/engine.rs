@@ -131,7 +131,7 @@ impl HerdrEngine {
     }
 
     /// The shell of a pane left from an earlier start, if a command can be typed
-    /// there as it is (HERDR-2).
+    /// there as it is (@ref HERDR-2).
     async fn old_shell(&self, pane: &str, home: &Path) -> Result<Vec<wire::Process>, EngineError> {
         let processes = self.processes(pane).await?;
         if !is_shell(&processes) {

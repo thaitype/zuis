@@ -28,7 +28,7 @@ pub trait RunnerLink: Send + Sync {
     /// Waits for a `bot.hello` since the last `arm`. `false` when `wait` passes without one.
     /// The wait is on the wall clock.
     async fn wait_hello(&self, bot: &BotName, wait: Duration) -> bool;
-    /// `bot.provision`: the first start only (PRN-10 refuses a home that has files).
+    /// `bot.provision`: the first start only (@ref PRN-10 refuses a home that has files).
     async fn provision(&self, bot: &BotName, req: ProvisionReq) -> Result<ProvisionRes, CoreError>;
     /// `bot.prepare`: at every start, before the agent.
     async fn prepare(&self, bot: &BotName, req: PrepareReq) -> Result<(), CoreError>;

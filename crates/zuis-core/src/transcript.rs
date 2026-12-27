@@ -1,4 +1,4 @@
-//! What a bot and the people talking to it have said, as zuis shows it (API-1).
+//! What a bot and the people talking to it have said, as zuis shows it (@ref API-1).
 
 use serde_json::Value;
 use std::time::SystemTime;

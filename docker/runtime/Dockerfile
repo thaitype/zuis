@@ -1,6 +1,6 @@
 # The base image of the Docker runtime: the runner, Herdr, git and a user, and no agent program.
 # One `docker build` from the root of this source tree, so that the runner is of the same
-# version as zuisd (DOCKER-1):
+# version as zuisd (@ref DOCKER-1):
 #
 #   docker build -f docker/runtime/Dockerfile -t zuis-runtime-base:<version> .
 #

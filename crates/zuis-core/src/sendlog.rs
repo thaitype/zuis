@@ -1,9 +1,9 @@
-//! What the core tells the send log (SERVER-6). The core knows no database:
+//! What the core tells the send log (@ref SERVER-6). The core knows no database:
 //! whoever builds it gives a [`SendLog`].
 
 use async_trait::async_trait;
 
-/// What became of a message that passed step 2 of the gate (CORE-4).
+/// What became of a message that passed step 2 of the gate (@ref CORE-4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogState {
     Delivered,
@@ -24,7 +24,7 @@ impl LogState {
 /// One row to add to the send log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendRecord {
-    /// The way the sender came in by, as in the audit log (SERVER-5).
+    /// The way the sender came in by, as in the audit log (@ref SERVER-5).
     pub via: String,
     pub actor: Option<String>,
     pub from_bot: Option<String>,
@@ -43,7 +43,7 @@ pub trait SendLog: Send + Sync {
     async fn record(&self, record: SendRecord);
 }
 
-/// `text` as the engine gets it (CORE-4): every `<sender>` and `</sender>`,
+/// `text` as the engine gets it (@ref CORE-4): every `<sender>` and `</sender>`,
 /// in any ASCII case, loses its `<` to `&lt;`, and a send from a bot starts
 /// with the tag of that bot.
 pub fn sender_text(text: &str, from_bot: Option<&str>) -> String {

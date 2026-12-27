@@ -9,7 +9,7 @@ use crate::error::ErrorBody;
 /// The protocol has a version, a whole number; the node speaks exactly its own.
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// The most a `files.read` asks for: the limit of a Herdr answer (`HERDR-1`).
+/// The most a `files.read` asks for: the limit of a Herdr answer (@ref HERDR-1).
 pub const MAX_READ: u64 = zuis_core::MAX_READ;
 
 /// The largest frame either side takes: a full read in base64, and a margin

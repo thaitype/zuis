@@ -1,4 +1,4 @@
-//! Reading and writing the send log (SERVER-6).
+//! Reading and writing the send log (@ref SERVER-6).
 
 use std::sync::Arc;
 

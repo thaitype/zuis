@@ -1,4 +1,4 @@
-//! Every channel turns its input into a [`Command`]; only the core runs it (PRN-6).
+//! Every channel turns its input into a [`Command`]; only the core runs it (@ref PRN-6).
 
 use std::path::PathBuf;
 
@@ -27,7 +27,7 @@ pub enum Command {
         mode: StartMode,
         /// Sent once the agent is ready.
         message: Option<String>,
-        /// The bot the message is from (SERVER-6).
+        /// The bot the message is from (@ref SERVER-6).
         from_bot: Option<BotName>,
     },
     StopBot {
@@ -41,7 +41,7 @@ pub enum Command {
     SendMessage {
         bot: BotName,
         text: String,
-        /// The bot the message is from (SERVER-6).
+        /// The bot the message is from (@ref SERVER-6).
         from_bot: Option<BotName>,
     },
     SendKeys {
@@ -187,7 +187,7 @@ pub enum CommandOutput {
     },
 }
 
-/// Who runs a command (SERVER-5).
+/// Who runs a command (@ref SERVER-5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Caller {
     Local,

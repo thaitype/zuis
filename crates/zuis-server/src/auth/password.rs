@@ -1,4 +1,4 @@
-//! The instance password (SERVER-5): argon2id, 12 characters to 1024 bytes.
+//! The instance password (@ref SERVER-5): argon2id, 12 characters to 1024 bytes.
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};

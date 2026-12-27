@@ -1,4 +1,4 @@
-//! The socket the bot's own `zuis` reaches (RUNNER-1): plain HTTP/1 on a unix
+//! The socket the bot's own `zuis` reaches (@ref RUNNER-1): plain HTTP/1 on a unix
 //! socket inside the runtime. A send is taken and passed to the node; anything
 //! else is refused.
 

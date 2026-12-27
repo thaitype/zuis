@@ -1,4 +1,4 @@
-//! Starting a Herdr server (HERDR-3). zuis never stops one: stopping it ends
+//! Starting a Herdr server (@ref HERDR-3). zuis never stops one: stopping it ends
 //! every agent inside.
 
 use std::ffi::OsString;
@@ -13,7 +13,7 @@ use crate::config::HerdrConfig;
 
 /// The variables no `herdr` process of ours gets: those Herdr sets in its panes,
 /// which would point the new server's clients at the pane zuisd was started
-/// from, and the auth ones, so no secret reaches a bot (HERDR-3, SERVER-5).
+/// from, and the auth ones, so no secret reaches a bot (@ref HERDR-3, @ref SERVER-5).
 /// `ZUIS_BOT` is withheld as well, by its whole name.
 const WITHHELD: [&str; 3] = ["HERDR_", "ZUIS_AUTH_", "ZUIS_CLIENT_"];
 

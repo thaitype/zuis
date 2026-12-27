@@ -1,6 +1,6 @@
 //! The Docker runtime's pieces that need no node: the Engine API client over its socket,
 //! the names and labels of what zuisd makes, and the one place that says how a container
-//! is made and hardened (DOCKER-1, DOCKER-2).
+//! is made and hardened (@ref DOCKER-1, @ref DOCKER-2).
 
 pub mod api;
 pub mod boxes;

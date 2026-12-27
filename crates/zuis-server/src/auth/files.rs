@@ -1,5 +1,5 @@
-//! The two secrets zuisd keeps on disk outside the database (SERVER-3,
-//! SERVER-5): the signing key and the client file.
+//! The two secrets zuisd keeps on disk outside the database (@ref SERVER-3,
+//! @ref SERVER-5): the signing key and the client file.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};

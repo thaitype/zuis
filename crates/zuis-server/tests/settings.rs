@@ -1,4 +1,4 @@
-//! `ZUIS_LOGS_WARN_SIZE` (SERVER-9): parsed here, used by the ledger (SERVER-6).
+//! `ZUIS_LOGS_WARN_SIZE` (@ref SERVER-9): parsed here, used by the ledger (@ref SERVER-6).
 
 use zuis_server::daemon::{DEFAULT_LOGS_WARN_SIZE, logs_warn_size};
 

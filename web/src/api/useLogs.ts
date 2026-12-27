@@ -28,7 +28,7 @@ export interface LogsState {
 const FIRST: LogsState = { phase: 'loading', rows: [], pending: [], more: false, older: 'idle', pollFailed: false, reset: false, fresh: new Set() }
 
 /**
- * The send log as the page reads it (SERVER-6): the newest rows first, then a
+ * The send log as the page reads it (@ref SERVER-6): the newest rows first, then a
  * poll with `after` for what comes in, and `before` for older ones. A change of
  * filters starts again.
  */

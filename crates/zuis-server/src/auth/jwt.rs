@@ -1,4 +1,4 @@
-//! zuisd's own tokens (SERVER-5): a JWT signed with HS256, header `typ`
+//! zuisd's own tokens (@ref SERVER-5): a JWT signed with HS256, header `typ`
 //! `at+jwt`. Only that one algorithm is read, whatever the header says.
 
 use serde::{Deserialize, Serialize};

@@ -1,5 +1,5 @@
-//! The browser's side of auth (SERVER-1, SERVER-5, SERVER-8): setup, login, logout, the
-//! password, the setup code, the session and the audit log.
+//! The browser's side of auth (@ref SERVER-1, @ref SERVER-5, @ref SERVER-8): setup, login, logout,
+//! the password, the setup code, the session and the audit log.
 
 use std::sync::Arc;
 use std::time::Instant;

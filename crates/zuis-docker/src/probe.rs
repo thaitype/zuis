@@ -1,6 +1,6 @@
 //! Asks Docker whether the Docker runtime can be used, and why not when it cannot. zuisd still
 //! starts when it cannot: `GET /v1/runtimes` says why, and a create with it is
-//! `runtime_unavailable` (DOCKER-1).
+//! `runtime_unavailable` (@ref DOCKER-1).
 
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ const OLDEST: (u32, u32) = (1, 41);
 pub struct DockerConfig {
     pub host: Option<String>,
     pub prefix: Option<String>,
-    /// There is no default: the image is the user's own, built `FROM` the base (DOCKER-4).
+    /// There is no default: the image is the user's own, built `FROM` the base (@ref DOCKER-4).
     pub image: Option<String>,
     pub docker_runtime: Option<String>,
     pub timeout: Option<Duration>,

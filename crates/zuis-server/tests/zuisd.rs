@@ -283,7 +283,7 @@ fn t21_the_directories_are_under_zuis_home() {
     assert_eq!(plain.config, PathBuf::from("/srv/u/.zuis/node/config"));
     assert_eq!(plain.state, PathBuf::from("/srv/u/.zuis/node/state"));
     assert_eq!(plain.bots, PathBuf::from("/srv/u/.zuis/node/bots"));
-    // The socket of Herdr stays under XDG_CONFIG_HOME (HERDR-3).
+    // The socket of Herdr stays under XDG_CONFIG_HOME (@ref HERDR-3).
     assert_eq!(plain.config_home, PathBuf::from("/srv/u/.config"));
     let set = env(&[
         ("HOME", "/srv/u"),
@@ -929,7 +929,7 @@ fn t55_oidc_refuses_a_bad_start_naming_the_variable() {
     assert!(refused_with(&dir, &args, &[("ZUIS_AUTH_LOCAL", "false")]).contains("ZUIS_AUTH_LOCAL"));
 }
 
-// ---- ZUIS_HOME and the files of 0.5 (SERVER-3, SERVER-10) ----
+// ---- ZUIS_HOME and the files of 0.5 (@ref SERVER-3, @ref SERVER-10) ----
 
 /// Puts what a started zuisd of 0.6 keeps where 0.5 kept it, so that the next
 /// start finds a 0.5 install.
@@ -1092,7 +1092,7 @@ fn t21_a_bad_logs_warn_size_stops_the_start_naming_the_variable() {
 }
 
 /// What zuisd may read of a bot is the bot's home and its agent's config
-/// directory, and nothing else, in the daemon as it is wired (CORE-13). A
+/// directory, and nothing else, in the daemon as it is wired (@ref CORE-13). A
 /// transcript that is a link to a file elsewhere is not read.
 // proves local.file-roots
 #[tokio::test]
@@ -1198,7 +1198,7 @@ fn a_state_folder_open_to_others_is_made_private_and_zuisd_starts() {
 }
 
 /// Every start says what each runtime is: whether it can be used, whether it
-/// is sandboxed, and who the agents run as (CORE-12).
+/// is sandboxed, and who the agents run as (@ref CORE-12).
 #[test]
 fn every_start_says_what_each_runtime_is() {
     let dir = tempfile::tempdir().expect("dir");

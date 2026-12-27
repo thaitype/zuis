@@ -1,4 +1,4 @@
-//! OIDC against a fake identity provider of the test's own (SERVER-5, SERVER-7). The
+//! OIDC against a fake identity provider of the test's own (@ref SERVER-5, @ref SERVER-7). The
 //! provider signs with ES256 keys it makes, serves discovery and a JWKS, and
 //! checks the code, the PKCE verifier and the client secret like a real one.
 

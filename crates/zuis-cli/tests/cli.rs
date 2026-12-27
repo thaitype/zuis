@@ -584,7 +584,7 @@ async fn a_lost_answer_to_a_start_with_a_message_is_exit_4() {
     assert_eq!(ran.code, 4, "{}", ran.err);
 }
 
-// ---- CLI-3: which client, and getting a token ----
+// ---- @ref CLI-3: which client, and getting a token ----
 
 fn client_file(s: &Server) -> (String, String) {
     let text = std::fs::read_to_string(s.home.join("node/state/client")).expect("client file");
@@ -1162,7 +1162,7 @@ async fn t43_the_log_is_printed_newest_first() {
     assert!(bad.err.contains("invalid_request"), "{}", bad.err);
 }
 
-// ---- CLI-3: ZUIS_HOME ----
+// ---- @ref CLI-3: ZUIS_HOME ----
 
 #[tokio::test]
 async fn t21_a_relative_zuis_home_is_exit_2_naming_the_variable() {
@@ -1266,7 +1266,7 @@ async fn a_send_with_auth_off_is_a_row_of_a_person_with_via_none() {
     assert_eq!(client.logs(&by("bot")).await.expect("p").entries.len(), 0);
 }
 
-// ---- zuis logs, and ZUIS_BOT (CLI-1, CLI-2) ----
+// ---- zuis logs, and ZUIS_BOT (@ref CLI-1, @ref CLI-2) ----
 
 fn entry(id: i64, from: Option<&str>, via: &str, actor: Option<&str>, text: &str) -> Value {
     json!({

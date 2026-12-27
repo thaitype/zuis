@@ -1,5 +1,5 @@
-//! The machine clients, by name (SERVER-1, SERVER-5). Every caller that gets
-//! this far has the same rights (PRN-11).
+//! The machine clients, by name (@ref SERVER-1, @ref SERVER-5). Every caller that gets
+//! this far has the same rights (@ref PRN-11).
 
 use std::sync::Arc;
 

@@ -1,4 +1,4 @@
-//! Moving the files of 0.5 into `ZUIS_HOME` (SERVER-10). Removed at 1.0.
+//! Moving the files of 0.5 into `ZUIS_HOME` (@ref SERVER-10). Removed at 1.0.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};

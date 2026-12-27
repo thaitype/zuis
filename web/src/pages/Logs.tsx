@@ -30,7 +30,7 @@ const Empty = ({ icon, title, children }: { icon: React.ReactNode; title: string
 
 const BTN = 'mt-3 inline-flex h-9 items-center rounded-md border border-border px-3 text-[13px] hover:bg-raised'
 
-/** Every message that was sent to a bot, newest first (SERVER-6). */
+/** Every message that was sent to a bot, newest first (@ref SERVER-6). */
 export function Logs() {
   const [params, setParams] = useSearchParams()
   const filters = useMemo(() => filtersFromParams(params), [params])

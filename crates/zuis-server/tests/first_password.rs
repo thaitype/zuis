@@ -1,4 +1,4 @@
-//! The first password is set once, also when browsers race for it (SERVER-5).
+//! The first password is set once, also when browsers race for it (@ref SERVER-5).
 
 use std::sync::Arc;
 

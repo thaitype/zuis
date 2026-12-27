@@ -1130,7 +1130,7 @@ async fn teams_are_read_and_replaced_as_one_document() {
     );
 }
 
-// ---- auth (PRN-11, SERVER-1, SERVER-5, SERVER-8) ----
+// ---- auth (@ref PRN-11, @ref SERVER-1, @ref SERVER-5, @ref SERVER-8) ----
 
 const ANON: (&str, &str) = ("anonymous", "");
 const JSON: (&str, &str) = ("content-type", "application/json");
@@ -1377,7 +1377,7 @@ async fn t30_the_token_endpoint_is_the_client_credentials_grant() {
     assert_eq!(body["expires_in"], 900);
     let token = body["access_token"].as_str().expect("token");
     assert_eq!(s.status_with(token).await.0, StatusCode::OK, "it works");
-    // The claims of SERVER-5.
+    // The claims of @ref SERVER-5.
     let claims: Value = {
         let payload = token.split('.').nth(1).expect("payload");
         let bytes = zuis_server::auth::crypto::unbase64(payload).expect("base64");
@@ -1725,7 +1725,7 @@ async fn t30_the_events_socket_needs_a_token_and_ends_with_it() {
     assert!(closed.is_ok(), "the socket stayed open");
 }
 
-// ---- machine clients (SERVER-5) ----
+// ---- machine clients (@ref SERVER-5) ----
 
 impl Server {
     async fn clients(&self, method: Method, path: &str, body: &str) -> (StatusCode, Value) {
@@ -2058,7 +2058,7 @@ async fn t32_client_changes_are_audited_by_name_and_never_with_a_secret() {
     }
 }
 
-// ---- browsers: the password, sessions and CSRF (SERVER-5, SERVER-8) ----
+// ---- browsers: the password, sessions and CSRF (@ref SERVER-5, @ref SERVER-8) ----
 
 const PASSWORD: &str = "a long enough password";
 
@@ -2688,7 +2688,7 @@ async fn t40_an_open_events_socket_does_not_count_as_use_of_the_session() {
     assert_eq!(row.last_used_at, long_ago);
 }
 
-// ---- the send log (SERVER-6) ----
+// ---- the send log (@ref SERVER-6) ----
 
 fn is_ts(ts: &str) -> bool {
     // 2026-12-25T10:00:00.000000000Z

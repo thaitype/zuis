@@ -1,4 +1,4 @@
-//! What the agent asks of the files of a bot, and how often (CORE-13 `BotFiles`).
+//! What the agent asks of the files of a bot, and how often (@ref CORE-13 `BotFiles`).
 
 mod support;
 

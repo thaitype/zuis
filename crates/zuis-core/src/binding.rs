@@ -4,7 +4,7 @@ use crate::name::{BotName, ProfileName};
 use crate::profile::KindName;
 use crate::terminal::TerminalBinding;
 
-/// What the user asked for last. The live state is [`crate::BotStatus`] (CORE-2).
+/// What the user asked for last. The live state is [`crate::BotStatus`] (@ref CORE-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lifecycle {
     Created,
@@ -27,7 +27,7 @@ impl AgentBinding {
     }
 }
 
-/// One bot's record (CORE-2).
+/// One bot's record (@ref CORE-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding {
     pub bot: BotName,

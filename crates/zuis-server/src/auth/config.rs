@@ -1,4 +1,4 @@
-//! The auth variables, read once at start (SERVER-9). Everything that stops
+//! The auth variables, read once at start (@ref SERVER-9). Everything that stops
 //! zuisd or makes it warn is decided here, from the variables and the listen
 //! address, so each rule is tested without a server.
 
@@ -48,7 +48,7 @@ fn refuse<T>(variable: &str, reason: impl Into<String>) -> Result<T, ConfigError
 }
 
 /// Where zuisd's public address is: the base of redirects, and an `Origin` that
-/// counts as zuisd's own. It plays no part in the `Host` rule (SERVER-1).
+/// counts as zuisd's own. It plays no part in the `Host` rule (@ref SERVER-1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublicUrl {
     pub text: String,
@@ -70,7 +70,7 @@ impl fmt::Debug for SecretSource {
     }
 }
 
-/// The login and token checks against an identity provider (SERVER-7).
+/// The login and token checks against an identity provider (@ref SERVER-7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OidcConfig {
     pub issuer: String,
@@ -277,7 +277,7 @@ pub fn parse(
     })
 }
 
-/// The OIDC variables, checked as SERVER-9 says.
+/// The OIDC variables, checked as @ref SERVER-9 says.
 fn oidc<'a>(
     issuer: &str,
     get: &impl Fn(&str) -> Option<&'a str>,

@@ -1,4 +1,4 @@
-//! The codes and the reason that a runtime adds (CORE-6, CORE-11): `runtime_gone`,
+//! The codes and the reason that a runtime adds (@ref CORE-6, @ref CORE-11): `runtime_gone`,
 //! `runtime_unavailable`, `runtime_unknown`, and the reason `gone`.
 
 use zuis_core::{Availability, BotStatus, ErrorCode, StatusReason};

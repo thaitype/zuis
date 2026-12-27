@@ -1,5 +1,5 @@
 //! Runs numbered schema files, each once, and refuses a file that holds
-//! anything else (SERVER-2). It needs only [`Db`].
+//! anything else (@ref SERVER-2). It needs only [`Db`].
 //!
 //! The runner splits a file on lines that end with `;`. So a file has one
 //! statement per such block, and no triggers, transaction statements or

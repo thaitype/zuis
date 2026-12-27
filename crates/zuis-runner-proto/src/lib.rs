@@ -1,4 +1,4 @@
-//! The messages between zuisd and a runner (RUNNER-1).
+//! The messages between zuisd and a runner (@ref RUNNER-1).
 //!
 //! Every message is a [`Frame`]. What it carries sits in `body`, never beside
 //! the fields of the frame. The calls of each group, with their bodies, are in

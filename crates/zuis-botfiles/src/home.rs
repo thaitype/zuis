@@ -1,5 +1,5 @@
 //! Making the home of a bot: a git repository with the instruction file and a
-//! `.gitignore` (SERVER-4). Written once, for zuisd's own disk and for a runner.
+//! `.gitignore` (@ref SERVER-4). Written once, for zuisd's own disk and for a runner.
 
 use std::fs;
 use std::io;
@@ -24,7 +24,7 @@ pub fn instructions(bot: &str) -> String {
 }
 
 /// Makes `home`, which must be absolute, free of control characters, and
-/// missing or empty (PRN-10): `git init`, the instruction file and a
+/// missing or empty (@ref PRN-10): `git init`, the instruction file and a
 /// `.gitignore`. Where a home may be is the caller's to decide.
 pub fn make_home(home: &Path, bot: &str, instruction_file: &str) -> Result<(), CoreError> {
     if !home.is_absolute() || home.to_string_lossy().chars().any(char::is_control) {

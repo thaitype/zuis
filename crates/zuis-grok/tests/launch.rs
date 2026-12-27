@@ -1,4 +1,4 @@
-//! What a start of Grok is given (GROK-1, CLI-4).
+//! What a start of Grok is given (@ref GROK-1, @ref CLI-4).
 
 use zuis_core::terminal::{AgentKind, Conversation, LaunchInput};
 use zuis_core::{KindName, Profile, ProfileName, ProfileSource, guide};

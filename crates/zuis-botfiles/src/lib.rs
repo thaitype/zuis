@@ -1,4 +1,4 @@
-//! The files of a bot on a disk (CORE-11, CORE-13): the node's own for the Local runtime,
+//! The files of a bot on a disk (@ref CORE-11, @ref CORE-13): the node's own for the Local runtime,
 //! and the runner's inside a container. Written once for both.
 
 mod home;

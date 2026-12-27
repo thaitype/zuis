@@ -1,6 +1,6 @@
 [package]
 name = "zuis-runner-proto"
-description = "The messages between zuisd and a runner (RUNNER-1)"
+description = "The messages between zuisd and a runner"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

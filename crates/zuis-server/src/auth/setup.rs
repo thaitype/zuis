@@ -1,4 +1,4 @@
-//! The setup code (SERVER-5): 8 characters of Crockford base32, kept in memory
+//! The setup code (@ref SERVER-5): 8 characters of Crockford base32, kept in memory
 //! as a hash. It works once, ends after 30 minutes or a restart, and is void
 //! after 5 wrong tries.
 

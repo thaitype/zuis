@@ -1,4 +1,4 @@
-//! Machine clients, by name (SERVER-5). A client is never deleted: it is
+//! Machine clients, by name (@ref SERVER-5). A client is never deleted: it is
 //! disabled. A secret is shown once, when the client is made or rotated, and
 //! only its sha256 is kept.
 

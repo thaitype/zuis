@@ -13,7 +13,7 @@ pub struct ProfileError {
     pub reason: String,
 }
 
-/// Checks a profile and splits its command (CORE-8).
+/// Checks a profile and splits its command (@ref CORE-8).
 ///
 /// No shell runs the command, so nothing is expanded, except a leading `~/` in a
 /// `KEY=VALUE` prefix: the value is quoted when typed and the shell would keep

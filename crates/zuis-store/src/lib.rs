@@ -1,5 +1,5 @@
 //! Storage for zuisd: a small database seam, SQLite behind it, and the schema
-//! (SERVER-2).
+//! (@ref SERVER-2).
 
 pub mod auth;
 pub mod db;

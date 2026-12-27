@@ -1,4 +1,4 @@
-//! `GET /v1/auth/status` and `POST /v1/auth/token` (SERVER-1, SERVER-5).
+//! `GET /v1/auth/status` and `POST /v1/auth/token` (@ref SERVER-1, @ref SERVER-5).
 
 use std::sync::Arc;
 use std::time::Instant;

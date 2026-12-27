@@ -1,4 +1,4 @@
-//! `zuis guide` (CLI-4): fixed text that needs no zuisd.
+//! `zuis guide` (@ref CLI-4): fixed text that needs no zuisd.
 
 mod common;
 

@@ -1,6 +1,6 @@
 //! The Herdr server of the runtime. Its sockets live under the runtime
 //! folder, which is a tmpfs, and never under the home, which is the volume
-//! (DOCKER-2). Herdr puts them in `<config>/herdr/sessions/<name>/`, so that
+//! (@ref DOCKER-2). Herdr puts them in `<config>/herdr/sessions/<name>/`, so that
 //! folder is a link into the runtime folder; its config stays where it is.
 
 use std::io;

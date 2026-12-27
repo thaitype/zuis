@@ -1,5 +1,5 @@
 //! Turns each request of the node into a call of the engine, the files or the
-//! agent's reader, and the result into an answer (RUNNER-1).
+//! agent's reader, and the result into an answer (@ref RUNNER-1).
 //!
 //! This is the one file of the runner that types into a pane or reads a
 //! screen: a test of the runner's sources fails if `.submit(` or `.peek(`
