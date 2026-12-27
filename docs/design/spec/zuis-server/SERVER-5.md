@@ -7,6 +7,8 @@ follows: [PRN-11]
 For each request zuisd asks one question: is the caller authenticated, and by which way.
 Handlers check nothing else, and every authenticated caller has the same rights (`PRN-11`).
 
+OIDC is in `SERVER-7`, and sessions and the limits on tries in `SERVER-8`.
+
 ## Callers
 
 | Caller | Comes in with | Checked against |
@@ -54,11 +56,8 @@ a setup with no code in play is 409 `setup_done`.
 A new code from `POST /v1/auth/setup-code`, which needs a credential and answers 200 with the code,
 sets a new password the same way. A successful setup ends every session that was made before it.
 Until a password is set, a browser gets 401 `setup_needed`; a browser is a request with no
-`Authorization` header. The web UI then shows the page that sets the password. With OIDC on, that
-page shows "Sign in with SSO" first (the same link as the login page) and only a small "Set a
-password instead" link, which reveals the setup form: `setup_needed` only says that no password is
-set, not that the browser cannot come in, and with a provider the provider is the way in. Without
-OIDC the page is the setup form alone.
+`Authorization` header. `setup_needed` only says that no password is set, not that the browser
+cannot come in: with OIDC on, the web UI offers the provider first, and setting a password second.
 
 `POST /v1/auth/login` takes the password and starts a session; a wrong one is 401
 `unauthenticated`. `POST /v1/auth/password` takes `current` and `new`. While a password is set it
@@ -71,8 +70,7 @@ While **no password is set**, a signed-in browser (a session, `web-password` can
 ends. A bearer token may not: it gets 400 and must use a setup code. The write is audited like
 any other (`POST /v1/auth/password`, with the session's `via` and actor). `GET /v1/auth/session`
 tells such a session whether a password is set (`password_set`; `null` for a token, and while the
-local ways are off), which is what the web UI's Settings page reads to show "Set a password" (no
-current-password field) or "Change the password".
+local ways are off).
 
 **Machine clients.** A client has a name, a secret and a `generation`. The name is its id: the user chooses it, it is
 unique, and it is 1 to 32 characters of `[a-z][a-z0-9-]*`. zuisd stores the
@@ -103,124 +101,6 @@ name, `gen` = the client's generation, `iat`, `exp` (15 minutes later) and `jti`
 zuisd checks the signature, the header, `iss`, `aud` and `exp`, then reads the client, cached
 for at most one second. A disabled client, or a `gen` other than the client's, is refused, so
 disabling and rotating take effect at the next request.
-
-## OIDC
-
-OIDC is on when `ZUIS_AUTH_OIDC_ISSUER` is set (`SERVER-3`). zuisd reads the issuer's discovery
-document (`<issuer>/.well-known/openid-configuration`, whose `issuer` must be the configured one to
-the letter) and its JWKS. Every address in the discovery document must be `https`, or `http` on a
-loopback address. Only RS256 keys (RSA of 2048 bits or more) and ES256 keys (P-256) are used; a key
-for encryption or for another algorithm is left out. A token with an unknown `kid` makes zuisd fetch
-the JWKS again, at most once a minute. The keys of a fetch replace the old ones. A check that fails
-for any reason refuses the request; there is no fallback to older keys. Each request to the IdP is
-given 5 seconds, is never redirected, and its answer is at most 1 MiB. `GET /v1/auth/status` gives
-`oidc` with the IdP's `token_endpoint` as `token_url` and zuis's audience, and `ways` has `oidc`;
-`oidc` is `null` while the discovery document is not known, from a fetch or from the JWKS file.
-
-**Login.** zuisd does the login itself, and the browser never holds a token.
-
-- `GET /v1/auth/oidc/start?return=<path>` begins an authorization code login with PKCE `S256`,
-  `state`, `nonce`, the scope `openid` and the `audience` parameter, and answers 302 to the IdP's
-  authorization endpoint. The `redirect_uri` is `ZUIS_PUBLIC_URL` with
-  `/v1/auth/oidc/callback`. The login is kept in memory for 10 minutes, at most 64 at a time (the
-  oldest is dropped), and bound to the browser by a `__Host-zuis_oidc` cookie that holds a hash of
-  `state` (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, `Max-Age=600`; `zuis_oidc` without
-  `Secure` with the insecure opt-in). The return path is kept with the login: it is used only if it
-  is a path of this site, which starts with one `/` and holds only visible ASCII characters and no
-  `\`; anything else, a missing one included, is `/`.
-- `GET /v1/auth/oidc/callback` checks that `state` matches the login and the cookie and is used
-  once, exchanges the code with the verifier and the client secret, and checks the ID token: the
-  signature, `iss` exactly, `aud` holding the client id, `azp` if present, `nonce`, and `exp` and
-  `iat` with 60 seconds of leeway. The client authenticates with its secret in HTTP Basic auth
-  (`client_secret_basic`). The access token of the same exchange must be a JWT that passes the
-  checks of an IdP bearer token (below), with `aud` holding `ZUIS_AUTH_OIDC_AUDIENCE`, and
-  its `sub` must be the ID token's. Then zuisd makes a session with `via` `web-oidc` and the
-  `sub` as actor, clears the login cookie and redirects (302) to the return path. A callback that
-  fails (an unknown or used `state`, a cookie that is not this login's, an `error` from the IdP,
-  a refused code, a token that does not check) is 502 `oidc_failed` as an ordinary error
-  body, with none of the IdP's text in it; an IdP that does not answer is 503 `idp_unavailable`.
-  The login is used up by the first callback, whatever its outcome.
-- zuisd keeps no list of people. Any account for which the IdP issues a token with zuis's
-  audience gets in. zuisd keeps no IdP token after the login.
-
-**The IdP's tokens.** A bearer JWT from the issuer is accepted when its signature checks against
-the JWKS, `iss` is exact, `aud` holds `ZUIS_AUTH_OIDC_AUDIENCE`, `exp` has not passed, `nbf` if
-present is not more than 60 seconds ahead, `sub` is a text of 1 to 256 bytes, there is no `nonce`
-claim (that is an ID token's), and `typ`, if the IdP sets it, is `at+jwt`,
-`application/at+jwt` or `JWT`, in any case; any other `typ` is refused. `JWT` is let in because
-Ory Hydra and Keycloak put it on their JWT access tokens, and it costs nothing: what keeps an ID
-token from passing as an access token is the audience, since an ID token's `aud` is the client
-(`ZUIS_AUTH_OIDC_CLIENT_ID`), and zuisd does not start when that is also
-`ZUIS_AUTH_OIDC_AUDIENCE` (`SERVER-3`). An opaque token is refused. Its `via` is `client-oidc` and
-its actor the `sub`. Disabling a client at the IdP takes
-effect when its tokens end.
-
-**The JWKS file.** After each fetch, zuisd writes the issuer, the discovery document, the JWKS and
-the time to the JWKS file (`SERVER-3`), by a temporary file and a rename. At start it reads the
-file only if its issuer is `ZUIS_AUTH_OIDC_ISSUER`, and replaces a file for another issuer. The
-file holds public keys only and makes no token pass a check it would fail. A file that is a link,
-is bigger than 1 MiB or does not parse is ignored.
-
-**The IdP down.** zuisd tries the IdP once at start. When it does not answer, or sends a document
-that does not do, zuisd starts all the same, warns, and keeps trying in the background: after 30
-seconds, then twice as long each time up to 5 minutes. While it answers, zuisd fetches again every 5
-minutes. Meanwhile the local ways work, IdP tokens are checked with the keys from the JWKS file, and
-an OIDC login gets 503 `idp_unavailable`; so does a callback whose code exchange cannot reach the
-IdP. `oidc` in the status keeps the token URL of the file.
-
-## Sessions
-
-The cookie is `__Host-zuis_session`: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, with
-`Max-Age` set to the absolute lifetime. Its value is 32 random bytes, and zuisd stores only their
-sha256. With `ZUIS_AUTH_ALLOW_INSECURE_HTTP=true` the cookie is `zuis_session` without `Secure`.
-
-A session ends 12 hours after its last use, and 7 days after it began. Sessions are in `zuis.db`
-and outlive a restart. Every login makes a new session. `POST /v1/auth/logout` ends one,
-`POST /v1/auth/sign-out-all` ends all, and a password change ends all but the one that made it.
-
-A session is the row in `web_sessions`: `via` is `web-password` and there is no actor, since
-the password has no user name, or `web-oidc` and the IdP's `sub` is the actor. A session of a way
-that is off (the local ways with `ZUIS_AUTH_LOCAL=false`, or OIDC after it is turned off) is not
-accepted, and ending a session of `web-oidc` does not end the IdP's own session. A request that has an `Authorization` header is judged by it alone,
-also when it sends the cookie too. The last use of a session is written at most once a minute.
-
-**CSRF.** `GET /v1/auth/session` gives the session's CSRF value. A `POST`, `PUT` or `DELETE`
-made with the cookie needs it in `X-Zuis-CSRF`, and an `Origin` of zuisd's own (the host of the
-request, or `ZUIS_PUBLIC_URL`); otherwise it gets 403 `csrf_failed`. A bearer request needs
-neither. The setup and the login refuse an `Origin` that is not zuisd's own the same way.
-
-**The WebSocket.** The events socket takes the session cookie, with an `Origin` of zuisd's own
-that it must send, or a bearer token in `Authorization`, which needs no `Origin`. A token is never
-taken from the URL. zuisd looks again at the credential of an open socket at each look, and closes
-it when the session or token ends. A socket does not count as use of the session: the page reads
-what changed over HTTP, which keeps the session alive.
-
-**Attempts.** Each failed password or client secret makes the next try of the same wait longer,
-from 1 second doubling to 60 seconds. This wait is always on. By default there is no other limit;
-`[auth] tries_per_minute = N` in `config.toml` (`SERVER-3`) adds one: at most N tries a minute in
-all, N a whole number of 1 or more. The password counts as one name for this: a try of
-`POST /v1/auth/login` or `/v1/auth/password` is a try, whoever sends it, and the answer in the wait
-is 429 with `Retry-After`. Answers in that time are 429 `too_many_attempts`. Addresses are not used:
-behind a proxy they are all the proxy's.
-
-Two rules keep the wait from being got around when there is no cap:
-
-- *One check of the password at a time.* A try of the password holds a lock from the moment it is
-  taken until its outcome is written (`failed` or `succeeded`), so tries that arrive together do not
-  all pass before the first one fails. The time of a try is read before it queues; a try that waited
-  for a failure is therefore not later than the wait that failure began, and is refused with 429
-  without a check. At most 4 tries wait; a fifth is refused at once with 429. This also bounds the
-  memory the checks use (about 19 MiB each), a burst being one check at a time.
-- *Made-up names push out no other.* Client ids are chosen by the caller, so the failures are kept
-  in three places: the password's own, the clients that exist, and names no client has. Each is
-  bounded (4096 names; a name that has not failed for 10 minutes goes first, then the one that
-  failed longest ago), and a name made up pushes out only another made-up name. A burst of ids
-  that nobody has leaves the wait of the password and of every client as it was. Whether a client
-  exists is looked up only when its secret was refused.
-
-Client secrets are not checked one at a time: a secret is 256 random bits, so the number of guesses
-that are possible in parallel is no danger; each is a hash compared in the database and costs
-no memory worth bounding.
 
 ## Audit
 

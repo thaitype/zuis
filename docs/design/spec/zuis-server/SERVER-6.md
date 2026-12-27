@@ -61,7 +61,7 @@ ids it holds belong to another log.
 
 ## Size
 
-A row is never deleted. `ZUIS_LOGS_WARN_SIZE` (`SERVER-3`) sets a size for `zuis.db`. At each
+A row is never deleted. `ZUIS_LOGS_WARN_SIZE` (`SERVER-9`) sets a size for `zuis.db`. At each
 insert zuisd computes the size of the database as `page_count` times `page_size`; while it is over
 the size, zuisd logs one warning line per insert, with the size and the limit. Nothing is deleted.
 
@@ -94,13 +94,10 @@ and a reader that keeps passing `after` misses none.
 
 Readers:
 
-- The web UI has a page `/logs` across bots, with the filters `bot`, `from_bot`, the kinds of
-  sender, `state` and a text search (`q`), and "Bot messages only" (`sender=person,bot`). It has no
-  `since` and `until`. A switch, offered only while no filter other than "Bot messages only" is on,
-  folds a run of messages from bot to bot into one row among the rows it has loaded; the server has
-  no filter for it. It is opened from the account menu, and from a bot page filtered to that bot.
-  It reads `before=latest`, then polls with `after` every 10 seconds, and shows the newest entry
-  first.
+- The web UI's page of the send log reads `before=latest`, then polls with `after` every 10
+  seconds, and shows the newest entry first. "Bot messages only" is `sender=person,bot`. Folding a
+  run of messages from bot to bot into one row is done by the page, among the rows it has loaded;
+  the server has no filter for it.
 - `zuis logs` (`CLI-1`) reads the same way, and polls every 500 ms with `--follow`.
 - On 409 both start again from `before=latest` with the new epoch.
 
