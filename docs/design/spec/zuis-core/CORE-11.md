@@ -398,8 +398,7 @@ is as before.
 4. R3: the runner and the Docker runtime.
 5. R4: end-to-end tests and the docs.
 
-Steps 1 to 4 are done, and so is the part of step 5 for the API, the CLI and the web UI; the docs
-are still to come. The spike of step 2 showed that the three traits are enough, with what this
+All five steps are done: step 5 brought the API, the CLI, the web UI and the docs. The spike of step 2 showed that the three traits are enough, with what this
 spec now says of `BotFiles`, the readers and the hook log, and the frame and the gap rule of
 `RUNNER-1`.
 
