@@ -1982,7 +1982,7 @@ async fn t45_ls_shows_runtime_sandbox_and_user() {
 
 #[tokio::test]
 async fn t45_rm_of_a_bot_that_left_a_volume_names_it_and_a_plain_rm_says_nothing_more() {
-    let kept = r#"{"detail":"the volume zuis-box-1 was kept; remove it with `docker volume rm zuis-box-1`"}"#;
+    let kept = r#"{"detail":"the volume zuis-box-1 was kept; remove it with `docker volume rm zuis-box-1`","volume":{"name":"zuis-box-1","kept":true},"later":1}"#;
     let (url, _) = stub(move |line| {
         line.starts_with("DELETE /v1/bots/b")
             .then(|| kept.to_owned())
@@ -1995,11 +1995,14 @@ async fn t45_rm_of_a_bot_that_left_a_volume_names_it_and_a_plain_rm_says_nothing
         "removed b; its home is kept\n\
          the volume zuis-box-1 was kept; remove it with `docker volume rm zuis-box-1`\n"
     );
-    // With `--json` nothing but the answer of the call is said.
+    // With `--json` the answer is printed as zuisd sent it, with the fields this build does not
+    // know; and a 204 prints nothing.
     let ran = zuis(&url, &["--json", "rm", "b"], "").await;
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert_eq!(ran.out, "");
+    assert_eq!(ran.out, format!("{kept}\n"));
     let (url, _) = stub(|line| line.starts_with("DELETE ").then(|| "!204 ".to_owned())).await;
     let ran = zuis(&url, &["rm", "a"], "").await;
     assert_eq!(ran.out, "removed a; its home is kept\n");
+    let ran = zuis(&url, &["--json", "rm", "a"], "").await;
+    assert_eq!((ran.code, ran.out.as_str()), (0, ""), "{}", ran.err);
 }

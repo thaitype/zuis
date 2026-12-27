@@ -471,10 +471,15 @@ async fn perform(
         Action::Stop { name } => show(client.stop(&name), json, say_bot).await?,
         Action::Rm { name, force } => {
             let left = client.remove(&name, force).await?;
-            if !json {
+            if json {
+                // As zuisd sent it; a remove that left nothing says nothing.
+                if let Some((_, body)) = left {
+                    print(&body);
+                }
+            } else {
                 print(&format!("removed {}; its home is kept", word(&name)));
-                if let Some(detail) = left {
-                    print(&word(&detail));
+                if let Some((removed, _)) = left {
+                    print(&word(&removed.detail));
                 }
             }
         }

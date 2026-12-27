@@ -356,8 +356,9 @@ async fn removing_a_bot_that_left_a_volume_says_so_and_a_plain_remove_is_204() {
         .await
         .unwrap();
     // The client: nothing left, then the volume named.
-    assert_eq!(s.client.remove("a", false).await.unwrap(), None);
-    let left = s.client.remove("b", true).await.unwrap().expect("a detail");
+    assert!(s.client.remove("a", false).await.unwrap().is_none());
+    let (left, _) = s.client.remove("b", true).await.unwrap().expect("a detail");
+    let left = left.detail;
     assert!(
         left.contains("zuis-box-b") && left.contains("docker volume rm"),
         "{left}"
@@ -460,7 +461,9 @@ async fn the_volume_of_a_bot_is_the_one_its_remove_names() {
             .remove(name, true)
             .await
             .unwrap()
-            .expect("a detail");
+            .expect("a detail")
+            .0
+            .detail;
         let volume = got.volume.expect("volume");
         assert!(
             detail.contains(&format!("the volume {volume} was kept")),
@@ -528,7 +531,7 @@ async fn a_remove_says_whether_the_volume_was_kept_or_already_gone() {
         .unwrap();
     let text = s.client.remove("c", true).await.unwrap();
     assert_eq!(
-        text.as_deref(),
+        text.as_ref().map(|(removed, _)| removed.detail.as_str()),
         Some("the volume zuis-box-c was kept; remove it with `docker volume rm zuis-box-c`")
     );
     // A local bot keeps nothing: 204 as before.
