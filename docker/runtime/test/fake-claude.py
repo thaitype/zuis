@@ -2,8 +2,10 @@
 """A stand-in for Claude Code in the test image: it answers in a terminal, tells the
 SessionStart hook which conversation it is, saves what is said, and notes the NAMES of
 its environment variables, and the length (never the value) of the credential's."""
-import json, os, re, subprocess, sys, tty, uuid
+import ctypes, json, os, re, subprocess, sys, tty, uuid
 
+# Herdr knows an agent by the name of its process: a script shows as python3 otherwise.
+ctypes.CDLL(None).prctl(15, b"claude", 0, 0, 0)
 args = sys.argv[1:]
 home = os.path.expanduser("~")
 note = home + "/fake-agent"
