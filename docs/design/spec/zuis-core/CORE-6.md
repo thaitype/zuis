@@ -35,7 +35,7 @@ The profile is checked against the runtime again (`profile_not_for_runtime`). Th
 1. The line to type is made: the kind's command and environment, and the config directory (below).
 2. The runtime adds its own values to the environment (`agent_env`): for `docker` its `ZUIS_URL`
    and `ZUIS_HOME` (`CORE-8`), and each credential as a file that the shell reads into the agent's
-   variable right before the agent starts, so that no credential is in the typed line (`DOCKER-1`).
+   variable right before the agent starts, so that no credential is in the typed line (`DOCKER-3`).
 3. The line is checked (`CORE-8`).
 4. For a runtime with a runner, a new runner token is made, which voids the one before
    (`RUNNER-1`).

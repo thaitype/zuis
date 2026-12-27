@@ -161,7 +161,7 @@ While no runner is connected and the runtime runs:
   version or another runner version gets an error that names the version wanted, then a close. The
   bot is `unavailable` until a runner of the right version says hello, and a start that meets it
   fails with `start_timeout`, naming the reason.
-- 0.7 publishes no image: the user builds it from the same source (`DOCKER-1`), and the node starts
+- 0.7 publishes no image: the user builds it from the same source (`DOCKER-4`), and the node starts
   every container from the image of its own version. So a version gap comes only from a container
   made before an upgrade, or an image not built again.
 - A stop and a start make the container again from the new image. The home is kept, since it is

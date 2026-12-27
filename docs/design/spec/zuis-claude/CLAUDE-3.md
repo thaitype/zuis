@@ -14,4 +14,4 @@ Setting the variable to `~/.claude` is not the same as leaving it unset. Measure
 
 So when zuis hands a `docker` bot a token and sets the onboarding keys, it writes them to the
 settings file this rule picks: `~/.claude.json` when the variable is unset, `<dir>/.claude.json`
-when the profile sets it (`DOCKER-1`).
+when the profile sets it (`DOCKER-3`).

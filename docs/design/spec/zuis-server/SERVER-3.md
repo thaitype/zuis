@@ -13,7 +13,7 @@ and `node/`. There is no control plane yet: zuisd uses `node/` only.
 | --- | --- |
 | Config | `node/config/config.toml` |
 | Database, lock, Herdr log, hook logs, signing key, JWKS file, client file | `node/state/`: `zuis.db`, `zuisd.lock`, `herdr.log`, `sessions/`, `token-key`, `oidc-jwks.json`, `client` |
-| The socket of runners, the folders of each container, the credential files (`RUNNER-1`, `DOCKER-1`) | `node/state/`: `runner/node.sock`, `boxes/<box>/`, `secrets/` |
+| The socket of runners, the folders of each container, the credential files (`RUNNER-1`, `DOCKER-2`, `DOCKER-3`) | `node/state/`: `runner/node.sock`, `boxes/<box>/`, `secrets/` |
 | Homes of new bots | `node/bots/` |
 
 `ZUIS_HOME` must be an absolute path; a relative one stops zuisd, naming the variable. `HOME` must

@@ -176,3 +176,6 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **A real phone,** and **Thai input methods.**
 - **The cost of a long transcript.** The whole file is read on each request.
 - **macOS and other systems.**
+- **A Claude Code token in a container for days,** with its expiry, its revocation and its rate
+  limits, and long sessions with tools. One prompt and the signed-in terminal were tried.
+- **Grok in a container with a real key.** It was tried with a stand-in key only.

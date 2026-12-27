@@ -20,7 +20,7 @@ agent could break zuis, and a user could not use the agent on its own in the sam
   folders (`CORE-11`).
 - zuis may set an option the provider offers, such as `hasCompletedOnboarding` and
   `lastOnboardingVersion` in Claude Code's `.claude.json` when zuis hands in a token
-  (`DOCKER-1`).
+  (`DOCKER-3`).
 - zuis may turn off a provider's feature through the agent's environment when zuis offers its own
   in its place.
 - This holds in every runtime.

@@ -73,7 +73,7 @@ guess it.
   `userns-remap` or `rootless`), given for every runtime and `none` for `local`. A bot carries the
   `run_as` of its runtime.
 - `docker` reads the uid from the image's user before any container runs, also for a user given by
-  name, which is looked up in the image's own files (`DOCKER-1`), and again at each start, since the
+  name, which is looked up in the image's own files (`DOCKER-2`), and again at each start, since the
   image may have been built again. The runner sends its uid in `bot.hello` (`RUNNER-1`); 0.7 does
   not use it.
 - `same_user` for `docker`: with `none`, true when the uid equals zuisd's; with `userns-remap`,
@@ -94,7 +94,7 @@ is laid out (`PRN-14`). This holds in every runtime.
 - What zuis needs of its own, such as the hook log, lives in zuis's own state, never in the agent's
   folders.
 - zuis may set an option, such as `hasCompletedOnboarding` and `lastOnboardingVersion` in
-  `.claude.json` when it hands in a token (`DOCKER-1`), and may turn off a provider's feature through the agent's environment when
+  `.claude.json` when it hands in a token (`DOCKER-3`), and may turn off a provider's feature through the agent's environment when
   zuis offers its own.
 - Trusting a folder stays the user's answer (`PRN-3`).
 
@@ -112,7 +112,7 @@ is laid out (`PRN-14`). This holds in every runtime.
 
 ## The details of `sandboxed` and `gone`
 
-- `docker` is sandboxed, whatever Docker runtime it uses (`DOCKER-1` says what it keeps apart).
+- `docker` is sandboxed, whatever Docker runtime it uses (`DOCKER-2` says what it keeps apart).
 - `gone` is for `docker` only in 0.7: its volume is not there, or its container is not there
   although the bot was started before (it is not `created`).
 - The error of a `start` on a `gone` bot is 409 `runtime_gone`, and its message names what is
