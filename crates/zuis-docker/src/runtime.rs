@@ -365,7 +365,14 @@ impl Runtime for DockerRuntime {
                     seed_claude_onboarding: seed,
                 },
             )
+            .await?;
+        // The terminal server of the container, which the runner starts when it is asked to
+        // (HERDR-3): the same step the local runtime takes at a start.
+        self.link
+            .engine(bot.bot)
+            .ensure_running()
             .await
+            .map_err(zuis_core::terminal::engine_error)
     }
 
     async fn stop(&self, bot: &BotRef<'_>) -> Result<(), CoreError> {

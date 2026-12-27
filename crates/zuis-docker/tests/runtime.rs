@@ -25,7 +25,7 @@ const ME: u32 = 1000;
 struct FakeLink {
     hello: Mutex<bool>,
     refused: Mutex<Option<String>>,
-    calls: Mutex<Vec<String>>,
+    calls: Arc<Mutex<Vec<String>>>,
     /// The number of container starts the fake Docker had seen when `arm` was called.
     starts_at_arm: Mutex<Option<usize>>,
     docker: Arc<Mutex<fake_docker::Model>>,
@@ -40,7 +40,7 @@ impl FakeLink {
         Arc::new(Self {
             hello: Mutex::new(true),
             refused: Mutex::default(),
-            calls: Mutex::default(),
+            calls: Arc::default(),
             starts_at_arm: Mutex::default(),
             docker: docker.model.clone(),
             prepared: Mutex::default(),
@@ -93,7 +93,7 @@ impl RunnerLink for FakeLink {
         Ok(())
     }
     fn engine(&self, _bot: &BotName) -> Arc<dyn TerminalEngine> {
-        Arc::new(NoEngine("a fake link".into()))
+        Arc::new(RecordingEngine(self.calls.clone()))
     }
     fn files(&self, _bot: &BotName) -> Arc<dyn BotFiles> {
         Arc::new(NoFiles)
@@ -110,6 +110,71 @@ impl RunnerLink for FakeLink {
             hook_log.display()
         ));
         None
+    }
+}
+
+/// The terminal engine of a fake link: it notes that the terminal server was asked to start.
+struct RecordingEngine(Arc<Mutex<Vec<String>>>);
+
+#[async_trait]
+impl TerminalEngine for RecordingEngine {
+    fn kind(&self) -> EngineKind {
+        EngineKind("herdr")
+    }
+    async fn ensure_running(&self) -> Result<(), zuis_core::terminal::EngineError> {
+        self.0.lock().unwrap().push("ensure_running".into());
+        Ok(())
+    }
+    async fn check(
+        &self,
+    ) -> Result<zuis_core::terminal::EngineInfo, zuis_core::terminal::EngineError> {
+        NoEngine("a fake link".into()).check().await
+    }
+    async fn find(
+        &self,
+        l: &BotLabel,
+    ) -> Result<Vec<zuis_core::terminal::Found>, zuis_core::terminal::EngineError> {
+        NoEngine("a fake link".into()).find(l).await
+    }
+    async fn start_session(
+        &self,
+        s: &zuis_core::terminal::SessionSpec,
+    ) -> Result<zuis_core::terminal::Found, zuis_core::terminal::EngineError> {
+        NoEngine("a fake link".into()).start_session(s).await
+    }
+    async fn stop_session(
+        &self,
+        s: &zuis_core::terminal::SessionRef,
+    ) -> Result<(), zuis_core::terminal::EngineError> {
+        NoEngine("a fake link".into()).stop_session(s).await
+    }
+    async fn submit(
+        &self,
+        s: &zuis_core::terminal::SessionRef,
+        t: &str,
+    ) -> Result<(), zuis_core::terminal::EngineError> {
+        NoEngine("a fake link".into()).submit(s, t).await
+    }
+    async fn send_keys(
+        &self,
+        s: &zuis_core::terminal::SessionRef,
+        i: &[zuis_core::Input],
+    ) -> Result<(), zuis_core::terminal::EngineError> {
+        NoEngine("a fake link".into()).send_keys(s, i).await
+    }
+    async fn resize(
+        &self,
+        s: &zuis_core::terminal::SessionRef,
+        z: zuis_core::PaneSize,
+    ) -> Result<(), zuis_core::terminal::EngineError> {
+        NoEngine("a fake link".into()).resize(s, z).await
+    }
+    async fn peek(
+        &self,
+        s: &zuis_core::terminal::SessionRef,
+        r: &zuis_core::ScreenRequest,
+    ) -> Result<zuis_core::ScreenText, zuis_core::terminal::EngineError> {
+        NoEngine("a fake link".into()).peek(s, r).await
     }
 }
 
@@ -271,7 +336,13 @@ async fn the_first_start_makes_the_container_waits_for_hello_then_provisions_the
     start(&w, &boxed).await.unwrap();
     assert_eq!(
         w.link.calls(),
-        ["arm", "wait_hello", "provision", "prepare"]
+        [
+            "arm",
+            "wait_hello",
+            "provision",
+            "prepare",
+            "ensure_running"
+        ]
     );
     assert_eq!(
         *w.link.starts_at_arm.lock().unwrap(),
@@ -327,7 +398,10 @@ async fn a_later_start_does_not_provision_again_but_prepares() {
     assert_eq!(status(&w, &boxed).await, RuntimeStatus::Exited);
     w.link.calls.lock().unwrap().clear();
     start(&w, &boxed).await.unwrap();
-    assert_eq!(w.link.calls(), ["arm", "wait_hello", "prepare"]);
+    assert_eq!(
+        w.link.calls(),
+        ["arm", "wait_hello", "prepare", "ensure_running"]
+    );
     let m = w.docker.model.lock().unwrap();
     assert_eq!(m.containers.len(), 1, "the same container is started again");
 }
