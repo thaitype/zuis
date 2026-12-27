@@ -23,8 +23,11 @@ prints what became of it, as `send` does.
 
 With `--json`, a successful answer is printed as zuisd sent it, with fields this build does not
 know. It has both `status` and `reason`, and `ls` keeps the order of the server, which is by name. `ls` over several pages prints one object with all items and `next` set to null. A refusal
-prints zuisd's error body to standard error. Other failures stay plain text. `rm` and `keys`
-print nothing on success. `client add` prints `made client <name>` and `client rotate` prints
+prints zuisd's error body to standard error. Other failures stay plain text. `keys`
+prints nothing on success. `rm` prints nothing when it left nothing; when it left something, such as
+a kept volume, it prints zuisd's answer as it was sent, `{"detail": ..., "volume": {"name": ...,
+"kept": ...}}`. Without `--json`, `rm` prints `removed <name>; its home is kept`, then the detail
+when there is one. `client add` prints `made client <name>` and `client rotate` prints
 `new secret for client <name>`, then `secret: <secret>`; both say on standard error that the secret
 is shown once. `auth setup-code` prints `setup code: <code>`, and says on standard error how long it works. `auth log`
 prints `AT`, `VIA`, `ACTOR`, `ACTION`, `TARGET`, `SIZE` and `OUTCOME`, with `-` for what a row has not.

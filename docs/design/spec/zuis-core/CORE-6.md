@@ -20,8 +20,10 @@ While a start of a bot is under way, another start of it is refused at once (`bo
 not wait, because it would run a second time if the first failed. Once the first has ended, also
 by failing, a new start is taken.
 
-A started bot can be started again only if its reason is `not_running`, `missing` or
-`unavailable`. Otherwise the error is `bot_running` or `bot_ambiguous`.
+A started bot can be started again only if its reason is `not_running`, `missing`, `unavailable` or
+`gone`. Otherwise the error is `bot_running` or `bot_ambiguous`. The runtime then refuses the start
+of a `gone` bot with `runtime_gone`, naming what is missing, as for a created or stopped bot (step 5
+below).
 
 A fresh start makes a new session id. Continue passes the newest conversation of the bot that
 was saved (`CORE-10`); without one the error is `no_session`. A start can instead name a session id to resume (`PRN-4`); if the bot's home has no
