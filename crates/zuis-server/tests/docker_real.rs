@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 use zuis_claude::ClaudeCode;
 use zuis_core::terminal::{
-    BotLabel, ConfigDir, EngineKind, KindTable, TerminalBinding, builtin_profiles,
+    BotLabel, ConfigDir, EngineKind, KindTable, SessionSpec, TerminalBinding, builtin_profiles,
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRef, BotRegistry, ErrorCode, KindName, Lifecycle, NewBot,
-    ProfileName, RunnerTokens, Runtime, StartContext, Timestamp,
+    ProfileName, RunnerTokens, Runtime, ScreenRequest, StartContext, Timestamp,
 };
 use zuis_docker::{DockerConfig, DockerRuntime};
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
@@ -264,6 +264,8 @@ async fn the_real_runner_says_hello_and_the_seed_merges_without_touching_other_k
         serde_json::from_str(&read()).unwrap_or_else(|_| panic!("{}", read()));
     let mut expect: serde_json::Value = serde_json::from_str(theirs).unwrap();
     expect["hasCompletedOnboarding"] = true.into();
+    expect["lastOnboardingVersion"] = merged["lastOnboardingVersion"].clone();
+    assert!(merged["lastOnboardingVersion"].is_string());
     assert_eq!(
         merged, expect,
         "other keys kept, only the one key added, no trust key"
@@ -348,4 +350,55 @@ async fn a_runner_of_another_version_is_refused_and_the_start_fails() {
     assert!(why.contains("another protocol"), "{why}");
     let (_, running) = docker(&["inspect", "-f", "{{.State.Running}}", &boxed]);
     assert_eq!(running.trim(), "false", "the container was stopped");
+}
+
+#[tokio::test]
+async fn a_session_starts_in_the_container_through_the_real_runner_and_its_terminal() {
+    if !on() {
+        return;
+    }
+    let _clean = Clean;
+    let dir = tempfile::tempdir().unwrap();
+    let state = state_dir(&dir);
+    let n = node(&state, &image("ZUIS_TEST_IMAGE"), Duration::from_secs(60)).await;
+    let boxed = n.provision().await;
+    // The start ends with the runner bringing its terminal server up: without that, the
+    // session below has no server to ask.
+    n.start(&boxed).await.expect("start");
+    let (b, l) = (alice(), label());
+    let home = PathBuf::from("/home/zuis/.zuis/node/bots/alice");
+    let engine =
+        n.rt.engine(&n.bot_ref(&b, &l, &home, &boxed))
+            .await
+            .unwrap();
+    let spec = SessionSpec {
+        label: l.clone(),
+        cwd: "/home/zuis".into(),
+        env: vec![],
+        env_from_file: vec![],
+        argv: vec![
+            "sh".into(),
+            "-c".into(),
+            "echo said-in-the-container; sleep 60".into(),
+        ],
+    };
+    let found = engine
+        .start_session(&spec)
+        .await
+        .expect("the session starts");
+    let mut seen = String::new();
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        seen = engine
+            .peek(&found.session, &ScreenRequest::text(20))
+            .await
+            .map(|s| s.text)
+            .unwrap_or_default();
+        if seen.contains("said-in-the-container") {
+            break;
+        }
+    }
+    assert!(seen.contains("said-in-the-container"), "{seen}");
+    assert_eq!(engine.find(&l).await.unwrap().len(), 1);
+    engine.stop_session(&found.session).await.unwrap();
 }

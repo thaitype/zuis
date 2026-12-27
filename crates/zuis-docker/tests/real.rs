@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use zuis_core::terminal::{
-    AgentKind, BotLabel, EngineKind, NoEngine, SessionStore, TerminalEngine,
+    AgentKind, BotLabel, EngineError, EngineInfo, EngineKind, Found, NoEngine, SessionRef,
+    SessionSpec, SessionStore, TerminalEngine,
 };
 use zuis_core::{
     BotFiles, BotName, BotRef, CoreError, NewBot, NoFiles, ProfileName, RunnerToken, Runtime,
@@ -32,8 +33,53 @@ fn image_var(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} names a zuis-test- image"))
 }
 
-/// A link of which the runner always says hello: the node side is not part of these tests.
+/// A link of which the runner always says hello. The node side, and so the terminal of the
+/// container, is not part of these tests: they look at the container (its mounts, user, files and
+/// credentials). The terminal through the real runner is tested in `zuis-server`
+/// (`tests/docker_real.rs`), which has the real node; `zuis-docker` cannot use it.
 struct Hello;
+
+/// The engine of that link: nothing in these tests asks it for a pane. A start asks it to bring
+/// its server up, which here is a no-op.
+struct NoPanes(NoEngine);
+
+#[async_trait]
+impl TerminalEngine for NoPanes {
+    fn kind(&self) -> EngineKind {
+        self.0.kind()
+    }
+    async fn ensure_running(&self) -> Result<(), EngineError> {
+        Ok(())
+    }
+    async fn check(&self) -> Result<EngineInfo, EngineError> {
+        self.0.check().await
+    }
+    async fn find(&self, l: &BotLabel) -> Result<Vec<Found>, EngineError> {
+        self.0.find(l).await
+    }
+    async fn start_session(&self, s: &SessionSpec) -> Result<Found, EngineError> {
+        self.0.start_session(s).await
+    }
+    async fn stop_session(&self, s: &SessionRef) -> Result<(), EngineError> {
+        self.0.stop_session(s).await
+    }
+    async fn submit(&self, s: &SessionRef, t: &str) -> Result<(), EngineError> {
+        self.0.submit(s, t).await
+    }
+    async fn send_keys(&self, s: &SessionRef, i: &[zuis_core::Input]) -> Result<(), EngineError> {
+        self.0.send_keys(s, i).await
+    }
+    async fn resize(&self, s: &SessionRef, z: zuis_core::PaneSize) -> Result<(), EngineError> {
+        self.0.resize(s, z).await
+    }
+    async fn peek(
+        &self,
+        s: &SessionRef,
+        r: &zuis_core::ScreenRequest,
+    ) -> Result<zuis_core::ScreenText, EngineError> {
+        self.0.peek(s, r).await
+    }
+}
 
 #[async_trait]
 impl RunnerLink for Hello {
@@ -50,7 +96,7 @@ impl RunnerLink for Hello {
         Ok(())
     }
     fn engine(&self, _bot: &BotName) -> Arc<dyn TerminalEngine> {
-        Arc::new(NoEngine("not part of this test".into()))
+        Arc::new(NoPanes(NoEngine("not part of this test".into())))
     }
     fn files(&self, _bot: &BotName) -> Arc<dyn BotFiles> {
         Arc::new(NoFiles)
