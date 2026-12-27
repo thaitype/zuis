@@ -643,7 +643,7 @@ try {
     await page.click(`=${item}`)
     await page.press('Escape', { keyCode: 27 })
   }
-  assert.match(await row(), /stand-in-grok · local[\s\S]*blocked/)
+  assert.match(await row(), /stand-in-grok\s*·\s*local[\s\S]*blocked/)
   // Nothing is saved yet: that is no error.
   await page.click('=transcript')
   await see('Nothing here yet.')
