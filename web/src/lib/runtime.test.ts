@@ -39,7 +39,7 @@ describe('what Remove says', () => {
     expect(removeText(makeBot('docs-bot', 'idle', 'ready'))).toBe('zuis stops docs-bot and removes it from the list. Its home folder is not deleted.')
   })
   it('names the volume that a docker bot leaves', () => {
-    const bot = makeDockerBot('hello-bot', 'idle', 'ready')
+    const bot = makeDockerBot('box-one', 'idle', 'ready')
     expect(removeText(bot)).toContain(`Its volume ${bot.volume} is kept, with the home folder in it.`)
   })
   it('says that a volume that is gone is gone', () => {
