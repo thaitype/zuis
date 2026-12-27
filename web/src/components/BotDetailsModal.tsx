@@ -1,16 +1,37 @@
+import type { ReactNode } from 'react'
 import { useHealth } from '@/api/hooks'
 import type { BotInfo } from '@/api/types'
 import { Modal } from '@/components/Modal'
 import { agentLabel } from '@/lib/labels'
+import { runAsText, runtimeName } from '@/lib/runtime'
 import { dateTime } from '@/lib/time'
 
 export function BotDetailsModal({ bot, onClose }: { bot: BotInfo; onClose: () => void }) {
   const health = useHealth().data
   const engine = health?.engines.find((e) => e.kind === bot.agent.engine)
-  const rows: [string, string][] = [
+  const runAs = runAsText(bot.run_as)
+  const rows: [string, ReactNode][] = [
     ['Status', bot.status],
     ['Reason', bot.reason],
     ['Profile', `${bot.profile} · ${agentLabel(bot.kind)}`],
+    ['Runtime', runtimeName(bot)],
+    [
+      'Sandboxed',
+      <>
+        <span className={bot.sandboxed ? 'text-status-idle' : 'text-status-working'}>{bot.sandboxed ? 'yes' : 'no'}</span>
+        <small className="block text-xs text-muted-fg">
+          {bot.sandboxed ? 'Its own container: it sees only its volume.' : 'It shares this machine and the OS user of zuis.'}
+        </small>
+      </>,
+    ],
+    [
+      'Runs as',
+      <>
+        {runAs.main}
+        {runAs.sub && <small className="block text-xs text-muted-fg">{runAs.sub}</small>}
+      </>,
+    ],
+    ...(bot.volume ? [['Volume', <code className="font-mono text-[13px]">{bot.volume}</code>] as [string, ReactNode]] : []),
     ['Home', bot.home],
     ['Created', dateTime(bot.created_at)],
     ['Last active', bot.last_active_at ? dateTime(bot.last_active_at) : '-'],
