@@ -3,6 +3,7 @@
 //! they made. The images come from `docker/runtime` (see the Dockerfiles there):
 //!
 //! - `ZUIS_TEST_IMAGE`: the test image (the base plus a fake agent), e.g. `zuis-test-runtime:1`.
+//! - `ZUIS_TEST_NAMED_IMAGE`: the same, with its `USER` given by name (`USER zuis`).
 //! - `ZUIS_TEST_BASE`: the base image, which has no agent, e.g. `zuis-test-base:1`.
 
 use std::os::unix::fs::PermissionsExt;
@@ -340,4 +341,46 @@ async fn stop_start_and_destroy_keep_the_volume_and_leave_other_containers_alone
     assert!(!gone, "the container is removed");
     let (vol, _) = docker(&["volume", "inspect", &r.boxed]);
     assert!(vol, "the volume stays (DOCKER-1)");
+}
+
+#[tokio::test]
+async fn an_image_whose_user_is_a_name_is_resolved_from_its_own_files() {
+    if !on() {
+        return;
+    }
+    let named = image_var("ZUIS_TEST_NAMED_IMAGE");
+    let (_, config_user) = docker(&["image", "inspect", "-f", "{{.Config.User}}", &named]);
+    assert_eq!(config_user.trim(), "zuis", "the image has its user by name");
+    let r = real(&named).await;
+    // The uid is known from the image's /etc/passwd before anything started: no uid unknown.
+    let run_as = r.rt.run_as();
+    assert_eq!(run_as.uid, Some(1000));
+    assert_eq!(run_as.same_user, Some(unsafe { libc::geteuid() } == 1000));
+    // The container that read the files is gone, and nothing was left of it.
+    let (_, names) = docker(&["ps", "-a", "--format", "{{.Names}}"]);
+    assert!(
+        !names
+            .lines()
+            .any(|n| n.starts_with(&format!("{PREFIX}probe-"))),
+        "{names}"
+    );
+    // The credential is 0600 in the container (the bind of a private file of zuisd's own uid)
+    // and owned by the container's user.
+    let dir = r.state.path().join("secrets/claude");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("claude-oauth-token");
+    std::fs::write(&file, "REAL-TEST-CREDENTIAL-named").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    r.start().await.expect("start");
+    let (ok, out) = r.sh("stat -c '%a %U' /run/secrets/claude-oauth-token");
+    assert!(ok, "{out}");
+    if unsafe { libc::geteuid() } == 1000 {
+        assert_eq!(out.trim(), "600 zuis");
+    }
+    let (_, names) = docker(&["ps", "-a", "--format", "{{.Names}}"]);
+    assert_eq!(
+        names.lines().filter(|n| n.starts_with(PREFIX)).count(),
+        1,
+        "only the bot's container: {names}"
+    );
 }

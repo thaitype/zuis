@@ -326,6 +326,28 @@ impl Engine {
         }
     }
 
+    /// The tar of one path in a container's file system, which need not run. `None` when
+    /// the path is not there.
+    pub async fn container_archive(
+        &self,
+        id: &str,
+        path: &str,
+    ) -> Result<Option<Vec<u8>>, DockerError> {
+        let r = self
+            .call(
+                Method::GET,
+                &format!("/containers/{id}/archive"),
+                &[("path", path)],
+                NO_BODY,
+            )
+            .await?;
+        match r.status {
+            200 => Ok(Some(r.body.to_vec())),
+            404 => Ok(None),
+            _ => Err(fail(&r)),
+        }
+    }
+
     pub async fn container_remove(&self, id: &str) -> Result<(), DockerError> {
         let r = self
             .call(

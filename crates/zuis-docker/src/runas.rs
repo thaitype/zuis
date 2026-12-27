@@ -3,6 +3,7 @@
 //! replaces it after `bot.hello`.
 
 use crate::api::Info;
+use crate::imageuser::{Part, UserSpec, parse_user};
 use zuis_core::{RunAs, UserNamespace};
 
 /// The name of a user namespace, as `GET /v1/runtimes` and the log line say it.
@@ -41,14 +42,21 @@ pub enum ImageUser {
 }
 
 pub fn image_user(user: &str) -> ImageUser {
-    let first = user.split(':').next().unwrap_or("").trim();
-    match first {
-        "" | "root" => ImageUser::Root,
-        n => match n.parse::<u32>() {
-            Ok(0) => ImageUser::Root,
-            Ok(uid) => ImageUser::Uid(uid),
-            Err(_) => ImageUser::Named,
-        },
+    match parse_user(user) {
+        None => ImageUser::Root,
+        Some(UserSpec {
+            user: Part::Name(n),
+            ..
+        }) if n == "root" => ImageUser::Root,
+        Some(UserSpec {
+            user: Part::Id(0), ..
+        }) => ImageUser::Root,
+        // A number, with no group or a number for it: nothing to look up.
+        Some(UserSpec {
+            user: Part::Id(uid),
+            group: None | Some(Part::Id(_)),
+        }) => ImageUser::Uid(uid),
+        Some(_) => ImageUser::Named,
     }
 }
 

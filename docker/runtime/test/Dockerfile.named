@@ -1,0 +1,9 @@
+# The test image with its USER given by name, as users write it after a root step for apt
+# (`USER zuis`): the runtime must find the uid in the image's own /etc/passwd. Built from the
+# test image:
+#
+#   docker build -f docker/runtime/test/Dockerfile.named \
+#     --build-arg BASE=zuis-test-runtime:<tag> -t zuis-test-runtime-named:<tag> .
+ARG BASE
+FROM ${BASE}
+USER zuis

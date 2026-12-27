@@ -52,6 +52,12 @@ impl Names {
         format!("{}box-{}", self.prefix, &id[..8])
     }
 
+    /// A name for the container that only reads the files of an image: `<prefix>probe-<8 hex>`.
+    pub fn new_probe(&self) -> String {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        format!("{}probe-{}", self.prefix, &id[..8])
+    }
+
     /// Whether `name` has the shape of a box name of this prefix.
     pub fn is_box(&self, name: &str) -> bool {
         name.strip_prefix(&format!("{}box-", self.prefix))

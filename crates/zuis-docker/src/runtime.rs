@@ -17,9 +17,11 @@ use zuis_runner_proto::calls::{PrepareReq, ProvisionReq};
 use crate::boxes::Boxes;
 use crate::boxstate::BoxState;
 use crate::find::{FoundBox, find};
+use crate::imageuser::{Resolved, UserCache, image_ids};
 use crate::link::RunnerLink;
 use crate::modes::mount_modes;
 use crate::probe::{DockerConfig, Ready, probe};
+use crate::runas::run_as;
 use crate::secrets::{Secrets, SecretsError};
 use crate::socket::DockerError;
 use crate::spec::{HOME, Plan, container_spec};
@@ -74,6 +76,8 @@ pub struct DockerRuntime {
     reprobe_after: Duration,
     probed: tokio::sync::Mutex<Probed>,
     seen: Mutex<Seen>,
+    /// What the images' users came to, by image id.
+    users: Arc<UserCache>,
 }
 
 impl DockerRuntime {
@@ -86,8 +90,10 @@ impl DockerRuntime {
         link: Arc<dyn RunnerLink>,
     ) -> Self {
         let node_dir = zuis_runner_proto::paths::node_folder(&state);
-        let result = probe(&cfg, zuisd_uid).await.map(Arc::new);
+        let users = Arc::new(UserCache::default());
+        let result = probe(&cfg, zuisd_uid, &users).await.map(Arc::new);
         let rt = Self {
+            users,
             cfg,
             zuisd_uid,
             secrets: Secrets::new(state.join("secrets")),
@@ -126,6 +132,13 @@ impl DockerRuntime {
         self
     }
 
+    fn record_run_as(&self, run_as: RunAs) {
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .run_as = run_as;
+    }
+
     fn record(&self, result: &Result<Arc<Ready>, String>) {
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         match result {
@@ -144,7 +157,9 @@ impl DockerRuntime {
         }
         let mut p = self.probed.lock().await;
         if p.result.is_err() && p.at.elapsed() >= self.reprobe_after {
-            p.result = probe(&self.cfg, self.zuisd_uid).await.map(Arc::new);
+            p.result = probe(&self.cfg, self.zuisd_uid, &self.users)
+                .await
+                .map(Arc::new);
             p.at = Instant::now();
             self.record(&p.result);
         }
@@ -285,18 +300,39 @@ impl Runtime for DockerRuntime {
                 _ => PathBuf::from(HOME).join(".claude.json"),
             })
             .map(|file| file.to_string_lossy().into_owned());
-        let modes = mount_modes(r.run_as.user_namespace, r.run_as.uid, self.zuisd_uid);
-        let paths = self
-            .boxes
-            .prepare(&box_name, &bot.label.0, token.expose(), &creds, modes)
-            .map_err(internal)?;
-        // The image may have been built again under the same name.
+        // The image may have been built again under the same name, and with another user.
         let image = r
             .engine
             .image_inspect(&r.image)
             .await
             .map_err(docker_error)?
             .ok_or_else(|| unavailable(&format!("the image {} is not on this host", r.image)))?;
+        let ids = match image_ids(
+            &r.engine,
+            &r.names,
+            &self.users,
+            &r.image,
+            &image.id,
+            &image.config.user,
+        )
+        .await
+        {
+            Resolved::Root => {
+                return Err(unavailable(&format!(
+                    "the image {} runs as root; its user must not be root",
+                    r.image
+                )));
+            }
+            Resolved::Ids { uid, gid } => Some((uid, gid)),
+            Resolved::Unknown => None,
+        };
+        let uid = ids.map(|(u, _)| u);
+        self.record_run_as(run_as(uid, r.run_as.user_namespace, self.zuisd_uid));
+        let modes = mount_modes(r.run_as.user_namespace, uid, self.zuisd_uid);
+        let paths = self
+            .boxes
+            .prepare(&box_name, &bot.label.0, token.expose(), &creds, modes)
+            .map_err(internal)?;
         let mut container = found.container;
         if let Some(c) = &container
             && c.image_id != image.id
@@ -312,7 +348,7 @@ impl Runtime for DockerRuntime {
             Some(c) => c.id,
             None => {
                 let labels = r.names.labels(&box_name, bot.bot.as_str(), &bot.label.0);
-                let (uid, gid) = (r.run_as.uid.unwrap_or(1000), r.run_as.uid.unwrap_or(1000));
+                let (uid, gid) = ids.unwrap_or((1000, 1000));
                 let spec = container_spec(&Plan {
                     image: &r.image,
                     volume: &box_name,

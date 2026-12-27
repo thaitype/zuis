@@ -208,6 +208,45 @@ async fn world() -> World {
     }
 }
 
+/// A world whose image has `user` as its `USER` and, when given, this `/etc/passwd`.
+async fn world_with_user(user: &str, passwd: Option<&str>) -> World {
+    let docker = FakeDocker::start().await;
+    docker.add_image("zuis-test-user:1", "sha256:one", user);
+    if let Some(passwd) = passwd {
+        docker.add_image_file("zuis-test-user:1", "/etc/passwd", passwd);
+        docker.add_image_file("zuis-test-user:1", "/etc/group", "zuis:x:1000:\n");
+    }
+    docker.model.lock().unwrap().info =
+        json!({ "SecurityOptions": [], "Runtimes": { "runc": {} } });
+    let link = FakeLink::new(&docker);
+    let state = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(state.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let rt = make(
+        &docker,
+        state.path(),
+        link.clone(),
+        Some("zuis-test-user:1"),
+    )
+    .await;
+    World {
+        docker,
+        link,
+        rt,
+        state,
+    }
+}
+
+fn token_mode(w: &World, boxed: &str) -> u32 {
+    let file = w
+        .state
+        .path()
+        .join("boxes")
+        .join(boxed)
+        .join("tokens")
+        .join("zuis-alice-abcd1234");
+    std::fs::metadata(file).unwrap().permissions().mode() & 0o777
+}
+
 async fn make(
     docker: &FakeDocker,
     state: &Path,
@@ -1137,4 +1176,66 @@ async fn a_refused_runner_is_named_in_the_start_error() {
     *w.link.refused.lock().unwrap() = None;
     let e = start(&w, &boxed).await.unwrap_err();
     assert!(e.message.ends_with(" s"), "{}", e.message);
+}
+
+const ZUIS_PASSWD: &str = "root:x:0:0::/root:/bin/sh\nzuis:x:1000:1000::/home/zuis:/bin/bash\n";
+
+#[tokio::test]
+async fn an_image_whose_user_is_a_name_gets_the_private_modes_and_its_uid_in_run_as() {
+    let w = world_with_user("zuis", Some(ZUIS_PASSWD)).await;
+    assert_eq!(
+        w.rt.run_as().uid,
+        Some(1000),
+        "known from the files, before any start"
+    );
+    assert_eq!(w.rt.run_as().same_user, Some(true));
+    let boxed = create(&w).await;
+    start(&w, &boxed).await.unwrap();
+    assert_eq!(token_mode(&w, &boxed), 0o600);
+    let m = w.docker.model.lock().unwrap();
+    // Only the bot's container is left: the one that read the files is gone.
+    assert_eq!(m.containers.len(), 1);
+    assert!(
+        m.containers[0]
+            .spec
+            .to_string()
+            .contains("uid=1000,gid=1000,mode=0700")
+    );
+}
+
+#[tokio::test]
+async fn a_name_that_cannot_be_resolved_keeps_the_open_modes_and_an_unknown_uid() {
+    let w = world_with_user("zuis", None).await;
+    assert_eq!(w.rt.run_as().uid, None);
+    let boxed = create(&w).await;
+    start(&w, &boxed).await.unwrap();
+    assert_eq!(token_mode(&w, &boxed), 0o644);
+}
+
+#[tokio::test]
+async fn an_image_built_again_with_another_user_is_read_again_at_the_next_start() {
+    let w = world_with_user("zuis", Some(ZUIS_PASSWD)).await;
+    let boxed = create(&w).await;
+    start(&w, &boxed).await.unwrap();
+    assert_eq!(token_mode(&w, &boxed), 0o600);
+    // Built again under the same name: a user that is not zuisd's uid.
+    w.docker.add_image("zuis-test-user:1", "sha256:two", "zuis");
+    w.docker.add_image_file(
+        "zuis-test-user:1",
+        "/etc/passwd",
+        "zuis:x:4000:4000::/home/zuis:/bin/bash\n",
+    );
+    w.docker
+        .add_image_file("zuis-test-user:1", "/etc/group", "zuis:x:4000:\n");
+    start(&w, &boxed).await.unwrap();
+    assert_eq!(w.rt.run_as().uid, Some(4000));
+    assert_eq!(w.rt.run_as().same_user, Some(false));
+    assert_eq!(token_mode(&w, &boxed), 0o644);
+}
+
+#[tokio::test]
+async fn an_image_whose_named_user_is_root_cannot_start() {
+    let w = world_with_user("toor", Some("toor:x:0:0::/:/bin/sh\n")).await;
+    // The probe already refused it.
+    assert!(matches!(w.rt.availability(), Availability::Unavailable(why) if why.contains("root")));
 }

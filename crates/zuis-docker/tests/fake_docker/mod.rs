@@ -52,6 +52,8 @@ pub struct Model {
     pub ignore_filters: bool,
     /// Program names `command -v` does not find in the fake container.
     pub missing: Vec<String>,
+    /// image id -> (path -> content): what a container made from the image has to read.
+    pub image_files: BTreeMap<String, BTreeMap<String, String>>,
     execs: BTreeMap<String, i64>,
     next: u32,
 }
@@ -109,6 +111,25 @@ fn reply(status: u16, body: Value) -> Response<Full<Bytes>> {
         .header("content-type", "application/json")
         .body(Full::new(Bytes::from(body.to_string())))
         .unwrap()
+}
+
+/// The tar that the archive API answers for one file: a header, the content, and the end.
+pub fn tar_of(path: &str, content: &str) -> Vec<u8> {
+    let mut header = [0u8; 512];
+    let name = path.rsplit('/').next().unwrap_or(path).as_bytes();
+    header[..name.len()].copy_from_slice(name);
+    header[100..107].copy_from_slice(b"0000644");
+    let size = format!("{:011o}", content.len());
+    header[124..135].copy_from_slice(size.as_bytes());
+    header[156] = b'0';
+    header[148..156].copy_from_slice(b"        ");
+    let sum: u32 = header.iter().map(|b| u32::from(*b)).sum();
+    header[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+    let mut out = header.to_vec();
+    out.extend_from_slice(content.as_bytes());
+    out.resize(out.len().div_ceil(512) * 512, 0);
+    out.extend_from_slice(&[0u8; 1024]);
+    out
 }
 
 async fn handle(model: Arc<Mutex<Model>>, req: Request<Incoming>) -> Response<Full<Bytes>> {
@@ -286,6 +307,23 @@ async fn handle(model: Arc<Mutex<Model>>, req: Request<Incoming>) -> Response<Fu
             Some(code) => reply(200, json!({ "Running": false, "ExitCode": code })),
             None => reply(404, json!({ "message": "no such exec" })),
         },
+        ("GET", ["containers", id, "archive"]) => {
+            let path = query.get("path").cloned().unwrap_or_default();
+            let content = m
+                .containers
+                .iter()
+                .find(|c| c.id == *id || c.name == *id)
+                .and_then(|c| m.image_files.get(&c.image_id))
+                .and_then(|files| files.get(&path));
+            match content {
+                Some(text) => Response::builder()
+                    .status(200)
+                    .header("content-type", "application/x-tar")
+                    .body(Full::new(Bytes::from(tar_of(&path, text))))
+                    .unwrap(),
+                None => reply(404, json!({ "message": "no such file in the container" })),
+            }
+        }
         ("DELETE", ["containers", id]) => {
             let before = m.containers.len();
             m.containers.retain(|c| c.id != *id && c.name != *id);
@@ -342,6 +380,16 @@ impl FakeDocker {
 
     pub fn log(&self) -> Vec<Rec> {
         self.model.lock().unwrap().log.clone()
+    }
+
+    /// A file that containers made from the image have.
+    pub fn add_image_file(&self, image: &str, path: &str, content: &str) {
+        let mut m = self.model.lock().unwrap();
+        let id = m.images[image].0.clone();
+        m.image_files
+            .entry(id)
+            .or_default()
+            .insert(path.to_owned(), content.to_owned());
     }
 
     pub fn add_image(&self, name: &str, id: &str, user: &str) {

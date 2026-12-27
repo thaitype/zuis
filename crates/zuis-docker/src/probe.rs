@@ -4,9 +4,10 @@
 
 use std::time::Duration;
 
+use crate::imageuser::{Resolved, UserCache, image_ids};
 use crate::modes::UserNamespace;
 use crate::names::Names;
-use crate::runas::{ImageUser, image_user, run_as, user_namespace};
+use crate::runas::{run_as, user_namespace};
 use crate::socket::{Engine, parse_host};
 use zuis_core::RunAs;
 
@@ -32,6 +33,9 @@ pub struct Ready {
     pub image: String,
     pub image_id: String,
     pub run_as: RunAs,
+    /// The uid and gid of the image's user, when they are known: the tmpfs and the file modes
+    /// use them.
+    pub ids: Option<(u32, u32)>,
     pub docker_version: String,
 }
 
@@ -41,7 +45,7 @@ fn version(s: &str) -> Option<(u32, u32)> {
 }
 
 /// `Err(why)` is the text of `GET /v1/runtimes` and of `runtime_unavailable`.
-pub async fn probe(cfg: &DockerConfig, zuisd_uid: u32) -> Result<Ready, String> {
+pub async fn probe(cfg: &DockerConfig, zuisd_uid: u32, users: &UserCache) -> Result<Ready, String> {
     let image = cfg
         .image
         .as_deref()
@@ -74,15 +78,16 @@ pub async fn probe(cfg: &DockerConfig, zuisd_uid: u32) -> Result<Ready, String> 
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("the image {image} is not on this host"))?;
-    let uid = match image_user(&img.config.user) {
-        ImageUser::Root => {
+    let ids = match image_ids(&engine, &names, users, &image, &img.id, &img.config.user).await {
+        Resolved::Root => {
             return Err(format!(
                 "the image {image} runs as root; its user must not be root"
             ));
         }
-        ImageUser::Uid(u) => Some(u),
-        ImageUser::Named => None,
+        Resolved::Ids { uid, gid } => Some((uid, gid)),
+        Resolved::Unknown => None,
     };
+    let uid = ids.map(|(u, _)| u);
     let ns: UserNamespace = user_namespace(&info);
     Ok(Ready {
         engine,
@@ -90,6 +95,7 @@ pub async fn probe(cfg: &DockerConfig, zuisd_uid: u32) -> Result<Ready, String> 
         image,
         image_id: img.id,
         run_as: run_as(uid, ns, zuisd_uid),
+        ids,
         docker_version: v.version,
     })
 }
