@@ -1,4 +1,4 @@
-//! The auth variables, read once at start (SERVER-3). Everything that stops
+//! The auth variables, read once at start (SERVER-9). Everything that stops
 //! zuisd or makes it warn is decided here, from the variables and the listen
 //! address, so each rule is tested without a server.
 
@@ -70,7 +70,7 @@ impl fmt::Debug for SecretSource {
     }
 }
 
-/// The login and token checks against an identity provider (SERVER-5).
+/// The login and token checks against an identity provider (SERVER-7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OidcConfig {
     pub issuer: String,
@@ -277,7 +277,7 @@ pub fn parse(
     })
 }
 
-/// The OIDC variables, checked as SERVER-3 says.
+/// The OIDC variables, checked as SERVER-9 says.
 fn oidc<'a>(
     issuer: &str,
     get: &impl Fn(&str) -> Option<&'a str>,

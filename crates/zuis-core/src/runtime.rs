@@ -106,7 +106,7 @@ impl From<Leftover> for Removal {
     }
 }
 
-/// Whether the agent's user is mapped away from the host's users (CORE-11).
+/// Whether the agent's user is mapped away from the host's users (CORE-12).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserNamespace {
     None,

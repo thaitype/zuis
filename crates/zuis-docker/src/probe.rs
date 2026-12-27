@@ -20,7 +20,7 @@ const OLDEST: (u32, u32) = (1, 41);
 pub struct DockerConfig {
     pub host: Option<String>,
     pub prefix: Option<String>,
-    /// There is no default: the image is the user's own, built `FROM` the base (DOCKER-1).
+    /// There is no default: the image is the user's own, built `FROM` the base (DOCKER-4).
     pub image: Option<String>,
     pub docker_runtime: Option<String>,
     pub timeout: Option<Duration>,

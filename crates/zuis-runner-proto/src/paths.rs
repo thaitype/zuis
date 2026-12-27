@@ -16,7 +16,7 @@ pub const NODE_MOUNT: &str = "/run/zuis/node";
 
 /// The folder in a runtime for what must not outlive it: the sockets of the
 /// runner and of Herdr, the tokens. It is a tmpfs; no socket lives under the
-/// home (DOCKER-1).
+/// home (DOCKER-2).
 pub const RUNTIME_DIR: &str = "/run/zuis";
 
 /// The send-only socket of the runner inside a runtime, given to the bot's

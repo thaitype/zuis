@@ -322,7 +322,7 @@ async fn a_removed_bot_has_no_log_left_because_the_runtime_destroyed_it() {
         .await
         .expect("rm");
     // The kind only forgets what it kept; the file goes with `Runtime::destroy`
-    // (CORE-11), since `BotFiles` writes nothing else.
+    // (CORE-13), since `BotFiles` writes nothing else.
     assert_eq!(*s.local.destroyed.lock().expect("lock"), ["a"]);
     assert!(s.files.logs.lock().expect("lock").is_empty());
 }

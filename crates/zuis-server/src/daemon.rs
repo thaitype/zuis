@@ -34,7 +34,7 @@ const DRAIN: Duration = Duration::from_secs(35);
 #[derive(Debug, Clone)]
 pub struct Options {
     pub listen: SocketAddr,
-    /// The auth variables, read once (SERVER-3).
+    /// The auth variables, read once (SERVER-9).
     pub auth: AuthConfig,
     pub herdr_session: String,
     /// Talk to this socket and never start a server.
@@ -42,11 +42,11 @@ pub struct Options {
     pub start_herdr: bool,
     pub max_message: usize,
     /// The size of `zuis.db` above which each new message logs a warning; 0 is
-    /// off (`ZUIS_LOGS_WARN_SIZE`, SERVER-3).
+    /// off (`ZUIS_LOGS_WARN_SIZE`, SERVER-9).
     pub logs_warn_size: u64,
     /// Serve the web UI from here, not the one built into the program.
     pub web_dir: Option<PathBuf>,
-    /// `DOCKER_HOST` and `ZUIS_DOCKER_*` (SERVER-3).
+    /// `DOCKER_HOST` and `ZUIS_DOCKER_*` (SERVER-9).
     pub docker: zuis_docker::DockerConfig,
 }
 
@@ -236,7 +236,7 @@ fn herdr_config(options: &Options, dirs: &Dirs) -> Result<HerdrConfig, StartErro
     })
 }
 
-/// What zuisd says of a runtime at every start (CORE-11), in the words of the
+/// What zuisd says of a runtime at every start (CORE-12), in the words of the
 /// line `docker` has for its own user.
 pub fn runtime_line(facts: &zuis_core::RuntimeFacts) -> String {
     use zuis_core::Availability;
@@ -284,7 +284,7 @@ struct Runners {
 
 /// The identity provider: its secret is read, the keys of the JWKS file are
 /// loaded, and one fetch is tried. A provider that does not answer does not stop
-/// zuisd: it is tried again in the background (SERVER-5).
+/// zuisd: it is tried again in the background (SERVER-7).
 async fn start_oidc(
     config: &OidcConfig,
     public: &PublicUrl,
@@ -462,7 +462,7 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
         Arc::new(docker_runtime),
     ]));
     // One line per runtime, always, at the normal level: how a node is set up decides what it
-    // says (CORE-11).
+    // says (CORE-12).
     for facts in runtimes.facts() {
         eprintln!("zuisd: {}", runtime_line(&facts));
     }

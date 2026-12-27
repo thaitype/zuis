@@ -1,4 +1,4 @@
-//! The password, the setup code and the sessions of browsers (SERVER-5).
+//! The password, the setup code and the sessions of browsers (SERVER-5, SERVER-8).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};

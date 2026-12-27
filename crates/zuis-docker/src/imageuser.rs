@@ -1,6 +1,6 @@
 //! The uid and gid of an image's `USER` that is given by name. They are read from the image's own
 //! `/etc/passwd` and `/etc/group` with the archive API of a container that is made and never
-//! started, so nothing of the image runs (DOCKER-1). A name that cannot be resolved stays
+//! started, so nothing of the image runs (DOCKER-2). A name that cannot be resolved stays
 //! unknown, which means the safe file modes.
 
 use std::collections::HashMap;

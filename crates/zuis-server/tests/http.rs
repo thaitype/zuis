@@ -1128,7 +1128,7 @@ async fn teams_are_read_and_replaced_as_one_document() {
     );
 }
 
-// ---- auth (PRN-11, SERVER-1, SERVER-5) ----
+// ---- auth (PRN-11, SERVER-1, SERVER-5, SERVER-8) ----
 
 const ANON: (&str, &str) = ("anonymous", "");
 const JSON: (&str, &str) = ("content-type", "application/json");
@@ -2055,7 +2055,7 @@ async fn t32_client_changes_are_audited_by_name_and_never_with_a_secret() {
     }
 }
 
-// ---- browsers: the password, sessions and CSRF (SERVER-5) ----
+// ---- browsers: the password, sessions and CSRF (SERVER-5, SERVER-8) ----
 
 const PASSWORD: &str = "a long enough password";
 

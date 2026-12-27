@@ -1,4 +1,4 @@
-//! The attempts limit for client secrets (SERVER-5). Each failed try of a
+//! The attempts limit for client secrets (SERVER-8). Each failed try of a
 //! client makes its next wait longer, from 1 second doubling to 60. That wait
 //! is always on. A cap on the tries of all clients in a minute is on only if
 //! `config.toml` sets one. Addresses are not used: behind a proxy they are all

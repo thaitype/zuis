@@ -1,5 +1,5 @@
 //! Tries of the password that come together are checked one at a time
-//! (SERVER-5): a burst is one guess, not as many as were sent.
+//! (SERVER-8): a burst is one guess, not as many as were sent.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

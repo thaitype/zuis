@@ -1,5 +1,5 @@
 //! What zuisd names and labels in Docker. `ZUIS_DOCKER_PREFIX` names only what zuisd
-//! makes; the image is the user's (DOCKER-1). Nothing without these labels is touched.
+//! makes; the image is the user's (DOCKER-1, DOCKER-4). Nothing without these labels is touched.
 
 use std::collections::BTreeMap;
 

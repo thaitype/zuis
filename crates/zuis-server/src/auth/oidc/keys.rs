@@ -1,5 +1,5 @@
 //! The keys of an identity provider and the checks of a JWT signed with them
-//! (SERVER-5). Only RS256 and ES256 are read, whatever else a header says.
+//! (SERVER-7). Only RS256 and ES256 are read, whatever else a header says.
 
 use ring::signature::{
     self, ECDSA_P256_SHA256_FIXED, RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents,
@@ -255,7 +255,7 @@ pub struct Identity<'a> {
 /// Seconds of difference between clocks that are let pass.
 pub const LEEWAY: i64 = 60;
 
-/// The `sub` of an ID token whose claims are right (SERVER-5).
+/// The `sub` of an ID token whose claims are right (SERVER-7).
 pub fn id_subject(claims: &Value, want: &Identity<'_>) -> Option<String> {
     if claims.get("iss").and_then(Value::as_str) != Some(want.issuer)
         || !aud_has(claims, want.client_id)

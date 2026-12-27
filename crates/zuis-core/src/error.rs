@@ -59,9 +59,9 @@ pub enum ErrorCode {
     SetupDone,
     /// The identity provider refused or sent something that does not check.
     OidcFailed,
-    /// The identity provider does not answer (SERVER-5).
+    /// The identity provider does not answer (SERVER-7).
     IdpUnavailable,
-    /// Too many tries of a secret (SERVER-5).
+    /// Too many tries of a secret (SERVER-8).
     TooManyAttempts,
     /// A client of that name is there already.
     ClientExists,

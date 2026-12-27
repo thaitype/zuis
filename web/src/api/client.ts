@@ -32,7 +32,7 @@ export const EVERYTHING: Served = { events: false }
 export const ZUISD: Served = { events: true }
 
 export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYTHING) {
-  // The CSRF value of the session (SERVER-5): in memory only, and sent with every write.
+  // The CSRF value of the session (SERVER-8): in memory only, and sent with every write.
   let csrf: string | null = null
   const send: Fetch = (request) => {
     // zuisd refuses a POST that is not labelled as JSON, with or without a body.

@@ -926,7 +926,7 @@ fn t55_oidc_refuses_a_bad_start_naming_the_variable() {
     assert!(refused_with(&dir, &args, &[("ZUIS_AUTH_LOCAL", "false")]).contains("ZUIS_AUTH_LOCAL"));
 }
 
-// ---- ZUIS_HOME and the files of 0.5 (SERVER-3) ----
+// ---- ZUIS_HOME and the files of 0.5 (SERVER-3, SERVER-10) ----
 
 /// Puts what a started zuisd of 0.6 keeps where 0.5 kept it, so that the next
 /// start finds a 0.5 install.
@@ -1089,7 +1089,7 @@ fn t21_a_bad_logs_warn_size_stops_the_start_naming_the_variable() {
 }
 
 /// What zuisd may read of a bot is the bot's home and its agent's config
-/// directory, and nothing else, in the daemon as it is wired (CORE-11). A
+/// directory, and nothing else, in the daemon as it is wired (CORE-13). A
 /// transcript that is a link to a file elsewhere is not read.
 #[tokio::test]
 async fn a_path_outside_the_roots_of_a_bot_is_denied_in_zuisd_itself() {
@@ -1194,7 +1194,7 @@ fn a_state_folder_open_to_others_is_made_private_and_zuisd_starts() {
 }
 
 /// Every start says what each runtime is: whether it can be used, whether it
-/// is sandboxed, and who the agents run as (CORE-11).
+/// is sandboxed, and who the agents run as (CORE-12).
 #[test]
 fn every_start_says_what_each_runtime_is() {
     let dir = tempfile::tempdir().expect("dir");

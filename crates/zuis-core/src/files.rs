@@ -1,4 +1,4 @@
-//! Raw access to the files of a bot, wherever they are (CORE-11): the home, the
+//! Raw access to the files of a bot, wherever they are (CORE-13): the home, the
 //! agent's config directory and the hook log, and nothing else.
 
 use std::path::{Path, PathBuf};

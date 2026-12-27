@@ -1,5 +1,5 @@
 //! Every look the Claude Code store takes at a bot goes through the files it is
-//! given (CORE-11 `BotFiles`), and files that cannot be reached are an error and
+//! given (CORE-13 `BotFiles`), and files that cannot be reached are an error and
 //! not an empty answer.
 
 use std::path::{Path, PathBuf};
