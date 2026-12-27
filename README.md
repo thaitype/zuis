@@ -36,7 +36,7 @@ Grok works in its minimal mode only; see the [limitations](docs/limitations.md#g
 ## Build from source
 
 There are no prebuilt binaries yet. Build from a clone of this repository (check out a tag such as
-`v0.6.0` for a release):
+`v0.7.0` for a release):
 
 ```sh
 pnpm install && pnpm --filter web build   # the web UI; leave it out for none

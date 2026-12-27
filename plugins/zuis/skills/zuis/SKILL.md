@@ -5,11 +5,11 @@ description: Work as a bot of zuis with the `zuis` command — look at other bot
 
 # zuis
 
-Written for **zuis 0.6.0**.
+Written for **zuis 0.7.0**.
 
 ```console
 $ zuis --version
-zuis 0.6.0
+zuis 0.7.0
 ```
 
 A different version: say so before you rely on this skill, and prefer `zuis <command> --help`

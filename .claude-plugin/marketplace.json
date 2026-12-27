@@ -8,7 +8,7 @@
     {
       "name": "zuis",
       "description": "How a bot works with zuis: the zuis skill (commands, messages, bots, profiles, files) and a short pointer to it at the start of a session in a bot.",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "source": "./plugins/zuis"
     }
   ]
