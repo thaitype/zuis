@@ -7,7 +7,7 @@ workspace_version() {
 }
 
 internal_dep_versions() {
-  sed -nE 's/^(zuis-[a-z]+) = \{.*version = "([^"]*)".*/\1 \2/p' Cargo.toml
+  sed -nE 's/^(zuis-[a-z-]+) = \{.*version = "([^"]*)".*/\1 \2/p' Cargo.toml
 }
 
 lock_versions() {
