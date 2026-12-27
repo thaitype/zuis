@@ -325,7 +325,9 @@ impl Core {
         let profile = self.profiles.get(&profile).ok_or_else(|| {
             CoreError::new(ErrorCode::ProfileUnknown, format!("no profile {profile}"))
         })?;
-        runtime.check_profile(&profile)?;
+        for provider in &self.providers {
+            provider.check_profile(&profile, &runtime_name)?;
+        }
         let new = self
             .providers
             .iter()

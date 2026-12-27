@@ -65,6 +65,23 @@ async fn setup_host(defaults: Vec<(String, String)>, env: Vec<(String, String)>)
 }
 
 impl Setup {
+    /// A start of the bot `bot`.
+    async fn start_bot(&self, bot: &str) -> Result<CommandOutput, zuis_core::CoreError> {
+        self.w.engine.play([
+            vec![stale_idle()],
+            vec![stale_idle()],
+            vec![agent(StateHint::Idle)],
+        ]);
+        self.w
+            .run(Command::StartBot {
+                bot: name(bot),
+                mode: StartMode::Fresh,
+                message: None,
+                from_bot: None,
+            })
+            .await
+    }
+
     async fn start(&self, mode: StartMode) -> Result<CommandOutput, zuis_core::CoreError> {
         self.w.engine.play([
             vec![stale_idle()],
@@ -448,17 +465,102 @@ async fn a_runtime_with_its_own_home_gets_its_config_dir_there_not_zuisds() {
     assert!(!format!("{spec:?}").contains("zuisd-own"), "{spec:?}");
 }
 
+/// A node with these profiles (`name`, command), whose runtime has a home of its own once
+/// `agent_home` is set.
+async fn setup_profiles(commands: &[(&str, &str)]) -> Setup {
+    let mut w = world();
+    let files = Arc::new(Saved::default());
+    let kinds = kinds();
+    let mut profiles = builtin_profiles(&kinds).expect("profiles");
+    for (name, command) in commands {
+        let spec = zuis_core::ProfileSpec {
+            kind: "claude-code".into(),
+            command: (*command).into(),
+            ..zuis_core::ProfileSpec::default()
+        };
+        let name = ProfileName::new(*name).expect("name");
+        profiles.insert(
+            zuis_core::terminal::resolve_profile(&name, spec, &kinds, Path::new("/srv/u"))
+                .expect("profile"),
+        );
+    }
+    let (runtimes, local) = w.runtimes_saved(files.clone());
+    let agent = TerminalAgent::new(runtimes.clone(), kinds)
+        .with_host(Host {
+            user_home: "/srv/u".into(),
+            env: Vec::new(),
+        })
+        .with_defaults(vec![("ZUIS_HOME".into(), "/srv/zuis".into())]);
+    w.core = Core::new(
+        w.registry.clone(),
+        runtimes,
+        Arc::new(MemoryProfiles::new(profiles)),
+        vec![Arc::new(agent)],
+    );
+    Setup { w, files, local }
+}
+
 #[tokio::test(start_paused = true)]
-async fn a_profile_the_runtime_refuses_stops_a_create_and_a_start() {
-    let s = setup().await;
-    *s.local.profile_refusal.lock().expect("lock") = Some("profile claude: no".into());
-    let e = s.w.create("b", "claude").await.expect_err("create");
-    assert_eq!(e.code, zuis_core::ErrorCode::ProfileNotForRuntime);
-    assert_eq!(e.message, "profile claude: no");
-    assert!(zuis_core::BotRegistry::get(&*s.w.registry, &name("b")).is_none());
-    let e = s.start(StartMode::Fresh).await.expect_err("start");
-    assert_eq!(e.code, zuis_core::ErrorCode::ProfileNotForRuntime);
-    assert!(s.w.engine.script().specs.is_empty(), "nothing was typed");
+async fn a_runtime_with_a_home_of_its_own_refuses_a_profile_with_a_path_of_zuisds_machine() {
+    let refused = [
+        ("cfg", "CLAUDE_CONFIG_DIR=/srv/own claude"),
+        ("tilde", "CLAUDE_CONFIG_DIR=~/own claude"),
+        ("other", "SOME_FILE=~/own/file claude"),
+        ("home", "SOME_FILE=/srv/zuis/node/x claude"),
+    ];
+    let passing = [
+        ("ca", "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/x.pem claude"),
+        ("rel", "CLAUDE_CONFIG_DIR=cfg claude"),
+        // By components, not as text: /srv/ux is not under /srv/u.
+        ("sibling", "SOME_FILE=/srv/ux/file claude"),
+        // One value is one path, and a list is not split.
+        ("list", "PATH=/usr/bin:/srv/u/bin claude"),
+    ];
+    let all: Vec<_> = refused.iter().chain(&passing).copied().collect();
+    let s = setup_profiles(&all).await;
+    // A runtime on zuisd's own machine takes all of them, at create.
+    for (pname, _) in &all {
+        s.w.create(&format!("l-{pname}"), pname)
+            .await
+            .expect("local");
+    }
+    *s.local.agent_home.lock().expect("lock") = Some("/in/box".into());
+    for (pname, _) in &refused {
+        let e = s.w.create(&format!("b-{pname}"), pname).await.unwrap_err();
+        assert_eq!(
+            e.code,
+            zuis_core::ErrorCode::ProfileNotForRuntime,
+            "{pname}"
+        );
+        assert!(
+            e.message.starts_with(&format!("profile {pname} sets ")),
+            "{}",
+            e.message
+        );
+        assert!(
+            e.message.contains(
+                " to a path on the zuisd machine, which a local bot cannot see; use a path \
+                 relative to the bot's home, or leave it out"
+            ),
+            "{}",
+            e.message
+        );
+        assert!(
+            zuis_core::BotRegistry::get(&*s.w.registry, &name(&format!("b-{pname}"))).is_none(),
+            "{pname}: nothing was made"
+        );
+        // The same at start, for a bot that was made while the runtime took it.
+        let e = s.start_bot(&format!("l-{pname}")).await.unwrap_err();
+        assert_eq!(
+            e.code,
+            zuis_core::ErrorCode::ProfileNotForRuntime,
+            "{pname}"
+        );
+    }
+    for (pname, _) in &passing {
+        s.w.create(&format!("b-{pname}"), pname).await.expect(pname);
+        s.start_bot(&format!("l-{pname}")).await.expect(pname);
+    }
 }
 
 #[tokio::test(start_paused = true)]

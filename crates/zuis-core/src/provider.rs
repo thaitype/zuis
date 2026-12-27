@@ -51,6 +51,11 @@ pub trait AgentProvider: Send + Sync {
     /// `None` if this provider does not run the profile's kind.
     /// `runtime` is where the bot will run.
     fn bind(&self, bot: &BotName, profile: &Profile, runtime: &RuntimeName) -> Option<NewAgent>;
+    /// Whether a bot of `profile` can run in `runtime`: asked at create and again at start (the
+    /// profile may have changed). An error is `profile_not_for_runtime` and names the profile.
+    fn check_profile(&self, _profile: &Profile, _runtime: &RuntimeName) -> Result<(), CoreError> {
+        Ok(())
+    }
     /// An error means nothing about the bot's record should change.
     async fn start(
         &self,

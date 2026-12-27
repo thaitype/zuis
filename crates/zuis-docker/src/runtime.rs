@@ -483,28 +483,6 @@ impl Runtime for DockerRuntime {
         ))
     }
 
-    fn check_profile(&self, profile: &zuis_core::Profile) -> Result<(), CoreError> {
-        // The files of a docker bot are in its volume. A path of the machine of zuisd means
-        // nothing there, and a profile has no way to say a path of the container but a
-        // relative one, which starts in the bot's home.
-        match profile
-            .env
-            .iter()
-            .find(|(_, value)| std::path::Path::new(value).is_absolute())
-        {
-            Some((key, _)) => Err(CoreError::new(
-                ErrorCode::ProfileNotForRuntime,
-                format!(
-                    "profile {} sets {key} to an absolute path, and a docker bot has no path \
-                     of the machine of zuisd; use a path relative to the bot's home, or leave \
-                     {key} out",
-                    profile.name
-                ),
-            )),
-            None => Ok(()),
-        }
-    }
-
     fn agent_home(&self) -> Option<PathBuf> {
         Some(PathBuf::from(HOME))
     }

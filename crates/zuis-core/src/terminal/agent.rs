@@ -443,6 +443,52 @@ impl AgentProvider for TerminalAgent {
         })
     }
 
+    fn check_profile(&self, profile: &Profile, runtime: &RuntimeName) -> Result<(), CoreError> {
+        // A runtime that has a home of its own (a container) cannot see the paths of zuisd's
+        // machine. Refused: a config-dir variable of any kind when it is absolute, and a value
+        // under zuisd's user home or its `ZUIS_HOME` (which is where `~/` goes). Any other
+        // absolute value passes: it may be a path in the image. A value is one path, compared
+        // by components; a list such as `PATH` is not split, so it passes.
+        let Some(rt) = self.runtimes.get(runtime) else {
+            return Ok(());
+        };
+        if rt.agent_home().is_none() {
+            return Ok(());
+        }
+        let zuis_home = self
+            .defaults
+            .iter()
+            .find(|(key, _)| key == "ZUIS_HOME")
+            .map(|(_, value)| Path::new(value));
+        let roots: Vec<&Path> = [Some(self.host.user_home.as_path()), zuis_home]
+            .into_iter()
+            .flatten()
+            .filter(|root| root.parent().is_some())
+            .collect();
+        let config_vars: Vec<&str> = self
+            .kinds
+            .iter()
+            .filter_map(|kind| kind.config_dir().map(|var| var.var))
+            .collect();
+        for (key, value) in &profile.env {
+            let path = Path::new(value);
+            let host = path.is_absolute()
+                && (config_vars.contains(&key.as_str())
+                    || roots.iter().any(|root| path.starts_with(root)));
+            if host {
+                return Err(CoreError::new(
+                    ErrorCode::ProfileNotForRuntime,
+                    format!(
+                        "profile {} sets {key} to a path on the zuisd machine, which a {runtime} \
+                         bot cannot see; use a path relative to the bot's home, or leave it out",
+                        profile.name
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     async fn start(
         &self,
         binding: &Binding,
@@ -450,7 +496,7 @@ impl AgentProvider for TerminalAgent {
         mode: StartMode,
     ) -> Result<Started, CoreError> {
         let (terminal, engine) = self.terminal(binding).await?;
-        self.runtime(binding)?.check_profile(profile)?;
+        self.check_profile(profile, &binding.runtime)?;
         // The profile may have been changed to another kind since create.
         let kind = self
             .kind_of(binding)
