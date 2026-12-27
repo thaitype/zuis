@@ -159,9 +159,9 @@ agent lives in the bot's volume and **can update itself there**.
   local bot.
 - **List options** (the sliders button above the list) holds **Group by team**, **Show profile**,
   **Show runtime** and **Manage teams…**. Show profile and Show runtime are off by default and are
-  remembered by the browser. Show profile adds a line under each name that says which agent the bot
-  runs; Show runtime adds where it runs. Hold the pointer over a row to see all of it: status,
-  reason, agent and runtime.
+  remembered by the browser. Show profile adds the bot's profile under its name; Show runtime adds where it runs (`docker`,
+  with a shield). Hold the pointer over a row to see all of it: status, reason, kind of agent and
+  runtime.
 - The **bot's page** has a chip by the name, a shield with `docker · sandboxed` or
   `local · not sandboxed` (the shield alone on a phone). It opens **Details**, which now has
   **Runtime**, **Sandboxed**, **Runs as** (the uid, and whether it is the user of zuisd; `unknown`

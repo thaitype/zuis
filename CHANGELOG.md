@@ -46,7 +46,8 @@ the HTTP API or the web UI.
 - A profile used for a Docker bot must not name a path on the machine of `zuisd`: a relative
   `CLAUDE_CONFIG_DIR` or `GROK_HOME` is taken from the bot's home in the container; an absolute one,
   or any value under zuisd's home or `ZUIS_HOME`, is refused with `profile_not_for_runtime`.
-- In the web UI the line with the agent under each bot's name is off until **Show profile** is on.
+- In the web UI the line under each bot's name is off until **Show profile** (the profile's name) or
+  **Show runtime** is on; the kind of agent is in the tooltip and in Details.
 - `zuisd` starts when its state folder cannot be made private; the runtime for Docker is then
   unavailable and local bots work as before.
 
