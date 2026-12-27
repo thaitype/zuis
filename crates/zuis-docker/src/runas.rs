@@ -1,6 +1,6 @@
 //! The uid the agent runs as in a container, and whether it is the same OS user as zuisd
-//! (CORE-12, DOCKER-2). Read from the image's user before any container exists; the runner's own
-//! uid replaces it after `bot.hello`.
+//! (CORE-12, DOCKER-2). The uid is that of the image's user, read before any container runs and
+//! again at each start. The uid a runner sends in `bot.hello` is not used.
 
 use crate::api::Info;
 use crate::imageuser::{Part, UserSpec, parse_user};
