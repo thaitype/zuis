@@ -65,6 +65,11 @@ zuisd listening on http://127.0.0.1:7420
 A line saying that Herdr is not reachable yet is fine. `zuisd` starts it when the first bot needs
 it.
 
+`zuis` looks for `zuisd` at `http://127.0.0.1:7420`. If `zuisd` listens on another address
+(`zuisd --listen 127.0.0.1:7430`, say), tell `zuis` where: set `ZUIS_URL=http://127.0.0.1:7430` or
+pass `--url` to each command. `ZUIS_HOME` is not that: it says only where `zuis` finds its client
+file (and where `zuisd` keeps its files), not the address.
+
 Every bot is started with `ZUIS_URL` and `ZUIS_HOME` of this `zuisd`, next to `ZUIS_BOT`, so the
 `zuis` command in its pane finds it. `zuis` itself must be on the `PATH` of the Herdr server: put
 it in a folder that is on the `PATH` of the shell that starts `zuisd`, as `zuisd` starts Herdr with

@@ -79,6 +79,9 @@ zuis create alice --profile docker-claude --runtime docker
 zuis start alice
 ```
 
+(If `zuisd` listens on another address than `127.0.0.1:7420`, `zuis` needs `ZUIS_URL` or `--url`
+too; `ZUIS_HOME` gives only the client file, not the address.)
+
 `--runtime` is `local` unless you say `docker`; a local bot prints a warning that it runs as you
 with no sandbox. `zuis ls` shows each bot's `RUNTIME`, whether it is a `SANDBOX` (a container is)
 and the `USER` it runs as. `GET /v1/runtimes` lists the runtimes of this `zuisd` and, for one that is
