@@ -2,6 +2,9 @@
 
 ## What a bot is
 
+(In a Docker bot only `zuis send` works: the other commands below are for a `local` bot or a person's
+shell. See section 1 of SKILL.md.)
+
 A record in `zuisd` (name, profile, home folder), and, while it runs, an agent in a pane. The home
 is a git repository that `zuisd` made for the bot, with the instruction file of its agent
 (`CLAUDE.md` or `AGENTS.md`) and a `.gitignore`. `zuisd` makes no commit and never deletes a home:

@@ -37,6 +37,13 @@ $ zuis ls
   its bots. `zuis` reads both. Do not set or change them.
 - With `ZUIS_BOT` empty you are not in a bot: a person's shell, a script, a cron job. Then a send
   has no `<sender>` tag.
+- **In a Docker bot, `zuis` can only send.** `ZUIS_URL` there is `unix:/run/zuis/runner.sock`, the
+  socket of the runner, and every command but `zuis send` exits 1 with "this zuis can only send
+  from a bot in a container". So there, do not run `zuis ls`, `peek`, `logs`, `keys`, `start`,
+  `stop`, `create`, `rm` or any other: use `zuis send NAME "…"` and nothing else. You cannot look at
+  another bot's screen or the send log; if a send needs a look (`uncertain`, `bot_blocked`), tell
+  the person. The rest of this skill that names other commands is for a bot that runs `local`, or
+  for a shell outside a container.
 - `zuis ls` fails with exit 3 and "not reached": `zuisd` is not running or not on that address.
   Starting it is the person's job, not a bot's.
 
@@ -71,8 +78,8 @@ $ zuis logs -n 20          # the newest messages sent to bots, the newest last
 `STATUS` is one of `created` (never started), `idle` (ready for a message), `working` (in a turn),
 `blocked` (waiting at a question), `unknown` (zuis cannot tell) and `stopped`. `RUNTIME` says where
 the bot runs (`local` or `docker`), `SANDBOX` whether that place keeps the agent from the rest of
-the machine (`yes` for `docker`, `no` for `local`), and `USER` the uid the agent runs as (`-` when
-zuis does not know it yet). A `stopped` bot whose `REASON` is `gone` lost its container or its
+the machine (`yes` for `docker`, `no` for `local`), and `USER` the user the agent runs as: `1000 (you)` when it is the
+same OS user as `zuisd`, another uid as a plain number, and `-` when there is none yet. A `stopped` bot whose `REASON` is `gone` lost its container or its
 volume outside zuis: see section 5a.
 
 **Talk**
@@ -136,8 +143,10 @@ it asks. Details: [references/bots.md](references/bots.md).
 
 `zuis create --runtime local|docker` says where the agent runs. `local` is the default: the agent
 runs on this machine as the same OS user as `zuisd`, **with no sandbox**, and `zuis create` prints a
-warning to say so. `docker` runs the agent in a container of its own that sees only its own volume
-(its home), and no other file of the machine.
+warning to say so. `docker` runs the agent in a container of its own. It sees its own volume (its home) and, read-only,
+its runner token, its credential files and the folder of the runner's socket; the agent can read
+those. It does not see the other files of the machine. It is a container on the same kernel, not a
+guarantee against everything.
 
 - **When you are asked to make a bot, make it with `--runtime docker`** if the person did not say
   otherwise. If `zuis create` ends `runtime_unavailable` (exit 1, HTTP 503), the message says why

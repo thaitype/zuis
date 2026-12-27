@@ -4,6 +4,9 @@ Every `zuis` command with its arguments and options. `--json` and `--url` are le
 entry: `--json` prints what `zuisd` answers, and `--url` (or `ZUIS_URL`) is the address of `zuisd`.
 When this file and `zuis <command> --help` disagree, `--help` is right for the binary you have.
 
+In a Docker bot only `zuis send` works (its `ZUIS_URL` is `unix:/run/zuis/runner.sock`); any other
+command exits 1 with "this zuis can only send from a bot in a container".
+
 Exit codes: 0 done; 1 `zuisd` refused; 2 bad arguments, names or `ZUIS_CLIENT_*`; 3 `zuisd` not
 reached; 4 a message or keys may or may not have arrived. A refusal prints
 `error: CODE: message`, and often `hint: …` with the next command.
@@ -12,7 +15,7 @@ reached; 4 a message or keys may or may not have arrived. A refusal prints
 
 | Command | Does |
 | --- | --- |
-| `zuis ls [--search TEXT]` | lists the bots: name, status, reason, profile, kind, runtime, sandbox, user (the uid; `-` when not known), home |
+| `zuis ls [--search TEXT]` | lists the bots: name, status, reason, profile, kind, runtime, sandbox, user (`1000 (you)` for the OS user of `zuisd`, another uid as a number, `-` when none), home |
 | `zuis peek NAME [-n LINES]` | prints the screen of a bot, 80 lines unless `-n` says otherwise |
 | `zuis logs [--bot NAME] [--from-bot NAME] [--sender KINDS] [-n ROWS] [--follow]` | prints the send log, the newest last: 50 rows unless `-n` (1 to 1000) says otherwise; `--sender` takes `person`, `program` and `bot`, joined by commas; `--follow` keeps printing new rows until stopped |
 | `zuis profiles` | lists the profiles a bot can be made from |
