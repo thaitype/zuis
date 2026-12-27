@@ -45,8 +45,8 @@ guess where an agent can reach.
 - The Runtime gives a field `sandboxed`, true or false. `local` is false.
 - A bot carries `sandboxed` from its runtime, and `GET /v1/runtimes` gives it for each runtime.
 - `zuis ls` has a column `SANDBOX`, `yes` or `no`.
-- The web UI shows a badge on the bot page, in its details and in the list: sandboxed or not
-  sandboxed.
+- The web UI shows it on the bot page and in its details, and in the list when the runtime line is
+  turned on (see the web UI below); a row's tooltip always says it.
 - Creating a `local` bot warns that the agent runs as the same user as zuisd, with the node's
   files in reach: `zuis create` prints it on stderr, and the new-bot dialog shows it when `local` is
   picked. The warning does not stop the create.
@@ -339,8 +339,48 @@ A bot cannot change its runtime in 0.7: its home would have to move.
   available and why not.
 - `zuis create <name> --profile <p> [--runtime local|docker]`. `zuis ls` gets the columns
   `RUNTIME`, `SANDBOX` and `USER`.
-- The web UI's new-bot dialog offers the runtimes the node has, `local` first. The bot page and
-  its details show the runtime.
+- The web UI shows the runtimes as below.
+
+## The web UI
+
+**The bot list.** One "List options" menu replaces the buttons Group by team and Manage teams. It
+holds the toggles Group by team, Show profile and Show runtime, a separator, and Manage teams….
+A toggle keeps the menu open, so several can be changed at once. Show profile puts the profile's name
+under each name, such as `claude-auto`, and Show runtime the runtime with its shield; with both, the
+line is `<profile> · <shield> <runtime>`. The agent kind is in the row's tooltip and in Details. A
+row's tooltip names the status, the reason, the kind and the runtime whatever is shown.
+
+The choices are kept in the browser's `localStorage`: `zuis-bots-show-profile` and
+`zuis-bots-show-runtime`, off by default, and `zuis-bots-group-by-team`, on by default as before.
+When the storage cannot be used, the defaults apply and a choice is not kept.
+
+**Add bot.** The dialog has a Runtime choice, from `GET /v1/runtimes`, asked each time it opens:
+
+- Local is first and picked by default. While it is picked, a note says that it is not sandboxed:
+  the agent runs as the same OS user as zuis, with the machine's files in reach, and the bot can
+  still be made.
+- Docker can be picked only while it is available. Otherwise it is disabled with the reason the
+  node gives. While the list is asked for it says it is checking; when the list cannot be read it
+  says it was not checked, with Retry.
+- A create answered with 503 `runtime_unavailable` keeps the dialog open with the error, and the
+  list of runtimes is read again.
+
+**The bot page.** The header has a runtime chip, with the shield and the runtime, which opens
+Details. Details has the rows Runtime, Sandboxed, Runs as and, for a bot with a volume, Volume. Runs
+as is the uid, with whether it is zuisd's user and the user namespace when there is one; with no
+uid it is `unknown`, with "zuis could not tell the user from the image".
+
+**A `gone` bot.** Its row shows a `gone` tag in place of the status dot, and on a wide screen the
+page's header shows it too. The
+page says which part was removed outside zuis, the container or the volume, and that zuis makes no
+empty one in its place. Start and Continue are disabled, with the reason; Remove stays. A start
+answered with 409 `runtime_gone` shows the error, and the page is read again.
+
+**Remove.** The question says what the remove does, by the runtime: for a `local` bot that the home
+folder is kept; for a `docker` bot that the container goes and the volume, named, is kept with the
+home in it, or is already gone. After a `DELETE` answered with 200, a status notice names the
+volume and whether it was kept or already gone. It stays until it is dismissed. A `local` bot's 204
+is as before.
 
 ## Not in 0.7
 
@@ -358,8 +398,8 @@ A bot cannot change its runtime in 0.7: its home would have to move.
 4. R3: the runner and the Docker runtime.
 5. R4: end-to-end tests and the docs.
 
-Steps 1 to 4 are done, and so is the part of step 5 for the API and the CLI; the web UI and the
-docs are still to come. The spike of step 2 showed that the three traits are enough, with what this
+Steps 1 to 4 are done, and so is the part of step 5 for the API, the CLI and the web UI; the docs
+are still to come. The spike of step 2 showed that the three traits are enough, with what this
 spec now says of `BotFiles`, the readers and the hook log, and the frame and the gap rule of
 `RUNNER-1`.
 
