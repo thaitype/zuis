@@ -145,7 +145,14 @@ warning to say so. `docker` runs the agent in a container of its own that sees o
   agree or asked for `local`, and tell them it is not sandboxed. Setting Docker up is theirs.
 - `--home DIR` goes only with `local`: a Docker bot's home is its volume.
 - The profile of a Docker bot is picked as for any bot. A profile used for Docker bots must not
-  name paths of the host.
+  name paths on the host. `CLAUDE_CONFIG_DIR` (or `GROK_HOME`) may be a path relative to the bot's
+  home, which is taken from the bot's home in the container; an absolute value, and any value
+  under zuisd's own home folder or `ZUIS_HOME` (`~/...` too), is refused. Other absolute paths are
+  paths inside the image and are allowed (a CA file at `/etc/ssl/certs/x.pem`). A refusal is
+  `profile_not_for_runtime` (422) at `zuis create` and at `zuis start`: the message names the
+  profile and the variable. Changing the profile is the person's decision (section 6).
+- For a Docker bot, `ZUIS_URL` and `ZUIS_HOME` are the container's own, not zuisd's: a profile's
+  values for them do not apply.
 - `zuis rm NAME` on a Docker bot removes its container and keeps the volume, with the home folder
   in it. The answer names the volume (`removed NAME; its home is kept`, then a line with the
   volume's name). Removing the volume is the person's decision, with `docker volume rm`.

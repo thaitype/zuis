@@ -126,9 +126,19 @@ agent lives in the bot's volume and **can update itself there**.
 - It runs as the image's user (not root), with every Linux capability dropped, with
   `no-new-privileges`, with no port published, without the Docker socket, and with Docker's init as
   its first process.
-- A profile that you use for Docker bots must not name paths on the host, such as `CLAUDE_CONFIG_DIR`:
-  its command runs inside the container, where those paths do not exist. Make a profile of its own
-  for Docker bots; its name is also the folder of its credential files.
+- **A profile that you use for Docker bots must not name paths on the host.** Its command runs
+  inside the container, where those paths do not exist. For `CLAUDE_CONFIG_DIR` (or `GROK_HOME`)
+  a path relative to the bot's home is right: it is taken from the bot's home in the container,
+  and an absolute value is refused. Any value under zuisd's own home folder or `ZUIS_HOME` is
+  refused, `~/...` values included (they are expanded on the machine of `zuisd`). Other absolute
+  paths are allowed, since they are paths inside the image, such as a CA file at
+  `/etc/ssl/certs/x.pem`; a list such as `PATH` is not split. A refused profile is a 422
+  `profile_not_for_runtime` when you create or start the bot: "profile P sets VAR to a path on the
+  zuisd machine, which a docker bot cannot see; use a path relative to the bot's home, or leave it
+  out". Make a profile of its own for Docker bots; its name is also the folder of its credential
+  files.
+- For a Docker bot, `ZUIS_URL` and `ZUIS_HOME` are the container's own (the runner's socket, and
+  `/home/zuis/.zuis`). A profile's own values for them do not apply.
 - It sees the volume (its home), a read-only folder with the socket of `zuisd`, a read-only folder
   with its runner token, and, when there are credentials, a read-only folder with them.
 - It shares the host's kernel unless you set `ZUIS_DOCKER_RUNTIME` to a sandboxing runtime. Read the

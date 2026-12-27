@@ -69,5 +69,6 @@ These are for the person who runs `zuisd`. See [auth.md](auth.md).
 | `bot_blocked`, `bot_not_ready`, `start_timeout` | `zuis peek NAME` |
 | `bot_working` | wait, then try again |
 | `runtime_unavailable` (503) | the runtime of the bot cannot be used now (Docker is not set up or not running); the message says why: tell the person |
+| `profile_not_for_runtime` (422) | the profile of a Docker bot sets a variable such as `CLAUDE_CONFIG_DIR` to a path on the machine of `zuisd`; the message names both; the person changes the profile (a path relative to the bot's home is right) |
 | `runtime_gone` (409) | the container or the volume of a Docker bot was removed outside zuis; `zuis rm NAME` clears it; tell the person |
 | `client_not_found` | `zuis client ls` |
