@@ -221,6 +221,44 @@ fn only_the_sessions_of_the_home_are_the_bots() {
     });
 }
 
+/// A bot home that is reached through a link (on macOS the temporary folder is
+/// one: `/var` is `/private/var`) has the sessions of its real folder, whether
+/// the session names the real folder or the link, and whichever of them the
+/// store is given.
+#[test]
+fn a_home_reached_through_a_link_has_its_sessions() {
+    let bot = Bot::new();
+    let link = bot.dir.path().join("link");
+    std::os::unix::fs::symlink(&bot.home, &link).expect("link");
+    let real = bot.home.canonicalize().expect("real");
+    bot.session(A, &real, serde_json::json!({}));
+    bot.session(B, &link, serde_json::json!({}));
+    let config = bot.config();
+    for (given, kind) in [(&link, "the link"), (&real, "the real folder")] {
+        let at_home = |read: &mut Vec<String>, exists: &mut bool| {
+            let grok = Grok::new();
+            let at = Where {
+                config_dir: Some(&config),
+                home: given,
+                files: &disk(),
+            };
+            let store = grok.sessions().expect("sessions");
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("runtime")
+                .block_on(async {
+                    *read = store.list(at).await.into_iter().map(|s| s.id).collect();
+                    *exists = store.exists(at, A).await && store.exists(at, B).await;
+                });
+        };
+        let (mut ids, mut exists) = (Vec::new(), false);
+        at_home(&mut ids, &mut exists);
+        ids.sort();
+        assert_eq!(ids, [A, B], "listed, home given as {kind}");
+        assert!(exists, "found by id, home given as {kind}");
+    }
+}
+
 #[test]
 fn a_bad_meta_or_a_link_is_passed_over() {
     let bot = Bot::new();

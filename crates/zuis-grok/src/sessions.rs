@@ -163,7 +163,8 @@ impl Store {
 
     async fn find(&self, at: Where<'_>, id: &str) -> Option<Owned> {
         let id = Uuid::try_parse(id).ok()?;
-        self.owned(at.files, &root(at).await?, at.home, id).await
+        let home = at.files.realpath(at.home).await.ok()?;
+        self.owned(at.files, &root(at).await?, &home, id).await
     }
 
     /// The bot's conversations that are not archived, the newest first.
@@ -171,7 +172,11 @@ impl Store {
         let Some(root) = root(at).await else {
             return Vec::new();
         };
-        let home = at.home;
+        // A session names the real folder, so the home is compared as it is
+        // on disk, not as it is reached (a link, as the macOS temp folder is).
+        let Ok(home) = at.files.realpath(at.home).await else {
+            return Vec::new();
+        };
         let Ok(entries) = at.files.list(&root).await else {
             return Vec::new();
         };
@@ -180,7 +185,7 @@ impl Store {
             let Ok(id) = Uuid::try_parse(&entry.name) else {
                 continue;
             };
-            if let Some(session) = self.owned(at.files, &root, home, id).await
+            if let Some(session) = self.owned(at.files, &root, &home, id).await
                 && !session.meta.is_archived
             {
                 found.push(session);
