@@ -204,7 +204,7 @@ fn csrf_failed(message: &str) -> Failure {
 }
 
 /// A write made with the session cookie: the CSRF value of the session in
-/// `X-Zuis-CSRF`, and an `Origin` of zuisd's own (SERVER-5).
+/// `X-Zuis-CSRF`, and an `Origin` of zuisd's own (SERVER-8).
 fn csrf(app: &App, headers: &HeaderMap, expected: &str) -> Result<(), Failure> {
     if !own_origin(headers, app.public_url.as_deref(), true) {
         return Err(csrf_failed(

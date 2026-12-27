@@ -30,7 +30,7 @@ SHA-256 is its key. What cannot be read leaves a mark in its place.
 In the session list the `name` of a Grok conversation is the `title` in its `meta.json`, cut to 80
 characters; with no title, or a blank one, it is the date and time of `last_activity` (UTC,
 `YYYY-MM-DD HH:MM`). A conversation that `meta.json` marks as archived is left out of the list and
-is never the newest one (`crates/zuis-grok/src/sessions.rs`).
+is never the newest one.
 
 ## The start text
 

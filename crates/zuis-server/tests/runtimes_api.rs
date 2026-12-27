@@ -1,4 +1,4 @@
-//! What the API says of where a bot runs (CORE-11): the runtime of a bot, the
+//! What the API says of where a bot runs (CORE-6, CORE-11, CORE-12): the runtime of a bot, the
 //! list of runtimes, and the codes of a runtime that is not there or cannot be
 //! used. The `docker` runtime here is a stand-in that cannot be used and, when
 //! it can, keeps a volume.

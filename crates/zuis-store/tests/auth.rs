@@ -1,4 +1,4 @@
-//! The store API of the four auth tables (SERVER-5).
+//! The store API of the four auth tables (SERVER-5, SERVER-8).
 
 use zuis_store::auth::{self, Audit};
 use zuis_store::{Db, DbError, SqliteDb, Stmt, open};

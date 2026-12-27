@@ -43,6 +43,7 @@ fn it_ends_at_exp_and_not_before() {
     assert!(verify(KEY, &token, 1_900).is_none());
 }
 
+// proves api.one-checker
 #[test]
 fn every_other_token_is_refused() {
     let good = body(&claims());

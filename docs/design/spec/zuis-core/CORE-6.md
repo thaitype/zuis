@@ -22,30 +22,25 @@ by failing, a new start is taken.
 
 A started bot can be started again only if its reason is `not_running`, `missing`, `unavailable` or
 `gone`. Otherwise the error is `bot_running` or `bot_ambiguous`. The runtime then refuses the start
-of a `gone` bot with `runtime_gone`, naming what is missing, as for a created or stopped bot (step 5
-below).
+of a `gone` bot with `runtime_gone`, naming what is missing, as for a created or stopped bot (below).
 
 A fresh start makes a new session id. Continue passes the newest conversation of the bot that
 was saved (`CORE-10`); without one the error is `no_session`. A start can instead name a session id to resume (`PRN-4`); if the bot's home has no
 such conversation the error is `session_not_found`. A kind without session flags is
 `unsupported`. The profile must still be of the kind the bot was made with.
 
-The profile is checked against the runtime again (`profile_not_for_runtime`). Then, in this order:
+The profile is checked against the runtime again (`profile_not_for_runtime`). Then:
 
-1. The line to type is made: the kind's command and environment, and the config directory (below).
-2. The runtime adds its own values to the environment (`agent_env`): for `docker` its `ZUIS_URL`
-   and `ZUIS_HOME` (`CORE-8`), and each credential as a file that the shell reads into the agent's
-   variable right before the agent starts, so that no credential is in the typed line (`DOCKER-1`).
-3. The line is checked (`CORE-8`).
-4. For a runtime with a runner, a new runner token is made, which voids the one before
-   (`RUNNER-1`).
-5. The runtime makes the place the agent runs in ready (`start`), given the token and the profile.
-   This starts the engine's server if needed: for `local` the Herdr of the node, for `docker` the
-   container, its runner and the Herdr in it. A bot whose container or volume was removed outside
-   zuis is refused with `runtime_gone`.
-6. The runtime checks that the agent's program is there (`check_command`); for `docker` a program
-   that is not in the image is `start_failed`, naming it.
-7. The pane is reused if only a shell is in it. The hook log is emptied, and the line is typed.
+- The line to type is the kind's command and environment, with the config directory (below) and
+  the runtime's own values over them (`agent_env`, `CORE-8`). No credential is in the typed line:
+  the shell reads it from a file right before the agent starts (`DOCKER-3`). The line is checked
+  (`CORE-8`).
+- For a runtime with a runner, a new runner token is made, which voids the one before
+  (`RUNNER-1`). Then the runtime makes the place the agent runs in ready (`start`), starting the
+  engine's server if needed. A `gone` bot is refused here with `runtime_gone`.
+- Nothing is typed until the runtime has found the agent's program (`check_command`; a missing one
+  is `start_failed`, naming it) and the pane holds only a shell (`PRN-2`). Then the hook log is
+  emptied, and the line is typed.
 
 Then zuis watches the pane:
 

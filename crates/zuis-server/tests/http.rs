@@ -17,12 +17,14 @@ use zuis_claude::{ClaudeCode, slug};
 use zuis_core::terminal::{
     EngineKind, Host, KindTable, StateHint, TerminalAgent, builtin_profiles,
 };
-use zuis_core::{Core, ErrorCode};
+use zuis_core::{BotName, Core, ErrorCode};
+use zuis_runner_proto::calls::SendReq;
 use zuis_server::auth::{Auth, start_local};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, Ui, router, status_of};
 use zuis_server::logs::Logs;
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
+use zuis_server::runner::RunnerSends;
 use zuis_store::{Db, SqliteDb, Stmt};
 
 struct Server {
@@ -326,6 +328,7 @@ async fn t10_with_auth_on_every_host_is_served_and_the_credential_decides() {
 }
 
 /// The token a runner proves itself with opens nothing of the API.
+// proves node-socket.credentials-apart
 #[tokio::test]
 async fn a_token_of_a_runner_is_refused_on_the_api() {
     use zuis_core::RunnerTokens;
@@ -352,6 +355,36 @@ async fn a_token_of_a_runner_is_refused_on_the_api() {
         .raw(Method::GET, "/v1/bots", &[("authorization", &own)], "")
         .await;
     assert_eq!(status, StatusCode::OK);
+}
+
+// proves send-socket.bad-recipient
+#[tokio::test]
+async fn a_send_of_a_runner_to_a_name_that_is_not_one_is_refused() {
+    let s = serve().await;
+    for name in ["alice", "bob"] {
+        s.create(name).await;
+        s.start(name).await;
+    }
+    let from = BotName::new("alice").expect("name");
+    let send = |to: &str| {
+        let request = SendReq {
+            to: to.into(),
+            text: "hello".into(),
+        };
+        RunnerSends::send(&*s.app, &from, request)
+    };
+    for to in ["..", "A", "a/b"] {
+        let answer = send(to).await;
+        assert_eq!(answer.status, 400, "{to}: {}", answer.body);
+        assert_eq!(answer.body["error"]["code"], "invalid_request", "{to}");
+        assert!(s.engine.script().submitted.is_empty(), "{to} was typed");
+        assert_eq!(s.logs("").await["entries"], json!([]), "{to} has a row");
+    }
+    // A good name is sent, so the refusals above are about the name.
+    let answer = send("bob").await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(s.engine.script().submitted.len(), 1);
+    assert_eq!(s.logs("").await["entries"].as_array().expect("e").len(), 1);
 }
 
 #[test]
@@ -1097,7 +1130,7 @@ async fn teams_are_read_and_replaced_as_one_document() {
     );
 }
 
-// ---- auth (PRN-11, SERVER-1, SERVER-5) ----
+// ---- auth (PRN-11, SERVER-1, SERVER-5, SERVER-8) ----
 
 const ANON: (&str, &str) = ("anonymous", "");
 const JSON: (&str, &str) = ("content-type", "application/json");
@@ -1161,6 +1194,7 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
+// proves api.credential
 #[tokio::test]
 async fn t30_every_route_needs_a_credential_except_the_public_ones() {
     let files = [("index.html", "<p>page</p>")];
@@ -2024,7 +2058,7 @@ async fn t32_client_changes_are_audited_by_name_and_never_with_a_secret() {
     }
 }
 
-// ---- browsers: the password, sessions and CSRF (SERVER-5) ----
+// ---- browsers: the password, sessions and CSRF (SERVER-5, SERVER-8) ----
 
 const PASSWORD: &str = "a long enough password";
 
@@ -2176,6 +2210,7 @@ async fn t40_five_wrong_tries_void_the_code() {
     );
 }
 
+// proves api.csrf
 #[tokio::test]
 async fn t40_a_session_reads_and_a_write_needs_the_csrf_value_and_an_own_origin() {
     let s = serve().await;

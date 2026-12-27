@@ -63,7 +63,7 @@ pub enum Conversation<'a> {
 pub struct LaunchInput<'a> {
     pub profile: &'a Profile,
     pub conversation: Conversation<'a>,
-    /// Where the hook log of the bot is, as the runtime says (CORE-11).
+    /// Where the hook log of the bot is, as the runtime says (CORE-13).
     pub hook_log: &'a Path,
     /// The name of the bot, which the agent is told (CLI-4).
     pub bot: &'a str,
@@ -84,7 +84,7 @@ pub struct Where<'a> {
     /// Unknown before the first start, and for a program without one.
     pub config_dir: Option<&'a Path>,
     pub home: &'a Path,
-    /// The files of the bot, wherever the bot runs (CORE-11).
+    /// The files of the bot, wherever the bot runs (CORE-13).
     pub files: &'a dyn BotFiles,
 }
 

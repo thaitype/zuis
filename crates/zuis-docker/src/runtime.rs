@@ -1,6 +1,6 @@
 //! `DockerRuntime`: a bot in a container of its own, reached through the runner in it
-//! (DOCKER-1, CORE-11). The lifecycle, the status and the facts of the runtime are here; the
-//! terminal, the files and the readers are the runner link's (R3c).
+//! (DOCKER-1, CORE-11, CORE-12). The lifecycle, the status and the facts of the runtime are here;
+//! the terminal, the files and the readers are the runner link's (R3c).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -499,7 +499,7 @@ impl Runtime for DockerRuntime {
         Ok(self.link.sessions(bot.bot, kind, log))
     }
 
-    /// Credentials are files the shell reads right before the agent starts (DOCKER-1), never
+    /// Credentials are files the shell reads right before the agent starts (DOCKER-3), never
     /// values in the line that is typed.
     async fn check_command(&self, bot: &BotRef<'_>, command: &str) -> Result<(), CoreError> {
         let r = self.ready_or_refuse().await?;

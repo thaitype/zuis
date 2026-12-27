@@ -1,5 +1,5 @@
 //! How a container is made. The hardening and the mounts are written here and nowhere
-//! else (DOCKER-1), as one pure function, so a test can read every field.
+//! else (DOCKER-2), as one pure function, so a test can read every field.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -1,4 +1,4 @@
-//! The credential files (DOCKER-1): one file per credential in
+//! The credential files (DOCKER-3): one file per credential in
 //! `node/state/secrets/<profile>/`, and a bot's own in `node/state/secrets/bots/<label>/`,
 //! which overrides the profile's. A value is never in an error text, a log or a `Debug`.
 

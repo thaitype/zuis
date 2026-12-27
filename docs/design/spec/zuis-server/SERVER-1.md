@@ -25,7 +25,7 @@ follows: [PRN-6, PRN-11]
 | `GET /v1/bots/{name}/screen` | peek, `lines` 1 to 1000, 80 by default | 200 |
 | `GET /v1/bots/{name}/transcript` | read the conversation, with `limit`, `offset`, `since` | 200 |
 | `GET /v1/bots/{name}/sessions` | list the conversations of the home | 200 |
-| `GET /v1/runtimes` | the runtimes of the node, each with `name`, `sandboxed`, `run_as`, `available` and, when it is not, `reason` (`CORE-11`) | 200 |
+| `GET /v1/runtimes` | the runtimes of the node, each with `name`, `sandboxed`, `run_as`, `available` and, when it is not, `reason` (`CORE-12`) | 200 |
 | `GET /v1/logs` | read the send log (`SERVER-6`) | 200 |
 | `GET /v1/teams` | read the teams | 200 |
 | `PUT /v1/teams` | replace them | 200 |

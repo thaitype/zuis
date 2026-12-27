@@ -10,8 +10,8 @@ image `FROM` it that installs the agent program you want. This page shows how.
 
 ## What you need
 
-- Docker on the machine that runs `zuisd`, and the right to use its socket (`DOCKER_HOST`, or
-  `/var/run/docker.sock`). Only a unix socket is accepted.
+- Docker on the machine that runs `zuisd`, with Engine API 1.41 or newer, and the right to use its
+  socket (`DOCKER_HOST`, or `/var/run/docker.sock`). Only a unix socket is accepted.
 - The source tree of zuis, to build the base image from.
 
 ## 1. Build the base image

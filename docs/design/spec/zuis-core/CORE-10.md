@@ -23,7 +23,7 @@ there and cannot be read is `transcript_unreadable`.
 Each kind reads what the window needs in its own way: Claude Code keeps where each turn starts and
 reads only the turns of the window (`CLAUDE-1`), and Grok reads the whole conversation and cuts it
 (`GROK-1`). The reader runs where the files are: on the node for `local`, in the runner for a
-runtime that has one, and only the result crosses (`CORE-11`, `RUNNER-1`).
+runtime that has one, and only the result crosses (`CORE-13`, `RUNNER-1`).
 
 A turn is `human`, `agent`, `event` or `compact_summary`.
 

@@ -83,6 +83,7 @@ async fn rig(connected: bool) -> Rig {
     }
 }
 
+// proves send-socket.sender-from-connection
 #[tokio::test]
 async fn a_send_over_the_socket_reaches_the_node_as_the_bots_own() {
     let mut rig = rig(true).await;
@@ -134,6 +135,7 @@ async fn a_send_over_the_socket_reaches_the_node_as_the_bots_own() {
     assert_eq!(client.await.unwrap(), (404, body));
 }
 
+// proves send-socket.send-only
 #[tokio::test]
 async fn anything_but_a_send_is_refused() {
     let rig = rig(true).await;
@@ -207,6 +209,7 @@ async fn without_a_connection_the_send_is_refused_before_it_is_sent() {
     assert_eq!(body["error"]["retry_safe"], true);
 }
 
+// proves send-socket.owner-only
 #[tokio::test]
 async fn the_socket_is_for_the_runners_user_only_and_a_stale_file_is_replaced() {
     use std::os::unix::fs::PermissionsExt;

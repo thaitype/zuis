@@ -85,6 +85,7 @@ fn a_name_is_looked_up_and_the_first_line_wins() {
     );
 }
 
+// proves container-host.non-root
 #[test]
 fn what_cannot_be_resolved_is_unknown_and_root_is_root() {
     let ids = |u: &str, p: Option<&str>, g: Option<&str>| resolve(&spec(u), p, g);

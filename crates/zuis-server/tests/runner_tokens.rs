@@ -126,6 +126,7 @@ async fn a_new_token_replaces_the_old_one_which_is_refused_from_then_on() {
 }
 
 /// Only the hash is kept: the database holds no token.
+// proves node-socket.token-hidden
 #[tokio::test]
 async fn only_the_sha256_is_kept() {
     use sha2::{Digest, Sha256};
@@ -149,6 +150,7 @@ async fn only_the_sha256_is_kept() {
     assert_eq!(got, want.to_vec());
 }
 
+// proves node-socket.token-voided
 #[tokio::test]
 async fn a_token_is_void_when_the_bot_is_removed_and_survives_a_restart() {
     let r = rig().await;
@@ -178,6 +180,7 @@ async fn a_token_is_void_when_the_bot_is_removed_and_survives_a_restart() {
 }
 
 /// The token is not in what is printed, and not in an error.
+// proves node-socket.token-hidden
 #[tokio::test]
 async fn a_token_is_never_printed_or_in_an_error() {
     let r = rig().await;

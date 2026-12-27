@@ -6,13 +6,11 @@ follows: [PRN-2, PRN-10]
 
 Everything zuisd writes about bots, profiles, auth and sent messages is in `zuis.db`, a SQLite database in `node/state/` (`SERVER-3`). The
 table `bots` has one row per bot with every field of its record (`CORE-2`), the session id and the
-config directory included. There is no pane id. `0004_runtime.sql` added the columns `runtime`,
-`local` for every older row, and `box`, the name of a `docker` bot's container and volume
-(`CORE-11`).
+config directory included. There is no pane id. The columns `runtime`, `local` for every older row, and
+`box`, the name of a `docker` bot's container and volume, were added in 0.7 (`CORE-11`).
 
-The table `runner_tokens` (`0005_runner_tokens.sql`) has one row per bot with the sha256 of the
-token its runner was given at its last start, never the token (`RUNNER-1`). The row goes with the
-bot.
+The table `runner_tokens` has one row per bot with the sha256 of the token its runner was given at
+its last start, never the token (`RUNNER-1`). The row goes with the bot.
 
 `zuis-store` holds the database. A write is one transaction, all or none, with `synchronous=FULL`. The files have mode 0600 and a new directory 0700.
 
@@ -24,7 +22,7 @@ The table `profiles` has one row per stored profile, as the user wrote it (`CORE
 is a name, not a reference, because built-in and config profiles have no row.
 
 The tables `instance_password`, `machine_clients`, `web_sessions` and `audit_log` hold auth
-(`SERVER-5`). `instance_password` has one row at most. A client's secret and a session's cookie
+(`SERVER-5`, `SERVER-8`). `instance_password` has one row at most. A client's secret and a session's cookie
 value are stored only as their sha256, the password only as an argon2id hash. No code changes or
 removes a row of `audit_log`.
 

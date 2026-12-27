@@ -1,6 +1,6 @@
 {
   "principles": {
-    "last": 14
+    "last": 15
   },
   "spec-api": {
     "last": 2
@@ -12,10 +12,10 @@
     "last": 4
   },
   "spec-core": {
-    "last": 11
+    "last": 13
   },
   "spec-docker": {
-    "last": 1
+    "last": 5
   },
   "spec-runner": {
     "last": 1
@@ -27,6 +27,6 @@
     "last": 3
   },
   "spec-server": {
-    "last": 6
+    "last": 10
   }
 }

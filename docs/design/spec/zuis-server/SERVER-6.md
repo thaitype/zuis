@@ -18,16 +18,11 @@ before, and it still never holds text (`SERVER-5`).
 There is one row per message, written when its state is known. A write to the log that fails is
 logged, and the delivery goes on as if it had not been tried.
 
-| Column | Holds |
-| --- | --- |
-| `id` | `AUTOINCREMENT`, never reused; there may be gaps |
-| `ts` | the time in UTC, RFC 3339 with 9 decimals, such as `2026-12-25T10:00:00.000000000Z` |
-| `via`, `actor` | the sender, as in `audit_log` (`SERVER-5`) |
-| `from_bot` | the bot name the sender gave, or none |
-| `bot` | the bot's name |
-| `text` | the text after cleaning (`CORE-4`), without the sender tag |
-| `state` | what became of it |
-| `error` | the error code of a `failed` message, else none |
+A row holds the sender (`via` and `actor`, as in `audit_log`, `SERVER-5`, and `from_bot`), the
+bot, the text, its `state` and, for a `failed` one, the error code. Its `id` is never reused, though
+there may be gaps. Its `ts` is the time in UTC, RFC 3339 with 9 decimals, such as
+`2026-12-25T10:00:00.000000000Z`. The text is stored after cleaning (`CORE-4`), without the sender
+tag.
 
 | State | Means |
 | --- | --- |
@@ -61,7 +56,7 @@ ids it holds belong to another log.
 
 ## Size
 
-A row is never deleted. `ZUIS_LOGS_WARN_SIZE` (`SERVER-3`) sets a size for `zuis.db`. At each
+A row is never deleted. `ZUIS_LOGS_WARN_SIZE` (`SERVER-9`) sets a size for `zuis.db`. At each
 insert zuisd computes the size of the database as `page_count` times `page_size`; while it is over
 the size, zuisd logs one warning line per insert, with the size and the limit. Nothing is deleted.
 
@@ -94,13 +89,10 @@ and a reader that keeps passing `after` misses none.
 
 Readers:
 
-- The web UI has a page `/logs` across bots, with the filters `bot`, `from_bot`, the kinds of
-  sender, `state` and a text search (`q`), and "Bot messages only" (`sender=person,bot`). It has no
-  `since` and `until`. A switch, offered only while no filter other than "Bot messages only" is on,
-  folds a run of messages from bot to bot into one row among the rows it has loaded; the server has
-  no filter for it. It is opened from the account menu, and from a bot page filtered to that bot.
-  It reads `before=latest`, then polls with `after` every 10 seconds, and shows the newest entry
-  first.
+- The web UI's page of the send log reads `before=latest`, then polls with `after` every 10
+  seconds, and shows the newest entry first. "Bot messages only" is `sender=person,bot`. Folding a
+  run of messages from bot to bot into one row is done by the page, among the rows it has loaded;
+  the server has no filter for it.
 - `zuis logs` (`CLI-1`) reads the same way, and polls every 500 ms with `--follow`.
 - On 409 both start again from `before=latest` with the new epoch.
 

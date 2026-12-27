@@ -635,6 +635,7 @@ async fn destroy_of_a_bot_whose_volume_is_gone_says_it_was_already_gone() {
     assert_eq!(left.text(), format!("the volume {boxed} was already gone"));
 }
 
+// proves container-host.labels
 #[tokio::test]
 async fn only_what_carries_our_labels_and_prefix_is_touched() {
     let w = world().await;
@@ -857,6 +858,8 @@ fn put_secret(state: &Path, profile: &str, file: &str, value: &str) {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
+// proves bot-bot.own-folders
+// proves credentials.file-not-env
 #[tokio::test]
 async fn a_credential_is_a_file_in_a_read_only_folder_never_in_the_create_body() {
     let w = world().await;
@@ -945,6 +948,7 @@ async fn the_seed_goes_to_where_the_agent_keeps_its_settings() {
     }
 }
 
+// proves credentials.none-no-mount
 #[tokio::test]
 async fn no_credential_means_no_secrets_mount_and_no_seed() {
     let w = world().await;
@@ -1060,6 +1064,7 @@ async fn agent_env_names_the_files_and_a_bots_own_overrides_the_profiles() {
     assert!(!format!("{env:?}").contains("own-value"));
 }
 
+// proves credentials.refused-file
 #[tokio::test]
 async fn a_credential_others_can_read_stops_the_start_without_printing_it() {
     let w = world().await;
@@ -1233,6 +1238,7 @@ async fn an_image_built_again_with_another_user_is_read_again_at_the_next_start(
     assert_eq!(token_mode(&w, &boxed), 0o644);
 }
 
+// proves container-host.non-root
 #[tokio::test]
 async fn an_image_whose_named_user_is_root_cannot_start() {
     let w = world_with_user("toor", Some("toor:x:0:0::/:/bin/sh\n")).await;

@@ -1,4 +1,4 @@
-//! The Local runtime: what it makes, keeps, hands out and removes (CORE-11).
+//! The Local runtime: what it makes, keeps, hands out and removes (CORE-11, CORE-12, CORE-13).
 
 #[path = "../../zuis-core/tests/support/mod.rs"]
 mod support;
@@ -154,6 +154,7 @@ async fn destroy_removes_the_hook_log_of_the_bot_and_no_other() {
     assert_eq!(runtime.destroy(&at).await.expect("again"), None);
 }
 
+// proves local.file-roots
 #[tokio::test]
 async fn the_files_of_a_bot_reach_its_home_and_config_directory_and_nothing_else() {
     let dir = tempfile::tempdir().expect("dir");
@@ -252,6 +253,7 @@ async fn a_bot_whose_home_is_a_link_is_read_in_the_folder_of_the_resolved_path()
     assert_eq!(found.total, 1);
 }
 
+// proves local.says-so
 #[test]
 fn what_a_local_runtime_says_of_itself() {
     let engine = Arc::new(FakeEngine::default());

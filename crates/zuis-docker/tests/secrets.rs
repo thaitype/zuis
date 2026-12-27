@@ -68,6 +68,7 @@ fn empty_and_missing_are_no_credential() {
     assert!(s.resolve("p", "a").unwrap().is_empty());
 }
 
+// proves credentials.refused-file
 #[test]
 fn a_file_others_can_read_or_a_link_is_refused_without_the_value() {
     let d = tempfile::tempdir().unwrap();
@@ -89,6 +90,7 @@ fn a_file_others_can_read_or_a_link_is_refused_without_the_value() {
     ));
 }
 
+// proves credentials.no-climb
 #[test]
 fn names_cannot_climb_and_bots_is_not_a_profile() {
     let d = tempfile::tempdir().unwrap();
@@ -188,6 +190,7 @@ fn a_stray_file_in_the_folder_is_removed() {
     assert_eq!(names, ["alice"]);
 }
 
+// proves bot-bot.own-folders
 #[test]
 fn two_boxes_never_share_a_folder() {
     let d = tempfile::tempdir().unwrap();
@@ -202,6 +205,7 @@ fn two_boxes_never_share_a_folder() {
     assert!(!a.tokens_dir.join("bob").exists() && !c.tokens_dir.join("alice").exists());
 }
 
+// proves bot-bot.own-folders
 #[test]
 fn remove_takes_only_that_box() {
     let d = tempfile::tempdir().unwrap();

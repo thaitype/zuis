@@ -131,6 +131,26 @@ fn refused_with(dir: &tempfile::TempDir, args: &[&str], env: &[(&str, &str)]) ->
     }
 }
 
+/// Read from `--help`, so that no port is bound.
+// proves container-host.loopback-default
+#[test]
+fn zuisd_listens_on_loopback_by_default() {
+    let out = Command::new(env!("CARGO_BIN_EXE_zuisd"))
+        .arg("--help")
+        .env_clear()
+        .output()
+        .expect("zuisd");
+    assert!(out.status.success());
+    let help = String::from_utf8(out.stdout).expect("utf8");
+    let (_, listen) = help.split_once("--listen ").expect("--listen");
+    // Up to the next option, so that another option's default is not taken.
+    let listen = listen.split("\n      --").next().expect("text");
+    let (_, default) = listen.split_once("[default: ").expect("a default");
+    let (default, _) = default.split_once(']').expect("]");
+    let address: std::net::SocketAddr = default.parse().expect("an address");
+    assert!(address.ip().is_loopback(), "{address}");
+}
+
 #[test]
 fn t10_there_is_no_flag_to_listen_without_auth() {
     let dir = tempfile::tempdir().expect("dir");
@@ -141,6 +161,7 @@ fn t10_there_is_no_flag_to_listen_without_auth() {
     assert!(error.contains("--allow-remote-without-auth"), "{error}");
 }
 
+// proves api.auth-off-loopback
 #[test]
 fn t10_auth_off_is_for_a_loopback_address_and_is_warned_of_at_every_start() {
     let dir = tempfile::tempdir().expect("dir");
@@ -575,6 +596,7 @@ async fn t31_with_auth_off_every_route_is_open_and_writes_are_audited_with_via_n
     );
 }
 
+// proves api.home-over-secrets
 #[tokio::test]
 async fn t31_a_home_over_the_secrets_is_refused_and_an_older_bot_with_one_is_warned_of() {
     let dir = tempfile::tempdir().expect("dir");
@@ -907,7 +929,7 @@ fn t55_oidc_refuses_a_bad_start_naming_the_variable() {
     assert!(refused_with(&dir, &args, &[("ZUIS_AUTH_LOCAL", "false")]).contains("ZUIS_AUTH_LOCAL"));
 }
 
-// ---- ZUIS_HOME and the files of 0.5 (SERVER-3) ----
+// ---- ZUIS_HOME and the files of 0.5 (SERVER-3, SERVER-10) ----
 
 /// Puts what a started zuisd of 0.6 keeps where 0.5 kept it, so that the next
 /// start finds a 0.5 install.
@@ -1070,8 +1092,9 @@ fn t21_a_bad_logs_warn_size_stops_the_start_naming_the_variable() {
 }
 
 /// What zuisd may read of a bot is the bot's home and its agent's config
-/// directory, and nothing else, in the daemon as it is wired (CORE-11). A
+/// directory, and nothing else, in the daemon as it is wired (CORE-13). A
 /// transcript that is a link to a file elsewhere is not read.
+// proves local.file-roots
 #[tokio::test]
 async fn a_path_outside_the_roots_of_a_bot_is_denied_in_zuisd_itself() {
     let dir = tempfile::tempdir().expect("dir");
@@ -1175,7 +1198,7 @@ fn a_state_folder_open_to_others_is_made_private_and_zuisd_starts() {
 }
 
 /// Every start says what each runtime is: whether it can be used, whether it
-/// is sandboxed, and who the agents run as (CORE-11).
+/// is sandboxed, and who the agents run as (CORE-12).
 #[test]
 fn every_start_says_what_each_runtime_is() {
     let dir = tempfile::tempdir().expect("dir");

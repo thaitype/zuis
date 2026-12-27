@@ -20,7 +20,7 @@ a spec.
 
 `zuis-store`, the database, has no folder of its own: it is in `SERVER-2`. Nor have
 `zuis-runner-proto`, the runner's wire types (`RUNNER-1`), and `zuis-botfiles`, the files of a bot on
-a disk (`CORE-11`).
+a disk (`CORE-13`).
 
 ## Frontmatter
 
@@ -37,3 +37,5 @@ same change as the behaviour it describes.
 ## Pointing to one from code
 
 A comment names the key, such as `// CORE-4`. A key is never reused, so the pointer stays valid.
+A test that proves a guarantee of a catalog names the guarantee's id in the same way, with
+`// proves <id>` above it (`PRN-15`).

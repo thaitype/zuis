@@ -14,7 +14,7 @@ from a bot in a container` (exit 1), and the runner refuses any other request wi
 
 | Command | Does |
 | --- | --- |
-| `create <name> --profile <p> [--runtime local\|docker] [--home <dir>]` | creates a bot; `--runtime` is `local` by default, and a `local` bot gets a warning on standard error that it is not sandboxed, which does not stop the create (`CORE-11`); a relative home is made absolute here |
+| `create <name> --profile <p> [--runtime local\|docker] [--home <dir>]` | creates a bot; `--runtime` is `local` by default, and a `local` bot gets a warning on standard error that it is not sandboxed, which does not stop the create (`CORE-12`); a relative home is made absolute here |
 | `start <name> [<message>] [--continue \| --session <id>]` | starts, continues or resumes; `-` reads the message from standard input |
 | `stop <name>` | stops |
 | `rm <name> [--force]` | removes the record; the home is kept; for a `docker` bot a second line names its volume, kept or already gone |

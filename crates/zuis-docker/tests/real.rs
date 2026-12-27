@@ -229,6 +229,85 @@ async fn a_fresh_volume_finds_the_agent_on_the_path_at_its_first_start() {
     assert!(caps.contains("0000000000000000"), "{caps}");
 }
 
+// proves container-host.hardening-in-a-real-container (docker)
+#[tokio::test]
+async fn a_real_container_has_no_capabilities_and_no_new_privileges() {
+    if !on() {
+        return;
+    }
+    let r = real(&image_var("ZUIS_TEST_IMAGE")).await;
+    r.start().await.expect("start");
+    // The first process of the container, and a process of an exec.
+    for file in ["/proc/1/status", "/proc/self/status"] {
+        let (ok, status) = r.sh(&format!("cat {file}"));
+        assert!(ok, "{status}");
+        let field = |name: &str| -> Vec<&str> {
+            status
+                .lines()
+                .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
+                .unwrap_or_else(|| panic!("no {name} in {file}: {status}"))
+                .split_whitespace()
+                .collect()
+        };
+        for set in ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"] {
+            assert_eq!(field(set), ["0000000000000000"], "{set} of {file}");
+        }
+        assert_eq!(field("NoNewPrivs"), ["1"], "{file}");
+        // Real, effective, saved and file system uid.
+        let uid = field("Uid");
+        assert_eq!(uid.len(), 4, "{file}");
+        assert!(uid.iter().all(|u| *u != "0"), "{uid:?} of {file}");
+    }
+}
+
+/// Run in the container with a port of the node. It says what a connection to
+/// that port of its own loopback gets, after the same probe has reached a
+/// listener of its own. Anything but a connection or a refusal is an error.
+const LOOPBACK_PROBE: &str = r#"
+import socket, sys
+
+def probe(port):
+    s = socket.socket()
+    s.settimeout(5)
+    try:
+        s.connect(("127.0.0.1", port))
+        return "reached"
+    except ConnectionRefusedError:
+        return "refused"
+    finally:
+        s.close()
+
+own = socket.socket()
+own.bind(("127.0.0.1", 0))
+own.listen()
+print("own", probe(own.getsockname()[1]))
+print("node", probe(int(sys.argv[1])))
+"#;
+
+// proves container-host.node-loopback (docker)
+#[tokio::test]
+async fn the_loopback_of_the_node_cannot_be_reached_from_a_container() {
+    if !on() {
+        return;
+    }
+    let node = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = node.local_addr().expect("address").port();
+    std::net::TcpStream::connect(("127.0.0.1", port)).expect("the listener is up");
+    let r = real(&image_var("ZUIS_TEST_IMAGE")).await;
+    r.start().await.expect("start");
+
+    let (ok, out) = docker(&[
+        "exec",
+        &r.boxed,
+        "python3",
+        "-c",
+        LOOPBACK_PROBE,
+        &port.to_string(),
+    ]);
+    assert!(ok, "the probe ran: {out}");
+    assert_eq!(out, "own reached\nnode refused\n");
+}
+
 #[tokio::test]
 async fn an_image_without_the_agent_is_named_in_the_error() {
     if !on() {
@@ -254,6 +333,7 @@ async fn an_image_without_the_agent_is_named_in_the_error() {
     assert_eq!(state.trim(), "false", "the container was stopped");
 }
 
+// proves container-host.mounts (docker)
 #[tokio::test]
 async fn the_node_folder_and_the_tokens_are_under_the_tmpfs_and_read_only() {
     if !on() {
@@ -286,6 +366,7 @@ async fn the_node_folder_and_the_tokens_are_under_the_tmpfs_and_read_only() {
     assert!(ok, "connect through the read-only mount: {out}");
 }
 
+// proves credentials.file-not-env (docker)
 #[tokio::test]
 async fn a_credential_is_in_the_container_as_a_file_and_nowhere_in_its_settings() {
     if !on() {
@@ -343,6 +424,7 @@ async fn stop_start_and_destroy_keep_the_volume_and_leave_other_containers_alone
     assert!(vol, "the volume stays (DOCKER-1)");
 }
 
+// proves container-host.image-user-unrun (docker)
 #[tokio::test]
 async fn an_image_whose_user_is_a_name_is_resolved_from_its_own_files() {
     if !on() {
