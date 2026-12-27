@@ -1109,6 +1109,9 @@ async fn a_path_outside_the_roots_of_a_bot_is_denied_in_zuisd_itself() {
         let row = zuis_store::Stmt::new("SELECT home FROM bots WHERE name = ?").bind(name);
         let home = db.query(row).await.expect("home");
         let home = PathBuf::from(home[0].text("home").expect("home"));
+        // Claude Code names the folder after the real home, as zuisd looks for
+        // it; the stored home is as it was given, which may be a link.
+        let home = home.canonicalize().expect("real home");
         let slug = zuis_claude::slug(home.to_str().expect("utf8")).expect("slug");
         let projects = config.join("projects").join(slug);
         fs::create_dir_all(&projects).expect("projects");
