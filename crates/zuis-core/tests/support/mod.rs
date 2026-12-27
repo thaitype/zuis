@@ -608,6 +608,13 @@ impl zuis_core::Runtime for TestLocal {
         _bot: &zuis_core::BotRef<'_>,
         ctx: &zuis_core::StartContext,
     ) -> Result<(), CoreError> {
+        // Like a runtime whose place was removed: it says what is missing.
+        if let Some(zuis_core::RuntimeStatus::Gone(missing)) = *self.status.lock().expect("lock") {
+            return Err(CoreError::new(
+                zuis_core::ErrorCode::RuntimeGone,
+                format!("the {missing:?} of {} is gone", _bot.bot),
+            ));
+        }
         *self.started_with.lock().expect("lock") = ctx.profile.clone();
         *self.started_explicit.lock().expect("lock") = ctx.config_explicit;
         zuis_core::terminal::TerminalEngine::ensure_running(&*self.engine)

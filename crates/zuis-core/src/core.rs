@@ -406,6 +406,8 @@ impl Core {
                 // An engine that is gone took its agents with it, and the
                 // start may bring it back. The provider looks again then.
                 StatusReason::NotRunning | StatusReason::Missing | StatusReason::Unavailable => {}
+                // The runtime says what is missing, as it does for a bot that was not started.
+                StatusReason::Gone => {}
                 StatusReason::Ambiguous => return Err(ambiguous(&bot)),
                 _ => return Err(running(&bot)),
             }

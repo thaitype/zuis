@@ -618,6 +618,28 @@ async fn a_created_or_stopped_bot_whose_runtime_is_gone_shows_gone() {
     assert_eq!(reason_of(&s).await, zuis_core::StatusReason::Gone);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_start_of_a_gone_bot_says_runtime_gone_whether_or_not_it_was_started() {
+    let s = setup().await;
+    let gone = || {
+        *s.local.status.lock().expect("lock") = Some(zuis_core::RuntimeStatus::Gone(
+            zuis_core::Missing::Container,
+        ));
+    };
+    // Never started.
+    gone();
+    let first = s.start(StartMode::Fresh).await.expect_err("created");
+    assert_eq!(first.code, ErrorCode::RuntimeGone);
+    // Started, then the place goes: the same answer, not "is running".
+    *s.local.status.lock().expect("lock") = None;
+    s.start(StartMode::Fresh).await.expect("start");
+    gone();
+    let started = s.start(StartMode::Fresh).await.expect_err("started");
+    assert_eq!(started.code, ErrorCode::RuntimeGone);
+    assert_eq!(started.message, first.message);
+    assert!(started.message.contains("Container"), "{}", started.message);
+}
+
 async fn reason_of(s: &Setup) -> zuis_core::StatusReason {
     match s
         .w
