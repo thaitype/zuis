@@ -34,7 +34,7 @@ logged, and the delivery goes on as if it had not been tried.
 | `delivered` | the outcome `delivered` of `CORE-4` |
 | `uncertain` | the outcome `uncertain` of `CORE-4` |
 | `failed` | refused after step 2, or the engine failed; `error` says how |
-| `queued` | known, and never written by 0.6 |
+| `queued` | known, and never written yet |
 
 `state` has no `CHECK` constraint. A reader skips a row whose state it does not know, and logs that
 once.

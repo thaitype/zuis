@@ -7,7 +7,7 @@ follows: [PRN-11]
 ## Directories
 
 Everything of zuisd is under `ZUIS_HOME`, by default `~/.zuis`. It has two parts, `control-plane/`
-and `node/`. 0.6 has no control plane and uses `node/` only.
+and `node/`. There is no control plane yet: zuisd uses `node/` only.
 
 | What | Where |
 | --- | --- |

@@ -50,7 +50,6 @@ seconds.
 | Credentials | the container's own folder `node/state/boxes/<box>/secrets/`, mounted read-only at `/run/secrets/` (below), only when the bot has a credential |
 | The runner's environment | `ZUIS_NODE_URL`, `ZUIS_TOKEN_FILE` (`/run/zuis/tokens/<label>`), `ZUIS_BOT` and `ZUIS_HOME` (`/home/zuis/.zuis`); no credential (`RUNNER-1`) |
 | The bot's `zuis` | `ZUIS_URL` names the runner's socket, `unix:/run/zuis/runner.sock`, for sends only, and `ZUIS_HOME` is `/home/zuis/.zuis`: both set in the agent's environment at each start, over the profile's (`CORE-8`, `RUNNER-1`) |
-| Limits | none set by zuis in 0.7 |
 | Restart | never: Docker does not restart a container by itself |
 
 ## The same rules as on the node
@@ -89,6 +88,9 @@ Every container zuisd makes has:
 - an init as the first process, which passes the stop signal on to the runner;
 - no published port, and no Docker socket: zuisd refuses to mount a path named like one.
 
+The network is Docker's default network. The container is not limited in what it reaches outside.
+zuis sets no CPU or memory limit in 0.7.
+
 ## The user of the image
 
 The uid of the image's user is known before the first start, so that a bot shows it (`CORE-11`) and
@@ -106,9 +108,6 @@ uid is zuisd's uid and Docker maps no user namespace. Otherwise they are `0755` 
 the container's user can read them; `node/state/` stays `0700` on the host, which keeps the other
 users of the node out. The tmpfs at `/run/zuis` gets the uid and gid of the image's user, or 1000
 when they are not known.
-
-The network is Docker's default network. The container is not limited in what it reaches outside.
-zuis sets no CPU or memory limit in 0.7.
 
 ## What the container keeps apart
 
@@ -170,7 +169,8 @@ designed below and not built in 0.7, and nothing in 0.7 needs a migration to add
 - **One runner per container**, and every message carries `bot` (`RUNNER-1`). A second bot is one
   more connection to the same runner, with no change to the protocol.
 - **Tokens in a mounted folder**, one file per bot (`RUNNER-1`). A file can be added to a running
-  container; a mount cannot. Where the credentials are kept is still proposed (below).
+  container; a mount cannot. Credentials are kept the same way, in the container's own mounted
+  folder (below).
 
 ## Proposed: designed, not built in 0.7: a shared sandbox
 
