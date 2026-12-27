@@ -28,20 +28,18 @@ as for a bot of the Local runtime (`SERVER-6`). 0.7 adds no column for a verifie
 
 ## The code
 
-Inside the runtime, the runner uses `HerdrEngine`, `DiskFiles` and the `SessionStore` of
-`zuis-claude` and `zuis-grok`, the same code the node uses for the Local runtime (`CORE-11`), so
-panes, keys, hints, file reads and the reading of transcripts behave as they do on the node
-(`HERDR-1`, `HERDR-2`). The runner adds a dispatcher, which turns each message into a call of
-them. The node's side is `RemoteEngine`, `RemoteFiles` and `RemoteSessions`. The wire types are
-shared by both.
+Inside the runtime, the runner uses the same terminal, file and reader code as the node does for
+the Local runtime (`CORE-11`), so panes, keys, hints, file reads and the reading of transcripts
+behave as they do on the node (`HERDR-1`, `HERDR-2`). It adds a dispatcher, which turns each
+message into a call of them.
 
 ## Messages
 
 The protocol is two-way from the start.
 
 - Every message is framed `{ bot, kind, id?, seq?, body }`. What the message carries always sits in
-  `body`, never beside the fields of the frame: in the spike before R2, a stat's own field `kind`
-  collided with the frame's.
+  `body`, never beside the fields of the frame, so that a field of a body cannot collide with one of
+  the frame.
 - `kind` names the message, in groups: `term.*` for the terminal, `files.*` for raw files,
   `session.*` for what the agent's files say, and `bot.*` for the bot and the runner.
 - An answer carries the `id` of its request. The runner may also send a message nobody asked for.
@@ -50,11 +48,6 @@ The protocol is two-way from the start.
 - A call for a bot the runner does not have gets one error, `unknown_bot`, in every group.
 - The engine kind is sent as a closed list of names, and each `Key` of `CORE-9` has a name on the
   wire, so that every `TerminalEngine` call can cross.
-
-## The crate
-
-`zuis-runner` is the binary. The wire types are in `zuis-runner-proto`, which the node uses too
-(`CORE-11`).
 
 ## Transport
 
@@ -79,17 +72,21 @@ The protocol is two-way from the start.
 
 ## What the node can ask
 
-Each name is the call it makes, in its group.
+Every `TerminalEngine` call (`CORE-9`), every `SessionStore` call and every `BotFiles` read
+(`CORE-13`) has a request of the same name in its group, run in the runtime; the bodies are below.
+The rest:
 
-| Request | Does |
-| --- | --- |
-| `term.find`, `term.check`, `term.ensure_running`, `term.start_session`, `term.stop_session`, `term.submit`, `term.send_keys`, `term.resize`, `term.peek` | the `TerminalEngine` call of the same name (`CORE-9`), on the Herdr in the runtime |
-| `session.exists`, `session.list`, `session.transcript`, `session.stamp`, `session.current`, `session.resumable` | the `SessionStore` call of the same name, run in the runtime by the agent's reader (`CORE-11`); the answer is the result. `session.current` and `session.resumable` read the hook log in the runtime themselves, and take no log in their body |
-| `files.realpath`, `files.stat`, `files.list`, `files.read` | the `BotFiles` calls (`CORE-13`): a resolved path; an lstat with a type; entries with their stat; a part of a file from an offset, at most 16 MiB |
-| `files.clear_hook_log` | empty the hook log before a start (`CORE-10`) |
-| `bot.provision` | make the home: `git init`, the instruction file, `.gitignore` (`SERVER-4`) |
-| `bot.prepare { config_dir, seed_claude_onboarding }` | sent by zuisd at every start, before the agent starts. `config_dir` is the agent's config directory for this start, which the file calls may then reach. `seed_claude_onboarding` is the path of the `.claude.json` to merge into, or absent: the sender names the file (`<config dir>/.claude.json` when the profile sets the folder, else `~/.claude.json`), and the runner writes the file it is given and takes no other path. It merges `hasCompletedOnboarding: true` and, when there is none, a `lastOnboardingVersion`, keeping every other key; it sets no folder trust (`PRN-3`, `PRN-14`) |
-| `bot.status` | the runner's version, and whether Herdr answers |
+- `session.current` and `session.resumable` read the hook log in the runtime themselves, and take
+  no log in their body.
+- `files.read` gives a part of a file from an offset, at most 16 MiB. `files.clear_hook_log`
+  empties the hook log before a start (`CORE-10`).
+- `bot.provision` makes the home (`SERVER-4`).
+- `bot.prepare`, sent at every start before the agent starts, gives the agent's config directory
+  for this start, which the file calls may then reach, and, when zuis hands in a Claude Code token,
+  the path of the `.claude.json` to seed (`DOCKER-3`, `CLAUDE-3`). The node names the file, and the
+  runner writes the file it is given and no other. It merges the onboarding keys and keeps every
+  other key; it sets no folder trust (`PRN-3`, `PRN-14`).
+- `bot.status` gives the runner's version, and whether Herdr answers.
 
 The runner also sends one request of its own, `bot.send { to, text }`: a send of its bot's
 `zuis send`, which the node runs as `POST /v1/bots/{name}/messages` with `from_bot` set to the bot
@@ -107,11 +104,9 @@ log (`files.clear_hook_log`), the home at the first start (`bot.provision`), and
 
 ## The runner's environment
 
-The runner reads its settings from its environment, all named in `zuis_runner_proto::paths`:
-`ZUIS_BOT`, `ZUIS_NODE_URL`, `ZUIS_TOKEN_FILE` (the path of its token file) and `ZUIS_HOME` (the zuis
-home in the runtime, `DOCKER-1`) are required; `ZUIS_RUNTIME_DIR` (by default `/run/zuis`) is for
-tests. The runner's own socket and the folder of Herdr's sockets are in the runtime folder, never
-under the home.
+The runner reads its settings from its environment only: its bot, the node's address, the path of
+its token file and the zuis home in the runtime (`DOCKER-1`). The runner's own socket and the folder
+of Herdr's sockets are in the runtime folder, never under the home.
 
 ## The token
 
@@ -164,8 +159,6 @@ While no runner is connected and the runtime runs:
 - 0.7 publishes no image: the user builds it from the same source (`DOCKER-4`), and the node starts
   every container from the image of its own version. So a version gap comes only from a container
   made before an upgrade, or an image not built again.
-- A stop and a start make the container again from the new image. The home is kept, since it is
-  in the volume.
 
 ## Following the terminal live
 
