@@ -14,8 +14,9 @@ to check them.
 
 A catalog is a Markdown file whose body is JSON, with no key: it is known by its path. It holds a
 list that code and tests must agree with, and `explained_by` names the document that explains it.
-A test reads the catalog and never the prose, so the prose can be rewritten freely and the check
-rests on one place.
+The code names the catalog's ids, as it names a key; the catalog names no code. A test reads the
+catalog and never the prose, so the prose can be rewritten freely and the check rests on one
+place.
 
 ## Reviewing a change
 
@@ -23,4 +24,8 @@ rests on one place.
 - A spec holds nothing the code already shows.
 - A spec sits in the folder of the crate it describes.
 - Every key a document points to exists.
+- A design document names no source file and no test of zuis; the code names the key. A file that
+  a user reads, builds or installs, such as `config.toml`, the runtime Dockerfile, the plugin or
+  `api/openapi.json`, may be named: it is the interface of the product, not where code lives. So
+  may a type or a trait that a spec defines.
 - A change to a guarantee of a security boundary changes its catalog in the same change (`PRN-15`).

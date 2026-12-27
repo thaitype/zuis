@@ -3,8 +3,8 @@ title: zuis claims a security boundary only with a test that proves it
 status: active
 ---
 
-**zuis says that something is kept apart only where a test proves it. Every security boundary,
-each of its guarantees and the test that proves each one are listed in one catalog, and what does
+**zuis says that something is kept apart only where a test proves it. Every security boundary and
+each of its guarantees are listed in one catalog, each test that proves one names it, and what does
 not hold is said too.**
 
 ## Why
@@ -15,18 +15,25 @@ stay true, and what it does not cover must be just as plain.
 
 ## What follows
 
-- The catalog `docs/design/catalog/security-boundaries.md` lists each boundary, each guarantee and
-  the tests that prove it. A test is named as `<path>::<function>`, with `"needs": "docker"` when
-  it proves the guarantee only in a run with Docker, so that a run without Docker is not taken as
-  proof. A guarantee with no test has `not_tested`, saying why.
-- A test reads the catalog and fails when a test it names does not exist. It never reads this
-  principle or a spec: the prose explains, the catalog is what the check rests on.
-- A change that adds or moves a guarantee changes the catalog in the same change. A test that is
-  renamed is renamed there too.
+- The catalog `docs/design/catalog/security-boundaries.md` lists each boundary and each guarantee,
+  by its id and its claim. It names no test: a guarantee that nothing proves has `not_tested`,
+  saying why.
+- A test that proves a guarantee has a line above it, `// proves <id>`, one id a line, with
+  ` (docker)` after the id when it proves it only in a run with Docker, so that a run without
+  Docker is not taken as proof.
+- A coverage test reads the ids of the catalog and scans the tests for these lines. It fails when a
+  guarantee has neither a marker nor `not_tested`, or both; when a marker names an id the catalog
+  does not have; when a marker is not on a test that runs; and when a marker cannot be read. It
+  prints the guarantees that are `not_tested` and those that only Docker proves. It never reads
+  this principle or a spec: the prose explains, the catalog and the markers are what the check
+  rests on.
+- A guarantee with several tests can lose one, and the check still passes: only the loss of the
+  last one fails it. So a change that takes a marker away needs a look in review.
+- A change that adds or moves a guarantee changes the catalog in the same change.
 - What a boundary does not hold is in the catalog's `limits` and in `docs/limitations.md`.
 - The rules of each boundary are written in its crate's spec (`DOCKER-2`, `DOCKER-3`, `RUNNER-1`,
-  `SERVER-5`, `SERVER-7`, `SERVER-8`, `CORE-4`, `CORE-12`), which the catalog names. They are not
-  written again here.
+  `SERVER-5`, `SERVER-7`, `SERVER-8`, `CORE-4`, `CORE-12`), which the catalog names. They are
+  not written again here.
 
 ## Where it stops
 

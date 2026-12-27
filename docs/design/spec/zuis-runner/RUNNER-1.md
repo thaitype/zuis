@@ -168,6 +168,5 @@ replace this later; it is not needed in 0.7.
 
 ## The bodies
 
-The fields in the `body` of each message are the types of `crates/zuis-runner-proto/src/calls.rs`,
-one request and one answer type per `kind`. A body is always an object; one with nothing in it is
-`{}`.
+Each `kind` has one request type and one answer type, shared by both ends. A body is always an
+object, `{}` when there is nothing in it.

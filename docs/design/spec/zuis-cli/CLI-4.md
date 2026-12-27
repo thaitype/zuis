@@ -5,8 +5,7 @@ follows: [PRN-5]
 ---
 
 A bot learns two things from zuis: a short text each time its agent starts, and `zuis guide`, which
-it can run when it needs more. The texts are fixed. They are in `crates/zuis-core/src/guide.rs`,
-and a change of them is a change of this page.
+it can run when it needs more. The texts are fixed, and a change of them is a change of this page.
 
 ## The start text
 
@@ -93,5 +92,5 @@ fails; and before a file of zuis is read or changed. It does not repeat the star
 The skill says which commands a bot may use freely and which need the word of the person, and names
 the files a bot must not read. It also covers the runtimes (`CORE-11`): where a bot runs, `local`
 or `docker`, what each keeps apart, the refusals a `docker` bot can meet and what a remove keeps. The version of the plugin, of the marketplace entry and the version
-line of the skill are the version of zuis (`scripts/check-version.sh`). A test (`crates/zuis-cli/tests/plugin.rs`)
-checks that each command, flag and error code the skill names exists.
+line of the skill are the version of zuis, and a check fails when one of them differs. A
+test checks that each command, flag and error code the skill names exists.

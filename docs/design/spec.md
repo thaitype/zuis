@@ -37,3 +37,5 @@ same change as the behaviour it describes.
 ## Pointing to one from code
 
 A comment names the key, such as `// CORE-4`. A key is never reused, so the pointer stays valid.
+A test that proves a guarantee of a catalog names the guarantee's id in the same way, with
+`// proves <id>` above it (`PRN-15`).

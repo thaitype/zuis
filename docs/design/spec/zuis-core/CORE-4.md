@@ -47,7 +47,7 @@ A send that passes step 2 is recorded in the send log with its outcome or its er
 
 The transcript of a bot holds the tag in the text of the turn. The web page shows a human turn as a
 message from a bot when its text is exactly `<sender>NAME</sender>`, a newline and the rest, with
-`NAME` by the rule of `CORE-2` (`web/src/lib/botMessage.ts`). The first line is not shown; the rest is
+`NAME` by the rule of `CORE-2`. The first line is not shown; the rest is
 Markdown, as it is for a person. A tag typed by a person was escaped, so it does not match, is
 shown as the text it is, and stays a message from a person. The page never unescapes it.
 
