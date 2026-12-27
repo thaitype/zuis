@@ -5,17 +5,19 @@ mod cmdline;
 mod engine;
 mod kind;
 mod profiles;
+mod state;
 mod text;
+mod typing;
 
-pub use agent::{Host, TerminalAgent, Timing};
+pub use agent::{Host, TerminalAgent, Timing, engine_error};
 pub use cmdline::{command_line, quote};
 pub use engine::{
-    EngineError, EngineInfo, Found, SessionRef, SessionSpec, StateHint, TerminalEngine,
+    EngineError, EngineInfo, Found, NoEngine, SessionRef, SessionSpec, StateHint, TerminalEngine,
     only_a_shell,
 };
 pub use kind::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, HookLog, KindTable, Launch, LaunchInput,
-    ProfileRules, RefusedKey, SessionQuery, SessionStore, Where,
+    ProfileRules, RefusedKey, SessionQuery, SessionStore, Where, blocking, try_blocking,
 };
 pub use profiles::{ProfileError, builtin_profiles, resolve_profile};
 pub use text::{Cleaned, clean_text};

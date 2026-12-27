@@ -48,11 +48,31 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **`zuisd` does not find the `zuis` command for a bot.** It sets `ZUIS_URL` and `ZUIS_HOME` in each
   bot, but `zuis` must be on the `PATH` of the Herdr server, which `zuisd` starts with its own
   environment.
-- **Bots are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
+- **Bots of the local runtime are not sandboxed.** An agent runs as you and can reach `zuisd` on loopback too, so one
   bot can drive another. Keep your agents asking before they act.
 - **There is no cap on tries by default.** A wrong secret makes the next try of that client wait
   longer (1 to 60 seconds), but a client with the right secret may ask for tokens as often as it
   likes. `[auth] tries_per_minute` in `config.toml` sets a cap for all clients together.
+
+## The Docker runtime
+
+- **A container shares the host's kernel** with Docker's default runtime. It is a boundary that
+  helps, not one to trust against a hostile program. Set `ZUIS_DOCKER_RUNTIME` to a sandboxing
+  runtime if you have one.
+- **The agent can read its own runner token and its credential.** Both are files in the container,
+  and the agent runs as the same user as the runner. Use a token made for this, and revoke it when
+  a bot is not yours any more. A bot cannot read another bot's token or credential: each container
+  has its own folders.
+- **The agent can reach the network** the way any program in a default Docker container can. If
+  `zuisd` listens on an address the container can reach, such as `0.0.0.0`, it can reach `zuisd`
+  there too, and needs a credential for it as any client does.
+- **A bot's credential must be a token or a key you give it.** There is no sign-in inside the
+  container, and a login the agent keeps in the volume stays in that volume only.
+- **After the first start the agent in a bot's volume can update itself.** Building the image again
+  does not change it; see [the Docker page](docker.md#where-the-agent-lives).
+- **Removing a bot keeps its volume,** and a volume nobody removes stays on the disk.
+- **Docker must be reachable on a unix socket.** A `tcp://` `DOCKER_HOST` makes the runtime
+  unavailable.
 
 ## Terminal
 

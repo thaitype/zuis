@@ -5,7 +5,9 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use zuis_claude::{ClaudeCode, ClaudeSessions, SessionFiles, slug};
+use zuis_botfiles::DiskFiles;
+use zuis_claude::{ClaudeCode, slug};
+use zuis_core::terminal::{AgentKind, Where};
 use zuis_core::terminal::{
     BotLabel, ConfigDir, EngineKind, KindTable, TerminalBinding, builtin_profiles, resolve_profile,
 };
@@ -40,6 +42,8 @@ fn binding(bot: &str) -> Binding {
             }),
             agent_session: Some("s-1".into()),
         }),
+        runtime: zuis_core::RuntimeName::new("box-a"),
+        boxed: Some("c0ffee".into()),
         lifecycle: Lifecycle::Started,
         epoch: 3,
         created_at: Timestamp::from_unix_timestamp(1_800_000_000).expect("time"),
@@ -81,7 +85,7 @@ fn t9_home_is_a_fresh_repository() {
 }
 
 fn kinds() -> KindTable {
-    KindTable::new(vec![Arc::new(ClaudeCode::new("/srv/zuis/sessions".into()))])
+    KindTable::new(vec![Arc::new(ClaudeCode::new())])
 }
 
 fn base() -> ProfileBase {
@@ -136,7 +140,7 @@ async fn t9_state_holds_no_pane_id() {
     assert_eq!(
         found[0].text("n").expect("names"),
         "name,profile,home,provider,kind,engine,label,expect_process,agent_session,\
-         config_dir,config_dir_explicit,lifecycle,epoch,created_at,last_active_at"
+         config_dir,config_dir_explicit,lifecycle,epoch,created_at,last_active_at,runtime,box"
     );
 }
 
@@ -150,6 +154,9 @@ async fn t12_every_field_comes_back_after_a_reopen() {
     terminal.agent_session = None;
     terminal.config_dir = None;
     bare.lifecycle = Lifecycle::Created;
+    // One bot in each place: a box, and the local default.
+    bare.runtime = zuis_core::RuntimeName::local();
+    bare.boxed = None;
     let mut full = binding("a");
     {
         let store = open(tmp.path()).await;
@@ -292,8 +299,8 @@ fn a_session_directory_is_named_as_claude_code_names_it() {
     assert_eq!(slug(&"a".repeat(201)), None);
 }
 
-#[test]
-fn a_session_is_found_only_in_the_resolved_homes_directory() {
+#[tokio::test]
+async fn a_session_is_found_only_in_the_homes_directory_it_is_given() {
     let dir = tempfile::tempdir().expect("dir");
     let base = dir.path().canonicalize().expect("base");
     let home = base.join("real");
@@ -305,15 +312,24 @@ fn a_session_is_found_only_in_the_resolved_homes_directory() {
         .join(slug(home.to_str().expect("utf8")).expect("slug"));
     std::fs::create_dir_all(&there).expect("dir");
     let id = "0aa35928-0c6e-4b3b-b033-d066bf6c28ce";
-    let sessions = ClaudeSessions {
-        logs: base.join("logs"),
+    let kind = ClaudeCode::new();
+    let sessions = kind.sessions().expect("sessions");
+    let disk = DiskFiles::new([base.clone()], base.join("logs"));
+    let exists = async |config: &Path, home: &Path| {
+        let at = Where {
+            config_dir: Some(config),
+            home,
+            files: &disk,
+        };
+        sessions.exists(at, id).await
     };
-    assert!(!sessions.exists(&config, &home, id));
+    assert!(!exists(&config, &home).await);
     std::fs::write(there.join(format!("{id}.jsonl")), "").expect("file");
-    assert!(sessions.exists(&config, &home, id));
-    assert!(sessions.exists(&config, &base.join("link"), id));
-    assert!(!sessions.exists(&config, &base.join("config"), id));
-    assert!(!sessions.exists(&base, &home, id));
+    assert!(exists(&config, &home).await);
+    // Resolving the home is the agent's, once for a bot (CORE-11 `BotFiles`).
+    assert!(!exists(&config, &base.join("link")).await);
+    assert!(!exists(&config, &base.join("config")).await);
+    assert!(!exists(&base, &home).await);
 }
 
 fn spec(command: &str) -> ProfileSpec {
@@ -599,4 +615,130 @@ fn the_instruction_file_names_the_bot_and_says_how_to_answer_a_sender() {
         );
         assert!(text.contains("`zuis send NAME \"...\"`"), "{text}");
     }
+}
+
+// The file of a 0.6 daemon, made by the real 0.6 code (the commit of the 0.6
+// release, built as it was): four bots (`alpha` and `gamma` started, `beta`
+// stopped, `delta` only made), one profile, one team, three failed sends, and a
+// machine client. To make it again: build 0.6, start it on an empty state
+// folder with its own Herdr session and stand-in agents, make `alpha`, `beta`,
+// `gamma` (a Grok one) and `delta`, start `alpha`, `gamma` and `beta`, stop
+// `beta`, send three messages to `alpha`, post a profile, put a team `t1` of
+// `alpha` and `beta`, stop the daemon, and checkpoint the WAL so that one file
+// is left.
+const FIXTURE_06: &[u8] = include_bytes!("fixtures/zuis-0.6.db");
+
+/// Every table of the file but the record of its own migrations, as it is.
+async fn snapshot(dir: &Path) -> Vec<(String, Vec<Row>)> {
+    let tables = [
+        "audit_log",
+        "instance_password",
+        "logs",
+        "logs_epoch",
+        "machine_clients",
+        "profiles",
+        "team_members",
+        "teams",
+        "teams_revision",
+        "web_sessions",
+    ];
+    let mut all = Vec::new();
+    for table in tables {
+        let rows = database(dir)
+            .query(Stmt::new(format!("SELECT * FROM {table} ORDER BY rowid")))
+            .await
+            .expect("rows");
+        all.push((table.to_owned(), rows));
+    }
+    all
+}
+
+async fn migrations(dir: &Path) -> Vec<(i64, String, String)> {
+    let rows = database(dir)
+        .query(Stmt::new(
+            "SELECT version, name, sha256 FROM schema_migrations ORDER BY version",
+        ))
+        .await
+        .expect("rows");
+    rows.iter()
+        .map(|r| {
+            (
+                r.int("version").expect("version"),
+                r.text("name").expect("name").to_owned(),
+                r.text("sha256").expect("hash").to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_0_6_database_opens_with_every_bot_local_and_nothing_else_changed() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("zuis.db"), FIXTURE_06).expect("copy");
+    let before_rows = rows(tmp.path()).await;
+    let before = snapshot(tmp.path()).await;
+    let first = migrations(tmp.path()).await;
+    assert_eq!(first.len(), 3, "the file is a 0.6 one");
+    assert_eq!(before_rows.len(), 4);
+
+    let store = open(tmp.path()).await;
+    let bots = BotRegistry::list(&store);
+    assert_eq!(bots.len(), 4);
+    for bot in &bots {
+        assert_eq!(bot.runtime.as_str(), "local", "{}", bot.bot);
+        assert_eq!(bot.boxed, None, "{}", bot.bot);
+    }
+    let lifecycles: Vec<_> = bots
+        .iter()
+        .map(|b| (b.bot.to_string(), b.lifecycle))
+        .collect();
+    assert!(lifecycles.contains(&("alpha".into(), Lifecycle::Started)));
+    assert!(lifecycles.contains(&("beta".into(), Lifecycle::Stopped)));
+    assert!(lifecycles.contains(&("delta".into(), Lifecycle::Created)));
+    assert_eq!(store.teams().teams.len(), 1, "the team");
+    assert!(ProfileStore::get(&store, &profile_name("review")).is_some());
+    drop(store);
+
+    // Every old column of every bot is as it was; only the two new ones are there.
+    let after_rows = rows(tmp.path()).await;
+    assert_eq!(after_rows.len(), before_rows.len());
+    for (old, new) in before_rows.iter().zip(&after_rows) {
+        for column in [
+            "name",
+            "profile",
+            "home",
+            "provider",
+            "kind",
+            "engine",
+            "label",
+            "expect_process",
+            "agent_session",
+            "config_dir",
+            "config_dir_explicit",
+            "lifecycle",
+            "epoch",
+            "created_at",
+            "last_active_at",
+        ] {
+            assert_eq!(
+                old.get(column).expect("old"),
+                new.get(column).expect("new"),
+                "{column}"
+            );
+        }
+        assert_eq!(new.text("runtime").expect("runtime"), "local");
+        assert_eq!(new.opt_text("box").expect("box"), None);
+    }
+    // The logs, the team, the profile, the client and the audit trail did not move.
+    assert_eq!(snapshot(tmp.path()).await, before);
+    // The record of the migrations: the three old hashes are untouched.
+    let second = migrations(tmp.path()).await;
+    assert_eq!(second.len(), 5);
+    assert_eq!(second[..3], first[..]);
+    assert_eq!((second[3].0, second[3].1.as_str()), (4, "runtime"));
+    assert_eq!((second[4].0, second[4].1.as_str()), (5, "runner_tokens"));
+
+    // A second open applies nothing.
+    drop(open(tmp.path()).await);
+    assert_eq!(migrations(tmp.path()).await, second);
 }

@@ -1,0 +1,11 @@
+# An image written the way a user writes one (the example of the docs): FROM the base, then the
+# agent programs' own install scripts. For the real-token proof and the dev server, tagged
+# zuis-test-...:
+#
+#   docker build -f docker/runtime/test/Dockerfile.user \
+#     --build-arg BASE=zuis-test-runtime-base:<version> -t zuis-test-runtime-user:<version> .
+ARG BASE
+FROM ${BASE}
+USER zuis
+RUN curl -fsSL https://claude.ai/install.sh | bash
+RUN curl -fsSL https://x.ai/cli/unified/install.sh | bash

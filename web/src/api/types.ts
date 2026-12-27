@@ -7,6 +7,11 @@ export type { BotStatus, SendResult, StatusReason }
 export type BotInfo = ApiBotInfo
 export type { ProfileInfo }
 export type NewProfile = Schemas['CreateProfile']
+/** A place where bots can run, and whether one can be made there now (`GET /v1/runtimes`). */
+export type RuntimeInfo = Schemas['RuntimeInfo']
+export type RunAs = Schemas['RunAsInfo']
+/** What a remove left behind: the answer of `DELETE /v1/bots/{name}` when it is not a 204. */
+export type BotRemoved = Schemas['BotRemoved']
 export type Screen = Schemas['Screen']
 export type Health = Schemas['Health']
 export type StartBot = Schemas['StartBot']

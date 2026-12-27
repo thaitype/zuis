@@ -9,7 +9,8 @@ This page is about `claude-code`, in `zuis-claude`. What every kind keeps is in 
 ## The hook
 
 Every start of a `claude-code` agent has `--settings` with inline JSON that sets one `SessionStart`
-hook that appends its input to the bot's hook log. Claude Code gives the hook the session id when a
+hook that appends its input to the bot's hook log, at the path the bot's runtime gives
+(`CORE-11`); the kind does not choose it. Claude Code gives the hook the session id when a
 conversation starts, is resumed, cleared, compacted or branched (measured on 2.1.353). The log is
 emptied before each start (`SERVER-3`).
 
@@ -37,8 +38,11 @@ that was started and sent nothing has nothing to continue (`no_session`).
 
 ## Transcript
 
-The whole file of the current session is read, and `CORE-10` cuts it to a window. Without a file the
-transcript is empty; a file that is there and cannot be read is `transcript_unreadable`.
+The first read of the current session's file is one pass, 1 MiB at a time, that keeps where each
+turn starts; later reads take only the bytes added since, and a window is read from where its first
+turn starts (`CORE-10`, and the exception for large transcripts in `CORE-11`). A file that got
+smaller or was replaced is read again from the start. A record over 16 MiB is passed over. Without
+a file the transcript is empty; a file that is there and cannot be read is `transcript_unreadable`.
 
 Records of subagents, lines that are not JSON and records of an unknown type are passed over. The
 format is internal to Claude Code and can change with any version.
@@ -46,4 +50,5 @@ format is internal to Claude Code and can change with any version.
 ## Sessions
 
 `name` is the first thing a person typed in the conversation, commands left out; it is looked for in
-the first 256 KiB of the file and can be empty. `last_activity` is when the file was last written.
+the first 256 KiB of the file, read again only when the file's size or time changed, and can be
+empty. `last_activity` is when the file was last written.

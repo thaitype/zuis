@@ -6,12 +6,14 @@ pub mod binding;
 pub mod command;
 mod core;
 pub mod error;
+pub mod files;
 pub mod guide;
 pub mod key;
 pub mod name;
 pub mod profile;
 pub mod provider;
 pub mod registry;
+pub mod runtime;
 pub mod sendlog;
 pub mod status;
 pub mod teams;
@@ -24,11 +26,17 @@ pub use command::{
     BotView, Caller, Command, CommandOutput, Context, PaneSize, ScreenRequest, ScreenText,
 };
 pub use error::{CoreError, ErrorCode};
+pub use files::{BotFiles, Entry, FileType, FilesError, MAX_READ, NoFiles, Stat};
 pub use key::{Input, Key};
 pub use name::{BotName, ProfileName, SessionId};
 pub use profile::{KindName, Profile, ProfileInfo, ProfileSet, ProfileSource, ProfileSpec};
 pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl};
 pub use registry::{BotRegistry, HomeMaker, ProfileStore};
+pub use runtime::{
+    AgentEnv, Availability, BotRef, Leftover, Missing, NewBot, Provisioned, Removal, RunAs,
+    RunnerToken, RunnerTokens, Runtime, RuntimeFacts, RuntimeName, RuntimeSet, RuntimeStatus,
+    StartContext, UserNamespace,
+};
 pub use sendlog::{LogState, SendLog, SendRecord, sender_text};
 pub use status::{BotStatus, Delivery, SendOutcome, SendResult, StatusReason};
 pub use teams::{Team, Teams};

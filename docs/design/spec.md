@@ -15,8 +15,12 @@ a spec.
 | `zuis-cli` | `spec/zuis-cli/` | `CLI-<n>` |
 | `zuis-claude` | `spec/zuis-claude/` | `CLAUDE-<n>` |
 | `zuis-grok` | `spec/zuis-grok/` | `GROK-<n>` |
+| `zuis-runner` | `spec/zuis-runner/` | `RUNNER-<n>` |
+| `zuis-docker` | `spec/zuis-docker/` | `DOCKER-<n>` |
 
-`zuis-store`, the database, has no folder of its own: it is in `SERVER-2`.
+`zuis-store`, the database, has no folder of its own: it is in `SERVER-2`. Nor have
+`zuis-runner-proto`, the runner's wire types (`RUNNER-1`), and `zuis-botfiles`, the files of a bot on
+a disk (`CORE-11`).
 
 ## Frontmatter
 

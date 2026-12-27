@@ -14,16 +14,16 @@ use crate::prompt::Passwords;
 use crate::token::{self, Failed, Identity, Problem};
 use crate::{Action, Args, AuthAction, ClientAction};
 
-const OK: u8 = 0;
-const REFUSED: u8 = 1;
-const USAGE: u8 = 2;
+pub(crate) const OK: u8 = 0;
+pub(crate) const REFUSED: u8 = 1;
+pub(crate) const USAGE: u8 = 2;
 const UNREACHABLE: u8 = 3;
 const UNSURE: u8 = 4;
 
 /// More than zuisd takes; it says what is too large.
 const MAX_STDIN: u64 = 5 * 1024 * 1024;
 
-enum Failure {
+pub(crate) enum Failure {
     Client(ClientError),
     /// A read made before typing: nothing was typed.
     Lookup(ClientError),
@@ -53,7 +53,7 @@ fn hint(code: &str, name: &str) -> Option<String> {
 
 /// Prints a failure and picks the exit code (CLI-1). `writes` is set when the
 /// request that failed would have typed into a bot.
-fn report(
+pub(crate) fn report(
     failure: Failure,
     url: &str,
     json: bool,
@@ -200,7 +200,7 @@ async fn list(client: &Client, search: Option<&str>, json: bool) -> Result<(), C
     Ok(())
 }
 
-fn message(text: String) -> Result<String, Failure> {
+pub(crate) fn message(text: String) -> Result<String, Failure> {
     if text != "-" {
         return Ok(text);
     }
@@ -228,7 +228,7 @@ async fn send(
 }
 
 /// What became of a message, and the exit code that says so.
-fn say_sent(name: &str, sent: &SendResult, json: bool) -> u8 {
+pub(crate) fn say_sent(name: &str, sent: &SendResult, json: bool) -> u8 {
     if !json {
         print(&format!(
             "{} ({} bytes)",
@@ -429,18 +429,25 @@ async fn perform(
             name,
             profile,
             home,
+            runtime,
         } => {
             let home = home.as_deref().map(absolute).transpose()?;
+            if runtime == "local" {
+                // Said, and nothing more: the bot is made.
+                eprintln!("{}", output::LOCAL_WARNING);
+            }
             let bot = CreateBot {
                 name,
                 profile,
                 home,
+                runtime: Some(runtime),
             };
             show(client.create(&bot), json, |bot| {
                 print(&format!(
-                    "created {} (profile {})\nhome: {}",
+                    "created {} (profile {}, runtime {})\nhome: {}",
                     word(&bot.name),
                     word(&bot.profile),
+                    word(&bot.runtime),
                     word(&bot.home)
                 ));
             })
@@ -463,9 +470,17 @@ async fn perform(
         }
         Action::Stop { name } => show(client.stop(&name), json, say_bot).await?,
         Action::Rm { name, force } => {
-            client.remove(&name, force).await?;
-            if !json {
+            let left = client.remove(&name, force).await?;
+            if json {
+                // As zuisd sent it; a remove that left nothing says nothing.
+                if let Some((_, body)) = left {
+                    print(&body);
+                }
+            } else {
                 print(&format!("removed {}; its home is kept", word(&name)));
+                if let Some((removed, _)) = left {
+                    print(&word(&removed.detail));
+                }
             }
         }
         Action::Ls { search } => list(client, search.as_deref(), json).await?,
@@ -693,6 +708,9 @@ pub async fn run(args: Args) -> u8 {
     let Args { url, json, command } = args;
     if let Action::Guide { topic } = &command {
         return guide(topic.as_deref());
+    }
+    if url.starts_with("unix:") {
+        return crate::unix::run(&url, json, command).await;
     }
     let (name, writes) = target(&command);
     let client = match Client::new(&url) {

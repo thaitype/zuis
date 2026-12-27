@@ -81,7 +81,7 @@ async fn serve_full(
     cap: Option<usize>,
 ) -> Server {
     let engine = Arc::new(FakeEngine::default());
-    let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new(dir.path().join("logs")))]);
+    let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new())]);
     let profiles = builtin_profiles(&kinds).expect("profiles");
     let base_profiles = ProfileBase {
         fixed: profiles,
@@ -113,19 +113,26 @@ async fn serve_full(
         Logs::new(registry.db(), warn_size)
             .with_say(move |line| lines.lock().expect("lines").push(line.to_owned())),
     );
+    let runtimes = Arc::new(zuis_core::RuntimeSet::new(vec![Arc::new(
+        zuis_server::local::LocalRuntime::new(
+            vec![engine.clone()],
+            Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
+            dir.path().join("logs"),
+        ),
+    )]));
     let core = Core::new(
         registry.clone(),
-        Arc::new(HomeDirs::in_dir(dir.path().join("bots"))),
+        runtimes.clone(),
         registry,
-        vec![Arc::new(
-            TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
+        vec![Arc::new(TerminalAgent::new(runtimes, kinds).with_host(
+            Host {
                 user_home: dir.path().to_owned(),
                 env: vec![(
                     "CLAUDE_CONFIG_DIR".into(),
                     dir.path().join("config").to_str().expect("utf8").into(),
                 )],
-            }),
-        )],
+            },
+        ))],
     )
     .with_send_log(logs.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -167,6 +174,7 @@ impl Server {
             name: name.into(),
             profile: "claude".into(),
             home: None,
+            runtime: None,
         };
         self.client.create(&bot).await.expect("create");
     }
@@ -250,9 +258,11 @@ fn t10_every_code_has_its_status() {
         (C::NoSession, 409),
         (C::BotNotReady, 409),
         (C::BotWorking, 409),
+        (C::RuntimeGone, 409),
         (C::MessageTooLarge, 413),
         (C::ProfileUnknown, 422),
         (C::ProfileUnknownKind, 422),
+        (C::RuntimeUnknown, 422),
         (C::Unsupported, 422),
         (C::TranscriptUnreadable, 422),
         (C::BotBusy, 429),
@@ -268,6 +278,7 @@ fn t10_every_code_has_its_status() {
         (C::StartFailed, 502),
         (C::ContinueFailed, 502),
         (C::EngineUnavailable, 503),
+        (C::RuntimeUnavailable, 503),
         (C::StartTimeout, 504),
         (C::Internal, 500),
     ] {
@@ -312,6 +323,35 @@ async fn t10_with_auth_on_every_host_is_served_and_the_credential_decides() {
             .await;
         assert_eq!(status, StatusCode::OK, "{host}");
     }
+}
+
+/// The token a runner proves itself with opens nothing of the API.
+#[tokio::test]
+async fn a_token_of_a_runner_is_refused_on_the_api() {
+    use zuis_core::RunnerTokens;
+    let s = serve().await;
+    s.create("alice").await;
+    let tokens = zuis_server::tokens::RunnerTokenStore::new(s.db.clone());
+    let token = tokens
+        .issue(&zuis_core::BotName::new("alice").expect("name"))
+        .await
+        .expect("token");
+    let bearer = format!("Bearer {}", token.expose());
+    for (method, path) in [
+        (Method::GET, "/v1/bots"),
+        (Method::GET, "/v1/bots/alice"),
+        (Method::GET, "/v1/health/engines"),
+        (Method::GET, "/v1/logs"),
+    ] {
+        let (status, _, _) = s.raw(method, path, &[("authorization", &bearer)], "").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+    // The same call with the client's own token is let in.
+    let own = format!("Bearer {}", s.token);
+    let (status, _, _) = s
+        .raw(Method::GET, "/v1/bots", &[("authorization", &own)], "")
+        .await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[test]
@@ -785,6 +825,7 @@ async fn profiles_are_made_and_removed_over_http() {
         name: "a".into(),
         profile: "mine".into(),
         home: None,
+        runtime: None,
     };
     s.client.create(&bot).await.expect("a bot of it");
     let code = |failed: Result<(), ClientError>| match failed {

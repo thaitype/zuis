@@ -20,6 +20,10 @@ live state, which is the status and its reason (`CORE-3`).
 The epoch starts at 0 and goes up by one on every successful start. A start that times out stores
 the record as `started` and leaves the epoch as it was.
 
+A record also holds its runtime, `local` or `docker` (`CORE-11`), chosen at create and never
+changed, and for a `docker` bot the name of its container and volume (`DOCKER-1`). A bot of 0.6 is
+`local`.
+
 A terminal binding holds the engine name, the label, the expected process and, after a start, the
 session id and the config directory (`CORE-6`). The label is `zuis-<bot>-<8 hex digits>` and is made at create. No pane id is
 ever stored.

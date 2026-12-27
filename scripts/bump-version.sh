@@ -21,7 +21,7 @@ prev=$(newest_changelog_version)
 # perl, not sed -i: the same command line works with GNU and BSD (macOS) tools.
 export NEW=$new DAY=$(date -u +%F)
 perl -0pi -e 's/(\[workspace\.package\]\nversion = ")[^"]*"/$1$ENV{NEW}"/' Cargo.toml
-perl -pi -e 's/^(zuis-[a-z]+ = \{.*version = ")[^"]*"/$1$ENV{NEW}"/' Cargo.toml
+perl -pi -e 's/^(zuis-[a-z-]+ = \{.*version = ")[^"]*"/$1$ENV{NEW}"/' Cargo.toml
 perl -0pi -e 's/^(  "version": ")[^"]*"/$1$ENV{NEW}"/m' web/package.json
 perl -0pi -e 's/^(    "version": ")[^"]*"/$1$ENV{NEW}"/m' api/openapi.json
 perl -0pi -e 's/^(  "version": ")[^"]*"/$1$ENV{NEW}"/m' plugins/zuis/.claude-plugin/plugin.json

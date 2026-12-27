@@ -537,6 +537,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runtimes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["runtimes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/teams": {
         parameters: {
             query?: never;
@@ -655,6 +671,11 @@ export interface components {
             last_active_at: string | null;
             /** @description The host name of the machine zuisd runs on. */
             machine: string;
+            /**
+             * @description `volume` or `container`: what a bot whose reason is `gone` is missing.
+             *     `null` for any other bot.
+             */
+            missing: string | null;
             name: string;
             not_sent?: null | components["schemas"]["ApiError"];
             profile: string;
@@ -662,13 +683,30 @@ export interface components {
             provider: string;
             /** @description The detail behind `status`. */
             reason: components["schemas"]["StatusReason"];
+            /** @description Who the agent runs as. */
+            run_as: components["schemas"]["RunAsInfo"];
+            /** @description Where the bot runs: `local` or `docker`. */
+            runtime: string;
+            /** @description Whether the runtime keeps the agent from the rest of the machine. */
+            sandboxed: boolean;
             sent?: null | components["schemas"]["SendResult"];
             status: components["schemas"]["BotStatus"];
+            /**
+             * @description What the runtime keeps after a remove (the name of a docker volume), or
+             *     `null` when it keeps nothing.
+             */
+            volume: string | null;
         };
         BotList: {
             items: components["schemas"]["BotInfo"][];
             /** @description Pass as `after` to get the next page. */
             next?: string | null;
+        };
+        /** @description The answer to a remove that left something behind. */
+        BotRemoved: {
+            /** @description What was left, in words. */
+            detail: string;
+            volume?: null | components["schemas"]["VolumeLeft"];
         };
         /**
          * @description The status at a glance. Treat a value you do not know like `unknown`.
@@ -703,6 +741,11 @@ export interface components {
             home?: string | null;
             name: string;
             profile: string;
+            /**
+             * @description Where the bot runs: `local` (the default) or `docker`. A `home` can be
+             *     named only with `local`.
+             */
+            runtime?: string | null;
         };
         CreateClient: {
             name: string;
@@ -855,6 +898,35 @@ export interface components {
              */
             rows: number;
         };
+        /** @description Who an agent runs as, as its runtime knows it. */
+        RunAsInfo: {
+            /** @description Whether it is the user of zuisd, or `null` if that is not known. */
+            same_user: boolean | null;
+            /**
+             * Format: int32
+             * @description The user id, or `null` while it is not known.
+             */
+            uid: number | null;
+            /**
+             * @description `none`, `userns-remap` or `rootless`: whether the agent's user is mapped
+             *     away from the users of the machine.
+             */
+            user_namespace: string;
+        };
+        /** @description A place where bots can run. */
+        RuntimeInfo: {
+            /** @description Whether a bot can be made or started there now. */
+            available: boolean;
+            /** @description `local` or `docker`. */
+            name: string;
+            /** @description Why not, when it is not available. */
+            reason?: string | null;
+            run_as: components["schemas"]["RunAsInfo"];
+            sandboxed: boolean;
+        };
+        RuntimeList: {
+            items: components["schemas"]["RuntimeInfo"][];
+        };
         Screen: {
             at: string;
             bot: string;
@@ -944,7 +1016,7 @@ export interface components {
          *     a value you do not know the same way.
          * @enum {string}
          */
-        StatusReason: "created" | "stopped" | "ready" | "working" | "blocked" | "unknown" | "not_running" | "missing" | "ambiguous" | "unavailable";
+        StatusReason: "created" | "stopped" | "ready" | "working" | "blocked" | "unknown" | "not_running" | "missing" | "ambiguous" | "unavailable" | "gone";
         Team: {
             /** @description Made by the client, up to 64 characters. */
             id: string;
@@ -1033,6 +1105,12 @@ export interface components {
             input_tokens?: number | null;
             /** Format: int64 */
             output_tokens?: number | null;
+        };
+        /** @description A volume after a remove. */
+        VolumeLeft: {
+            /** @description `true` when it is kept for the user, `false` when it was already gone. */
+            kept: boolean;
+            name: string;
         };
     };
     responses: never;
@@ -1634,6 +1712,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Removed; the detail says what was left behind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotRemoved"];
+                };
+            };
+            /** @description Removed, and nothing was left behind */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -2131,6 +2219,33 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    runtimes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeList"];
+                };
             };
             default: {
                 headers: {

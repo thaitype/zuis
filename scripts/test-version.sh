@@ -42,7 +42,8 @@ git checkout -q README.md
 prev=$(sed -nE 's/^## \[([0-9][^]]*)\].*/\1/p' CHANGELOG.md | head -1)
 scripts/bump-version.sh 9.9.9 >/dev/null || { bad "bump failed"; exit 1; }
 grep -q '^version = "9.9.9"' Cargo.toml && ok "workspace version" || bad "workspace version"
-[[ $(grep -c 'version = "9.9.9"' Cargo.toml) == 7 ]] && ok "internal dependencies" || bad "internal dependencies"
+# The workspace version and every internal dependency, whatever its name (zuis-runner-proto has a hyphen).
+[[ $(grep -c 'version = "9.9.9"' Cargo.toml) == $(( $(grep -c '^zuis-[a-z-]* = {' Cargo.toml) + 1 )) ]] && ok "internal dependencies" || bad "internal dependencies"
 grep -q '"version": "9.9.9"' web/package.json && ok "web version" || bad "web version"
 [[ $(grep -A1 '^name = "zuis-' Cargo.lock | grep -c 'version = "9.9.9"') == $(grep -c '^name = "zuis-' Cargo.lock) ]] && ok "Cargo.lock" || bad "Cargo.lock"
 grep -q '"version": "9.9.9"' api/openapi.json && ok "OpenAPI document" || bad "OpenAPI document"
@@ -65,6 +66,7 @@ fails() { # name, then a command that spoils one place
 git -c user.name=t -c user.email=ci commit -q -am bumped
 fails "web/package.json" "perl -pi -e 's/\"version\": \"9.9.9\"/\"version\": \"9.9.8\"/' web/package.json"
 fails "an internal dependency" "perl -pi -e 's/^(zuis-api = .*version = \")9.9.9/\${1}9.9.8/' Cargo.toml"
+fails "an internal dependency with a hyphen in its name" "perl -pi -e 's/^(zuis-runner-proto = .*version = \")9.9.9/\${1}9.9.8/' Cargo.toml"
 fails "Cargo.lock" "perl -0pi -e 's/^version = \"9.9.9\"/version = \"9.9.8\"/m' Cargo.lock"
 fails "api/openapi.json" "perl -0pi -e 's/^(    \"version\": \")9.9.9/\${1}9.9.8/m' api/openapi.json"
 fails "the plugin manifest" "perl -pi -e 's/\"version\": \"9.9.9\"/\"version\": \"9.9.8\"/' plugins/zuis/.claude-plugin/plugin.json"

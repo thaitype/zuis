@@ -5,11 +5,11 @@ description: Work as a bot of zuis with the `zuis` command — look at other bot
 
 # zuis
 
-Written for **zuis 0.6.0**.
+Written for **zuis 0.7.0**.
 
 ```console
 $ zuis --version
-zuis 0.6.0
+zuis 0.7.0
 ```
 
 A different version: say so before you rely on this skill, and prefer `zuis <command> --help`
@@ -37,6 +37,13 @@ $ zuis ls
   its bots. `zuis` reads both. Do not set or change them.
 - With `ZUIS_BOT` empty you are not in a bot: a person's shell, a script, a cron job. Then a send
   has no `<sender>` tag.
+- **In a Docker bot, `zuis` can only send.** `ZUIS_URL` there is `unix:/run/zuis/runner.sock`, the
+  socket of the runner, and every command but `zuis send` exits 1 with "this zuis can only send
+  from a bot in a container". So there, do not run `zuis ls`, `peek`, `logs`, `keys`, `start`,
+  `stop`, `create`, `rm` or any other: use `zuis send NAME "…"` and nothing else. You cannot look at
+  another bot's screen or the send log; if a send needs a look (`uncertain`, `bot_blocked`), tell
+  the person. The rest of this skill that names other commands is for a bot that runs `local`, or
+  for a shell outside a container.
 - `zuis ls` fails with exit 3 and "not reached": `zuisd` is not running or not on that address.
   Starting it is the person's job, not a bot's.
 
@@ -63,13 +70,17 @@ keeps those with that text in the name. A name that is not a bot is exit 1 `bot_
 **Look**
 
 ```console
-$ zuis ls                  # NAME STATUS REASON PROFILE KIND HOME
+$ zuis ls                  # NAME STATUS REASON PROFILE KIND RUNTIME SANDBOX USER HOME
 $ zuis peek reviewer -n 40 # the screen, 80 lines unless -n says otherwise
 $ zuis logs -n 20          # the newest messages sent to bots, the newest last
 ```
 
 `STATUS` is one of `created` (never started), `idle` (ready for a message), `working` (in a turn),
-`blocked` (waiting at a question), `unknown` (zuis cannot tell) and `stopped`.
+`blocked` (waiting at a question), `unknown` (zuis cannot tell) and `stopped`. `RUNTIME` says where
+the bot runs (`local` or `docker`), `SANDBOX` whether that place keeps the agent from the rest of
+the machine (`yes` for `docker`, `no` for `local`), and `USER` the user the agent runs as: `1000 (you)` when it is the
+same OS user as `zuisd`, another uid as a plain number, and `-` when there is none yet. A `stopped` bot whose `REASON` is `gone` lost its container or its
+volume outside zuis: see section 5a.
 
 **Talk**
 
@@ -112,12 +123,12 @@ More in [references/messaging.md](references/messaging.md).
 
 | Command | Does to the bot | Needs the person's word |
 | --- | --- | --- |
-| `zuis create NAME --profile P [--home DIR]` | makes a record and a home folder; starts nothing | yes |
+| `zuis create NAME --profile P [--runtime local\|docker] [--home DIR]` | makes a record and a home (a folder, or for `docker` a volume); starts nothing | yes |
 | `zuis start NAME [MESSAGE]` | starts a new conversation | yes |
 | `zuis start NAME --continue` | resumes the conversation of the last start (`no_session` if there is none) | yes |
 | `zuis start NAME --session ID` | resumes that conversation of the bot's home | yes |
 | `zuis stop NAME` | ends the agent; the record, the home and the conversation stay | yes |
-| `zuis rm NAME [--force]` | forgets the bot; its home stays; `--force` stops it first | yes |
+| `zuis rm NAME [--force]` | forgets the bot; its home stays (for a `docker` bot its volume, which the answer names); `--force` stops it first | yes |
 | `zuis keys NAME KEY…` | presses keys: `Enter`, `Down`, `C-c`, `y` … | yes, in another bot |
 
 "Yes" means: do it for another bot only when the person asked you to, say what you did, and never
@@ -127,6 +138,37 @@ a stopped bot cannot be started by itself. `peek`, `ls`, `logs` and `send` are f
 A bot that waits at a question shows `blocked`. The question is the person's: do not choose for
 them, not even "Yes, I trust this folder" or a permission card. Tell them which bot waits and what
 it asks. Details: [references/bots.md](references/bots.md).
+
+## 5a · Runtimes: where a bot runs
+
+`zuis create --runtime local|docker` says where the agent runs. `local` is the default: the agent
+runs on this machine as the same OS user as `zuisd`, **with no sandbox**, and `zuis create` prints a
+warning to say so. `docker` runs the agent in a container of its own. It sees its own volume (its home) and, read-only,
+its runner token, its credential files and the folder of the runner's socket; the agent can read
+those. It does not see the other files of the machine. It is a container on the same kernel, not a
+guarantee against everything.
+
+- **When you are asked to make a bot, make it with `--runtime docker`** if the person did not say
+  otherwise. If `zuis create` ends `runtime_unavailable` (exit 1, HTTP 503), the message says why
+  (no image set, Docker not running, …): tell the person. Make a `local` bot instead only when they
+  agree or asked for `local`, and tell them it is not sandboxed. Setting Docker up is theirs.
+- `--home DIR` goes only with `local`: a Docker bot's home is its volume.
+- The profile of a Docker bot is picked as for any bot. A profile used for Docker bots must not
+  name paths on the host. `CLAUDE_CONFIG_DIR` (or `GROK_HOME`) may be a path relative to the bot's
+  home, which is taken from the bot's home in the container; an absolute value, and any value
+  under zuisd's own home folder or `ZUIS_HOME` (`~/...` too), is refused. Other absolute paths are
+  paths inside the image and are allowed (a CA file at `/etc/ssl/certs/x.pem`). A refusal is
+  `profile_not_for_runtime` (422) at `zuis create` and at `zuis start`: the message names the
+  profile and the variable. Changing the profile is the person's decision (section 6).
+- For a Docker bot, `ZUIS_URL` and `ZUIS_HOME` are the container's own, not zuisd's: a profile's
+  values for them do not apply.
+- `zuis rm NAME` on a Docker bot removes its container and keeps the volume, with the home folder
+  in it. The answer names the volume (`removed NAME; its home is kept`, then a line with the
+  volume's name). Removing the volume is the person's decision, with `docker volume rm`.
+- **`gone`:** `zuis ls` shows `stopped` with `REASON` `gone` when someone removed the container or
+  the volume of a Docker bot outside zuis. `zuis start` is then refused with `runtime_gone`
+  (exit 1, HTTP 409): zuis does not make an empty home in its place. Tell the person what is
+  missing (the message says which); `zuis rm NAME` clears the bot from the list.
 
 ## 6 · Profiles, model and permission mode
 

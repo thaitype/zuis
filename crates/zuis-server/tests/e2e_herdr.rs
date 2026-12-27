@@ -71,7 +71,7 @@ impl Sandbox {
             .with_env(herdr.env.clone());
         let engine = Arc::new(HerdrEngine::new(config));
 
-        let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new(base.join("state/sessions")))])
+        let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new())])
             .with(Arc::new(Cat))
             .with(Arc::new(Grok::new()));
         let mut profiles = builtin_profiles(&kinds).expect("builtins");
@@ -106,17 +106,24 @@ impl Sandbox {
                 .await
                 .expect("state"),
         );
+        let runtimes = Arc::new(zuis_core::RuntimeSet::new(vec![Arc::new(
+            zuis_server::local::LocalRuntime::new(
+                vec![engine.clone()],
+                Arc::new(HomeDirs::in_dir(base.join("homes"))),
+                base.join("state/sessions"),
+            ),
+        )]));
         let core = Core::new(
             registry.clone(),
-            Arc::new(HomeDirs::in_dir(base.join("homes"))),
+            runtimes.clone(),
             registry,
-            vec![Arc::new(
-                TerminalAgent::new(vec![engine.clone()], kinds).with_host(Host {
+            vec![Arc::new(TerminalAgent::new(runtimes, kinds).with_host(
+                Host {
                     // The HOME of the Herdr server, and so of the agents.
                     user_home: base.join("h"),
                     env: Vec::new(),
-                }),
-            )],
+                },
+            ))],
         );
         Self {
             herdr,
@@ -155,6 +162,7 @@ impl Sandbox {
 
     async fn create(&self, bot: &str, profile: &str) -> BotLabel {
         let command = Command::CreateBot {
+            runtime: None,
             bot: name(bot),
             profile: ProfileName::new(profile).expect("name"),
             home: None,

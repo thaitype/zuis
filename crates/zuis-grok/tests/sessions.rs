@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
+use zuis_botfiles::DiskFiles;
 use zuis_core::terminal::{AgentKind, SessionStore, Where};
 use zuis_core::{ErrorCode, TurnRole, Window};
 use zuis_grok::Grok;
@@ -127,6 +128,14 @@ fn fill(db: &Db, id: &str) {
     db.manifest(id, &root);
 }
 
+/// Every path, as a bot on this machine may read them.
+fn disk() -> DiskFiles {
+    DiskFiles::new(
+        [PathBuf::from("/")],
+        PathBuf::from("/nonexistent-zuis-test-logs"),
+    )
+}
+
 struct Bot {
     dir: tempfile::TempDir,
     home: PathBuf,
@@ -176,18 +185,24 @@ impl Bot {
             .expect("time");
     }
 
-    fn with<T>(&self, read: impl FnOnce(&dyn SessionStore, Where) -> T) -> T {
+    /// The reads are async; a test of one thread waits for them here.
+    fn with<T>(&self, read: impl AsyncFnOnce(&dyn SessionStore, Where<'_>) -> T) -> T {
         let grok = Grok::new();
         let config = self.config();
         let at = Where {
             config_dir: Some(&config),
             home: &self.home,
+            files: &disk(),
         };
-        read(grok.sessions().expect("sessions"), at)
+        let store = grok.sessions().expect("sessions");
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .block_on(read(&*store, at))
     }
 
     fn ids(&self) -> Vec<String> {
-        self.with(|s, at| s.list(at).into_iter().map(|s| s.id).collect())
+        self.with(async |s, at| s.list(at).await.into_iter().map(|s| s.id).collect())
     }
 }
 
@@ -198,12 +213,50 @@ fn only_the_sessions_of_the_home_are_the_bots() {
     bot.session(B, bot.dir.path(), serde_json::json!({}));
     bot.session(C, &bot.home, serde_json::json!({ "isArchived": true }));
     assert_eq!(bot.ids(), [A]);
-    bot.with(|s, at| {
-        assert_eq!(s.list(at)[0].name, "Mine");
-        assert!(s.exists(at, A));
-        assert!(!s.exists(at, B));
-        assert!(!s.exists(at, "../other"));
+    bot.with(async |s, at| {
+        assert_eq!(s.list(at).await[0].name, "Mine");
+        assert!(s.exists(at, A).await);
+        assert!(!s.exists(at, B).await);
+        assert!(!s.exists(at, "../other").await);
     });
+}
+
+/// A bot home that is reached through a link (on macOS the temporary folder is
+/// one: `/var` is `/private/var`) has the sessions of its real folder, whether
+/// the session names the real folder or the link, and whichever of them the
+/// store is given.
+#[test]
+fn a_home_reached_through_a_link_has_its_sessions() {
+    let bot = Bot::new();
+    let link = bot.dir.path().join("link");
+    std::os::unix::fs::symlink(&bot.home, &link).expect("link");
+    let real = bot.home.canonicalize().expect("real");
+    bot.session(A, &real, serde_json::json!({}));
+    bot.session(B, &link, serde_json::json!({}));
+    let config = bot.config();
+    for (given, kind) in [(&link, "the link"), (&real, "the real folder")] {
+        let at_home = |read: &mut Vec<String>, exists: &mut bool| {
+            let grok = Grok::new();
+            let at = Where {
+                config_dir: Some(&config),
+                home: given,
+                files: &disk(),
+            };
+            let store = grok.sessions().expect("sessions");
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("runtime")
+                .block_on(async {
+                    *read = store.list(at).await.into_iter().map(|s| s.id).collect();
+                    *exists = store.exists(at, A).await && store.exists(at, B).await;
+                });
+        };
+        let (mut ids, mut exists) = (Vec::new(), false);
+        at_home(&mut ids, &mut exists);
+        ids.sort();
+        assert_eq!(ids, [A, B], "listed, home given as {kind}");
+        assert!(exists, "found by id, home given as {kind}");
+    }
 }
 
 #[test]
@@ -232,18 +285,18 @@ fn a_resumed_session_is_the_newest_though_grok_did_not_update_its_time() {
     assert_eq!(bot.ids(), [B, A]);
     bot.written(A, 3_000);
     assert_eq!(bot.ids(), [A, B]);
-    bot.with(|s, at| {
-        assert_eq!(s.current(at, None, Some(B)).as_deref(), Some(A));
+    bot.with(async |s, at| {
+        assert_eq!(s.current(at, None, Some(B)).await.as_deref(), Some(A));
         // Continue goes where zuis knows the bot was, if that is saved.
-        assert_eq!(s.resumable(at, None, Some(B)).as_deref(), Some(B));
-        assert_eq!(s.resumable(at, None, Some(C)).as_deref(), Some(A));
+        assert_eq!(s.resumable(at, None, Some(B)).await.as_deref(), Some(B));
+        assert_eq!(s.resumable(at, None, Some(C)).await.as_deref(), Some(A));
         // Not yet written by Grok: nothing else takes its place.
-        assert_eq!(s.current(at, None, Some(C)), None);
+        assert_eq!(s.current(at, None, Some(C)).await, None);
     });
 }
 
 fn turns(bot: &Bot) -> Result<zuis_core::Transcript, zuis_core::CoreError> {
-    bot.with(|s, at| s.transcript(at, A, Window::default()))
+    bot.with(async |s, at| s.transcript(at, A, Window::default()).await)
 }
 
 #[test]
@@ -335,11 +388,17 @@ fn what_cannot_be_read_is_said_once_on_standard_error() {
         let at = Where {
             config_dir: Some(&config),
             home: &bot.home,
+            files: &disk(),
         };
         let store = grok.sessions().expect("sessions");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
         for _ in 0..2 {
-            store.list(at);
-            store.transcript(at, A, Window::default()).expect("read");
+            runtime.block_on(store.list(at));
+            runtime
+                .block_on(store.transcript(at, A, Window::default()))
+                .expect("read");
         }
         return;
     }
@@ -356,5 +415,177 @@ fn what_cannot_be_read_is_said_once_on_standard_error() {
         "zuisd: Grok session: unknown field 999 in the root".to_owned(),
     ] {
         assert_eq!(said.matches(&line).count(), 1, "{said}");
+    }
+}
+
+#[test]
+fn the_sessions_are_read_through_the_files_the_core_gives_and_no_other() {
+    let bot = Bot::new();
+    fill(&bot.session(A, &bot.home, serde_json::json!({})), A);
+    assert_eq!(bot.ids(), [A]);
+    // Files that reach the home but not the config directory see nothing.
+    let narrow = DiskFiles::new([bot.home.clone()], bot.dir.path().join("logs"));
+    let config = bot.config();
+    let at = Where {
+        config_dir: Some(&config),
+        home: &bot.home,
+        files: &narrow,
+    };
+    let grok = Grok::new();
+    let store = grok.sessions().expect("sessions");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    assert!(runtime.block_on(store.list(at)).is_empty());
+    assert!(!runtime.block_on(store.exists(at, A)));
+}
+
+#[test]
+fn files_that_cannot_hand_out_a_path_cannot_open_the_database() {
+    use zuis_core::BotFiles;
+    // As a remote bot's files do on the node: the runner reads the database.
+    struct Remote(DiskFiles);
+    #[async_trait::async_trait]
+    impl BotFiles for Remote {
+        async fn realpath(&self, p: &Path) -> Result<PathBuf, zuis_core::FilesError> {
+            self.0.realpath(p).await
+        }
+        async fn stat(&self, p: &Path) -> Result<zuis_core::Stat, zuis_core::FilesError> {
+            self.0.stat(p).await
+        }
+        async fn list(&self, p: &Path) -> Result<Vec<zuis_core::Entry>, zuis_core::FilesError> {
+            self.0.list(p).await
+        }
+        async fn read(&self, p: &Path, o: u64, m: u64) -> Result<Vec<u8>, zuis_core::FilesError> {
+            self.0.read(p, o, m).await
+        }
+        async fn clear_hook_log(&self, p: &Path) -> Result<(), zuis_core::FilesError> {
+            self.0.clear_hook_log(p).await
+        }
+    }
+    let bot = Bot::new();
+    fill(&bot.session(A, &bot.home, serde_json::json!({})), A);
+    let files = Remote(disk());
+    let config = bot.config();
+    let at = Where {
+        config_dir: Some(&config),
+        home: &bot.home,
+        files: &files,
+    };
+    let grok = Grok::new();
+    let store = grok.sessions().expect("sessions");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    let refused = runtime
+        .block_on(store.transcript(at, A, Window::default()))
+        .expect_err("no path");
+    assert_eq!(refused.code, ErrorCode::TranscriptUnreadable);
+    // It lists, since that needs no path.
+    assert_eq!(runtime.block_on(store.list(at)).len(), 1);
+}
+
+/// Files whose paths are made up: `/zuis-virtual/x` is `x` under the real
+/// folder of the bot, so a read that skips these files finds nothing. It counts
+/// the calls it is given, by name.
+struct Virtual {
+    real: PathBuf,
+    inner: DiskFiles,
+    calls: std::sync::Mutex<Vec<&'static str>>,
+}
+
+const VIRTUAL: &str = "/zuis-virtual";
+
+impl Virtual {
+    fn new(real: &Path) -> Self {
+        let real = real.canonicalize().expect("real");
+        Self {
+            inner: DiskFiles::new([real.clone()], real.join("logs")),
+            real,
+            calls: std::sync::Mutex::default(),
+        }
+    }
+
+    fn on_disk(&self, path: &Path) -> Result<PathBuf, zuis_core::FilesError> {
+        let rest = path
+            .strip_prefix(VIRTUAL)
+            .map_err(|_| zuis_core::FilesError::Denied(path.display().to_string()))?;
+        Ok(self.real.join(rest))
+    }
+
+    fn made_up(&self, path: &Path) -> PathBuf {
+        Path::new(VIRTUAL).join(path.strip_prefix(&self.real).unwrap_or(path))
+    }
+
+    fn called(&self, name: &'static str) {
+        self.calls.lock().expect("calls").push(name);
+    }
+
+    fn count(&self, name: &str) -> usize {
+        self.calls
+            .lock()
+            .expect("calls")
+            .iter()
+            .filter(|c| **c == name)
+            .count()
+    }
+}
+
+#[async_trait::async_trait]
+impl zuis_core::BotFiles for Virtual {
+    async fn realpath(&self, p: &Path) -> Result<PathBuf, zuis_core::FilesError> {
+        self.called("realpath");
+        Ok(self.made_up(&self.inner.realpath(&self.on_disk(p)?).await?))
+    }
+    async fn stat(&self, p: &Path) -> Result<zuis_core::Stat, zuis_core::FilesError> {
+        self.called("stat");
+        self.inner.stat(&self.on_disk(p)?).await
+    }
+    async fn list(&self, p: &Path) -> Result<Vec<zuis_core::Entry>, zuis_core::FilesError> {
+        self.called("list");
+        self.inner.list(&self.on_disk(p)?).await
+    }
+    async fn read(&self, p: &Path, o: u64, m: u64) -> Result<Vec<u8>, zuis_core::FilesError> {
+        self.called("read");
+        self.inner.read(&self.on_disk(p)?, o, m).await
+    }
+    async fn clear_hook_log(&self, p: &Path) -> Result<(), zuis_core::FilesError> {
+        self.called("clear_hook_log");
+        self.inner.clear_hook_log(&self.on_disk(p)?).await
+    }
+    fn local_path(&self, p: &Path) -> Option<PathBuf> {
+        self.called("local_path");
+        self.on_disk(p).ok()
+    }
+}
+
+/// Every look the store takes at the bot goes through the files it is given:
+/// the paths it is given do not exist on this disk, so one look that goes to
+/// the disk finds nothing and the answer is wrong.
+#[tokio::test]
+async fn every_call_of_the_grok_store_goes_through_the_files() {
+    let bot = Bot::new();
+    let files = Virtual::new(bot.dir.path());
+    let home = Path::new(VIRTUAL).join("home");
+    let config = Path::new(VIRTUAL).join("grok");
+    assert!(!home.exists(), "the paths are made up");
+    fill(&bot.session(A, &home, serde_json::json!({})), A);
+    let at = Where {
+        config_dir: Some(&config),
+        home: &home,
+        files: &files,
+    };
+    let store = Grok::new().sessions().expect("sessions");
+    let listed: Vec<_> = store.list(at).await.into_iter().map(|s| s.id).collect();
+    assert_eq!(listed, [A]);
+    assert!(store.exists(at, A).await);
+    let read = store
+        .transcript(at, A, Window::default())
+        .await
+        .expect("read");
+    assert_eq!(read.total, 6);
+    assert!(store.stamp(at, A).await.is_some());
+    for call in ["realpath", "stat", "list", "read", "local_path"] {
+        assert!(files.count(call) > 0, "no {call} went through the files");
     }
 }

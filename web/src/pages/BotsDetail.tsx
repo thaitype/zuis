@@ -14,6 +14,7 @@ import { Composer } from '@/components/Composer'
 import { KeyBar } from '@/components/KeyBar'
 import { SessionPickerModal } from '@/components/SessionPickerModal'
 import { SessionId, SessionList } from '@/components/Sessions'
+import { SandboxIcon } from '@/components/RuntimeMark'
 import { StatusBadge } from '@/components/StatusBadge'
 import { TerminalView } from '@/components/TerminalView'
 import { TranscriptView } from '@/components/TranscriptView'
@@ -27,6 +28,8 @@ import { keyQueue } from '@/lib/captureKeys'
 import { forgetBot } from '@/lib/forget'
 import { setKeyCapture, useKeyCapture } from '@/lib/keyCapture'
 import { RESIZE_HANDLE } from '@/lib/panels'
+import { showRemoved } from '@/lib/removedNotice'
+import { isGone, missingWord, removeText, runtimeWords } from '@/lib/runtime'
 import { readSessionsOpen, writeLastBot, writeSessionsOpen } from '@/lib/prefs'
 import { useIsDesktop } from '@/lib/useMediaQuery'
 import { initialView, getStoredView, onBlocked, onChoose, setStoredView, shownView, type View } from '@/lib/viewMode'
@@ -50,6 +53,7 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
   const navigate = useNavigate()
   const status = knownStatus(bot.status)
   const running = isRunning(bot)
+  const gone = isGone(bot)
   const live = useBotEvents(name)
 
   const [viewState, setViewState] = useState(() => initialView(getStoredView(name)))
@@ -72,9 +76,11 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
   const stop = useAction((api) => api.stop(name))
   // Done before the list is read again, which takes this page away with the bot.
   const remove = useAction(async (api) => {
-    await api.remove(name)
+    const left = await api.remove(name)
     forgetBot(name)
     writeLastBot(null)
+    // A docker bot leaves its volume: its name is said where the list is, after this page is gone.
+    if (left?.volume) showRemoved({ bot: name, volume: left.volume.name, kept: left.volume.kept })
     navigate('/bots')
   })
   const send = useAction((api, text: string) => api.send(name, text))
@@ -158,6 +164,19 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
           </DropdownMenuContent>
         </DropdownMenu>
         <StatusBadge bot={bot} />
+        {gone && desktop && <span className="status-tag px-[5px] text-[10px] leading-[14px] font-semibold">gone</span>}
+        {/* Where it runs: the shield, and on a phone only that, so the header keeps its line. */}
+        <button
+          type="button"
+          data-testid="runtime-chip"
+          title={`${runtimeWords(bot)} · details`}
+          aria-label={desktop ? undefined : runtimeWords(bot)}
+          onClick={() => setDialog('details')}
+          className="flex h-6 items-center gap-1 rounded-full border border-border px-2 text-xs text-muted-fg hover:bg-raised max-md:h-9 max-md:w-9 max-md:justify-center max-md:px-0"
+        >
+          <SandboxIcon sandboxed={bot.sandboxed} className="h-3.5 w-3.5" />
+          <span className="max-md:hidden">{runtimeWords(bot)}</span>
+        </button>
         <span className="ml-auto" />
         <Button asChild variant="ghost" size="sm" className="gap-1.5 max-md:h-9 max-md:w-9 max-md:px-0">
           <Link to={`/logs?bot=${encodeURIComponent(name)}`} aria-label={`Logs of ${name}`} title="Logs">
@@ -186,7 +205,14 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
         </Button>
       </header>
 
-      {view === 'transcript' ? (
+      {gone ? (
+        <div className="flex flex-1 items-center justify-center bg-terminal-bg px-6 text-center text-sm text-terminal-fg">
+          <div className="flex max-w-md flex-col gap-1">
+            <b>Its {missingWord(bot)} was removed outside zuis.</b>
+            <small className="text-xs opacity-80">zuis does not make an empty one in its place. Remove the bot to clear it from the list.</small>
+          </div>
+        </div>
+      ) : view === 'transcript' ? (
         <TranscriptView name={name} working={status === 'working'} blocked={status === 'blocked'} constrained={!wide} live={live} />
       ) : running ? (
         <TerminalView key={bot.epoch} name={name} live={live} state={bot.reason} capture={capture} />
@@ -238,16 +264,29 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
           </>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="flex-1 text-sm text-muted-fg">Start the bot to send messages.</span>
+            <span className="min-w-0 flex-1 text-sm text-muted-fg">
+              {gone ? (
+                <>
+                  It cannot start: its {bot.missing === 'volume' && bot.volume ? <>volume <code className="font-mono text-[12.5px] break-all">{bot.volume}</code></> : (bot.missing ?? 'runtime')} is gone.
+                </>
+              ) : (
+                'Start the bot to send messages.'
+              )}
+            </span>
+            {gone && (
+              <Button variant="outline" onClick={() => setDialog('remove')}>
+                Remove…
+              </Button>
+            )}
             <Button
               variant="outline"
-              disabled={!bot.agent_session || starting}
-              title={bot.agent_session ? undefined : 'No previous session to continue'}
+              disabled={gone || !bot.agent_session || starting}
+              title={gone ? 'Its runtime is gone' : bot.agent_session ? undefined : 'No previous session to continue'}
               onClick={() => start({ continue: true })}
             >
               Continue
             </Button>
-            <Button disabled={starting} onClick={() => start({})}>
+            <Button disabled={gone || starting} title={gone ? 'Its runtime is gone' : undefined} onClick={() => start({})}>
               {starting ? 'Starting…' : 'Start'}
             </Button>
           </div>
@@ -296,7 +335,7 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
       <Confirm
         open={dialog === 'remove'}
         title={`Remove ${name}?`}
-        description={`zuis stops ${name} and removes it from the list. Its home folder is not deleted.`}
+        description={removeText(bot)}
         action="Remove"
         danger
         onConfirm={() => remove.mutate(undefined, failed)}

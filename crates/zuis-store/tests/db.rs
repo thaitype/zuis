@@ -79,7 +79,8 @@ async fn a_database_of_another_schema_is_refused() {
     assert!(why.contains("differs"), "{why}");
     let why = refused(
         &ours("newer").await,
-        "INSERT INTO schema_migrations (version, name, sha256) VALUES (4, 'more', 'x')",
+        "INSERT INTO schema_migrations (version, name, sha256) \
+         SELECT max(version) + 1, 'more', 'x' FROM schema_migrations",
     )
     .await;
     assert!(why.contains("another version"), "{why}");

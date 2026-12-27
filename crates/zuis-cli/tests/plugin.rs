@@ -170,6 +170,9 @@ async fn t2_every_error_code_the_skill_names_is_one_zuis_can_give() {
         "home_not_allowed",
         "home_not_empty",
         "profile_unknown",
+        "profile_not_for_runtime",
+        "runtime_unavailable",
+        "runtime_gone",
         "engine_failed",
     ]
     .into_iter()
@@ -188,6 +191,7 @@ async fn t2_every_error_code_the_skill_names_is_one_zuis_can_give() {
                     || word.ends_with("_session")
                     || word.starts_with("message_")
                     || word.starts_with("home_")
+                    || word.starts_with("runtime_")
                     || word.starts_with("key_")
                     || word.starts_with("stale_")
                     || word.starts_with("too_")

@@ -2,7 +2,7 @@
 // contract closely enough to drive every screen.
 import type { Turn } from '../api/types'
 import type { TeamsDoc } from '../api/types'
-import type { BotInfo, BotStatus, NewProfile, StatusReason, ProfileInfo } from '../api/types'
+import type { BotInfo, BotStatus, NewProfile, RuntimeInfo, StatusReason, ProfileInfo } from '../api/types'
 import type { LogEntry } from '../lib/logs'
 import * as fixtures from './fixtures'
 
@@ -51,12 +51,14 @@ export interface MockOptions {
   auth?: MockAuth
   /** The send log, oldest first. Without it the log is made up. */
   logs?: LogEntry[]
+  /** Where bots can run. Without it, local and an available docker. */
+  runtimes?: RuntimeInfo[]
 }
 
 /** What a session of the mock sends back, and wants with each write. */
 export const MOCK_CSRF = 'mock-csrf-value'
 
-export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: seeded }: MockOptions = {}) {
+export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: seeded, runtimes: seededRuntimes }: MockOptions = {}) {
   let password = auth?.password
   let signedIn = auth?.signedIn ?? false
   const byName = new Map(bots.map((bot) => [bot.name, bot]))
@@ -68,6 +70,9 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
   const calls: string[] = []
   let ledger: LogEntry[] = seeded ?? fixtures.logs()
   let epoch = 'epoch-1'
+  let runtimes = seededRuntimes ?? fixtures.runtimes()
+  /** While set, a read of the runtimes is refused with this status. */
+  let runtimesDown: number | null = null
   /** While set, every read of the log is refused with this status. */
   let logsDown: number | null = null
   /** While set, a read of the log waits for it. */
@@ -97,6 +102,12 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
     return list
   }
 
+  /** A change of the document raises its revision. */
+  const removeFromTeams = (doc: TeamsDoc, name: string): TeamsDoc =>
+    doc.teams.some((t) => t.members.includes(name))
+      ? { ...doc, rev: doc.rev + 1, teams: doc.teams.map((t) => ({ ...t, members: t.members.filter((m) => m !== name) })) }
+      : doc
+
   function botRoute(method: string, name: string, action: string, query: URLSearchParams, body: unknown): unknown {
     const bot = find(name)
     const running = bot.status !== 'created' && bot.status !== 'stopped'
@@ -106,13 +117,26 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
       case 'DELETE ':
         byName.delete(name)
         turns.delete(name)
-        // As zuisd: a change of the document raises its revision.
-        if (teams.teams.some((t) => t.members.includes(name))) {
-          teams = { ...teams, rev: teams.rev + 1, teams: teams.teams.map((t) => ({ ...t, members: t.members.filter((m) => m !== name) })) }
+        if (bot.runtime === 'docker') {
+          // As zuisd: the container goes, the volume stays, unless it was gone already.
+          teams = removeFromTeams(teams, name)
+          return {
+            detail: `its volume ${bot.volume} is kept`,
+            volume: { name: bot.volume, kept: bot.missing !== 'volume' },
+          }
         }
+        // As zuisd: a change of the document raises its revision.
+        teams = removeFromTeams(teams, name)
         return undefined
       case 'POST start': {
         if (running) throw new Refused(409, 'bot_running', 'The bot is already running.')
+        if (bot.runtime === 'docker') {
+          if (bot.reason === 'gone') throw new Refused(409, 'runtime_gone', `Its ${bot.missing ?? 'container'} was removed outside zuis.`)
+          const docker = runtimes.find((r) => r.name === 'docker')
+          if (!docker?.available) throw new Refused(503, 'runtime_unavailable', docker?.reason ?? 'Docker does not answer')
+          // The user of the image is known once it has been started.
+          bot.run_as = { uid: 1000, same_user: false, user_namespace: 'none' }
+        }
         const start = body as { continue?: boolean; session?: string }
         if (start.continue && !bot.agent_session) throw new Refused(409, 'no_session', 'There is no session to continue.')
         const fresh = bot.epoch === 0
@@ -273,6 +297,10 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
       return { version: '0.2.0', engines: [{ kind: 'herdr', available: true, engine_version: '0.9.5' }] }
     }
     if (root === 'logs' && method === 'GET') return logsRoute(url.searchParams)
+    if (root === 'runtimes' && method === 'GET') {
+      if (runtimesDown !== null) throw new Refused(runtimesDown, 'internal', 'zuisd could not answer.')
+      return { items: runtimes }
+    }
     if (root === 'bots' && name !== undefined) return botRoute(method, name, action, url.searchParams, body)
     if (root === 'bots' && method === 'GET') {
       const after = url.searchParams.get('after')
@@ -282,12 +310,16 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
       return { items: all.slice(0, PAGE), next: all.length > PAGE ? all[PAGE - 1].name : null }
     }
     if (root === 'bots' && method === 'POST') {
-      const { name: wanted, profile } = body as { name: string; profile: string }
+      const { name: wanted, profile, runtime = 'local' } = body as { name: string; profile: string; runtime?: string }
       if (!NAME.test(wanted)) throw new Refused(400, 'invalid_request', 'A name is a letter, then letters, digits or hyphens.')
       if (byName.has(wanted)) throw new Refused(409, 'bot_exists', `There is already a bot named ${wanted}.`)
       const from = profiles.find((p) => p.name === profile)
       if (!from) throw new Refused(400, 'profile_unknown')
-      const bot = fixtures.makeBot(wanted, 'created', 'created', { profile, kind: from.kind, created_at: new Date().toISOString() })
+      if (runtime !== 'local' && runtime !== 'docker') throw new Refused(400, 'invalid_request', `There is no runtime ${runtime}.`)
+      const place = runtimes.find((r) => r.name === runtime)
+      if (!place?.available) throw new Refused(503, 'runtime_unavailable', place?.reason ?? 'Docker does not answer')
+      const make = runtime === 'docker' ? fixtures.makeDockerBot : fixtures.makeBot
+      const bot = make(wanted, 'created', 'created', { profile, kind: from.kind, created_at: new Date().toISOString() })
       byName.set(wanted, bot)
       return bot
     }
@@ -365,6 +397,14 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
     /** Reads of the log fail with this status; `null` lets them through. */
     failLogs: (status: number | null) => {
       logsDown = status
+    },
+    /** Changes where bots can run, as when Docker stops answering. */
+    setRuntimes: (next: RuntimeInfo[]) => {
+      runtimes = next
+    },
+    /** Reads of the runtimes fail with this status; `null` lets them through. */
+    failRuntimes: (status: number | null) => {
+      runtimesDown = status
     },
     /** The session ends, as it does after 12 hours idle. */
     expire: () => {

@@ -23,7 +23,7 @@ fn argv(words: &[&str]) -> Vec<String> {
         .launch(&LaunchInput {
             profile: &profile,
             conversation: Conversation::New("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
-            label: "zuis-hello-12345678",
+            hook_log: std::path::Path::new("/logs/zuis-hello-12345678.jsonl"),
             bot: "hello",
         })
         .unwrap()

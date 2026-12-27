@@ -10,7 +10,9 @@ Without `--json`, text that came from zuisd is printed without control character
 hold what an agent put on its screen. A screen keeps newlines and tabs. A single value on a line
 keeps neither.
 
-`ls` prints `NAME`, `STATUS`, `REASON`, `PROFILE`, `KIND` and `HOME`. `profiles` prints `NAME`, `KIND`,
+`ls` prints `NAME`, `STATUS`, `REASON`, `PROFILE`, `KIND`, `RUNTIME`, `SANDBOX` (`yes` or `no`),
+`USER` and `HOME`. `USER` is the uid the agent runs as, followed by `(you)` when that is the user of
+zuisd, as in `1000 (you)`, and `-` while it is not known (`CORE-11`). `profiles` prints `NAME`, `KIND`,
 `SOURCE`, `MODEL` and `DESCRIPTION`. `client ls` prints `NAME`, `STATE` (`enabled` or `disabled`),
 `GENERATION` and `CREATED`, by name. A status, reason or outcome this build does not know is printed as it came.
 
@@ -21,8 +23,11 @@ prints what became of it, as `send` does.
 
 With `--json`, a successful answer is printed as zuisd sent it, with fields this build does not
 know. It has both `status` and `reason`, and `ls` keeps the order of the server, which is by name. `ls` over several pages prints one object with all items and `next` set to null. A refusal
-prints zuisd's error body to standard error. Other failures stay plain text. `rm` and `keys`
-print nothing on success. `client add` prints `made client <name>` and `client rotate` prints
+prints zuisd's error body to standard error. Other failures stay plain text. `keys`
+prints nothing on success. `rm` prints nothing when it left nothing; when it left something, such as
+a kept volume, it prints zuisd's answer as it was sent, `{"detail": ..., "volume": {"name": ...,
+"kept": ...}}`. Without `--json`, `rm` prints `removed <name>; its home is kept`, then the detail
+when there is one. `client add` prints `made client <name>` and `client rotate` prints
 `new secret for client <name>`, then `secret: <secret>`; both say on standard error that the secret
 is shown once. `auth setup-code` prints `setup code: <code>`, and says on standard error how long it works. `auth log`
 prints `AT`, `VIA`, `ACTOR`, `ACTION`, `TARGET`, `SIZE` and `OUTCOME`, with `-` for what a row has not.

@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use zuis_core::terminal::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, Launch, LaunchInput, ProfileRules,
     SessionQuery, SessionStore,
@@ -5,14 +6,14 @@ use zuis_core::terminal::{
 use zuis_core::{CoreError, Key, StatusReason, guide};
 
 use crate::screen;
-use crate::sessions::Store;
+use crate::sessions::Sessions;
 
 /// Set for every start, so that no suggestion sits in the composer.
 const FIXED_ENV: &[(&str, &str)] = &[("GROK_PROMPT_SUGGESTIONS", "false")];
 
 #[derive(Default)]
 pub struct Grok {
-    sessions: Store,
+    sessions: Sessions,
 }
 
 impl Grok {
@@ -122,8 +123,8 @@ impl AgentKind for Grok {
         Key::Ctrl('c')
     }
 
-    fn sessions(&self) -> Option<&dyn SessionStore> {
-        Some(&self.sessions)
+    fn sessions(&self) -> Option<Arc<dyn SessionStore>> {
+        Some(Arc::new(self.sessions.clone()))
     }
 
     fn session_query(&self) -> Option<&dyn SessionQuery> {

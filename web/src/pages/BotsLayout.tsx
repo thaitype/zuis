@@ -7,6 +7,7 @@ import { useBots, useTeams } from '@/api/hooks'
 import { AddBotDialog } from '@/components/AddBotDialog'
 import { BotList } from '@/components/BotList'
 import { ManageTeamsDialog } from '@/components/ManageTeamsDialog'
+import { RemovedToast } from '@/components/RemovedToast'
 import { RESIZE_HANDLE } from '@/lib/panels'
 import { useIsDesktop } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
@@ -81,6 +82,7 @@ export function BotsLayout() {
       )}
       {managing && teams && <ManageTeamsDialog doc={teams} bots={context.bots} onClose={() => setManaging(false)} />}
       {adding && <AddBotDialog onClose={() => setAdding(false)} />}
+      <RemovedToast />
     </div>
   )
 }

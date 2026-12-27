@@ -13,7 +13,8 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use zuis_api::*;
 use zuis_core::{
     AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Input, Key,
-    PaneSize, ProfileName, ProfileSpec, ScreenRequest, SessionId, StartMode, Timestamp,
+    PaneSize, ProfileName, ProfileSpec, RuntimeName, ScreenRequest, SessionId, StartMode,
+    Timestamp,
 };
 
 use super::App;
@@ -171,6 +172,11 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         agent,
         status: zuis_api::BotStatus::from_wire(view.reason.status().as_str()),
         reason: zuis_api::StatusReason::from_wire(view.reason.as_str()),
+        runtime: view.runtime.name.to_string(),
+        sandboxed: view.runtime.sandboxed,
+        run_as: run_as_info(&view.runtime.run_as),
+        volume: view.volume,
+        missing: view.missing.map(|m| m.as_str().to_owned()),
         epoch: binding.epoch,
         created_at: time(binding.created_at)?,
         last_active_at: view.last_active_at.map(time).transpose()?,
@@ -180,6 +186,40 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         sent: None,
         not_sent: None,
     })
+}
+
+fn run_as_info(run_as: &zuis_core::RunAs) -> zuis_api::RunAsInfo {
+    zuis_api::RunAsInfo {
+        uid: run_as.uid,
+        same_user: run_as.same_user,
+        user_namespace: zuis_docker::namespace_name(run_as.user_namespace).into(),
+    }
+}
+
+#[utoipa::path(get, path = "/v1/runtimes", responses(
+    (status = 200, body = zuis_api::RuntimeList), (status = "default", body = ErrorEnvelope)))]
+async fn runtimes(State(app): Shared) -> Answer<zuis_api::RuntimeList> {
+    match app.execute(Command::ListRuntimes).await? {
+        CommandOutput::Runtimes(list) => Ok(Json(zuis_api::RuntimeList {
+            items: list
+                .into_iter()
+                .map(|r| {
+                    let (available, reason) = match r.availability {
+                        zuis_core::Availability::Available => (true, None),
+                        zuis_core::Availability::Unavailable(why) => (false, Some(why)),
+                    };
+                    zuis_api::RuntimeInfo {
+                        name: r.name.to_string(),
+                        sandboxed: r.sandboxed,
+                        run_as: run_as_info(&r.run_as),
+                        available,
+                        reason,
+                    }
+                })
+                .collect(),
+        })),
+        other => Err(unexpected(other)),
+    }
 }
 
 /// The host name, read once: it is the same for every bot.
@@ -329,6 +369,7 @@ async fn create(
         bot: bot_name(body.name)?,
         profile: ProfileName::new(body.profile)?,
         home: body.home.map(Into::into),
+        runtime: body.runtime.map(RuntimeName::new),
     };
     let info = one_bot(&app, command).await?;
     Ok((StatusCode::CREATED, info))
@@ -377,7 +418,7 @@ async fn logs(State(app): Shared, Params(query): Params<LogsQuery>) -> Answer<Lo
     Ok(Json(app.logs.read(&query).await?))
 }
 
-fn send_result(sent: zuis_core::SendResult) -> Result<SendResult, Failure> {
+pub(super) fn send_result(sent: zuis_core::SendResult) -> Result<SendResult, Failure> {
     Ok(SendResult {
         bot: sent.bot.to_string(),
         outcome: SendOutcome::from_wire(sent.outcome.as_str()),
@@ -399,18 +440,28 @@ async fn stop(State(app): Shared, Name(bot): Name) -> Answer<BotInfo> {
 
 #[utoipa::path(delete, path = "/v1/bots/{name}",
     params(("name" = String, Path), RemoveQuery), responses(
-    (status = 204), (status = "default", body = ErrorEnvelope)))]
+    (status = 204, description = "Removed, and nothing was left behind"),
+    (status = 200, body = zuis_api::BotRemoved, description = "Removed; the detail says what was left behind"),
+    (status = "default", body = ErrorEnvelope)))]
 async fn remove(
     State(app): Shared,
     Name(bot): Name,
     Params(query): Params<RemoveQuery>,
-) -> Result<StatusCode, Failure> {
+) -> Result<Response, Failure> {
     let command = Command::RemoveBot {
         bot,
         force: query.force,
     };
     match app.execute(command).await? {
-        CommandOutput::Removed => Ok(StatusCode::NO_CONTENT),
+        CommandOutput::Removed { left: None } => Ok(StatusCode::NO_CONTENT.into_response()),
+        CommandOutput::Removed { left: Some(left) } => Ok(Json(zuis_api::BotRemoved {
+            detail: left.detail,
+            volume: left.volume.map(|v| zuis_api::VolumeLeft {
+                name: v.name,
+                kept: v.kept,
+            }),
+        })
+        .into_response()),
         other => Err(unexpected(other)),
     }
 }
@@ -705,6 +756,7 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
         super::oidc::oidc_start,
         super::oidc::oidc_callback,
         super::session::audit_log,
+        runtimes,
         profiles,
         create_profile,
         remove_profile,
@@ -772,6 +824,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/teams", routing::get(get_teams).put(put_teams))
         .route("/v1/bots/{name}/transcript", routing::get(transcript))
         .route("/v1/bots/{name}/sessions", routing::get(sessions))
+        .route("/v1/runtimes", routing::get(runtimes))
         .route("/v1/profiles", routing::get(profiles).post(create_profile))
         .route("/v1/profiles/{name}", routing::delete(remove_profile))
         .route("/v1/bots", routing::get(list).post(create))

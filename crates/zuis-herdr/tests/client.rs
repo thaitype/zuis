@@ -443,6 +443,7 @@ fn spec() -> SessionSpec {
         label: label(),
         cwd: "/srv/work".into(),
         env: vec![("A".into(), "x y".into())],
+        env_from_file: Vec::new(),
         argv: vec!["claude".into(), "it's".into()],
     }
 }

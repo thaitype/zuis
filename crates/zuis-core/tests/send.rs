@@ -22,7 +22,12 @@ impl AgentProvider for PlainProvider {
     fn provider_kind(&self) -> &'static str {
         "terminal"
     }
-    fn bind(&self, _bot: &BotName, _profile: &Profile) -> Option<NewAgent> {
+    fn bind(
+        &self,
+        _bot: &BotName,
+        _profile: &Profile,
+        _runtime: &zuis_core::RuntimeName,
+    ) -> Option<NewAgent> {
         None
     }
     async fn start(
@@ -74,7 +79,7 @@ async fn t1_the_shared_layer_only_needs_a_provider() {
     let profiles = builtin_profiles(&kinds()).expect("profiles");
     let core = Core::new(
         w.registry.clone(),
-        w.homes.clone(),
+        w.runtimes(Arc::new(Saved::everything())),
         Arc::new(MemoryProfiles::new(profiles)),
         vec![Arc::new(PlainProvider)],
     );

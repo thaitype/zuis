@@ -1,6 +1,6 @@
-//! The agent provider for agents in a terminal, and the only caller of
-//! [`TerminalEngine`]. Every write checks the pane first: text typed after an
-//! agent has gone is run by the shell (PRN-2).
+//! The agent provider for agents in a terminal. Every write checks the pane
+//! first: text typed after an agent has gone is run by the shell (PRN-2). What
+//! is typed goes through `typing`, and what the screen says is read in `state`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,20 +9,27 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::time::{Instant, sleep};
 
+use super::state::{self, FAILURE_LINES, STATUS_LINES, runs};
+use super::typing;
 use super::{
     AgentKind, BotLabel, ConfigDir, ConfigDirVar, Conversation, EngineError, Found, KindTable,
-    LaunchInput, SessionRef, SessionSpec, SessionStore, StateHint, TerminalBinding, TerminalEngine,
-    Where, clean_text, command_line, only_a_shell,
+    LaunchInput, SessionRef, SessionSpec, SessionStore, TerminalBinding, TerminalEngine, Where,
+    clean_text, command_line, only_a_shell,
 };
 use crate::Timestamp;
 use crate::binding::{AgentBinding, Binding, Lifecycle};
 use crate::command::{PaneSize, ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
+use crate::files::BotFiles;
 use crate::key::Input;
 use crate::name::BotName;
 use crate::profile::Profile;
 use crate::provider::{
     AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl, unsupported,
+};
+use crate::runtime::{
+    BotRef, Missing, Removal, RunnerTokens, Runtime, RuntimeName, RuntimeSet, RuntimeStatus,
+    StartContext,
 };
 use crate::status::{Delivery, SendOutcome, StatusReason};
 use crate::transcript::{SessionSummary, Transcript, TranscriptStamp, Window};
@@ -64,17 +71,16 @@ pub struct Host {
 }
 
 pub struct TerminalAgent {
-    /// The first engine gets new bots.
-    engines: Vec<Arc<dyn TerminalEngine>>,
+    runtimes: Arc<RuntimeSet>,
     kinds: KindTable,
     timing: Timing,
     host: Host,
     /// Variables every start sets unless the profile sets them (CORE-8).
     defaults: Vec<(String, String)>,
-}
-
-fn runs(found: &Found, process: &str) -> bool {
-    found.foreground.iter().any(|p| p == process)
+    /// The resolved home of each bot, read once: a home does not move.
+    real_homes: std::sync::Mutex<std::collections::HashMap<BotName, (PathBuf, PathBuf)>>,
+    /// Where the token of a runner is made, for a runtime that has one.
+    tokens: Option<Arc<dyn RunnerTokens>>,
 }
 
 /// The conversations' directory the last start used.
@@ -82,21 +88,23 @@ fn config_path(terminal: &TerminalBinding) -> Option<&Path> {
     terminal.config_dir.as_ref().map(|c| Path::new(&c.path))
 }
 
-/// Screen lines a kind that reads the screen is given.
-const STATUS_LINES: u16 = 100;
-/// Screen lines kept with a failed start.
-const FAILURE_LINES: u16 = 200;
-
-/// For reading files that may be large.
-async fn blocking<T: Send + 'static>(
-    read: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, CoreError> {
-    tokio::task::spawn_blocking(read)
-        .await
-        .map_err(|e| CoreError::new(ErrorCode::Internal, e.to_string()))
+fn bot_ref<'a>(
+    binding: &'a Binding,
+    terminal: &'a TerminalBinding,
+    config_dir: Option<&'a Path>,
+) -> BotRef<'a> {
+    BotRef {
+        bot: &binding.bot,
+        label: &terminal.label,
+        engine: terminal.engine,
+        home: &binding.home,
+        config_dir,
+        boxed: binding.boxed.as_deref(),
+    }
 }
 
-fn engine_error(error: EngineError) -> CoreError {
+/// What an engine failure is to the core.
+pub fn engine_error(error: EngineError) -> CoreError {
     let code = match error {
         EngineError::Unavailable(_)
         | EngineError::NoServer(_)
@@ -109,9 +117,9 @@ fn engine_error(error: EngineError) -> CoreError {
 }
 
 impl TerminalAgent {
-    pub fn new(engines: Vec<Arc<dyn TerminalEngine>>, kinds: KindTable) -> Self {
+    pub fn new(runtimes: Arc<RuntimeSet>, kinds: KindTable) -> Self {
         Self {
-            engines,
+            runtimes,
             kinds,
             timing: Timing::default(),
             host: Host {
@@ -119,7 +127,15 @@ impl TerminalAgent {
                 env: Vec::new(),
             },
             defaults: Vec::new(),
+            real_homes: std::sync::Mutex::default(),
+            tokens: None,
         }
+    }
+
+    /// Where a runner's token is made at each start of a bot whose runtime has a runner.
+    pub fn with_runner_tokens(mut self, tokens: Arc<dyn RunnerTokens>) -> Self {
+        self.tokens = Some(tokens);
+        self
     }
 
     /// Variables for every start, next to `ZUIS_BOT`: those of `zuisd` that the
@@ -138,7 +154,13 @@ impl TerminalAgent {
     /// The profile's variable, else zuisd's, else unset. The answer is always
     /// written into the command, because the environment of the pane is the
     /// engine's and may be anything.
-    fn config_dir(&self, profile: &Profile, var: ConfigDirVar, home: &Path) -> ConfigDir {
+    fn config_dir(
+        &self,
+        profile: &Profile,
+        var: ConfigDirVar,
+        home: &Path,
+        agent_home: Option<&Path>,
+    ) -> ConfigDir {
         let set = profile
             .env
             .iter()
@@ -146,14 +168,18 @@ impl TerminalAgent {
             .find(|(key, _)| key == var.var)
             .map(|(_, value)| value)
             .or_else(|| {
+                // zuisd's own variables name places on its machine, not in another runtime.
                 let own = self.host.env.iter().find(|(key, _)| key == var.var);
-                own.map(|(_, value)| value)
+                own.filter(|_| agent_home.is_none()).map(|(_, value)| value)
             })
             .filter(|value| !value.is_empty());
         let (path, explicit) = match set {
             // The agent runs in the home, so a relative path starts there.
             Some(value) => (home.join(value), true),
-            None => (self.host.user_home.join(var.default), false),
+            None => (
+                agent_home.unwrap_or(&self.host.user_home).join(var.default),
+                false,
+            ),
         };
         ConfigDir {
             path: path.to_string_lossy().into_owned(),
@@ -166,22 +192,84 @@ impl TerminalAgent {
         self
     }
 
-    fn terminal<'a>(
-        &'a self,
+    fn runtime(&self, binding: &Binding) -> Result<&Arc<dyn Runtime>, CoreError> {
+        self.runtimes.get(&binding.runtime).ok_or_else(|| {
+            CoreError::new(
+                ErrorCode::EngineUnavailable,
+                format!("no runtime {}", binding.runtime),
+            )
+        })
+    }
+
+    /// The bot's terminal record and the engine of its runtime.
+    async fn terminal<'a>(
+        &self,
         binding: &'a Binding,
-    ) -> Result<(&'a TerminalBinding, &'a Arc<dyn TerminalEngine>), CoreError> {
+    ) -> Result<(&'a TerminalBinding, Arc<dyn TerminalEngine>), CoreError> {
         let AgentBinding::Terminal(terminal) = &binding.agent;
         let engine = self
-            .engines
-            .iter()
-            .find(|e| e.kind() == terminal.engine)
-            .ok_or_else(|| {
-                CoreError::new(
+            .runtime(binding)?
+            .engine(&bot_ref(binding, terminal, config_path(terminal)))
+            .await
+            .map_err(|e| match e {
+                // As it was when the engines were a list: not one of this kind.
+                EngineError::NotFound => CoreError::new(
                     ErrorCode::EngineUnavailable,
                     format!("no engine {}", terminal.engine.0),
-                )
+                ),
+                e => engine_error(e),
             })?;
         Ok((terminal, engine))
+    }
+
+    /// The files of the bot, wherever it runs. `config_dir` is the one the
+    /// agent is about to use or last used.
+    async fn files(
+        &self,
+        binding: &Binding,
+        config_dir: Option<&Path>,
+    ) -> Result<Arc<dyn BotFiles>, CoreError> {
+        let AgentBinding::Terminal(terminal) = &binding.agent;
+        self.runtime(binding)?
+            .files(&bot_ref(binding, terminal, config_dir))
+            .await
+            .map_err(engine_error)
+    }
+
+    /// The home with its links resolved, which is where a kind looks for what
+    /// the agent saved. It is asked of the files once for each bot.
+    async fn real_home(&self, binding: &Binding, files: &dyn BotFiles) -> PathBuf {
+        let kept = || {
+            self.real_homes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if let Some((home, real)) = kept().get(&binding.bot)
+            && *home == binding.home
+        {
+            return real.clone();
+        }
+        match files.realpath(&binding.home).await {
+            Ok(real) => {
+                kept().insert(binding.bot.clone(), (binding.home.clone(), real.clone()));
+                real
+            }
+            // Not there yet: asked again next time.
+            Err(_) => binding.home.clone(),
+        }
+    }
+
+    /// The path of the bot's hook log.
+    fn hook_log_path(
+        &self,
+        binding: &Binding,
+        terminal: &TerminalBinding,
+        config_dir: Option<&Path>,
+    ) -> Result<PathBuf, CoreError> {
+        let dir = self
+            .runtime(binding)?
+            .hook_log_dir(&bot_ref(binding, terminal, config_dir));
+        Ok(dir.join(format!("{}.jsonl", terminal.label.0)))
     }
 
     async fn pane(
@@ -207,51 +295,17 @@ impl TerminalAgent {
         self.kinds.get(&binding.kind.0)
     }
 
-    /// The bot's kind, if it saves conversations zuis can read.
-    fn store(&self, binding: &Binding) -> Option<&dyn SessionStore> {
-        self.kind_of(binding)?.sessions()
-    }
-
-    /// Ready needs the process, the engine's agent name and an idle hint. A
-    /// hint alone can stay "idle" after the agent has exited.
-    async fn assess(
-        &self,
-        engine: &Arc<dyn TerminalEngine>,
-        kind: Option<&Arc<dyn AgentKind>>,
-        expect_process: &str,
-        found: &Found,
-    ) -> StatusReason {
-        if !runs(found, expect_process) {
-            return StatusReason::NotRunning;
-        }
-        let Some(kind) = kind else {
-            return StatusReason::Unknown;
-        };
-        if kind.reads_screen() {
-            let request = ScreenRequest::text(STATUS_LINES);
-            // A screen that cannot be read says nothing about being ready.
-            let Ok(screen) = engine.peek(&found.session, &request).await else {
-                return StatusReason::Unknown;
-            };
-            match kind.screen_reason(&screen.text) {
-                // The engine saw a question that the screen does not show.
-                Some(StatusReason::Unknown) if found.hint == StateHint::Blocked => {
-                    return StatusReason::Blocked;
-                }
-                Some(reason) => return reason,
-                None => {}
-            }
-        }
-        let expected = kind.engine_agent();
-        if expected.is_none() || found.agent.as_deref() != expected {
-            return StatusReason::Unknown;
-        }
-        match found.hint {
-            StateHint::Idle => StatusReason::Ready,
-            StateHint::Working => StatusReason::Working,
-            StateHint::Blocked => StatusReason::Blocked,
-            StateHint::Unknown => StatusReason::Unknown,
-        }
+    /// The reader of the bot's conversations, if its kind saves any that zuis
+    /// can read.
+    async fn store(&self, binding: &Binding) -> Option<Arc<dyn SessionStore>> {
+        let AgentBinding::Terminal(terminal) = &binding.agent;
+        let kind = self.kind_of(binding)?;
+        let bot = bot_ref(binding, terminal, config_path(terminal));
+        self.runtime(binding)
+            .ok()?
+            .sessions(&bot, kind)
+            .await
+            .ok()?
     }
 
     /// Never answers a question the agent asks (PRN-3).
@@ -276,7 +330,8 @@ impl TerminalAgent {
                         if kind.engine_agent().is_none() && !kind.reads_screen() {
                             return Ok(StartEnd::Running(StatusReason::Unknown));
                         }
-                        let reason = self.assess(engine, Some(kind), kind.process(), found).await;
+                        let reason =
+                            state::bot_state(engine, Some(kind), kind.process(), found).await;
                         if matches!(reason, StatusReason::Ready | StatusReason::Blocked) {
                             return Ok(StartEnd::Running(reason));
                         }
@@ -298,8 +353,7 @@ impl TerminalAgent {
                 Err(_) => {}
             }
             if gone || began.elapsed() >= self.timing.start {
-                let screen = engine
-                    .peek(&session, &ScreenRequest::text(FAILURE_LINES))
+                let screen = state::screen(engine, &session, &ScreenRequest::text(FAILURE_LINES))
                     .await
                     .map(|screen| screen.text)
                     .unwrap_or_default();
@@ -326,16 +380,14 @@ impl TerminalAgent {
     ) {
         // Only when it surely reads input: text typed at a question picks an
         // answer.
-        let reason = self
-            .assess(engine, kind, &terminal.expect_process, found)
-            .await;
+        let reason = state::bot_state(engine, kind, &terminal.expect_process, found).await;
         if !matches!(reason, StatusReason::Ready | StatusReason::Working) {
             return;
         }
         let Some(text) = kind.and_then(|k| k.exit_text()) else {
             return;
         };
-        if engine.submit(&found.session, text).await.is_err() {
+        if typing::command(engine, &found.session, text).await.is_err() {
             return;
         }
         let began = Instant::now();
@@ -375,9 +427,9 @@ impl AgentProvider for TerminalAgent {
         "terminal"
     }
 
-    fn bind(&self, bot: &BotName, profile: &Profile) -> Option<NewAgent> {
+    fn bind(&self, bot: &BotName, profile: &Profile, runtime: &RuntimeName) -> Option<NewAgent> {
         let kind = self.kinds.get(&profile.kind.0)?;
-        let engine = self.engines.first()?.kind();
+        let engine = self.runtimes.get(runtime)?.engine_kind()?;
         let random = uuid::Uuid::new_v4().simple().to_string();
         Some(NewAgent {
             agent: AgentBinding::Terminal(TerminalBinding {
@@ -391,13 +443,60 @@ impl AgentProvider for TerminalAgent {
         })
     }
 
+    fn check_profile(&self, profile: &Profile, runtime: &RuntimeName) -> Result<(), CoreError> {
+        // A runtime that has a home of its own (a container) cannot see the paths of zuisd's
+        // machine. Refused: a config-dir variable of any kind when it is absolute, and a value
+        // under zuisd's user home or its `ZUIS_HOME` (which is where `~/` goes). Any other
+        // absolute value passes: it may be a path in the image. A value is one path, compared
+        // by components; a list such as `PATH` is not split, so it passes.
+        let Some(rt) = self.runtimes.get(runtime) else {
+            return Ok(());
+        };
+        if rt.agent_home().is_none() {
+            return Ok(());
+        }
+        let zuis_home = self
+            .defaults
+            .iter()
+            .find(|(key, _)| key == "ZUIS_HOME")
+            .map(|(_, value)| Path::new(value));
+        let roots: Vec<&Path> = [Some(self.host.user_home.as_path()), zuis_home]
+            .into_iter()
+            .flatten()
+            .filter(|root| root.parent().is_some())
+            .collect();
+        let config_vars: Vec<&str> = self
+            .kinds
+            .iter()
+            .filter_map(|kind| kind.config_dir().map(|var| var.var))
+            .collect();
+        for (key, value) in &profile.env {
+            let path = Path::new(value);
+            let host = path.is_absolute()
+                && (config_vars.contains(&key.as_str())
+                    || roots.iter().any(|root| path.starts_with(root)));
+            if host {
+                return Err(CoreError::new(
+                    ErrorCode::ProfileNotForRuntime,
+                    format!(
+                        "profile {} sets {key} to a path on the zuisd machine, which a {runtime} \
+                         bot cannot see; use a path relative to the bot's home, or leave it out",
+                        profile.name
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     async fn start(
         &self,
         binding: &Binding,
         profile: &Profile,
         mode: StartMode,
     ) -> Result<Started, CoreError> {
-        let (terminal, engine) = self.terminal(binding)?;
+        let (terminal, engine) = self.terminal(binding).await?;
+        self.check_profile(profile, &binding.runtime)?;
         // The profile may have been changed to another kind since create.
         let kind = self
             .kind_of(binding)
@@ -411,28 +510,41 @@ impl AgentProvider for TerminalAgent {
         // A conversation stays where it was written.
         let config = kind.config_dir().map(|var| {
             let config = match (&mode, &terminal.config_dir) {
-                (StartMode::Fresh, _) | (_, None) => self.config_dir(profile, var, &binding.home),
+                (StartMode::Fresh, _) | (_, None) => {
+                    let agent_home = self.runtime(binding).ok().and_then(|r| r.agent_home());
+                    self.config_dir(profile, var, &binding.home, agent_home.as_deref())
+                }
                 (_, Some(stored)) => stored.clone(),
             };
             (var, config)
         });
         let dir = config.as_ref().map(|(_, c)| PathBuf::from(&c.path));
+        let files = self.files(binding, dir.as_deref()).await?;
+        let home = self.real_home(binding, &*files).await;
         let at = Where {
             config_dir: dir.as_deref(),
-            home: &binding.home,
+            home: &home,
+            files: &*files,
         };
+        let hook_log = self.hook_log_path(binding, terminal, dir.as_deref())?;
         let mut terminal = terminal.clone();
         if mode == StartMode::Continue
             && let Some(store) = kind.sessions()
         {
-            let log = store.hook_log().and_then(|h| h.read(&terminal.label.0));
+            let log = match store.hook_log() {
+                Some(hook) => hook.read(&*files, &hook_log).await,
+                None => None,
+            };
             let stored = terminal.agent_session.as_deref();
-            let id = store.resumable(at, log.as_deref(), stored).ok_or_else(|| {
-                CoreError::new(
-                    ErrorCode::NoSession,
-                    "there is no saved session to continue",
-                )
-            })?;
+            let id = store
+                .resumable(at, log.as_deref(), stored)
+                .await
+                .ok_or_else(|| {
+                    CoreError::new(
+                        ErrorCode::NoSession,
+                        "there is no saved session to continue",
+                    )
+                })?;
             terminal.agent_session = Some(id);
         }
         let new_id = uuid::Uuid::new_v4().to_string();
@@ -444,7 +556,7 @@ impl AgentProvider for TerminalAgent {
                 (StartMode::Continue, Some(id)) => Conversation::Resume(id),
                 (StartMode::Continue, None) => Conversation::Continue,
             },
-            label: &terminal.label.0,
+            hook_log: &hook_log,
             bot: binding.bot.as_str(),
         })?;
         let (mut argv, mut env, agent_session) = (launch.argv, launch.env, launch.session);
@@ -457,7 +569,10 @@ impl AgentProvider for TerminalAgent {
             }
         }
         if let StartMode::Resume(id) = &mode {
-            let found = kind.sessions().is_some_and(|s| s.exists(at, id.as_str()));
+            let found = match kind.sessions() {
+                Some(store) => store.exists(at, id.as_str()).await,
+                None => false,
+            };
             if !found {
                 return Err(CoreError::new(
                     ErrorCode::SessionNotFound,
@@ -475,9 +590,40 @@ impl AgentProvider for TerminalAgent {
             }
             config
         });
-        command_line(&env, &argv)?;
+        let config_explicit = config.as_ref().is_some_and(|c| c.explicit);
+        let bot = bot_ref(binding, &terminal, dir.as_deref());
+        let runtime = self.runtime(binding)?;
+        // What the runtime puts in the environment: its own values, and credentials as files.
+        let extra = runtime.agent_env(&bot, &binding.profile)?;
+        for (key, value) in extra.set {
+            env.retain(|(set, _)| *set != key);
+            env.push((key, value));
+        }
+        let env_from_file = extra.from_files;
+        env.retain(|(key, _)| !env_from_file.iter().any(|(file, _)| file == key));
+        command_line(&env, &env_from_file, &argv)?;
 
-        engine.ensure_running().await.map_err(engine_error)?;
+        // A new token at every start: the one the runner of an earlier start had is void.
+        let ctx = if runtime.has_runner() {
+            let tokens = self.tokens.as_ref().ok_or_else(|| {
+                CoreError::new(ErrorCode::Internal, "no store for the tokens of runners")
+            })?;
+            StartContext {
+                runner_token: Some(tokens.issue(&binding.bot).await?),
+                profile: Some(binding.profile.clone()),
+                config_explicit,
+            }
+        } else {
+            StartContext {
+                profile: Some(binding.profile.clone()),
+                config_explicit,
+                ..StartContext::default()
+            }
+        };
+        runtime.start(&bot, &ctx).await?;
+        if let Some(command) = program_of(&argv) {
+            runtime.check_command(&bot, command).await?;
+        }
         let panes = engine.find(&terminal.label).await.map_err(engine_error)?;
         match panes.as_slice() {
             [] => {}
@@ -508,10 +654,12 @@ impl AgentProvider for TerminalAgent {
             label: terminal.label.clone(),
             cwd: binding.home.clone(),
             env,
+            env_from_file,
             argv,
         };
-        if let Some(log) = kind.sessions().and_then(|s| s.hook_log()) {
-            log.clear(&terminal.label.0).map_err(|e| {
+        let store = kind.sessions();
+        if let Some(log) = store.as_deref().and_then(|s| s.hook_log()) {
+            log.clear(&*files, &hook_log).await.map_err(|e| {
                 CoreError::new(
                     ErrorCode::Internal,
                     format!("cannot make the hook log: {e}"),
@@ -520,7 +668,7 @@ impl AgentProvider for TerminalAgent {
         }
         let pane = engine.start_session(&spec).await.map_err(engine_error)?;
         let end = self
-            .wait_for_start(engine, &terminal.label, kind, &mode, pane.session)
+            .wait_for_start(&engine, &terminal.label, kind, &mode, pane.session)
             .await?;
         Ok(Started {
             agent: AgentBinding::Terminal(TerminalBinding {
@@ -533,7 +681,7 @@ impl AgentProvider for TerminalAgent {
     }
 
     async fn stop(&self, binding: &Binding) -> Result<Option<String>, CoreError> {
-        let (terminal, engine) = self.terminal(binding)?;
+        let (terminal, engine) = self.terminal(binding).await?;
         let panes = match engine.find(&terminal.label).await {
             // Without a server there is nothing to close.
             Err(EngineError::NoServer(_)) => return Ok(None),
@@ -542,7 +690,7 @@ impl AgentProvider for TerminalAgent {
         match panes.as_slice() {
             [] => return Ok(None),
             [pane] => {
-                self.ask_to_exit(engine, self.kind_of(binding), terminal, pane)
+                self.ask_to_exit(&engine, self.kind_of(binding), terminal, pane)
                     .await;
             }
             _ => {
@@ -558,26 +706,46 @@ impl AgentProvider for TerminalAgent {
             Ok(_) => Ok(()),
             Err(e) => Err(e.clone()),
         };
-        Ok(match closed {
+        let note = match closed {
             Ok(()) | Err(EngineError::NotFound | EngineError::NoServer(_)) => None,
             Err(e) => Some(format!("the pane could not be closed: {e}")),
-        })
+        };
+        // Then the place the agent ran in.
+        let place = self
+            .runtime(binding)?
+            .stop(&bot_ref(binding, terminal, config_path(terminal)))
+            .await;
+        Ok(note.or_else(|| {
+            place
+                .err()
+                .map(|e| format!("the place could not be stopped: {e}"))
+        }))
     }
 
-    fn follow(&self, binding: &Binding) -> Option<AgentBinding> {
-        let (terminal, _) = self.terminal(binding).ok()?;
+    async fn follow(&self, binding: &Binding) -> Option<AgentBinding> {
+        let AgentBinding::Terminal(terminal) = &binding.agent;
         let kind = self.kind_of(binding)?;
         // What such a program last answered stands once it is stopped.
         if kind.session_query().is_some() && binding.lifecycle != Lifecycle::Started {
             return None;
         }
-        let store = kind.sessions()?;
-        let log = store.hook_log().and_then(|h| h.read(&terminal.label.0));
+        let store = self.store(binding).await?;
+        let files = self.files(binding, config_path(terminal)).await.ok()?;
+        let hook_log = self
+            .hook_log_path(binding, terminal, config_path(terminal))
+            .ok()?;
+        let log = match store.hook_log() {
+            Some(hook) => hook.read(&*files, &hook_log).await,
+            None => None,
+        };
+        let home = self.real_home(binding, &*files).await;
         let at = Where {
             config_dir: config_path(terminal),
-            home: &binding.home,
+            home: &home,
+            files: &*files,
         };
-        let session = store.current(at, log.as_deref(), terminal.agent_session.as_deref())?;
+        let stored = terminal.agent_session.as_deref();
+        let session = store.current(at, log.as_deref(), stored).await?;
         (terminal.agent_session.as_ref() != Some(&session)).then(|| {
             AgentBinding::Terminal(TerminalBinding {
                 agent_session: Some(session),
@@ -586,14 +754,17 @@ impl AgentProvider for TerminalAgent {
         })
     }
 
-    fn last_write(&self, binding: &Binding) -> Option<Timestamp> {
-        let (terminal, _) = self.terminal(binding).ok()?;
+    async fn last_write(&self, binding: &Binding) -> Option<Timestamp> {
+        let AgentBinding::Terminal(terminal) = &binding.agent;
+        let files = self.files(binding, config_path(terminal)).await.ok()?;
+        let home = self.real_home(binding, &*files).await;
         let at = Where {
             config_dir: Some(config_path(terminal)?),
-            home: &binding.home,
+            home: &home,
+            files: &*files,
         };
         let id = terminal.agent_session.as_ref()?;
-        let (_, at) = self.store(binding)?.stamp(at, id)?;
+        let (_, at) = self.store(binding).await?.stamp(at, id).await?;
         Some(at.into())
     }
 
@@ -603,12 +774,11 @@ impl AgentProvider for TerminalAgent {
         if sent.is_some_and(|message| !query.starts_conversation(message)) {
             return None;
         }
-        let (terminal, engine) = self.terminal(binding).ok()?;
+        let (terminal, engine) = self.terminal(binding).await.ok()?;
         let ready = async || {
-            let found = self.pane(engine, &terminal.label).await.ok()?;
-            let reason = self
-                .assess(engine, Some(kind), &terminal.expect_process, &found)
-                .await;
+            let found = self.pane(&engine, &terminal.label).await.ok()?;
+            let reason =
+                state::bot_state(&engine, Some(kind), &terminal.expect_process, &found).await;
             (reason == StatusReason::Ready).then_some(found)
         };
         let began = Instant::now();
@@ -624,12 +794,14 @@ impl AgentProvider for TerminalAgent {
                 None => return None,
             }
         };
-        engine.submit(&found.session, query.command()).await.ok()?;
+        typing::command(&engine, &found.session, query.command())
+            .await
+            .ok()?;
         let began = Instant::now();
         while began.elapsed() < self.timing.answer {
             sleep(self.timing.poll).await;
             let request = ScreenRequest::text(STATUS_LINES);
-            let Ok(screen) = engine.peek(&found.session, &request).await else {
+            let Ok(screen) = state::screen(&engine, &found.session, &request).await else {
                 continue;
             };
             let answer = query.answer(&screen.text).filter(|id| {
@@ -646,20 +818,50 @@ impl AgentProvider for TerminalAgent {
         None
     }
 
-    fn forget(&self, binding: &Binding) {
+    fn kept_name(&self, binding: &Binding) -> Option<String> {
         let AgentBinding::Terminal(terminal) = &binding.agent;
-        if let Some(log) = self.store(binding).and_then(|s| s.hook_log()) {
-            log.remove(&terminal.label.0);
+        let runtime = self.runtime(binding).ok()?;
+        runtime.kept_name(&bot_ref(binding, terminal, config_path(terminal)))
+    }
+
+    async fn forget(&self, binding: &Binding) -> Option<Removal> {
+        let AgentBinding::Terminal(terminal) = &binding.agent;
+        let Ok(runtime) = self.runtime(binding) else {
+            return None;
+        };
+        let bot = bot_ref(binding, terminal, config_path(terminal));
+        if let Some(store) = self.store(binding).await
+            && let Some(log) = store.hook_log()
+        {
+            log.forget(
+                &runtime
+                    .hook_log_dir(&bot)
+                    .join(format!("{}.jsonl", terminal.label.0)),
+            );
         }
+        // What the runtime could not remove is a note too: the bot is gone all the same.
+        let note = match runtime.destroy(&bot).await {
+            Ok(left) => left.map(Removal::from),
+            Err(e) => Some(Removal {
+                detail: format!(
+                    "what the runtime made for it was not removed: {}",
+                    e.message
+                ),
+                volume: None,
+            }),
+        };
+        if let Some(tokens) = &self.tokens {
+            tokens.void(&binding.bot).await;
+        }
+        note
     }
 
     async fn transcript(&self, binding: &Binding, window: Window) -> Result<Transcript, CoreError> {
-        let (terminal, _) = self.terminal(binding)?;
-        let kind = self
-            .kind_of(binding)
-            .filter(|kind| kind.sessions().is_some())
-            .ok_or_else(|| unsupported("a transcript of this kind of agent"))?
-            .clone();
+        let AgentBinding::Terminal(terminal) = &binding.agent;
+        let store = self
+            .store(binding)
+            .await
+            .ok_or_else(|| unsupported("a transcript of this kind of agent"))?;
         let session_id = terminal.agent_session.clone();
         let (Some(config), Some(id)) = (&terminal.config_dir, session_id.clone()) else {
             return Ok(Transcript {
@@ -668,33 +870,34 @@ impl AgentProvider for TerminalAgent {
             });
         };
         let config = PathBuf::from(&config.path);
-        let home = binding.home.clone();
-        blocking(move || {
-            let at = Where {
-                config_dir: Some(&config),
-                home: &home,
-            };
-            let store = kind.sessions().expect("filtered above");
-            let mut transcript = store.transcript(at, &id, window)?;
-            transcript.session_id = session_id;
-            Ok(transcript)
-        })
-        .await?
+        let files = self.files(binding, Some(&config)).await?;
+        let home = self.real_home(binding, &*files).await;
+        let at = Where {
+            config_dir: Some(&config),
+            home: &home,
+            files: &*files,
+        };
+        let mut transcript = store.transcript(at, &id, window).await?;
+        transcript.session_id = session_id;
+        Ok(transcript)
     }
 
     async fn transcript_stamp(&self, binding: &Binding) -> Result<TranscriptStamp, CoreError> {
-        let (terminal, _) = self.terminal(binding)?;
-        let Some(store) = self.store(binding) else {
+        let AgentBinding::Terminal(terminal) = &binding.agent;
+        let Some(store) = self.store(binding).await else {
             return Ok(TranscriptStamp::default());
         };
         let session_id = terminal.agent_session.clone();
         let file = match (config_path(terminal), &session_id) {
             (Some(config), Some(id)) => {
+                let files = self.files(binding, Some(config)).await?;
+                let home = self.real_home(binding, &*files).await;
                 let at = Where {
                     config_dir: Some(config),
-                    home: &binding.home,
+                    home: &home,
+                    files: &*files,
                 };
-                store.stamp(at, id)
+                store.stamp(at, id).await
             }
             _ => None,
         };
@@ -702,28 +905,27 @@ impl AgentProvider for TerminalAgent {
     }
 
     async fn sessions(&self, binding: &Binding) -> Result<Vec<SessionSummary>, CoreError> {
-        let (terminal, _) = self.terminal(binding)?;
-        let kind = self
-            .kind_of(binding)
-            .filter(|kind| kind.sessions().is_some())
-            .ok_or_else(|| unsupported("the sessions of this kind of agent"))?
-            .clone();
-        let Some(config) = config_path(terminal).map(Path::to_owned) else {
+        let AgentBinding::Terminal(terminal) = &binding.agent;
+        let store = self
+            .store(binding)
+            .await
+            .ok_or_else(|| unsupported("the sessions of this kind of agent"))?;
+        let Some(config) = config_path(terminal) else {
             return Ok(Vec::new());
         };
-        let (home, active) = (binding.home.clone(), terminal.agent_session.clone());
-        blocking(move || {
-            let at = Where {
-                config_dir: Some(&config),
-                home: &home,
-            };
-            let mut found = kind.sessions().map(|s| s.list(at)).unwrap_or_default();
-            for session in &mut found {
-                session.is_active = active.as_ref() == Some(&session.id);
-            }
-            found
-        })
-        .await
+        let files = self.files(binding, Some(config)).await?;
+        let home = self.real_home(binding, &*files).await;
+        let at = Where {
+            config_dir: Some(config),
+            home: &home,
+            files: &*files,
+        };
+        let active = terminal.agent_session.as_ref();
+        let mut found = store.list(at).await;
+        for session in &mut found {
+            session.is_active = active == Some(&session.id);
+        }
+        Ok(found)
     }
 
     fn check_message(&self, text: &str) -> Result<(), CoreError> {
@@ -742,21 +944,19 @@ impl AgentProvider for TerminalAgent {
         text: &str,
         from_bot: Option<&BotName>,
     ) -> Result<Delivery, CoreError> {
-        let (terminal, engine) = self.terminal(binding)?;
+        let (terminal, engine) = self.terminal(binding).await?;
         self.check_message(text)?;
         let cleaned = clean_text(text);
-        let found = self.pane(engine, &terminal.label).await?;
+        let found = self.pane(&engine, &terminal.label).await?;
         // After the gate and the cleaning, and not counted in the size (CORE-4).
-        let typed = crate::sender_text(&cleaned.text, from_bot.map(BotName::as_str));
         let refuse = |code, why: &str| Err(CoreError::new(code, format!("{}: {why}", binding.bot)));
-        match self
-            .assess(
-                engine,
-                self.kind_of(binding),
-                &terminal.expect_process,
-                &found,
-            )
-            .await
+        match state::bot_state(
+            &engine,
+            self.kind_of(binding),
+            &terminal.expect_process,
+            &found,
+        )
+        .await
         {
             StatusReason::Ready => {}
             StatusReason::NotRunning => {
@@ -766,7 +966,14 @@ impl AgentProvider for TerminalAgent {
             StatusReason::Working => return refuse(ErrorCode::BotWorking, "still working"),
             _ => return refuse(ErrorCode::BotNotReady, "not ready for a message"),
         }
-        let (outcome, detail) = match engine.submit(&found.session, &typed).await {
+        let (outcome, detail) = match typing::message(
+            &engine,
+            &found.session,
+            &cleaned.text,
+            from_bot.map(BotName::as_str),
+        )
+        .await
+        {
             Ok(()) => (SendOutcome::Delivered, None),
             // Never sent again from here: the text may already be there (PRN-5).
             Err(e @ (EngineError::Timeout | EngineError::Lost)) => {
@@ -782,18 +989,38 @@ impl AgentProvider for TerminalAgent {
         })
     }
 
+    async fn runtime_gone(&self, binding: &Binding) -> Option<Missing> {
+        let AgentBinding::Terminal(terminal) = &binding.agent;
+        let runtime = self.runtime(binding).ok()?;
+        let bot = bot_ref(binding, terminal, config_path(terminal));
+        match runtime.status(&bot).await {
+            RuntimeStatus::Gone(missing) => Some(missing),
+            _ => None,
+        }
+    }
+
     async fn reason(&self, binding: &Binding) -> StatusReason {
-        let Ok((terminal, engine)) = self.terminal(binding) else {
+        let Ok((terminal, engine)) = self.terminal(binding).await else {
             return StatusReason::Unavailable;
         };
+        let bot = bot_ref(binding, terminal, config_path(terminal));
+        let status = match self.runtime(binding) {
+            Ok(runtime) => runtime.status(&bot).await,
+            Err(_) => return StatusReason::Unavailable,
+        };
+        match status {
+            RuntimeStatus::Running => {}
+            RuntimeStatus::Exited | RuntimeStatus::Missing => return StatusReason::Missing,
+            RuntimeStatus::Gone(_) => return StatusReason::Gone,
+            RuntimeStatus::Unavailable => return StatusReason::Unavailable,
+        }
         match engine.find(&terminal.label).await.as_deref() {
             // A server that is gone took its panes with it.
             Ok([]) | Err(EngineError::NoServer(_)) => StatusReason::Missing,
             Err(_) => StatusReason::Unavailable,
             Ok([found]) => {
                 let kind = self.kind_of(binding);
-                self.assess(engine, kind, &terminal.expect_process, found)
-                    .await
+                state::bot_state(&engine, kind, &terminal.expect_process, found).await
             }
             Ok(_) => StatusReason::Ambiguous,
         }
@@ -804,10 +1031,9 @@ impl AgentProvider for TerminalAgent {
         binding: &Binding,
         request: &ScreenRequest,
     ) -> Result<ScreenText, CoreError> {
-        let (terminal, engine) = self.terminal(binding)?;
-        let found = self.pane(engine, &terminal.label).await?;
-        engine
-            .peek(&found.session, request)
+        let (terminal, engine) = self.terminal(binding).await?;
+        let found = self.pane(&engine, &terminal.label).await?;
+        state::screen(&engine, &found.session, request)
             .await
             .map_err(engine_error)
     }
@@ -820,14 +1046,12 @@ impl AgentProvider for TerminalAgent {
 #[async_trait]
 impl TerminalControl for TerminalAgent {
     async fn interrupt(&self, binding: &Binding) -> Result<(), CoreError> {
-        let (terminal, engine) = self.terminal(binding)?;
-        let found = self.running_pane(engine, terminal).await?;
+        let (terminal, engine) = self.terminal(binding).await?;
+        let found = self.running_pane(&engine, terminal).await?;
         let kind = self
             .kind_of(binding)
             .ok_or_else(|| unsupported("an interrupt of this kind of agent"))?;
-        let reason = self
-            .assess(engine, Some(kind), &terminal.expect_process, &found)
-            .await;
+        let reason = state::bot_state(&engine, Some(kind), &terminal.expect_process, &found).await;
         // The turn has ended. Grok quits on a second Ctrl+C at its composer.
         if reason == StatusReason::Ready {
             return Ok(());
@@ -839,8 +1063,8 @@ impl TerminalControl for TerminalAgent {
     }
 
     async fn resize(&self, binding: &Binding, size: PaneSize) -> Result<(), CoreError> {
-        let (terminal, engine) = self.terminal(binding)?;
-        let found = self.running_pane(engine, terminal).await?;
+        let (terminal, engine) = self.terminal(binding).await?;
+        let found = self.running_pane(&engine, terminal).await?;
         engine
             .resize(&found.session, size)
             .await
@@ -854,7 +1078,7 @@ impl TerminalControl for TerminalAgent {
         keys: &[Input],
         _epoch: u32,
     ) -> Result<(), CoreError> {
-        let (terminal, engine) = self.terminal(binding)?;
+        let (terminal, engine) = self.terminal(binding).await?;
         let refused = self.kind_of(binding).and_then(|kind| {
             keys.iter().find_map(|input| match input {
                 Input::Key(key) => kind.refused_keys().iter().find(|r| r.key == *key),
@@ -867,7 +1091,7 @@ impl TerminalControl for TerminalAgent {
                 format!("{}; nothing was typed", refused.why),
             ));
         }
-        let found = self.running_pane(engine, terminal).await?;
+        let found = self.running_pane(&engine, terminal).await?;
         engine
             .send_keys(&found.session, keys)
             .await
@@ -883,4 +1107,16 @@ impl TerminalControl for TerminalAgent {
                 e => engine_error(e),
             })
     }
+}
+
+/// The program an argv runs, past the `env -u VAR` that may lead it.
+fn program_of(argv: &[String]) -> Option<&str> {
+    let mut rest = argv;
+    while let [first, flag, _, tail @ ..] = rest
+        && first == "env"
+        && flag == "-u"
+    {
+        rest = tail;
+    }
+    rest.first().map(String::as_str)
 }

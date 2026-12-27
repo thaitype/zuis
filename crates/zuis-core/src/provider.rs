@@ -9,6 +9,7 @@ use crate::error::{CoreError, ErrorCode};
 use crate::key::Input;
 use crate::name::{BotName, SessionId};
 use crate::profile::Profile;
+use crate::runtime::RuntimeName;
 use crate::status::{Delivery, StatusReason};
 use crate::transcript::{SessionSummary, Transcript, Window};
 
@@ -48,7 +49,13 @@ pub trait AgentProvider: Send + Sync {
     /// Matches [`AgentBinding::provider`] of the bots it drives.
     fn provider_kind(&self) -> &'static str;
     /// `None` if this provider does not run the profile's kind.
-    fn bind(&self, bot: &BotName, profile: &Profile) -> Option<NewAgent>;
+    /// `runtime` is where the bot will run.
+    fn bind(&self, bot: &BotName, profile: &Profile, runtime: &RuntimeName) -> Option<NewAgent>;
+    /// Whether a bot of `profile` can run in `runtime`: asked at create and again at start (the
+    /// profile may have changed). An error is `profile_not_for_runtime` and names the profile.
+    fn check_profile(&self, _profile: &Profile, _runtime: &RuntimeName) -> Result<(), CoreError> {
+        Ok(())
+    }
     /// An error means nothing about the bot's record should change.
     async fn start(
         &self,
@@ -71,6 +78,11 @@ pub trait AgentProvider: Send + Sync {
         from_bot: Option<&BotName>,
     ) -> Result<Delivery, CoreError>;
     async fn reason(&self, binding: &Binding) -> StatusReason;
+    /// Whether the place the bot ran in was removed outside zuis (CORE-11). Asked also for a
+    /// bot that is created or stopped, since its start would be refused.
+    async fn runtime_gone(&self, _binding: &Binding) -> Option<crate::Missing> {
+        None
+    }
     async fn peek(
         &self,
         binding: &Binding,
@@ -78,7 +90,7 @@ pub trait AgentProvider: Send + Sync {
     ) -> Result<ScreenText, CoreError>;
 
     /// The record to keep if the agent has turned to another conversation.
-    fn follow(&self, _binding: &Binding) -> Option<AgentBinding> {
+    async fn follow(&self, _binding: &Binding) -> Option<AgentBinding> {
         None
     }
     /// The record to keep once a running agent was asked which conversation it
@@ -87,8 +99,17 @@ pub trait AgentProvider: Send + Sync {
     async fn ask_session(&self, _binding: &Binding, _sent: Option<&str>) -> Option<AgentBinding> {
         None
     }
-    /// The bot is gone: whatever was kept for it can go.
-    fn forget(&self, _binding: &Binding) {}
+    /// What would be left behind if the bot were removed now: a name, such as a
+    /// volume. `None` when nothing is.
+    fn kept_name(&self, _binding: &Binding) -> Option<String> {
+        None
+    }
+
+    /// The bot is gone: whatever was kept for it can go. A note says what was
+    /// left behind or could not be removed.
+    async fn forget(&self, _binding: &Binding) -> Option<crate::Removal> {
+        None
+    }
     async fn transcript(
         &self,
         _binding: &Binding,
@@ -101,7 +122,7 @@ pub trait AgentProvider: Send + Sync {
         Ok(TranscriptStamp::default())
     }
     /// When the agent last saved something of the conversation it is in.
-    fn last_write(&self, _binding: &Binding) -> Option<crate::Timestamp> {
+    async fn last_write(&self, _binding: &Binding) -> Option<crate::Timestamp> {
         None
     }
     async fn sessions(&self, _binding: &Binding) -> Result<Vec<SessionSummary>, CoreError> {

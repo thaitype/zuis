@@ -61,6 +61,25 @@ fn table(header: &[&str], rows: &[Vec<String>]) -> String {
         .collect()
 }
 
+/// Said by `zuis create` for a bot that runs here, and not stopped by it.
+pub const LOCAL_WARNING: &str = "warning: the runtime is local: the agent runs on this machine as \
+you, with no sandbox. Use --runtime docker to keep it in a container.";
+
+/// `yes`, `no`.
+fn yes(flag: bool) -> &'static str {
+    if flag { "yes" } else { "no" }
+}
+
+/// The user the agent runs as: its uid, and `(you)` after it when that is the
+/// user of zuisd. `-` when the uid is not known.
+fn user(bot: &BotInfo) -> String {
+    match (bot.run_as.uid, bot.run_as.same_user) {
+        (Some(uid), Some(true)) => format!("{uid} (you)"),
+        (Some(uid), _) => uid.to_string(),
+        (None, _) => "-".into(),
+    }
+}
+
 /// Order and columns: CLI-2.
 pub fn bots(bots: &[BotInfo]) -> String {
     let mut bots: Vec<&BotInfo> = bots.iter().collect();
@@ -74,12 +93,17 @@ pub fn bots(bots: &[BotInfo]) -> String {
                 word(reason(b).unwrap_or("-")),
                 word(&b.profile),
                 word(&b.kind),
+                word(&b.runtime),
+                yes(b.sandboxed).into(),
+                user(b),
                 word(&b.home),
             ]
         })
         .collect();
     table(
-        &["NAME", "STATUS", "REASON", "PROFILE", "KIND", "HOME"],
+        &[
+            "NAME", "STATUS", "REASON", "PROFILE", "KIND", "RUNTIME", "SANDBOX", "USER", "HOME",
+        ],
         &rows,
     )
 }

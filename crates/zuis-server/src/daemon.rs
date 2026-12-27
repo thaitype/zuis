@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use zuis_claude::ClaudeCode;
 use zuis_core::terminal::{Host, KindTable, TerminalAgent, TerminalEngine};
-use zuis_core::{BotRegistry, Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
+use zuis_core::{BotRegistry, Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP, RuntimeSet};
 use zuis_grok::Grok;
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 
@@ -23,6 +23,7 @@ use crate::auth::{Auth, start_local};
 use crate::config::{ConfigError as ProfilesError, load_profiles, load_tries_per_minute};
 use crate::home::HomeDirs;
 use crate::http::{App, HostRule, Ui, router};
+use crate::local::LocalRuntime;
 use crate::logs::Logs;
 use crate::migrate::{MoveError, Moves, move_files};
 use crate::registry::{ProfileBase, RegistryError, SqliteRegistry};
@@ -45,6 +46,8 @@ pub struct Options {
     pub logs_warn_size: u64,
     /// Serve the web UI from here, not the one built into the program.
     pub web_dir: Option<PathBuf>,
+    /// `DOCKER_HOST` and `ZUIS_DOCKER_*` (SERVER-3).
+    pub docker: zuis_docker::DockerConfig,
 }
 
 impl Default for Options {
@@ -58,6 +61,7 @@ impl Default for Options {
             max_message: DEFAULT_MAX_MESSAGE,
             logs_warn_size: DEFAULT_LOGS_WARN_SIZE,
             web_dir: None,
+            docker: zuis_docker::DockerConfig::default(),
         }
     }
 }
@@ -141,7 +145,7 @@ impl Dirs {
             config: node.join("config"),
             state: state.clone(),
         };
-        let config_dirs = kinds(&state)
+        let config_dirs = kinds()
             .iter()
             .filter_map(|kind| {
                 let name = kind.config_dir()?.var;
@@ -181,11 +185,8 @@ pub fn bot_env(address: SocketAddr, home: &Path) -> Vec<(String, String)> {
 }
 
 /// The kinds of agent this zuisd knows.
-fn kinds(state: &Path) -> KindTable {
-    KindTable::new(vec![
-        Arc::new(ClaudeCode::new(state.join("sessions"))),
-        Arc::new(Grok::new()),
-    ])
+fn kinds() -> KindTable {
+    KindTable::new(vec![Arc::new(ClaudeCode::new()), Arc::new(Grok::new())])
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -208,6 +209,8 @@ pub enum StartError {
     Config(#[from] ProfilesError),
     #[error(transparent)]
     State(#[from] RegistryError),
+    #[error(transparent)]
+    Runner(#[from] crate::runner::ListenError),
     #[error("cannot listen on {address}: {source}")]
     Listen {
         address: SocketAddr,
@@ -233,12 +236,50 @@ fn herdr_config(options: &Options, dirs: &Dirs) -> Result<HerdrConfig, StartErro
     })
 }
 
+/// What zuisd says of a runtime at every start (CORE-11), in the words of the
+/// line `docker` has for its own user.
+pub fn runtime_line(facts: &zuis_core::RuntimeFacts) -> String {
+    use zuis_core::Availability;
+    let can = match &facts.availability {
+        Availability::Available => "available".to_owned(),
+        Availability::Unavailable(why) => format!("unavailable ({why})"),
+    };
+    let sandbox = if facts.sandboxed {
+        "sandboxed"
+    } else {
+        "not sandboxed"
+    };
+    let uid = facts
+        .run_as
+        .uid
+        .map_or_else(|| "unknown".to_owned(), |u| u.to_string());
+    let same = match facts.run_as.same_user {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    };
+    format!(
+        "runtime {}: {can}, {sandbox}, bots run as uid {uid}, user namespace {}, same user as zuisd: {same}",
+        facts.name,
+        zuis_docker::namespace_name(facts.run_as.user_namespace)
+    )
+}
+
 pub struct Daemon {
     pub address: SocketAddr,
     /// How long a shutdown waits for what is running.
     pub drain: Duration,
     listener: TcpListener,
     app: Arc<App>,
+    /// The socket of runners, and what serves it.
+    runners: Runners,
+    hub: Arc<crate::runner::RunnerHub>,
+}
+
+struct Runners {
+    listener: Option<crate::runner::RunnerListener>,
+    hub: Arc<crate::runner::RunnerHub>,
+    tokens: Arc<crate::tokens::RunnerTokenStore>,
 }
 
 /// The identity provider: its secret is read, the keys of the JWKS file are
@@ -286,6 +327,12 @@ async fn start_oidc(
 /// Does everything that can refuse to start. An engine that is not there does
 /// not: it may come later.
 pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartError> {
+    prepare_as(options, dirs, rustix::process::geteuid().as_raw()).await
+}
+
+/// [`prepare`] for a zuisd that runs as `owner`: the user whose folders it may
+/// make private.
+pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Daemon, StartError> {
     if !(1..=MAX_MESSAGE_CAP).contains(&options.max_message) {
         return Err(StartError::MaxMessage);
     }
@@ -298,7 +345,7 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     };
     let herdr = herdr_config(options, dirs)?;
     move_files(&dirs.old, &mut |line| eprintln!("zuisd: {line}"))?;
-    let kinds = kinds(&dirs.state);
+    let kinds = kinds();
     let config_file = dirs.config.join("config.toml");
     let profiles = load_profiles(&config_file, &kinds, &dirs.user_home)?;
     let tries_per_minute = load_tries_per_minute(&config_file)?;
@@ -372,20 +419,65 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
         source,
     };
     let listener = TcpListener::bind(options.listen).await.map_err(listen)?;
+    let hub = crate::runner::RunnerHub::new(crate::runner::Timing::default());
+    // The socket of runners needs a private state folder. One that can be made
+    // so is; one that cannot leaves zuisd without the socket, and every runtime
+    // with a runner says why. Local bots work as before.
+    let runner_listener =
+        match crate::runner::RunnerListener::tighten(&dirs.state, owner).and_then(|note| {
+            crate::runner::RunnerListener::bind(&dirs.state).map(|listener| (note, listener))
+        }) {
+            Ok((note, listener)) => {
+                if let Some(note) = note {
+                    eprintln!("zuisd: {note}");
+                }
+                Some(listener)
+            }
+            Err(why) => {
+                let why = format!("{why}, so no runner can connect");
+                eprintln!("zuisd: runtimes with a runner are unavailable: {why}");
+                hub.set_off(why);
+                None
+            }
+        };
+    let tokens = Arc::new(registry.runner_tokens());
     let address = listener.local_addr().map_err(listen)?;
 
     let logs = Arc::new(Logs::new(registry.db(), options.logs_warn_size));
+    let local_runtime = LocalRuntime::new(
+        vec![engine.clone()],
+        Arc::new(homes),
+        dirs.state.join("sessions"),
+    );
+    // Docker that does not answer, or no image, make the runtime unavailable; zuisd starts.
+    let docker_runtime = zuis_docker::DockerRuntime::new(
+        options.docker.clone(),
+        rustix::process::geteuid().as_raw(),
+        dirs.state.clone(),
+        hub.clone(),
+    )
+    .await;
+    let runtimes = Arc::new(RuntimeSet::new(vec![
+        Arc::new(local_runtime),
+        Arc::new(docker_runtime),
+    ]));
+    // One line per runtime, always, at the normal level: how a node is set up decides what it
+    // says (CORE-11).
+    for facts in runtimes.facts() {
+        eprintln!("zuisd: {}", runtime_line(&facts));
+    }
     let core = Core::new(
         registry.clone(),
-        Arc::new(homes),
+        runtimes.clone(),
         registry,
         vec![Arc::new(
-            TerminalAgent::new(vec![engine.clone()], kinds)
+            TerminalAgent::new(runtimes, kinds)
                 .with_host(Host {
                     user_home: dirs.user_home.clone(),
                     env: dirs.config_dirs.clone(),
                 })
-                .with_defaults(bot_env(address, &dirs.home)),
+                .with_defaults(bot_env(address, &dirs.home))
+                .with_runner_tokens(tokens.clone()),
         )],
     )
     .with_max_message(options.max_message)
@@ -396,19 +488,32 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     } else {
         HostRule::loopback(address.port())
     };
+    let app = Arc::new(
+        App::new(core, vec![engine], hosts, auth, logs)
+            .with_public_url(public.map(|p| p.text.clone()))
+            .with_ui(ui),
+    );
+    hub.set_sender(app.clone());
     Ok(Daemon {
         address,
         drain: DRAIN,
         listener,
-        app: Arc::new(
-            App::new(core, vec![engine], hosts, auth, logs)
-                .with_public_url(public.map(|p| p.text.clone()))
-                .with_ui(ui),
-        ),
+        app,
+        hub: hub.clone(),
+        runners: Runners {
+            listener: runner_listener,
+            hub,
+            tokens,
+        },
     })
 }
 
 impl Daemon {
+    /// The runners' side of this node. It says why there is none, if so.
+    pub fn runner_hub(&self) -> Arc<crate::runner::RunnerHub> {
+        self.hub.clone()
+    }
+
     /// Serves until `shutdown` resolves, then lets running commands finish so
     /// that what they did is stored.
     pub async fn serve(
@@ -417,6 +522,12 @@ impl Daemon {
     ) -> io::Result<()> {
         let (stopping, stopped) = oneshot::channel();
         let app = Arc::clone(&self.app);
+        let Runners {
+            listener,
+            hub,
+            tokens,
+        } = self.runners;
+        let runners = listener.map(|listener| tokio::spawn(listener.serve(hub, tokens)));
         let server = axum::serve(self.listener, router(Arc::clone(&self.app)))
             .with_graceful_shutdown(async move {
                 shutdown.await;
@@ -433,6 +544,9 @@ impl Daemon {
         tokio::select! {
             served = server.into_future() => served?,
             () = give_up => {}
+        }
+        if let Some(runners) = runners {
+            runners.abort();
         }
         if !self.app.drain(self.drain).await {
             eprintln!("zuisd: gave up waiting for a running command");

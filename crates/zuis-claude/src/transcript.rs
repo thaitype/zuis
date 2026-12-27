@@ -9,30 +9,146 @@ use serde_json::Value;
 
 use zuis_core::{ToolCall, Transcript, Turn, TurnRole, Usage};
 
-/// Where a tool call is: its turn, and its place in the turn.
-type Calls = HashMap<String, (usize, usize)>;
+/// A tool call is known by a hash of its id, so that a long transcript's calls
+/// cost a few bytes each.
+fn call_key(id: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut hasher);
+    hasher.finish()
+}
 
-/// Reads a whole transcript. Lines that are not JSON and records of subagents
-/// are skipped; records are taken in the order of the file.
-pub fn parse_transcript(raw: &str) -> Transcript {
-    let mut session_id = None;
-    let mut turns = Vec::new();
-    let mut calls = Calls::new();
-    for line in raw.lines() {
+/// Where each tool call is: its turn (counted from the start of the transcript),
+/// and its place in the turn.
+pub(crate) type CallMap = HashMap<u64, (usize, usize)>;
+
+/// The calls seen, and those seen before the part that is being read.
+#[derive(Default)]
+pub(crate) struct Calls<'a> {
+    own: CallMap,
+    /// The calls of the whole transcript, of which only those of turns before
+    /// `base` are known to what is read now.
+    earlier: Option<&'a CallMap>,
+    base: usize,
+}
+
+impl Calls<'_> {
+    fn insert(&mut self, id: &str, at: (usize, usize)) {
+        self.own.insert(call_key(id), at);
+    }
+
+    fn get(&self, id: &str) -> Option<(usize, usize)> {
+        let key = call_key(id);
+        let before = |at: &&(usize, usize)| at.0 < self.base;
+        let found = self.own.get(&key);
+        found
+            .or_else(|| self.earlier?.get(&key).filter(before))
+            .copied()
+    }
+
+    pub(crate) fn map(&self) -> &CallMap {
+        &self.own
+    }
+}
+
+/// The turns of a transcript as far as they are kept. Turns before `base` were
+/// counted and let go: only their number, and whether the last was the agent's,
+/// is needed to read what comes after them.
+#[derive(Default)]
+pub(crate) struct Turns {
+    base: usize,
+    kept: Vec<Turn>,
+    last_is_agent: bool,
+}
+
+impl Turns {
+    /// Starts at turn `base`, the first one to be kept.
+    pub(crate) fn from(base: usize) -> Self {
+        Self {
+            base,
+            ..Self::default()
+        }
+    }
+
+    /// How many turns there have been in all.
+    pub(crate) fn len(&self) -> usize {
+        self.base + self.kept.len()
+    }
+
+    fn push(&mut self, turn: Turn) {
+        self.last_is_agent = turn.role == TurnRole::Agent;
+        self.kept.push(turn);
+    }
+
+    /// A turn that is still kept.
+    fn get_mut(&mut self, index: usize) -> Option<&mut Turn> {
+        self.kept.get_mut(index.checked_sub(self.base)?)
+    }
+
+    /// Adds `tool` to the last turn if it is the agent's. A last turn that was
+    /// let go takes it all the same: nobody will see it.
+    fn add_to_last_agent(&mut self, tool: ToolCall) -> Result<(), ToolCall> {
+        if !self.last_is_agent {
+            return Err(tool);
+        }
+        if let Some(last) = self.kept.last_mut() {
+            last.tools.push(tool);
+        }
+        Ok(())
+    }
+
+    /// Lets the turns go, keeping their count.
+    pub(crate) fn forget(&mut self) {
+        self.base += self.kept.len();
+        self.kept.clear();
+    }
+
+    pub(crate) fn into_kept(self) -> Vec<Turn> {
+        self.kept
+    }
+}
+
+/// Reads a transcript one record at a time.
+#[derive(Default)]
+pub(crate) struct Parser<'a> {
+    pub(crate) turns: Turns,
+    pub(crate) calls: Calls<'a>,
+    pub(crate) session_id: Option<String>,
+}
+
+impl<'a> Parser<'a> {
+    /// Reads from turn `base` on, knowing the calls that were made before it.
+    pub(crate) fn from(base: usize, earlier: &'a CallMap) -> Self {
+        Self {
+            turns: Turns::from(base),
+            calls: Calls {
+                own: CallMap::new(),
+                earlier: Some(earlier),
+                base,
+            },
+            session_id: None,
+        }
+    }
+
+    /// One line. One that is not JSON, and a record of a subagent, is skipped.
+    /// Returns how many turns it made.
+    pub(crate) fn feed(&mut self, line: &str) -> usize {
+        let before = self.turns.len();
         let Ok(record) = serde_json::from_str::<Value>(line.trim()) else {
-            continue;
+            return 0;
         };
         if flag(&record, "isSidechain") {
-            continue;
+            return 0;
         }
-        if session_id.is_none() {
-            session_id = string(&record, "sessionId").map(str::to_owned);
+        if self.session_id.is_none() {
+            self.session_id = string(&record, "sessionId").map(str::to_owned);
         }
+        let (turns, calls) = (&mut self.turns, &mut self.calls);
         let timestamp = string(&record, "timestamp").map(str::to_owned);
         let message = record.get("message");
         match (string(&record, "type"), message) {
             (Some("assistant"), Some(message)) => {
-                agent_record(message, timestamp, &mut turns, &mut calls);
+                agent_record(message, timestamp, turns, calls);
             }
             (Some("user"), Some(message)) => {
                 if flag(&record, "isCompactSummary") {
@@ -43,19 +159,30 @@ pub fn parse_transcript(raw: &str) -> Transcript {
                     }
                 } else if flag(&record, "isMeta") {
                     // Put there by Claude Code, so never something a person said.
-                    meta_record(message, timestamp, &mut turns, &calls);
+                    meta_record(message, timestamp, turns, calls);
                 } else {
-                    user_record(message, timestamp, &mut turns, &calls);
+                    user_record(message, timestamp, turns, calls);
                 }
             }
             // A message sent while the agent works is kept as an attachment.
-            (Some("attachment"), _) => queued_record(&record, &mut turns),
+            (Some("attachment"), _) => queued_record(&record, turns),
             _ => {}
         }
+        self.turns.len() - before
     }
+}
+
+/// Reads a whole transcript. Lines that are not JSON and records of subagents
+/// are skipped; records are taken in the order of the file.
+pub fn parse_transcript(raw: &str) -> Transcript {
+    let mut parser = Parser::default();
+    for line in raw.lines() {
+        parser.feed(line);
+    }
+    let turns = parser.turns.into_kept();
     let total = turns.len();
     Transcript {
-        session_id,
+        session_id: parser.session_id,
         turns,
         total,
     }
@@ -130,12 +257,7 @@ fn plain_text(content: Option<&Value>) -> String {
     texts(content).join("\n\n")
 }
 
-fn agent_record(
-    message: &Value,
-    timestamp: Option<String>,
-    turns: &mut Vec<Turn>,
-    calls: &mut Calls,
-) {
+fn agent_record(message: &Value, timestamp: Option<String>, turns: &mut Turns, calls: &mut Calls) {
     let content = message.get("content");
     let mut thinking = Vec::new();
     let mut tools = Vec::new();
@@ -148,7 +270,7 @@ fn agent_record(
                 let id = string(block, "id").unwrap_or_default().to_owned();
                 let name = string(block, "name").unwrap_or_default().to_owned();
                 if !id.is_empty() {
-                    calls.insert(id.clone(), (turns.len(), tools.len()));
+                    calls.insert(&id, (turns.len(), tools.len()));
                 }
                 tools.push(ToolCall {
                     id,
@@ -193,7 +315,7 @@ fn usage(usage: &Value) -> Option<Usage> {
     (found != none).then_some(found)
 }
 
-fn user_record(message: &Value, timestamp: Option<String>, turns: &mut Vec<Turn>, calls: &Calls) {
+fn user_record(message: &Value, timestamp: Option<String>, turns: &mut Turns, calls: &Calls) {
     let content = message.get("content");
     let text = plain_text(content);
     if !text.is_empty() {
@@ -205,7 +327,7 @@ fn user_record(message: &Value, timestamp: Option<String>, turns: &mut Vec<Turn>
             continue;
         }
         let call = string(block, "tool_use_id").and_then(|id| calls.get(id));
-        if let Some(&(turn, tool)) = call
+        if let Some((turn, tool)) = call
             && let Some(tool) = turns.get_mut(turn).and_then(|t| t.tools.get_mut(tool))
         {
             let result = texts(block.get("content")).concat();
@@ -216,7 +338,7 @@ fn user_record(message: &Value, timestamp: Option<String>, turns: &mut Vec<Turn>
     }
 }
 
-fn said(text: &str, timestamp: Option<String>, turns: &mut Vec<Turn>, calls: &Calls) {
+fn said(text: &str, timestamp: Option<String>, turns: &mut Turns, calls: &Calls) {
     if text.contains("<task-notification>") {
         notification(text, timestamp, turns, calls);
     } else if let Some((role, text)) = classify(text) {
@@ -256,21 +378,22 @@ fn command(text: &str) -> Option<String> {
 
 /// A finished background task: its result goes into the call that started it,
 /// and an event marks where it happened.
-fn notification(text: &str, timestamp: Option<String>, turns: &mut Vec<Turn>, calls: &Calls) {
+fn notification(text: &str, timestamp: Option<String>, turns: &mut Turns, calls: &Calls) {
     let (Some(id), Some(status)) = (tag(text, "tool-use-id"), tag(text, "status")) else {
         return;
     };
     let summary = tag(text, "summary").unwrap_or_default();
     let result = tag(text, "result").unwrap_or(summary).to_owned();
     let marker = event(timestamp.clone(), summary, id);
-    let call = calls.get(id);
-    if let Some(&(turn, tool)) = call
-        && let Some(tool) = turns.get_mut(turn).and_then(|t| t.tools.get_mut(tool))
-    {
-        tool.is_error = status != "completed";
-        tool.result = Some(result);
-    } else {
-        turns.push(Turn::new(TurnRole::Agent, timestamp, Some(result)));
+    match calls.get(id) {
+        Some((turn, tool)) => {
+            // A turn that was let go is not shown: the call is still known.
+            if let Some(tool) = turns.get_mut(turn).and_then(|t| t.tools.get_mut(tool)) {
+                tool.is_error = status != "completed";
+                tool.result = Some(result);
+            }
+        }
+        None => turns.push(Turn::new(TurnRole::Agent, timestamp, Some(result))),
     }
     turns.push(marker);
 }
@@ -284,7 +407,7 @@ fn event(timestamp: Option<String>, summary: &str, tool_use_id: &str) -> Turn {
 }
 
 /// What Claude Code adds by itself is shown as a `Context` tool of the agent.
-fn meta_record(message: &Value, timestamp: Option<String>, turns: &mut Vec<Turn>, calls: &Calls) {
+fn meta_record(message: &Value, timestamp: Option<String>, turns: &mut Turns, calls: &Calls) {
     let text = plain_text(message.get("content"));
     if text.contains("<task-notification>") {
         notification(&text, timestamp, turns, calls);
@@ -302,19 +425,16 @@ fn meta_record(message: &Value, timestamp: Option<String>, turns: &mut Vec<Turn>
         result: Some(text),
         is_error: false,
     };
-    match turns.last_mut() {
-        Some(last) if last.role == TurnRole::Agent => last.tools.push(context),
-        _ => {
-            let mut turn = Turn::new(TurnRole::Agent, timestamp, None);
-            turn.tools.push(context);
-            turns.push(turn);
-        }
+    if let Err(context) = turns.add_to_last_agent(context) {
+        let mut turn = Turn::new(TurnRole::Agent, timestamp, None);
+        turn.tools.push(context);
+        turns.push(turn);
     }
 }
 
 /// Only a person's message is one. Notifications become events, and what a
 /// subagent hands back is left out.
-fn queued_record(record: &Value, turns: &mut Vec<Turn>) {
+fn queued_record(record: &Value, turns: &mut Turns) {
     let Some(queued) = record.get("attachment") else {
         return;
     };

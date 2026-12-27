@@ -15,6 +15,7 @@ use tokio::io::AsyncWriteExt;
 
 use zuis_api::{Client, CreateBot};
 use zuis_server::daemon::{Dirs, Options, StartError, prepare};
+use zuis_store::Db;
 
 /// A `zuisd` that is killed when the test ends, also by failing.
 struct Zuisd(Child);
@@ -199,6 +200,7 @@ async fn t12_it_serves_keeps_state_and_leaves_cleanly() {
         name: "a".into(),
         profile: "claude".into(),
         home: None,
+        runtime: None,
     };
     let created = client.create(&bot).await.expect("create");
     let home = dir.path().join(".zuis/node/bots/a");
@@ -534,6 +536,7 @@ async fn t31_with_auth_off_every_route_is_open_and_writes_are_audited_with_via_n
         name: "a".into(),
         profile: "claude".into(),
         home: None,
+        runtime: None,
     };
     client.create(&bot).await.expect("no credential needed");
     let status: serde_json::Value = reqwest::get(format!("{url}/v1/auth/status"))
@@ -584,6 +587,7 @@ async fn t31_a_home_over_the_secrets_is_refused_and_an_older_bot_with_one_is_war
         name: "x".into(),
         profile: "claude".into(),
         home: Some(path.to_string_lossy().into_owned()),
+        runtime: None,
     };
     // The directories are made at the first start of a zuisd that had none.
     fs::create_dir_all(dir.path().join(".zuis/node/config")).expect("dir");
@@ -918,7 +922,8 @@ fn as_0_5(dir: &tempfile::TempDir) {
         let name = name.to_string_lossy().into_owned();
         match name.as_str() {
             "client" => fs::rename(new.join(&name), config.join(&name)).expect("move"),
-            "sessions" => {}
+            // Made by zuisd, not by 0.5: the sessions and the socket of runners.
+            "sessions" | "runner" => {}
             _ => fs::rename(new.join(&name), state.join(&name)).expect("move"),
         }
     }
@@ -937,6 +942,7 @@ async fn t22_a_start_moves_the_files_of_0_5_and_keeps_the_bots_and_the_key() {
         name: "a".into(),
         profile: "claude".into(),
         home: None,
+        runtime: None,
     };
     client.create(&bot).await.expect("create");
     stop(first);
@@ -1060,5 +1066,135 @@ fn t21_a_bad_logs_warn_size_stops_the_start_naming_the_variable() {
             &[("ZUIS_LOGS_WARN_SIZE", bad)],
         );
         assert!(error.contains("ZUIS_LOGS_WARN_SIZE"), "{bad:?}: {error}");
+    }
+}
+
+/// What zuisd may read of a bot is the bot's home and its agent's config
+/// directory, and nothing else, in the daemon as it is wired (CORE-11). A
+/// transcript that is a link to a file elsewhere is not read.
+#[tokio::test]
+async fn a_path_outside_the_roots_of_a_bot_is_denied_in_zuisd_itself() {
+    let dir = tempfile::tempdir().expect("dir");
+    let auth_off = [("ZUIS_AUTH", "false")];
+    let mut child = zuisd_with(&dir, &["--listen", "127.0.0.1:0"], &auth_off);
+    let url = started(&mut child).expect("start");
+    let client = Client::new(&url).expect("client");
+    for name in ["inside", "outside"] {
+        let bot = CreateBot {
+            name: name.into(),
+            profile: "claude".into(),
+            home: None,
+            runtime: None,
+        };
+        client.create(&bot).await.expect("create");
+    }
+    stop(child);
+
+    // Both bots were stopped once, with a conversation each in one config
+    // directory. One conversation is a file there; the other is a link to a
+    // file of a folder that is neither home nor config.
+    let db = zuis_store::SqliteDb::open(&dir.path().join(".zuis/node/state/zuis.db")).expect("db");
+    let config = dir.path().join("agent-config");
+    let elsewhere = dir.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("dir");
+    let line = |text: &str| {
+        let record = serde_json::json!({ "type": "user", "message": { "content": text } });
+        format!("{record}\n")
+    };
+    let ids = [
+        ("inside", "11111111-1111-4111-8111-111111111111"),
+        ("outside", "22222222-2222-4222-8222-222222222222"),
+    ];
+    for (name, id) in ids {
+        let row = zuis_store::Stmt::new("SELECT home FROM bots WHERE name = ?").bind(name);
+        let home = db.query(row).await.expect("home");
+        let home = PathBuf::from(home[0].text("home").expect("home"));
+        // Claude Code names the folder after the real home, as zuisd looks for
+        // it; the stored home is as it was given, which may be a link.
+        let home = home.canonicalize().expect("real home");
+        let slug = zuis_claude::slug(home.to_str().expect("utf8")).expect("slug");
+        let projects = config.join("projects").join(slug);
+        fs::create_dir_all(&projects).expect("projects");
+        let file = projects.join(format!("{id}.jsonl"));
+        if name == "inside" {
+            fs::write(&file, line("a visible question")).expect("write");
+        } else {
+            let secret = elsewhere.join("secret.jsonl");
+            fs::write(&secret, line("a secret question")).expect("write");
+            std::os::unix::fs::symlink(&secret, &file).expect("link");
+        }
+        let set = zuis_store::Stmt::new(
+            "UPDATE bots SET lifecycle = 'stopped', agent_session = ?, config_dir = ?, \
+             config_dir_explicit = 1 WHERE name = ?",
+        )
+        .bind(id)
+        .bind(config.to_str().expect("utf8"))
+        .bind(name);
+        db.batch(vec![set]).await.expect("update");
+    }
+    drop(db);
+
+    let mut child = zuisd_with(&dir, &["--listen", "127.0.0.1:0"], &auth_off);
+    let url = started(&mut child).expect("restart");
+    let get = async |name: &str| {
+        let answer = zuis_api::tls::client()
+            .get(format!("{url}/v1/bots/{name}/transcript"))
+            .send()
+            .await
+            .expect("answer");
+        let status = answer.status().as_u16();
+        (status, answer.text().await.expect("text"))
+    };
+    let (status, body) = get("inside").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("a visible question"), "{body}");
+    let (status, body) = get("outside").await;
+    assert_ne!(status, 200, "{body}");
+    assert!(!body.contains("a secret question"), "{body}");
+    stop(child);
+}
+
+/// A state folder that an earlier run left open to others (a service manager
+/// made it so): zuisd makes it private, says so once, and starts.
+#[test]
+fn a_state_folder_open_to_others_is_made_private_and_zuisd_starts() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut first = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    started(&mut first).expect("start");
+    stop(first);
+    let state = dir.path().join(".zuis/node/state");
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o755)).expect("open");
+    let mut again = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    started(&mut again).expect("starts with the folder open");
+    let said = stopped(again);
+    let mode = fs::metadata(&state).expect("state").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+    assert_eq!(said.matches("made it 0700").count(), 1, "{said}");
+    assert!(!said.contains("with a runner are unavailable"), "{said}");
+}
+
+/// Every start says what each runtime is: whether it can be used, whether it
+/// is sandboxed, and who the agents run as (CORE-11).
+#[test]
+fn every_start_says_what_each_runtime_is() {
+    let dir = tempfile::tempdir().expect("dir");
+    for _ in 0..2 {
+        let mut child = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+        started(&mut child).expect("start");
+        let said = stopped(child);
+        let lines: Vec<&str> = said
+            .lines()
+            .filter(|l| l.starts_with("zuisd: runtime local:"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{said}");
+        let uid = rustix::process::geteuid().as_raw();
+        assert_eq!(
+            lines[0],
+            format!(
+                "zuisd: runtime local: available, not sandboxed, bots run as uid {uid}, user namespace none, same user as zuisd: yes"
+            ),
+            "{said}"
+        );
     }
 }

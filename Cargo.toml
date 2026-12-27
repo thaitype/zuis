@@ -3,20 +3,31 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 publish = false
 
 [workspace.dependencies]
-zuis-api = { path = "crates/zuis-api", version = "0.6.0" }
-zuis-claude = { path = "crates/zuis-claude", version = "0.6.0" }
-zuis-core = { path = "crates/zuis-core", version = "0.6.0" }
-zuis-grok = { path = "crates/zuis-grok", version = "0.6.0" }
-zuis-herdr = { path = "crates/zuis-herdr", version = "0.6.0" }
-zuis-store = { path = "crates/zuis-store", version = "0.6.0" }
+zuis-api = { path = "crates/zuis-api", version = "0.7.0" }
+zuis-botfiles = { path = "crates/zuis-botfiles", version = "0.7.0" }
+zuis-claude = { path = "crates/zuis-claude", version = "0.7.0" }
+zuis-core = { path = "crates/zuis-core", version = "0.7.0" }
+zuis-docker = { path = "crates/zuis-docker", version = "0.7.0" }
+zuis-grok = { path = "crates/zuis-grok", version = "0.7.0" }
+zuis-herdr = { path = "crates/zuis-herdr", version = "0.7.0" }
+zuis-runner-proto = { path = "crates/zuis-runner-proto", version = "0.7.0" }
+zuis-server = { path = "crates/zuis-server", version = "0.7.0" }
+zuis-store = { path = "crates/zuis-store", version = "0.7.0" }
 async-trait = "0.1"
+base64 = "0.22"
+bytes = "1"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+tower-service = "0.3"
 # Tests only, to read a WebSocket.
 futures-util = { version = "0.3", default-features = false }
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }

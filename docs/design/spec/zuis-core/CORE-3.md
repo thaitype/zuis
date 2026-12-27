@@ -9,13 +9,17 @@ status sums it up in six words that mean the same for every kind of agent.
 
 ## Reason
 
-`created` and `stopped` come from the stored lifecycle, and the engine is not asked. For a
-started bot the reason is worked out on every request, in this order.
+`created` and `stopped` come from the stored lifecycle, and the engine is not asked, except that a
+bot whose runtime says `gone` is `gone` (below). For a started bot the reason is worked out on
+every request, in this order. The bot's runtime is asked first (`CORE-11`).
 
 | Condition | Reason |
 | --- | --- |
+| The runtime says the place the bot ran in has exited or is not there | `missing` |
+| The runtime cannot be used now | `unavailable` |
+| The runtime says `gone`: the container or the volume of a `docker` bot was removed outside zuis | `gone` |
 | The engine has no server | `missing` |
-| The engine does not answer as it should | `unavailable` |
+| The engine does not answer as it should, also a runner that is not connected (`RUNNER-1`) | `unavailable` |
 | No pane has the label | `missing` |
 | More than one pane has the label | `ambiguous` |
 | The expected process is not in the foreground | `not_running` |
@@ -24,6 +28,10 @@ started bot the reason is worked out on every request, in this order.
 | Hint working | `working` |
 | Hint blocked | `blocked` |
 | Hint unknown | `unknown` |
+
+`gone` is also the reason of a `created` or `stopped` bot whose volume is not there, or whose
+container is not there although it was started before, since its start would be refused
+(`runtime_gone`, `CORE-6`). A bot shown as `gone` also says which of the two is missing.
 
 Without a server there is no pane and no agent, so the bot is stopped and can be started again. A
 server that is slow or answers oddly may still hold the agent, so nothing is concluded.
@@ -50,7 +58,7 @@ The statuses are listed in the order of what needs a person first.
 | `idle` | `ready` |
 | `unknown` | `unknown`, `ambiguous`, `unavailable` |
 | `created` | `created` |
-| `stopped` | `stopped`, `not_running`, `missing` |
+| `stopped` | `stopped`, `not_running`, `missing`, `gone` |
 
 The mapping has no wildcard: a new reason needs a status to build.
 

@@ -83,7 +83,9 @@ async fn a_new_database_gets_every_file_once_and_opens_again() {
         [
             (1, "init".to_owned()),
             (2, "auth".to_owned()),
-            (3, "logs".to_owned())
+            (3, "logs".to_owned()),
+            (4, "runtime".to_owned()),
+            (5, "runner_tokens".to_owned())
         ]
     );
     assert_eq!(
@@ -99,6 +101,14 @@ async fn a_new_database_gets_every_file_once_and_opens_again() {
         records[2].text("sha256").unwrap(),
         hex(include_str!("../schema/0003_logs.sql"))
     );
+    assert_eq!(
+        records[3].text("sha256").unwrap(),
+        hex(include_str!("../schema/0004_runtime.sql"))
+    );
+    assert_eq!(
+        records[4].text("sha256").unwrap(),
+        hex(include_str!("../schema/0005_runner_tokens.sql"))
+    );
     for table in [
         "instance_password",
         "machine_clients",
@@ -106,6 +116,7 @@ async fn a_new_database_gets_every_file_once_and_opens_again() {
         "audit_log",
         "logs",
         "bots",
+        "runner_tokens",
     ] {
         assert_eq!(count(&db, table).await, 0, "{table}");
     }
@@ -134,7 +145,10 @@ async fn a_0_4_database_upgrades_and_keeps_its_rows() {
             .unwrap(),
         5
     );
-    assert_eq!(count(&db, "schema_migrations").await, 3);
+    assert_eq!(count(&db, "schema_migrations").await, 5);
+    // A bot of 0.4 runs where every bot ran: here.
+    assert_eq!(bot.text("runtime").unwrap(), "local");
+    assert!(bot.opt_text("box").unwrap().is_none());
     assert_eq!(count(&db, "machine_clients").await, 0);
 }
 
@@ -180,10 +194,12 @@ async fn a_file_this_zuisd_does_not_have_is_refused() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("zuis.db");
     drop(open(&path).await.expect("make"));
-    let sql = "INSERT INTO schema_migrations (version, name, sha256) VALUES (4, 'later', 'x')";
+    // The next version after the last one this zuisd has.
+    let sql = "INSERT INTO schema_migrations (version, name, sha256) \
+               SELECT max(version) + 1, 'later', 'x' FROM schema_migrations";
     let why = refusal(&path, sql).await;
     assert!(
-        why.contains("0004_later.sql") && why.contains("another version"),
+        why.contains("_later.sql") && why.contains("another version"),
         "{why}"
     );
 }

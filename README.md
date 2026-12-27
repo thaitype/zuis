@@ -36,7 +36,7 @@ Grok works in its minimal mode only; see the [limitations](docs/limitations.md#g
 ## Build from source
 
 There are no prebuilt binaries yet. Build from a clone of this repository (check out a tag such as
-`v0.6.0` for a release):
+`v0.7.0` for a release):
 
 ```sh
 pnpm install && pnpm --filter web build   # the web UI; leave it out for none
@@ -64,6 +64,11 @@ zuisd listening on http://127.0.0.1:7420
 
 A line saying that Herdr is not reachable yet is fine. `zuisd` starts it when the first bot needs
 it.
+
+`zuis` looks for `zuisd` at `http://127.0.0.1:7420`. If `zuisd` listens on another address
+(`zuisd --listen 127.0.0.1:7430`, say), tell `zuis` where: set `ZUIS_URL=http://127.0.0.1:7430` or
+pass `--url` to each command. `ZUIS_HOME` is not that: it says only where `zuis` finds its client
+file (and where `zuisd` keeps its files), not the address.
 
 Every bot is started with `ZUIS_URL` and `ZUIS_HOME` of this `zuisd`, next to `ZUIS_BOT`, so the
 `zuis` command in its pane finds it. `zuis` itself must be on the `PATH` of the Herdr server: put
@@ -257,6 +262,7 @@ tries_per_minute = 30
 
 - [The Claude Code plugin](docs/plugin.md): a skill that teaches a bot what it can do with `zuis`;
   install it with `/plugin install zuis --marketplace thaitype/zuis`
+- [The Docker runtime](docs/docker.md): run a bot in a container, with an image of your own;
 - [Limitations](docs/limitations.md): what `zuis` does not do, and what has not been tried
 - [Security](SECURITY.md): how to report a problem, and what `zuisd` protects
 - [Design documents](docs/design/README.md): what zuis keeps true and how each part behaves

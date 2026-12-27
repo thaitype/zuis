@@ -1,0 +1,10 @@
+{
+  "name": "spec-docker",
+  "code": "DOCKER",
+  "fields": {
+    "title": { "type": "string", "required": true },
+    "status": { "type": "enum", "values": ["draft", "active", "superseded"] },
+    "superseded_by": { "type": "ref", "target": ["spec-docker"], "acyclic": true },
+    "follows": { "type": "ref[]", "target": ["principle"] }
+  }
+}

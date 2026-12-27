@@ -19,11 +19,11 @@ fn settings(logs: &std::path::Path) -> Value {
         permission_mode: None,
         source: ProfileSource::Config,
     };
-    let argv = ClaudeCode::new(logs.to_owned())
+    let argv = ClaudeCode::new()
         .launch(&LaunchInput {
             profile: &profile,
             conversation: Conversation::New("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
-            label: "zuis-hello-12345678",
+            hook_log: &logs.join("zuis-hello-12345678.jsonl"),
             bot: "hello",
         })
         .unwrap()

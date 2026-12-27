@@ -1,118 +1,270 @@
 //! What Claude Code's files say about a bot: which conversations there are,
-//! which one it is in, and what was said in it.
+//! which one it is in, and what was said in it. Read through the bot's
+//! [`BotFiles`](zuis_core::files::BotFiles), so that it is the same where the bot
+//! runs far from the node.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
+use async_trait::async_trait;
+use zuis_core::files::{BotFiles, FilesError};
 use zuis_core::terminal::{HookLog, SessionStore, Where};
 use zuis_core::{CoreError, ErrorCode, SessionSummary, Transcript, Window};
 
-use crate::files::SessionFiles;
+use crate::files::{self, Seen, Stamp, seen};
+use crate::hook::Tails;
+use crate::index::{Indexes, Source};
 use crate::transcript::{cleared_from, first_prompt, parse_transcript, reported_ids, session_uuid};
 
 /// How many sessions a list holds, the newest first.
 const MAX_SESSIONS: usize = 100;
 const MAX_NAME: usize = 80;
 
+/// What is kept between looks at the files of the bots.
 pub(crate) struct Store {
-    pub(crate) files: Arc<dyn SessionFiles>,
+    indexes: Indexes,
+    tails: Tails,
+    heads: Heads,
 }
 
+/// What the kind offers the core.
+#[derive(Clone)]
+pub(crate) struct Sessions {
+    store: Arc<Store>,
+}
+
+impl Sessions {
+    pub(crate) fn new() -> Self {
+        Self {
+            store: Arc::new(Store {
+                indexes: Indexes::default(),
+                tails: Tails::default(),
+                heads: Heads::default(),
+            }),
+        }
+    }
+}
+
+/// What the start of a session says, which is all a list needs of it.
+#[derive(Clone)]
+struct Head {
+    /// What the person first said, in one line, cut short.
+    name: String,
+    /// The sessions it says `/clear` made it from.
+    parents: Vec<String>,
+}
+
+type HeadKey = PathBuf;
+
+/// The heads read, by size and time of change of the session: a list of 100
+/// sessions reads the start of each one once, not once for each look.
+#[derive(Default)]
+struct Heads(Mutex<HashMap<HeadKey, (Stamp, Head)>>);
+
+/// The most heads kept.
+const MAX_HEADS: usize = 1024;
+
 impl Store {
+    async fn head(&self, files: &dyn BotFiles, path: &Path) -> Head {
+        let stamp = match seen(files, path).await {
+            Seen::File(stamp) => Some(stamp),
+            _ => None,
+        };
+        let kept = || self.heads.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(stamp) = stamp
+            && let Some((at, head)) = kept().get(path)
+            && *at == stamp
+        {
+            return head.clone();
+        }
+        let text = files::head(files, path).await.unwrap_or_default();
+        let name = first_prompt(&text).unwrap_or_default();
+        let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        let head = Head {
+            name: line.chars().take(MAX_NAME).collect(),
+            parents: cleared_from(&text),
+        };
+        if let Some(stamp) = stamp {
+            let mut kept = kept();
+            if kept.len() >= MAX_HEADS {
+                kept.clear();
+            }
+            kept.insert(path.to_owned(), (stamp, head.clone()));
+        }
+        head
+    }
+
     /// Where `/clear` led from the stored conversation, by the files alone.
-    fn cleared_to(&self, config_dir: &Path, home: &Path, stored: &str) -> Option<String> {
+    async fn cleared_to(&self, at: Where<'_>, config_dir: &Path, stored: &str) -> Option<String> {
         let mut current = stored.to_owned();
-        let mut files = self.files.list(config_dir, home);
-        let since = files.iter().find(|(id, _)| *id == current)?.1;
+        let mut found = files::list(at.files, config_dir, at.home).await;
+        let since = found.iter().find(|(id, _)| *id == current)?.1;
         // Only what was written since can have come after it.
-        files.retain(|(id, at)| *at >= since && session_uuid(id).is_some());
-        files.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
-        let mut parents: Vec<(String, Vec<String>)> = files
-            .into_iter()
-            .filter(|(id, _)| *id != current)
-            .map(|(id, _)| {
-                let head = self.files.head(config_dir, home, &id);
-                (id, cleared_from(&head.unwrap_or_default()))
-            })
-            .collect();
+        found.retain(|(id, at)| *at >= since && session_uuid(id).is_some());
+        found.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+        let mut parents: Vec<(String, Vec<String>)> = Vec::new();
+        for (id, _) in found.into_iter().filter(|(id, _)| *id != current) {
+            let path = files::transcript(at.files, config_dir, at.home, &id).await?;
+            parents.push((id, self.head(at.files, &path).await.parents));
+        }
         // Each file is taken once, so this ends.
         while let Some(next) = parents.iter().position(|(_, p)| p.contains(&current)) {
             current = parents.remove(next).0;
         }
         Some(current)
     }
-}
 
-impl SessionStore for Store {
-    fn exists(&self, at: Where, id: &str) -> bool {
-        at.config_dir
-            .is_some_and(|dir| self.files.exists(dir, at.home, id))
+    async fn exists(&self, at: Where<'_>, id: &str) -> bool {
+        let Some(dir) = at.config_dir else {
+            return false;
+        };
+        match files::transcript(at.files, dir, at.home, id).await {
+            Some(path) => matches!(seen(at.files, &path).await, Seen::File(_)),
+            None => false,
+        }
     }
 
-    fn list(&self, at: Where) -> Vec<SessionSummary> {
+    async fn list(&self, at: Where<'_>) -> Vec<SessionSummary> {
         let Some(config_dir) = at.config_dir else {
             return Vec::new();
         };
-        let mut found = self.files.list(config_dir, at.home);
+        let mut found = files::list(at.files, config_dir, at.home).await;
         found.retain(|(id, _)| session_uuid(id).is_some());
         found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         found.truncate(MAX_SESSIONS);
-        found
-            .into_iter()
-            .map(|(id, last_activity)| {
-                let head = self
-                    .files
-                    .head(config_dir, at.home, &id)
-                    .unwrap_or_default();
-                let name = first_prompt(&head).unwrap_or_default();
-                let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
-                SessionSummary {
-                    name: line.chars().take(MAX_NAME).collect(),
-                    id,
-                    last_activity,
-                    is_active: false,
-                }
-            })
-            .collect()
+        let mut out = Vec::with_capacity(found.len());
+        for (id, last_activity) in found {
+            let name = match files::transcript(at.files, config_dir, at.home, &id).await {
+                Some(path) => self.head(at.files, &path).await.name,
+                None => String::new(),
+            };
+            out.push(SessionSummary {
+                name,
+                id,
+                last_activity,
+                is_active: false,
+            });
+        }
+        out
     }
 
     /// A conversation not saved yet has no turns.
-    fn transcript(&self, at: Where, id: &str, window: Window) -> Result<Transcript, CoreError> {
-        let raw = match at.config_dir {
-            Some(dir) => match self.files.read(dir, at.home, id) {
-                Some(raw) => raw,
-                None if self.files.present(dir, at.home, id) => {
-                    return Err(CoreError::new(
-                        ErrorCode::TranscriptUnreadable,
-                        "Claude Code's session file cannot be read",
-                    ));
-                }
-                None => String::new(),
-            },
-            None => String::new(),
+    async fn transcript(
+        &self,
+        at: Where<'_>,
+        id: &str,
+        window: Window,
+    ) -> Result<Transcript, CoreError> {
+        let unreadable = || {
+            CoreError::new(
+                ErrorCode::TranscriptUnreadable,
+                "Claude Code's session file cannot be read",
+            )
         };
-        Ok(parse_transcript(&raw).window(window))
+        let Some(dir) = at.config_dir else {
+            return Ok(parse_transcript("").window(window));
+        };
+        let Some(path) = files::transcript(at.files, dir, at.home, id).await else {
+            return Ok(parse_transcript("").window(window));
+        };
+        match seen(at.files, &path).await {
+            Seen::Missing => return Ok(parse_transcript("").window(window)),
+            // Something is there that zuis cannot read.
+            Seen::Other => return Err(unreadable()),
+            Seen::File(_) => {}
+        }
+        let source = Source {
+            files: at.files,
+            path: &path,
+        };
+        match self.indexes.transcript(&source, window).await {
+            Ok(transcript) => Ok(transcript),
+            Err(FilesError::NotFound) => Ok(parse_transcript("").window(window)),
+            Err(_) => Err(unreadable()),
+        }
     }
 
-    fn stamp(&self, at: Where, id: &str) -> Option<(u64, SystemTime)> {
-        self.files.stamp(at.config_dir?, at.home, id)
+    async fn stamp(&self, at: Where<'_>, id: &str) -> Option<Stamp> {
+        let path = files::transcript(at.files, at.config_dir?, at.home, id).await?;
+        match seen(at.files, &path).await {
+            Seen::File(stamp) => Some(stamp),
+            _ => None,
+        }
     }
 
-    fn current(&self, at: Where, log: Option<&str>, stored: Option<&str>) -> Option<String> {
+    async fn current(
+        &self,
+        at: Where<'_>,
+        log: Option<&str>,
+        stored: Option<&str>,
+    ) -> Option<String> {
         match reported_ids(log.unwrap_or_default()).pop() {
             Some(last) => Some(last),
             // No hook has spoken: follow what Claude Code notes about `/clear`.
-            None => self.cleared_to(at.config_dir?, at.home, stored?),
+            None => self.cleared_to(at, at.config_dir?, stored?).await,
         }
     }
 
     /// Claude Code writes a file only once something was said, and cannot
     /// resume one without it.
-    fn resumable(&self, at: Where, log: Option<&str>, stored: Option<&str>) -> Option<String> {
+    async fn resumable(
+        &self,
+        at: Where<'_>,
+        log: Option<&str>,
+        stored: Option<&str>,
+    ) -> Option<String> {
         let told = reported_ids(log.unwrap_or_default());
-        let mut ids = told.into_iter().rev().chain(stored.map(str::to_owned));
-        ids.find(|id| at.config_dir.is_none() || self.exists(at, id))
+        let ids = told.into_iter().rev().chain(stored.map(str::to_owned));
+        for id in ids {
+            if at.config_dir.is_none() || self.exists(at, &id).await {
+                return Some(id);
+            }
+        }
+        None
+    }
+}
+
+#[async_trait]
+impl SessionStore for Sessions {
+    async fn exists(&self, at: Where<'_>, id: &str) -> bool {
+        self.store.exists(at, id).await
+    }
+
+    async fn list(&self, at: Where<'_>) -> Vec<SessionSummary> {
+        self.store.list(at).await
+    }
+
+    async fn transcript(
+        &self,
+        at: Where<'_>,
+        id: &str,
+        window: Window,
+    ) -> Result<Transcript, CoreError> {
+        self.store.transcript(at, id, window).await
+    }
+
+    async fn stamp(&self, at: Where<'_>, id: &str) -> Option<(u64, SystemTime)> {
+        self.store.stamp(at, id).await
+    }
+
+    async fn current(
+        &self,
+        at: Where<'_>,
+        log: Option<&str>,
+        stored: Option<&str>,
+    ) -> Option<String> {
+        self.store.current(at, log, stored).await
+    }
+
+    async fn resumable(
+        &self,
+        at: Where<'_>,
+        log: Option<&str>,
+        stored: Option<&str>,
+    ) -> Option<String> {
+        self.store.resumable(at, log, stored).await
     }
 
     fn hook_log(&self) -> Option<&dyn HookLog> {
@@ -120,20 +272,18 @@ impl SessionStore for Store {
     }
 }
 
-impl HookLog for Store {
-    fn path(&self, label: &str) -> Option<PathBuf> {
-        self.files.log_path(label)
+#[async_trait]
+impl HookLog for Sessions {
+    async fn clear(&self, files: &dyn BotFiles, path: &Path) -> Result<(), FilesError> {
+        self.store.tails.forget(path);
+        files.clear_hook_log(path).await
     }
 
-    fn clear(&self, label: &str) -> std::io::Result<()> {
-        self.files.clear_log(label)
+    async fn read(&self, files: &dyn BotFiles, path: &Path) -> Option<String> {
+        self.store.tails.read(files, path).await
     }
 
-    fn read(&self, label: &str) -> Option<String> {
-        self.files.log(label)
-    }
-
-    fn remove(&self, label: &str) {
-        self.files.remove_log(label);
+    fn forget(&self, path: &Path) {
+        self.store.tails.forget(path);
     }
 }

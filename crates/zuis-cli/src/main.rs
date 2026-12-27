@@ -7,6 +7,7 @@ mod output;
 mod prompt;
 mod run;
 mod token;
+mod unix;
 
 use std::process::ExitCode;
 
@@ -41,6 +42,9 @@ pub enum Action {
         /// An empty or missing directory. The default is chosen by zuisd.
         #[arg(long)]
         home: Option<std::path::PathBuf>,
+        /// Where the bot runs. `local` is this machine, as you, with no sandbox.
+        #[arg(long, value_parser = ["local", "docker"], default_value = "local")]
+        runtime: String,
     },
     /// Start the agent of a bot.
     Start {

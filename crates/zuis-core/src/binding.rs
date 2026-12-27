@@ -36,6 +36,10 @@ pub struct Binding {
     /// The kind of agent the bot was made with.
     pub kind: KindName,
     pub agent: AgentBinding,
+    /// Where the bot runs; set at create and never changed.
+    pub runtime: crate::RuntimeName,
+    /// The name of the container and volume of a runtime that has them.
+    pub boxed: Option<String>,
     pub lifecycle: Lifecycle,
     /// Goes up by one on every successful start.
     pub epoch: u32,

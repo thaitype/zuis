@@ -105,6 +105,7 @@ open_enum! {
         Missing => "missing",
         Ambiguous => "ambiguous",
         Unavailable => "unavailable",
+        Gone => "gone",
     }
 }
 
@@ -358,6 +359,20 @@ pub struct BotInfo {
     /// The agent program, such as `claude-code`.
     pub kind: String,
     pub agent: AgentInfo,
+    /// Where the bot runs: `local` or `docker`.
+    pub runtime: String,
+    /// Whether the runtime keeps the agent from the rest of the machine.
+    pub sandboxed: bool,
+    /// Who the agent runs as.
+    pub run_as: RunAsInfo,
+    /// What the runtime keeps after a remove (the name of a docker volume), or
+    /// `null` when it keeps nothing.
+    #[schema(required)]
+    pub volume: Option<String>,
+    /// `volume` or `container`: what a bot whose reason is `gone` is missing.
+    /// `null` for any other bot.
+    #[schema(required)]
+    pub missing: Option<String>,
     pub status: BotStatus,
     /// The detail behind `status`.
     pub reason: StatusReason,
@@ -386,6 +401,57 @@ pub struct BotInfo {
     pub not_sent: Option<ApiError>,
 }
 
+/// Who an agent runs as, as its runtime knows it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RunAsInfo {
+    /// The user id, or `null` while it is not known.
+    #[schema(required)]
+    pub uid: Option<u32>,
+    /// Whether it is the user of zuisd, or `null` if that is not known.
+    #[schema(required)]
+    pub same_user: Option<bool>,
+    /// `none`, `userns-remap` or `rootless`: whether the agent's user is mapped
+    /// away from the users of the machine.
+    pub user_namespace: String,
+}
+
+/// A place where bots can run.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RuntimeInfo {
+    /// `local` or `docker`.
+    pub name: String,
+    pub sandboxed: bool,
+    pub run_as: RunAsInfo,
+    /// Whether a bot can be made or started there now.
+    pub available: bool,
+    /// Why not, when it is not available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RuntimeList {
+    pub items: Vec<RuntimeInfo>,
+}
+
+/// The answer to a remove that left something behind.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BotRemoved {
+    /// What was left, in words.
+    pub detail: String,
+    /// The volume of the bot, when the runtime has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<VolumeLeft>,
+}
+
+/// A volume after a remove.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct VolumeLeft {
+    pub name: String,
+    /// `true` when it is kept for the user, `false` when it was already gone.
+    pub kept: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct BotList {
     pub items: Vec<BotInfo>,
@@ -401,6 +467,10 @@ pub struct CreateBot {
     /// An absolute path. The default is under the data directory of zuisd.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<String>,
+    /// Where the bot runs: `local` (the default) or `docker`. A `home` can be
+    /// named only with `local`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]

@@ -33,6 +33,16 @@ const SCHEMA: &[Migration] = &[
         name: "logs",
         sql: include_str!("../schema/0003_logs.sql"),
     },
+    Migration {
+        version: 4,
+        name: "runtime",
+        sql: include_str!("../schema/0004_runtime.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "runner_tokens",
+        sql: include_str!("../schema/0005_runner_tokens.sql"),
+    },
 ];
 
 /// Opens the database of zuisd, making it if it is not there.

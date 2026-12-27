@@ -67,6 +67,7 @@ open_enum! {
         Missing => "missing",
         Ambiguous => "ambiguous",
         Unavailable => "unavailable",
+        Gone => "gone",
     } fallback Unknown
 }
 
@@ -90,7 +91,7 @@ impl StatusReason {
             Self::Ready => BotStatus::Idle,
             Self::Unknown | Self::Ambiguous | Self::Unavailable => BotStatus::Unknown,
             Self::Created => BotStatus::Created,
-            Self::Stopped | Self::NotRunning | Self::Missing => BotStatus::Stopped,
+            Self::Stopped | Self::NotRunning | Self::Missing | Self::Gone => BotStatus::Stopped,
         }
     }
 }

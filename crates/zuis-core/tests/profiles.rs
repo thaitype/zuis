@@ -50,10 +50,11 @@ async fn a_profile_is_not_removed_while_a_bot_is_made_from_it() {
         making,
         go_on: go_on.into(),
     };
-    let agent = TerminalAgent::new(vec![w.engine.clone()], kinds);
+    let runtimes = local_set(&w.engine, Arc::new(homes), Arc::new(Saved::everything())).0;
+    let agent = TerminalAgent::new(runtimes.clone(), kinds);
     let core = Arc::new(Core::new(
         w.registry.clone(),
-        Arc::new(homes),
+        runtimes,
         profiles.clone(),
         vec![Arc::new(agent)],
     ));
@@ -67,6 +68,7 @@ async fn a_profile_is_not_removed_while_a_bot_is_made_from_it() {
             bot: name("a"),
             profile: mine.clone(),
             home: None,
+            runtime: None,
         };
         {
             let context = context.clone();

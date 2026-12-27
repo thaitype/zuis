@@ -1981,7 +1981,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zuis-api"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "reqwest",
  "rustls",
@@ -1993,44 +1993,69 @@ dependencies = [
 ]
 
 [[package]]
-name = "zuis-claude"
-version = "0.6.0"
+name = "zuis-botfiles"
+version = "0.7.0"
 dependencies = [
+ "async-trait",
+ "libc",
+ "tempfile",
+ "tokio",
+ "zuis-core",
+]
+
+[[package]]
+name = "zuis-claude"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
+ "libc",
  "regex",
  "serde_json",
  "tempfile",
  "time",
+ "tokio",
  "uuid",
+ "zuis-botfiles",
  "zuis-core",
 ]
 
 [[package]]
 name = "zuis-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "axum",
+ "bytes",
  "clap",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "reqwest",
  "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "zuis-api",
+ "zuis-botfiles",
  "zuis-claude",
  "zuis-core",
+ "zuis-runner",
+ "zuis-runner-proto",
  "zuis-server",
 ]
 
 [[package]]
 name = "zuis-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "serde",
  "serde_json",
  "shlex 1.3.0",
+ "tempfile",
  "thiserror",
  "time",
  "tokio",
@@ -2040,22 +2065,48 @@ dependencies = [
 ]
 
 [[package]]
-name = "zuis-grok"
-version = "0.6.0"
+name = "zuis-docker"
+version = "0.7.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tower-service",
+ "uuid",
+ "zuis-claude",
+ "zuis-core",
+ "zuis-runner-proto",
+]
+
+[[package]]
+name = "zuis-grok"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "time",
+ "tokio",
  "uuid",
+ "zuis-botfiles",
  "zuis-core",
 ]
 
 [[package]]
 name = "zuis-herdr"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "libc",
@@ -2067,8 +2118,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "zuis-runner"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "zuis-botfiles",
+ "zuis-claude",
+ "zuis-core",
+ "zuis-docker",
+ "zuis-grok",
+ "zuis-herdr",
+ "zuis-runner-proto",
+ "zuis-server",
+]
+
+[[package]]
+name = "zuis-runner-proto"
+version = "0.7.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "time",
+ "zuis-core",
+]
+
+[[package]]
 name = "zuis-server"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2089,16 +2177,19 @@ dependencies = [
  "toml",
  "utoipa",
  "zuis-api",
+ "zuis-botfiles",
  "zuis-claude",
  "zuis-core",
+ "zuis-docker",
  "zuis-grok",
  "zuis-herdr",
+ "zuis-runner-proto",
  "zuis-store",
 ]
 
 [[package]]
 name = "zuis-store"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "rusqlite",

@@ -17,7 +17,8 @@ use crate::key::{Input, Key};
 use crate::name::{BotName, ProfileName};
 use crate::profile::ProfileSpec;
 use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
-use crate::registry::{BotRegistry, HomeMaker, ProfileStore};
+use crate::registry::{BotRegistry, ProfileStore};
+use crate::runtime::{NewBot, RuntimeFacts, RuntimeName, RuntimeSet};
 use crate::sendlog::{LogState, SendLog, SendRecord};
 use crate::status::{SendOutcome, SendResult, StatusReason};
 
@@ -37,7 +38,7 @@ type Locks = Mutex<HashMap<BotName, Arc<tokio::sync::Mutex<()>>>>;
 
 pub struct Core {
     registry: Arc<dyn BotRegistry>,
-    homes: Arc<dyn HomeMaker>,
+    runtimes: Arc<RuntimeSet>,
     profiles: Arc<dyn ProfileStore>,
     /// Read while a bot is made from a profile, written while one is removed:
     /// a bot not yet recorded would otherwise not count as using it.
@@ -53,13 +54,13 @@ pub struct Core {
 impl Core {
     pub fn new(
         registry: Arc<dyn BotRegistry>,
-        homes: Arc<dyn HomeMaker>,
+        runtimes: Arc<RuntimeSet>,
         profiles: Arc<dyn ProfileStore>,
         providers: Vec<Arc<dyn AgentProvider>>,
     ) -> Self {
         Self {
             registry,
-            homes,
+            runtimes,
             profiles,
             profile_use: tokio::sync::RwLock::new(()),
             providers,
@@ -89,7 +90,12 @@ impl Core {
         command: Command,
     ) -> Result<CommandOutput, CoreError> {
         match command {
-            Command::CreateBot { bot, profile, home } => self.create(bot, profile, home).await,
+            Command::CreateBot {
+                bot,
+                profile,
+                home,
+                runtime,
+            } => self.create(bot, profile, home, runtime).await,
             Command::StartBot {
                 bot,
                 mode,
@@ -111,7 +117,7 @@ impl Core {
             Command::ResizeBot { bot, size } => self.resize(bot, size).await,
             Command::PeekBot { bot, screen } => self.peek(bot, screen).await,
             Command::GetBot { bot } => {
-                let binding = self.followed(self.record(&bot)?)?;
+                let binding = self.followed(self.record(&bot)?).await?;
                 Ok(CommandOutput::Bot(self.view(binding).await?))
             }
             Command::ListBots {
@@ -120,18 +126,18 @@ impl Core {
                 limit,
             } => self.list(query, after, limit).await,
             Command::GetTranscript { bot, window } => {
-                let binding = self.followed(self.record(&bot)?)?;
+                let binding = self.followed(self.record(&bot)?).await?;
                 let provider = self.provider(&binding)?;
                 let transcript = provider.transcript(&binding, window).await?;
                 Ok(CommandOutput::Transcript(transcript))
             }
             Command::StampTranscript { bot } => {
-                let binding = self.followed(self.record(&bot)?)?;
+                let binding = self.followed(self.record(&bot)?).await?;
                 let stamp = self.provider(&binding)?.transcript_stamp(&binding).await?;
                 Ok(CommandOutput::TranscriptStamp(stamp))
             }
             Command::ListSessions { bot } => {
-                let binding = self.followed(self.record(&bot)?)?;
+                let binding = self.followed(self.record(&bot)?).await?;
                 let sessions = self.provider(&binding)?.sessions(&binding).await?;
                 Ok(CommandOutput::Sessions(sessions))
             }
@@ -141,6 +147,7 @@ impl Core {
                 Ok(CommandOutput::Teams(stored))
             }
             Command::ListProfiles => Ok(CommandOutput::Profiles(self.profiles.list())),
+            Command::ListRuntimes => Ok(CommandOutput::Runtimes(self.runtimes.facts())),
             Command::CreateProfile { profile, spec } => self.create_profile(&profile, spec),
             Command::RemoveProfile { profile } => self.remove_profile(&profile).await,
         }
@@ -187,11 +194,11 @@ impl Core {
     }
 
     /// Keeps the record up with the agent. The caller holds the bot's lock.
-    fn refresh(&self, mut binding: Binding) -> Result<Binding, CoreError> {
+    async fn refresh(&self, mut binding: Binding) -> Result<Binding, CoreError> {
         if binding.lifecycle == Lifecycle::Created {
             return Ok(binding);
         }
-        if let Some(agent) = self.provider(&binding)?.follow(&binding) {
+        if let Some(agent) = self.provider(&binding)?.follow(&binding).await {
             binding.agent = agent;
             self.registry.save(&binding)?;
         }
@@ -211,13 +218,13 @@ impl Core {
 
     /// The same for a read, which must not wait: while something else works on
     /// the bot, the answer is followed but not stored.
-    fn followed(&self, mut binding: Binding) -> Result<Binding, CoreError> {
+    async fn followed(&self, mut binding: Binding) -> Result<Binding, CoreError> {
         match self.try_lock(&binding.bot) {
             // Read again: it may have changed before the lock was taken.
-            Some(_guard) => self.refresh(self.record(&binding.bot)?),
+            Some(_guard) => self.refresh(self.record(&binding.bot)?).await,
             None => {
                 if binding.lifecycle != Lifecycle::Created
-                    && let Some(agent) = self.provider(&binding)?.follow(&binding)
+                    && let Some(agent) = self.provider(&binding)?.follow(&binding).await
                 {
                     binding.agent = agent;
                 }
@@ -230,19 +237,52 @@ impl Core {
         self.bot_lock(bot).try_lock_owned().ok()
     }
 
+    /// What a gone bot is missing: asked only when its reason is `gone`.
+    async fn missing(&self, binding: &Binding, reason: StatusReason) -> Option<crate::Missing> {
+        if reason != StatusReason::Gone {
+            return None;
+        }
+        self.provider(binding).ok()?.runtime_gone(binding).await
+    }
+
+    /// What the runtime keeps of the bot after a remove.
+    fn kept_name(&self, binding: &Binding) -> Option<String> {
+        self.provider(binding).ok()?.kept_name(binding)
+    }
+
+    /// What the runtime of a bot says of itself.
+    fn facts(&self, runtime: &RuntimeName) -> RuntimeFacts {
+        self.runtimes
+            .get(runtime)
+            .map_or_else(|| RuntimeFacts::unknown(runtime.clone()), |r| r.facts())
+    }
+
     async fn view(&self, binding: Binding) -> Result<BotView, CoreError> {
         let reason = match binding.lifecycle {
+            // A bot whose container or volume was removed outside zuis is `gone`, started or not.
+            Lifecycle::Created | Lifecycle::Stopped
+                if self
+                    .provider(&binding)?
+                    .runtime_gone(&binding)
+                    .await
+                    .is_some() =>
+            {
+                StatusReason::Gone
+            }
             Lifecycle::Created => StatusReason::Created,
             Lifecycle::Stopped => StatusReason::Stopped,
             Lifecycle::Started => self.provider(&binding)?.reason(&binding).await,
         };
-        let written = self
-            .provider(&binding)
-            .ok()
-            .and_then(|p| p.last_write(&binding));
+        let written = match self.provider(&binding) {
+            Ok(provider) => provider.last_write(&binding).await,
+            Err(_) => None,
+        };
         // `None` sorts below every time.
         let last_active_at = binding.last_active_at.max(written);
         Ok(BotView {
+            runtime: self.facts(&binding.runtime),
+            volume: self.kept_name(&binding),
+            missing: self.missing(&binding, reason).await,
             binding,
             reason,
             last_active_at,
@@ -261,8 +301,20 @@ impl Core {
         bot: BotName,
         profile: ProfileName,
         home: Option<PathBuf>,
+        runtime: Option<RuntimeName>,
     ) -> Result<CommandOutput, CoreError> {
         let _guard = self.lock(&bot).await?;
+        let runtime_name = runtime.unwrap_or_default();
+        let runtime = self.runtimes.get(&runtime_name).ok_or_else(|| {
+            let names: Vec<String> = self.runtimes.iter().map(|r| r.name().to_string()).collect();
+            CoreError::new(
+                ErrorCode::RuntimeUnknown,
+                format!(
+                    "no runtime {runtime_name}; the runtimes are {}",
+                    names.join(", ")
+                ),
+            )
+        })?;
         if self.registry.get(&bot).is_some() {
             return Err(CoreError::new(
                 ErrorCode::BotExists,
@@ -273,29 +325,49 @@ impl Core {
         let profile = self.profiles.get(&profile).ok_or_else(|| {
             CoreError::new(ErrorCode::ProfileUnknown, format!("no profile {profile}"))
         })?;
+        for provider in &self.providers {
+            provider.check_profile(&profile, &runtime_name)?;
+        }
         let new = self
             .providers
             .iter()
-            .find_map(|p| p.bind(&bot, &profile))
+            .find_map(|p| p.bind(&bot, &profile, &runtime_name))
             .ok_or_else(|| {
                 CoreError::new(
                     ErrorCode::ProfileUnknownKind,
                     format!("unknown kind {}", profile.kind.0),
                 )
             })?;
-        let home = self.homes.create(&bot, home, &new.instruction_file)?;
+        let made = runtime
+            .provision(&NewBot {
+                bot: &bot,
+                home,
+                label: match &new.agent {
+                    crate::binding::AgentBinding::Terminal(t) => Some(&t.label),
+                },
+                instruction_file: &new.instruction_file,
+            })
+            .await?;
         let binding = Binding {
             bot,
             profile: profile.name.clone(),
             kind: profile.kind.clone(),
-            home,
+            home: made.home,
             agent: new.agent,
+            runtime: runtime_name,
+            boxed: made.boxed,
             lifecycle: Lifecycle::Created,
             epoch: 0,
             created_at: crate::Timestamp::now_utc(),
             last_active_at: None,
         };
-        self.registry.save(&binding)?;
+        if let Err(e) = self.registry.save(&binding) {
+            // What the runtime made for the bot goes again, such as a volume.
+            if let Ok(provider) = self.provider(&binding) {
+                provider.forget(&binding).await;
+            }
+            return Err(e);
+        }
         Ok(CommandOutput::Bot(self.view(binding).await?))
     }
 
@@ -327,13 +399,15 @@ impl Core {
         let _starting = Starting::claim(&self.starting, &bot)?;
         let _guard = self.lock(&bot).await?;
         // Before the start empties what the last run reported.
-        let binding = self.refresh(self.record(&bot)?)?;
+        let binding = self.refresh(self.record(&bot)?).await?;
         let provider = self.provider(&binding)?;
         if binding.lifecycle == Lifecycle::Started {
             match provider.reason(&binding).await {
                 // An engine that is gone took its agents with it, and the
                 // start may bring it back. The provider looks again then.
                 StatusReason::NotRunning | StatusReason::Missing | StatusReason::Unavailable => {}
+                // The runtime says what is missing, as it does for a bot that was not started.
+                StatusReason::Gone => {}
                 StatusReason::Ambiguous => return Err(ambiguous(&bot)),
                 _ => return Err(running(&bot)),
             }
@@ -387,6 +461,9 @@ impl Core {
                 let Some(text) = message else {
                     let last_active_at = binding.last_active_at;
                     return Ok(CommandOutput::Bot(BotView {
+                        runtime: self.facts(&binding.runtime),
+                        volume: self.kept_name(&binding),
+                        missing: self.missing(&binding, reason).await,
                         binding,
                         reason,
                         last_active_at,
@@ -400,6 +477,9 @@ impl Core {
                 }
                 let last_active_at = binding.last_active_at;
                 let bot = BotView {
+                    runtime: self.facts(&binding.runtime),
+                    volume: self.kept_name(&binding),
+                    missing: self.missing(&binding, reason).await,
                     binding,
                     reason,
                     last_active_at,
@@ -424,7 +504,7 @@ impl Core {
 
     async fn stop(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
         let _guard = self.lock(&bot).await?;
-        let mut binding = self.refresh(self.record(&bot)?)?;
+        let mut binding = self.refresh(self.record(&bot)?).await?;
         if binding.lifecycle == Lifecycle::Started {
             binding = self.asked(binding, None).await?;
         }
@@ -457,7 +537,7 @@ impl Core {
         let binding = self.record(&bot)?;
         if binding.lifecycle != Lifecycle::Stopped {
             match self.provider(&binding)?.reason(&binding).await {
-                StatusReason::NotRunning | StatusReason::Missing => {}
+                StatusReason::NotRunning | StatusReason::Missing | StatusReason::Gone => {}
                 StatusReason::Ambiguous => return Err(ambiguous(&bot)),
                 // Removing now could leave an agent nobody knows about.
                 StatusReason::Unavailable if binding.lifecycle == Lifecycle::Started => {
@@ -472,8 +552,8 @@ impl Core {
             return Err(CoreError::new(ErrorCode::EngineFailed, detail));
         }
         self.registry.remove(&bot)?;
-        self.provider(&binding)?.forget(&binding);
-        Ok(CommandOutput::Removed)
+        let note = self.provider(&binding)?.forget(&binding).await;
+        Ok(CommandOutput::Removed { left: note })
     }
 
     async fn interrupt(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
@@ -719,7 +799,7 @@ impl Core {
         };
         let mut items = Vec::with_capacity(page.len());
         for binding in page {
-            items.push(self.view(self.followed(binding)?).await?);
+            items.push(self.view(self.followed(binding).await?).await?);
         }
         Ok(CommandOutput::Bots { items, next })
     }

@@ -21,4 +21,8 @@ its name, that messages come through zuis, and that a message that starts with
 The agent is also given a longer text at each start of Claude Code, and at the start of a new conversation of Grok (`CLI-4`). The instruction file stays the same, for
 a kind that is not given it.
 
+A `docker` bot's home is `~/.zuis/node/bots/<name>` in its container, on its volume (`DOCKER-1`).
+Create cannot name it (`invalid_request`). The runner makes it at the bot's first start, with the same
+code and the same files as zuisd uses on its own disk.
+
 zuis makes no commit and never deletes a home.
