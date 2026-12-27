@@ -17,12 +17,14 @@ use zuis_claude::{ClaudeCode, slug};
 use zuis_core::terminal::{
     EngineKind, Host, KindTable, StateHint, TerminalAgent, builtin_profiles,
 };
-use zuis_core::{Core, ErrorCode};
+use zuis_core::{BotName, Core, ErrorCode};
+use zuis_runner_proto::calls::SendReq;
 use zuis_server::auth::{Auth, start_local};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, Ui, router, status_of};
 use zuis_server::logs::Logs;
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
+use zuis_server::runner::RunnerSends;
 use zuis_store::{Db, SqliteDb, Stmt};
 
 struct Server {
@@ -352,6 +354,35 @@ async fn a_token_of_a_runner_is_refused_on_the_api() {
         .raw(Method::GET, "/v1/bots", &[("authorization", &own)], "")
         .await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_send_of_a_runner_to_a_name_that_is_not_one_is_refused() {
+    let s = serve().await;
+    for name in ["alice", "bob"] {
+        s.create(name).await;
+        s.start(name).await;
+    }
+    let from = BotName::new("alice").expect("name");
+    let send = |to: &str| {
+        let request = SendReq {
+            to: to.into(),
+            text: "hello".into(),
+        };
+        RunnerSends::send(&*s.app, &from, request)
+    };
+    for to in ["..", "A", "a/b"] {
+        let answer = send(to).await;
+        assert_eq!(answer.status, 400, "{to}: {}", answer.body);
+        assert_eq!(answer.body["error"]["code"], "invalid_request", "{to}");
+        assert!(s.engine.script().submitted.is_empty(), "{to} was typed");
+        assert_eq!(s.logs("").await["entries"], json!([]), "{to} has a row");
+    }
+    // A good name is sent, so the refusals above are about the name.
+    let answer = send("bob").await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(s.engine.script().submitted.len(), 1);
+    assert_eq!(s.logs("").await["entries"].as_array().expect("e").len(), 1);
 }
 
 #[test]

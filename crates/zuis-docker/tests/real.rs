@@ -230,6 +230,83 @@ async fn a_fresh_volume_finds_the_agent_on_the_path_at_its_first_start() {
 }
 
 #[tokio::test]
+async fn a_real_container_has_no_capabilities_and_no_new_privileges() {
+    if !on() {
+        return;
+    }
+    let r = real(&image_var("ZUIS_TEST_IMAGE")).await;
+    r.start().await.expect("start");
+    // The first process of the container, and a process of an exec.
+    for file in ["/proc/1/status", "/proc/self/status"] {
+        let (ok, status) = r.sh(&format!("cat {file}"));
+        assert!(ok, "{status}");
+        let field = |name: &str| -> Vec<&str> {
+            status
+                .lines()
+                .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
+                .unwrap_or_else(|| panic!("no {name} in {file}: {status}"))
+                .split_whitespace()
+                .collect()
+        };
+        for set in ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"] {
+            assert_eq!(field(set), ["0000000000000000"], "{set} of {file}");
+        }
+        assert_eq!(field("NoNewPrivs"), ["1"], "{file}");
+        // Real, effective, saved and file system uid.
+        let uid = field("Uid");
+        assert_eq!(uid.len(), 4, "{file}");
+        assert!(uid.iter().all(|u| *u != "0"), "{uid:?} of {file}");
+    }
+}
+
+/// Run in the container with a port of the node. It says what a connection to
+/// that port of its own loopback gets, after the same probe has reached a
+/// listener of its own. Anything but a connection or a refusal is an error.
+const LOOPBACK_PROBE: &str = r#"
+import socket, sys
+
+def probe(port):
+    s = socket.socket()
+    s.settimeout(5)
+    try:
+        s.connect(("127.0.0.1", port))
+        return "reached"
+    except ConnectionRefusedError:
+        return "refused"
+    finally:
+        s.close()
+
+own = socket.socket()
+own.bind(("127.0.0.1", 0))
+own.listen()
+print("own", probe(own.getsockname()[1]))
+print("node", probe(int(sys.argv[1])))
+"#;
+
+#[tokio::test]
+async fn the_loopback_of_the_node_cannot_be_reached_from_a_container() {
+    if !on() {
+        return;
+    }
+    let node = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = node.local_addr().expect("address").port();
+    std::net::TcpStream::connect(("127.0.0.1", port)).expect("the listener is up");
+    let r = real(&image_var("ZUIS_TEST_IMAGE")).await;
+    r.start().await.expect("start");
+
+    let (ok, out) = docker(&[
+        "exec",
+        &r.boxed,
+        "python3",
+        "-c",
+        LOOPBACK_PROBE,
+        &port.to_string(),
+    ]);
+    assert!(ok, "the probe ran: {out}");
+    assert_eq!(out, "own reached\nnode refused\n");
+}
+
+#[tokio::test]
 async fn an_image_without_the_agent_is_named_in_the_error() {
     if !on() {
         return;

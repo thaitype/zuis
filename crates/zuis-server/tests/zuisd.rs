@@ -131,6 +131,25 @@ fn refused_with(dir: &tempfile::TempDir, args: &[&str], env: &[(&str, &str)]) ->
     }
 }
 
+/// Read from `--help`, so that no port is bound.
+#[test]
+fn zuisd_listens_on_loopback_by_default() {
+    let out = Command::new(env!("CARGO_BIN_EXE_zuisd"))
+        .arg("--help")
+        .env_clear()
+        .output()
+        .expect("zuisd");
+    assert!(out.status.success());
+    let help = String::from_utf8(out.stdout).expect("utf8");
+    let (_, listen) = help.split_once("--listen ").expect("--listen");
+    // Up to the next option, so that another option's default is not taken.
+    let listen = listen.split("\n      --").next().expect("text");
+    let (_, default) = listen.split_once("[default: ").expect("a default");
+    let (default, _) = default.split_once(']').expect("]");
+    let address: std::net::SocketAddr = default.parse().expect("an address");
+    assert!(address.ip().is_loopback(), "{address}");
+}
+
 #[test]
 fn t10_there_is_no_flag_to_listen_without_auth() {
     let dir = tempfile::tempdir().expect("dir");
