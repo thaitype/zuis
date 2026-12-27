@@ -24,15 +24,16 @@ import { EmptyBots } from '@/components/EmptyBots'
 import { buildItems } from '@/lib/teams'
 import { cn } from '@/lib/utils'
 
-/** What the list shows under each name. */
+/** What the list shows under each name: the profile of the bot, and where it runs. */
 interface Lines {
   profile: boolean
   runtime: boolean
 }
 
 function BotRow({ bot, lines, nested = false }: { bot: BotInfo; lines: Lines; nested?: boolean }) {
-  const under = [lines.profile && agentLabel(bot.kind), lines.runtime && <RuntimeMark key="runtime" bot={bot} />].filter(Boolean)
-  // What the lines would say stays in the tooltip, so that a short list loses nothing.
+  const under = [lines.profile && bot.profile, lines.runtime && <RuntimeMark key="runtime" bot={bot} />].filter(Boolean)
+  // What the lines would say stays in the tooltip, so that a short list loses nothing; the kind of
+  // agent is there too, and in the details.
   const title = [bot.status, bot.reason !== bot.status && bot.reason, agentLabel(bot.kind), runtimeWords(bot)].filter(Boolean).join(' · ')
   return (
     <NavLink

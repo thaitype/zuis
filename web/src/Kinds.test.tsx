@@ -46,8 +46,12 @@ describe('the kind of a bot', () => {
   it('is named in its row of the list, and in its details', async () => {
     localStorage.setItem('zuis-bots-show-profile', '1')
     open('/bots/scout')
-    await waitFor(async () => expect((await row('scout')).textContent).toContain('Grok'))
-    expect((await row('docs-bot')).textContent).toContain('Claude Code')
+    // The line under the name is the profile; the kind of agent is in the tooltip and the details.
+    await waitFor(async () => expect((await row('scout')).textContent).toContain('grok'))
+    expect((await row('scout')).textContent).not.toContain('Grok')
+    expect((await row('scout')).title).toContain('Grok')
+    expect((await row('docs-bot')).textContent).toContain('claude')
+    expect((await row('docs-bot')).title).toContain('Claude Code')
     fireEvent.keyDown(screen.getByRole('button', { name: 'Bot menu' }), { key: 'Enter' })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Details' }))
     expect(within(screen.getByRole('dialog')).getByText('grok · Grok')).toBeTruthy()
@@ -62,7 +66,8 @@ describe('the kind of a bot', () => {
     fireEvent.change(within(dialog).getByLabelText(/^Profile/), { target: { value: 'grok' } })
     fireEvent.change(within(dialog).getByPlaceholderText('e.g. reviewer'), { target: { value: 'fresh' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
-    await waitFor(async () => expect((await row('fresh')).textContent).toContain('Grok'))
+    await waitFor(async () => expect((await row('fresh')).textContent).toContain('grok'))
+    expect((await row('fresh')).title).toContain('Grok')
   })
 
   it('can be picked for a new profile', async () => {

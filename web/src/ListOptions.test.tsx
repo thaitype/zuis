@@ -4,6 +4,8 @@ import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createApi, EVERYTHING } from '@/api/client'
 import { ApiContext } from '@/api/context'
+import type { BotInfo } from '@/api/types'
+import { makeBot } from '@/mock/fixtures'
 import { createMock } from '@/mock/server'
 import { App } from './App'
 
@@ -18,9 +20,9 @@ beforeEach(() => {
   }
 })
 
-function open() {
+function open(bots?: BotInfo[]) {
   return render(
-    <ApiContext.Provider value={createApi(createMock({ delay: 0 }).fetch, 'http://zuis.test', EVERYTHING)}>
+    <ApiContext.Provider value={createApi(createMock({ delay: 0, bots }).fetch, 'http://zuis.test', EVERYTHING)}>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MemoryRouter initialEntries={['/bots']}>
           <App />
@@ -56,27 +58,39 @@ describe('the options of the bot list', () => {
     expect(item('Show profile').getAttribute('aria-checked')).toBe('false')
     expect(item('Show runtime').getAttribute('aria-checked')).toBe('false')
     const docs = await row('docs-bot')
-    expect(docs.textContent).not.toContain('Claude Code')
+    expect(docs.textContent).not.toContain('claude')
     expect(within(docs).queryByTestId('runtime-mark')).toBeNull()
   })
 
-  it('show the kind of agent under each name when asked, remember it, and keep the menu open', async () => {
-    const view = open()
+  it('show the profile under each name when asked, remember it, and keep the menu open', async () => {
+    const bots = [makeBot('worker', 'idle', 'ready', { profile: 'claude-work' }), makeBot('sandboxed', 'idle', 'ready', { profile: 'claude-work', runtime: 'docker', sandboxed: true })]
+    const view = open(bots)
     const item = await options()
     fireEvent.click(item('Show profile'))
-    await waitFor(async () => expect((await row('scout')).textContent).toContain('Grok'))
+    // Only the profile: its name, and nothing of the runtime.
+    await waitFor(async () => expect((await row('worker')).textContent).toContain('claude-work'))
     expect(localStorage.getItem('zuis-bots-show-profile')).toBe('1')
+    expect((await row('worker')).textContent).not.toContain('local')
+    expect((await row('worker')).textContent).not.toContain('Claude Code')
     // The menu stays, so a second switch can be flipped.
     fireEvent.click(item('Show runtime'))
-    await waitFor(async () => expect(within(await row('sandbox-bot')).getByTestId('runtime-mark').textContent).toBe('docker'))
-    expect(within(await row('docs-bot')).getByTestId('runtime-mark').textContent).toBe('local')
+    await waitFor(async () => expect(within(await row('sandboxed')).getByTestId('runtime-mark').textContent).toBe('docker'))
     expect(localStorage.getItem('zuis-bots-show-runtime')).toBe('1')
+    expect((await row('sandboxed')).textContent).toMatch(/claude-work\s*·\s*docker/)
     expect(screen.queryByRole('menu', { name: 'List options' })).not.toBeNull()
     view.unmount()
     // Another visit: the choice is still there.
-    open()
-    expect((await row('scout')).textContent).toContain('Grok')
-    expect(within(await row('sandbox-bot')).getByTestId('runtime-mark').getAttribute('title')).toBe('docker · sandboxed')
+    open(bots)
+    expect((await row('worker')).textContent).toContain('claude-work')
+    expect(within(await row('sandboxed')).getByTestId('runtime-mark').getAttribute('title')).toBe('docker · sandboxed')
+  })
+
+  it('show only the runtime when only that is on', async () => {
+    open([makeBot('worker', 'idle', 'ready', { profile: 'claude-work' })])
+    const item = await options()
+    fireEvent.click(item('Show runtime'))
+    await waitFor(async () => expect(within(await row('worker')).getByTestId('runtime-mark').textContent).toBe('local'))
+    expect((await row('worker')).textContent).not.toContain('claude-work')
   })
 
   it('keep the old key for the grouping, and an ungrouped list', async () => {
