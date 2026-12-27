@@ -911,7 +911,17 @@ async fn a_grok_key_is_handed_in_but_does_not_seed_claude() {
             "/run/secrets/xai-api-key".to_owned()
         )]
     );
-    assert!(env.set.is_empty());
+    // Not zuisd's host values: the bot's own `zuis` reaches the runner's socket.
+    assert_eq!(
+        env.set,
+        [
+            (
+                "ZUIS_URL".to_owned(),
+                "unix:/run/zuis/runner.sock".to_owned()
+            ),
+            ("ZUIS_HOME".to_owned(), "/home/zuis/.zuis".to_owned()),
+        ]
+    );
 }
 
 #[tokio::test]

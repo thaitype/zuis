@@ -33,15 +33,22 @@ struct Setup {
 }
 
 async fn setup() -> Setup {
+    setup_with(Vec::new()).await
+}
+
+/// The same, with the defaults zuisd gives every bot (`ZUIS_URL`, `ZUIS_HOME`).
+async fn setup_with(defaults: Vec<(String, String)>) -> Setup {
     let mut w = world();
     let files = Arc::new(Saved::default());
     let kinds = kinds();
     let profiles = builtin_profiles(&kinds).expect("profiles");
     let (runtimes, local) = w.runtimes_saved(files.clone());
-    let agent = TerminalAgent::new(runtimes.clone(), kinds).with_host(Host {
-        user_home: "/srv/u".into(),
-        env: Vec::new(),
-    });
+    let agent = TerminalAgent::new(runtimes.clone(), kinds)
+        .with_host(Host {
+            user_home: "/srv/u".into(),
+            env: Vec::new(),
+        })
+        .with_defaults(defaults);
     w.core = Core::new(
         w.registry.clone(),
         runtimes,
@@ -387,6 +394,32 @@ async fn a_runtime_sets_the_environment_and_hands_credentials_in_as_files() {
             .map(|p| p.to_string()),
         Some("claude".to_owned())
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_runtime_sets_replaces_the_defaults_of_zuisd_in_the_typed_line() {
+    let s = setup_with(vec![
+        ("ZUIS_URL".into(), "http://127.0.0.1:7430".into()),
+        ("ZUIS_HOME".into(), "/srv/zuis".into()),
+    ])
+    .await;
+    *s.local.agent_env.lock().expect("lock") = zuis_core::AgentEnv {
+        set: vec![
+            ("ZUIS_URL".into(), "unix:/in/the/box.sock".into()),
+            ("ZUIS_HOME".into(), "/in/the/box".into()),
+        ],
+        from_files: Vec::new(),
+    };
+    s.start(StartMode::Fresh).await.expect("start");
+    let env = s.w.engine.script().specs.last().expect("spec").env.clone();
+    for (key, value) in [
+        ("ZUIS_URL", "unix:/in/the/box.sock"),
+        ("ZUIS_HOME", "/in/the/box"),
+    ] {
+        let all: Vec<_> = env.iter().filter(|(k, _)| k == key).collect();
+        assert_eq!(all.len(), 1, "{key} once: {env:?}");
+        assert_eq!(all[0].1, value);
+    }
 }
 
 #[tokio::test(start_paused = true)]

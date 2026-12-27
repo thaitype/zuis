@@ -492,8 +492,19 @@ impl Runtime for DockerRuntime {
             .secrets
             .resolve(profile.as_str(), &bot.label.0)
             .map_err(secrets_error)?;
+        // The bot's `zuis` is in the container: it reaches the runner's socket, and its home is
+        // the volume's. zuisd's own values (a host address and path) mean nothing there.
         Ok(AgentEnv {
-            set: Vec::new(),
+            set: vec![
+                (
+                    zuis_runner_proto::paths::URL_VAR.to_owned(),
+                    zuis_runner_proto::paths::runner_url_in_runtime(),
+                ),
+                (
+                    zuis_runner_proto::paths::HOME_VAR.to_owned(),
+                    crate::spec::zuis_home(),
+                ),
+            ],
             from_files: creds
                 .iter()
                 .map(|c| {

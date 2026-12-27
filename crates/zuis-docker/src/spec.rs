@@ -9,6 +9,11 @@ use zuis_runner_proto::paths;
 
 /// Where the volume is mounted: the home of the container's user.
 pub const HOME: &str = "/home/zuis";
+
+/// The zuis home inside the container (`ZUIS_HOME`): on the volume, under the user's home.
+pub fn zuis_home() -> String {
+    format!("{HOME}/.zuis")
+}
 /// The folder of zuisd's runner socket, mounted from the node (the folder, not the socket
 /// file: zuisd makes its socket again at each start, and a mounted file would go stale).
 pub use zuis_runner_proto::paths::NODE_MOUNT as NODE_DIR;
@@ -104,7 +109,7 @@ pub fn container_spec(plan: &Plan<'_>) -> Result<Value, SpecError> {
             format!("{}={}", paths::NODE_URL_VAR, paths::node_url_in_runtime()),
             format!("{}={TOKENS_DIR}/{}", paths::TOKEN_FILE_VAR, plan.token_file),
             format!("ZUIS_BOT={}", plan.bot),
-            format!("ZUIS_HOME={HOME}/.zuis"),
+            format!("{}={}", paths::HOME_VAR, zuis_home()),
         ],
         "HostConfig": host,
     }))

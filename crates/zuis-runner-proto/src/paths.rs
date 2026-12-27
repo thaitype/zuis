@@ -23,6 +23,11 @@ pub const RUNTIME_DIR: &str = "/run/zuis";
 /// `zuis` in `ZUIS_URL` as `unix:/run/zuis/runner.sock`.
 pub const RUNNER_SOCKET: &str = "/run/zuis/runner.sock";
 
+/// What `ZUIS_URL` is for the bot's `zuis` inside a runtime: the runner's socket.
+pub fn runner_url_in_runtime() -> String {
+    format!("unix:{RUNNER_SOCKET}")
+}
+
 /// The route on the node's socket that a runner connects to, as a WebSocket.
 pub const RUNNER_ROUTE: &str = "/v1/runner";
 
@@ -31,6 +36,8 @@ pub const RUNNER_ROUTE: &str = "/v1/runner";
 pub const BOT_VAR: &str = "ZUIS_BOT";
 pub const NODE_URL_VAR: &str = "ZUIS_NODE_URL";
 pub const TOKEN_FILE_VAR: &str = "ZUIS_TOKEN_FILE";
+/// What the bot's `zuis` reads the address from.
+pub const URL_VAR: &str = "ZUIS_URL";
 /// The zuis home in the runtime, such as `/home/zuis/.zuis`: the volume.
 pub const HOME_VAR: &str = "ZUIS_HOME";
 /// Optional, for tests: where the runtime folder is. The default is
