@@ -6,13 +6,13 @@
     "last": 2
   },
   "spec-claude": {
-    "last": 3
+    "last": 4
   },
   "spec-cli": {
     "last": 4
   },
   "spec-core": {
-    "last": 13
+    "last": 16
   },
   "spec-docker": {
     "last": 5
@@ -21,12 +21,12 @@
     "last": 1
   },
   "spec-grok": {
-    "last": 2
+    "last": 3
   },
   "spec-herdr": {
     "last": 3
   },
   "spec-server": {
-    "last": 10
+    "last": 11
   }
 }
