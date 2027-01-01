@@ -300,6 +300,7 @@ async fn the_state_of_a_row_is_not_checked_by_the_table() {
         text: "hi".into(),
         state: "from-the-future".into(),
         error: None,
+        mode: None,
     };
     zuis_store::logs::insert(&db, &row).await.expect("no CHECK");
 }

@@ -79,6 +79,11 @@ impl App {
         self
     }
 
+    /// Before the first request: see [`Core::start_queue`].
+    pub async fn start_queue(&self) -> Result<(), CoreError> {
+        self.core.start_queue().await
+    }
+
     /// Runs a command in a task of its own, so a client that goes away cannot
     /// cut it off half done. A start would otherwise lose its new session id.
     async fn execute(&self, command: Command) -> Result<CommandOutput, CoreError> {
@@ -138,6 +143,7 @@ impl crate::runner::RunnerSends for App {
             bot: to,
             text: request.text,
             from_bot: Some(from.clone()),
+            mode: None,
         };
         let caller = Caller::Client {
             via: "runner".into(),

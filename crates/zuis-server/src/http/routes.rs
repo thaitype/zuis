@@ -12,7 +12,7 @@ use time::format_description::well_known::Rfc3339;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use zuis_api::*;
 use zuis_core::{
-    AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Input, Key,
+    AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Input, Key, Mode,
     PaneSize, ProfileEdit, ProfileName, ProfileSpec, RuntimeName, ScreenRequest, SessionId,
     StartMode, Timestamp,
 };
@@ -194,6 +194,7 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         last_active_at: view.last_active_at.map(time).transpose()?,
         machine: machine(),
         agent_session,
+        cancelled: (view.cancelled > 0).then_some(view.cancelled),
         detail,
         sent: None,
         not_sent: None,
@@ -504,6 +505,18 @@ pub(super) fn send_result(sent: zuis_core::SendResult) -> Result<SendResult, Fai
         removed_chars: sent.removed_chars,
         at: time(sent.at)?,
         detail: sent.detail,
+        mode: Some(sent.mode.as_str().to_owned()),
+        queue_id: sent.queued.as_ref().map(|q| q.id),
+        position: sent.queued.as_ref().map(|q| q.position),
+        reason: sent
+            .queued
+            .as_ref()
+            .map(|q| zuis_api::StatusReason::from_wire(q.reason.as_str())),
+        waiting_for: sent
+            .queued
+            .as_ref()
+            .and_then(|q| q.waiting_for)
+            .map(|w| w.as_str().to_owned()),
     })
 }
 
@@ -553,10 +566,19 @@ async fn send(
     Body(body): Body<SendMessage>,
 ) -> Answer<SendResult> {
     super::audit::note_size(body.text.len());
+    let mode = body
+        .mode
+        .map(|word| {
+            Mode::parse(&word).ok_or_else(|| {
+                CoreError::new(ErrorCode::InvalidRequest, "mode is queue, steer or now")
+            })
+        })
+        .transpose()?;
     let command = Command::SendMessage {
         bot,
         text: body.text,
         from_bot: from_bot(body.from_bot)?,
+        mode,
     };
     match app.execute(command).await? {
         CommandOutput::Sent(sent) => send_result(sent).map(Json),

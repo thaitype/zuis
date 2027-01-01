@@ -12,7 +12,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use zuis_claude::ClaudeCode;
 use zuis_core::terminal::{Host, KindTable, TerminalAgent, TerminalEngine};
-use zuis_core::{BotRegistry, Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP, RuntimeSet};
+use zuis_core::{BotRegistry, Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP, RuntimeSet, SendQueue};
 use zuis_grok::Grok;
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 
@@ -27,6 +27,7 @@ use crate::http::{App, HostRule, Ui, router};
 use crate::local::LocalRuntime;
 use crate::logs::Logs;
 use crate::migrate::{MoveError, Moves, move_files};
+use crate::queue::Queue;
 use crate::registry::{ProfileBase, RegistryError, SqliteRegistry};
 
 /// Longer than the longest command, a start.
@@ -194,6 +195,8 @@ fn kinds() -> KindTable {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
+    #[error("cannot read the queue: {0}")]
+    Queue(String),
     #[error("HOME is not set to an absolute path")]
     NoHome,
     #[error("{name}: {reason}")]
@@ -335,9 +338,35 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     prepare_as(options, dirs, rustix::process::geteuid().as_raw()).await
 }
 
+/// For tests: what the core gets in place of the engine and the queue.
+#[doc(hidden)]
+pub struct Wrap {
+    pub engine: fn(Arc<dyn TerminalEngine>) -> Arc<dyn TerminalEngine>,
+    pub queue: fn(Arc<dyn SendQueue>) -> Arc<dyn SendQueue>,
+}
+
+impl Default for Wrap {
+    fn default() -> Self {
+        Self {
+            engine: |engine| engine,
+            queue: |queue| queue,
+        }
+    }
+}
+
 /// [`prepare`] for a zuisd that runs as `owner`: the user whose folders it may
 /// make private.
 pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Daemon, StartError> {
+    prepare_wrapped(options, dirs, owner, Wrap::default()).await
+}
+
+#[doc(hidden)]
+pub async fn prepare_wrapped(
+    options: &Options,
+    dirs: &Dirs,
+    owner: u32,
+    wrap: Wrap,
+) -> Result<Daemon, StartError> {
     if !(1..=MAX_MESSAGE_CAP).contains(&options.max_message) {
         return Err(StartError::MaxMessage);
     }
@@ -463,7 +492,7 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
 
     let logs = Arc::new(Logs::new(registry.db(), options.logs_warn_size));
     let local_runtime = LocalRuntime::new(
-        vec![engine.clone()],
+        vec![(wrap.engine)(engine.clone())],
         Arc::new(homes),
         dirs.state.join("sessions"),
     );
@@ -485,6 +514,7 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
         eprintln!("zuisd: {}", runtime_line(&facts));
     }
     let settings = registry.clone();
+    let queue_db = registry.db();
     let core = Core::new(
         registry.clone(),
         runtimes.clone(),
@@ -502,7 +532,9 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
     )
     .with_max_message(options.max_message)
     .with_send_log(logs.clone())
-    .with_settings(settings);
+    .with_settings(settings)
+    .with_queue((wrap.queue)(Arc::new(Queue::new(queue_db))))
+    .with_say(|line| eprintln!("zuisd: {line}"));
     let public = options.auth.public_url.as_ref();
     let hosts = if options.auth.enabled {
         HostRule::any()
@@ -515,6 +547,10 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
             .with_ui(ui),
     );
     hub.set_sender(app.clone());
+    // Before any request: what was being typed when zuisd ended is uncertain.
+    app.start_queue()
+        .await
+        .map_err(|e| StartError::Queue(e.message))?;
     Ok(Daemon {
         address,
         drain: DRAIN,

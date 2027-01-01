@@ -40,6 +40,8 @@ fn binding(bot: &str) -> Binding {
         runtime: zuis_core::RuntimeName::new("docker"),
         boxed: Some("box".into()),
         lifecycle: Lifecycle::Started,
+        while_working: Default::default(),
+        agent_seen: false,
         epoch: 1,
         created_at: Timestamp::from_unix_timestamp(1_800_000_000).expect("time"),
         last_active_at: None,

@@ -397,11 +397,11 @@ async fn t17_the_cli_shows_values_it_does_not_know() {
     let ran = zuis(&url, &["ls", "--json"], "").await;
     assert_eq!(ran.out, format!("{page}\n"));
 
-    let sent = r#"{"bot":"a","outcome":"queued","bytes":2,"removed_chars":0,"at":"x"}"#;
+    let sent = r#"{"bot":"a","outcome":"held","bytes":2,"removed_chars":0,"at":"x"}"#;
     let (url, _) = stub(move |_| Some(sent.into())).await;
     let ran = zuis(&url, &["send", "a", "hi"], "").await;
     assert_eq!(ran.code, 4, "{}", ran.err);
-    assert_eq!(ran.out, "queued (2 bytes)\n");
+    assert_eq!(ran.out, "held (2 bytes)\n");
 }
 
 #[tokio::test]

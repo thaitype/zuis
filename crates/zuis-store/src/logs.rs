@@ -20,6 +20,8 @@ pub struct NewLog {
     pub text: String,
     pub state: String,
     pub error: Option<String>,
+    /// How it was sent: set for every message of 0.8.
+    pub mode: Option<String>,
 }
 
 /// One row as stored.
@@ -87,7 +89,7 @@ pub struct LogPage {
 /// `id` is the order in which rows become readable.
 pub async fn insert(db: &dyn Db, row: &NewLog) -> Result<(), DbError> {
     let stmt = Stmt::new(format!(
-        "INSERT INTO logs ({WRITTEN}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO logs ({WRITTEN}, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ))
     .bind(row.ts.as_str())
     .bind(row.via.as_str())
@@ -96,7 +98,8 @@ pub async fn insert(db: &dyn Db, row: &NewLog) -> Result<(), DbError> {
     .bind(row.bot.as_str())
     .bind(row.text.as_str())
     .bind(row.state.as_str())
-    .bind(row.error.clone());
+    .bind(row.error.clone())
+    .bind(row.mode.clone());
     db.batch(vec![stmt]).await?;
     Ok(())
 }

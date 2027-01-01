@@ -1,31 +1,37 @@
 //! The layer every kind of bot shares. It knows bots, profiles, locks and
 //! limits, and nothing about where an agent runs (@ref CORE-1).
 
+mod queued;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
-
-use tokio::sync::OwnedMutexGuard;
 
 use crate::binding::{Binding, Lifecycle};
 use crate::command::{
-    BotView, Caller, Command, CommandOutput, Context, PaneSize, ScreenRequest, ScreenText,
+    BotView, Command, CommandOutput, Context, PaneSize, ScreenRequest, ScreenText,
 };
 use crate::error::{CoreError, ErrorCode};
+use crate::gate::{Flag, Gate, Operation};
 use crate::key::{Input, Key};
 use crate::name::{BotName, ProfileName};
 use crate::profile::{ProfileEdit, ProfileSpec};
 use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
+use crate::queue::{CancelReason, Mode, SendQueue};
 use crate::registry::{BotRegistry, ProfileStore, SettingsStore};
 use crate::runtime::{NewBot, RuntimeFacts, RuntimeName, RuntimeSet};
 use crate::sendlog::{LogState, SendLog, SendRecord};
-use crate::status::{Observed, SendOutcome, SendResult, StatusReason};
+use crate::status::{Delivery, Observed, SendOutcome, SendResult, StatusReason};
 
 pub const DEFAULT_MAX_MESSAGE: usize = 32 * 1024;
 /// Engines drop much larger requests without an answer.
 pub const MAX_MESSAGE_CAP: usize = 512 * 1024;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
+/// For a start, a stop and a remove, which wait for a delivery in hand. To a
+/// stop or a remove a delivery gives way before it types, so what is left is one
+/// call that types: 5 seconds through a runner, 10 on a local socket.
+const DELIVERY_WAIT: Duration = Duration::from_secs(15);
 const PAGE: usize = 50;
 const MAX_KEYS: usize = 64;
 /// The most characters of literal text in one request.
@@ -34,7 +40,7 @@ const PANE_COLS: std::ops::RangeInclusive<u16> = 40..=300;
 const PANE_ROWS: std::ops::RangeInclusive<u16> = 10..=100;
 const MAX_LINES: u16 = 1000;
 
-type Locks = Mutex<HashMap<BotName, Arc<tokio::sync::Mutex<()>>>>;
+type Gates = Mutex<HashMap<BotName, Arc<Gate>>>;
 
 pub struct Core {
     registry: Arc<dyn BotRegistry>,
@@ -47,7 +53,13 @@ pub struct Core {
     providers: Vec<Arc<dyn AgentProvider>>,
     max_message: usize,
     send_log: Option<Arc<dyn SendLog>>,
-    locks: Locks,
+    queue: Option<Arc<dyn SendQueue>>,
+    /// Itself, for the workers of the queue; set by `start_queue`.
+    me: OnceLock<Weak<Core>>,
+    say: Box<dyn Fn(&str) + Send + Sync>,
+    gates: Gates,
+    /// When this core was made.
+    began: tokio::time::Instant,
     /// The bots a start is under way for.
     starting: std::sync::Mutex<HashSet<BotName>>,
 }
@@ -68,7 +80,11 @@ impl Core {
             providers,
             max_message: DEFAULT_MAX_MESSAGE,
             send_log: None,
-            locks: Locks::default(),
+            queue: None,
+            me: OnceLock::new(),
+            say: Box::new(|_| {}),
+            gates: Gates::default(),
+            began: tokio::time::Instant::now(),
             starting: std::sync::Mutex::default(),
         }
     }
@@ -119,7 +135,16 @@ impl Core {
                 bot,
                 text,
                 from_bot,
-            } => self.send(context, bot, &text, from_bot.as_ref()).await,
+                mode,
+            } => {
+                if matches!(mode, Some(Mode::Steer | Mode::Now)) {
+                    return Err(CoreError::new(
+                        ErrorCode::InvalidRequest,
+                        "this zuisd takes only the mode queue",
+                    ));
+                }
+                self.send(context, bot, &text, from_bot.as_ref()).await
+            }
             Command::SendKeys { bot, keys, epoch } => self.send_keys(bot, &keys, epoch).await,
             Command::Interrupt { bot } => self.interrupt(bot).await,
             Command::ResizeBot { bot, size } => self.resize(bot, size).await,
@@ -195,20 +220,16 @@ impl Core {
             .ok_or_else(|| unsupported(binding.agent.provider()))
     }
 
-    fn bot_lock(&self, bot: &BotName) -> Arc<tokio::sync::Mutex<()>> {
-        self.locks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(bot.clone())
-            .or_default()
-            .clone()
+    /// One operation at a time per bot; different bots run side by side.
+    async fn lock(&self, bot: &BotName) -> Result<Operation, CoreError> {
+        self.lock_for(bot, LOCK_WAIT).await
     }
 
-    /// One operation at a time per bot; different bots run side by side.
-    async fn lock(&self, bot: &BotName) -> Result<OwnedMutexGuard<()>, CoreError> {
-        tokio::time::timeout(LOCK_WAIT, self.bot_lock(bot).lock_owned())
+    async fn lock_for(&self, bot: &BotName, wait: Duration) -> Result<Operation, CoreError> {
+        self.gate(bot)
+            .operation(wait)
             .await
-            .map_err(|_| CoreError::new(ErrorCode::BotBusy, format!("{bot} is busy")))
+            .ok_or_else(|| CoreError::new(ErrorCode::BotBusy, format!("{bot} is busy")))
     }
 
     /// Keeps the record up with the agent. The caller holds the bot's lock.
@@ -237,7 +258,7 @@ impl Core {
     /// The same for a read, which must not wait: while something else works on
     /// the bot, the answer is followed but not stored.
     async fn followed(&self, mut binding: Binding) -> Result<Binding, CoreError> {
-        match self.try_lock(&binding.bot) {
+        match self.gate(&binding.bot).read() {
             // Read again: it may have changed before the lock was taken.
             Some(_guard) => self.refresh(self.record(&binding.bot)?).await,
             None => {
@@ -249,10 +270,6 @@ impl Core {
                 Ok(binding)
             }
         }
-    }
-
-    fn try_lock(&self, bot: &BotName) -> Option<OwnedMutexGuard<()>> {
-        self.bot_lock(bot).try_lock_owned().ok()
     }
 
     /// What a gone bot is missing: asked only when its reason is `gone`.
@@ -305,6 +322,7 @@ impl Core {
             reason: seen.reason,
             waiting_for: seen.waiting_for,
             last_active_at,
+            cancelled: 0,
         })
     }
 
@@ -376,6 +394,8 @@ impl Core {
             runtime: runtime_name,
             boxed: made.boxed,
             lifecycle: Lifecycle::Created,
+            while_working: profile.while_working,
+            agent_seen: false,
             epoch: 0,
             created_at: crate::Timestamp::now_utc(),
             last_active_at: None,
@@ -457,7 +477,8 @@ impl Core {
     ) -> Result<CommandOutput, CoreError> {
         // Not queued behind the first: it would start again if that one failed.
         let _starting = Starting::claim(&self.starting, &bot)?;
-        let _guard = self.lock(&bot).await?;
+        let gate = self.gate(&bot);
+        let _guard = self.lock_for(&bot, DELIVERY_WAIT).await?;
         // Before the start empties what the last run reported.
         let binding = self.refresh(self.record(&bot)?).await?;
         let provider = self.provider(&binding)?;
@@ -481,10 +502,32 @@ impl Core {
         if let Some(text) = message {
             self.check_size(text)?;
         }
+        // What an earlier run left waiting goes first, and from then on a
+        // message is taken, to wait for the agent.
+        let (cancelled, _starts) = {
+            let _intake = gate.intake.lock().await;
+            let cancelled = self.cancel_waiting(&bot, CancelReason::BotStopped).await?;
+            (cancelled, gate.raise(Flag::Starting))
+        };
         // From here a message is in the send log, whatever becomes of it.
-        let result = self
+        let mut result = self
             .start_running(&bot, binding, &profile, mode, message, from_bot)
             .await;
+        match &mut result {
+            Ok(CommandOutput::Bot(view) | CommandOutput::StartedWithMessage { bot: view, .. }) => {
+                view.cancelled = cancelled;
+            }
+            // The agent may still come up: what waits stays.
+            Err(e) if e.code == ErrorCode::StartTimeout => {}
+            Err(_) => {
+                let _intake = gate.intake.lock().await;
+                // A failure here leaves rows that the worker cancels.
+                let _ = self.cancel_waiting(&bot, CancelReason::BotStopped).await;
+            }
+            Ok(_) => {}
+        }
+        drop(_starts);
+        self.nudge_worker(&bot);
         if let Some(text) = message {
             let sent = match &result {
                 Ok(CommandOutput::StartedWithMessage { message, .. }) => message.as_ref(),
@@ -512,6 +555,9 @@ impl Core {
         }
         let started = provider.start(&binding, profile, mode).await?;
         binding.agent = started.agent;
+        binding.while_working = profile.while_working;
+        binding.agent_seen = matches!(started.end, StartEnd::Running(_));
+        self.gate(bot).memory().new_run();
         binding.lifecycle = Lifecycle::Started;
         match started.end {
             StartEnd::Running(seen) => {
@@ -528,6 +574,7 @@ impl Core {
                         reason: seen.reason,
                         waiting_for: seen.waiting_for,
                         last_active_at,
+                        cancelled: 0,
                     }));
                 };
                 // Still under the bot's lock, and through the gate of `send`,
@@ -545,6 +592,7 @@ impl Core {
                     reason: seen.reason,
                     waiting_for: seen.waiting_for,
                     last_active_at,
+                    cancelled: 0,
                 };
                 Ok(CommandOutput::StartedWithMessage { bot, message })
             }
@@ -565,19 +613,32 @@ impl Core {
     }
 
     async fn stop(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
-        let _guard = self.lock(&bot).await?;
+        let gate = self.gate(&bot);
+        // A delivery gives way, or ends first.
+        let _leaving = gate.leave();
+        // The delivery in hand ends first.
+        let _guard = self.lock_for(&bot, DELIVERY_WAIT).await?;
         let mut binding = self.refresh(self.record(&bot)?).await?;
         if binding.lifecycle == Lifecycle::Started {
             binding = self.asked(binding, None).await?;
         }
+        // No message is taken from here to the new lifecycle.
+        let _closing = {
+            let _intake = gate.intake.lock().await;
+            gate.raise(Flag::Closed)
+        };
         // Also for a bot that is stopped or was never started: a failed start
         // or close can leave its pane behind.
         let detail = self.close(&binding).await?;
+        // The stop found the conversation itself.
+        gate.memory().owed = None;
+        let cancelled = self.cancel_waiting(&bot, CancelReason::BotStopped).await?;
         if binding.lifecycle != Lifecycle::Created {
             binding.lifecycle = Lifecycle::Stopped;
             self.registry.save(&binding)?;
         }
-        let bot = self.view(binding).await?;
+        let mut bot = self.view(binding).await?;
+        bot.cancelled = cancelled;
         Ok(CommandOutput::Stopped { bot, detail })
     }
 
@@ -595,7 +656,10 @@ impl Core {
     }
 
     async fn remove(&self, bot: BotName, force: bool) -> Result<CommandOutput, CoreError> {
-        let _guard = self.lock(&bot).await?;
+        let gate = self.gate(&bot);
+        // A delivery gives way, or ends first.
+        let _leaving = gate.leave();
+        let _guard = self.lock_for(&bot, DELIVERY_WAIT).await?;
         let binding = self.record(&bot)?;
         if binding.lifecycle != Lifecycle::Stopped {
             match self.provider(&binding)?.observe(&binding).await.reason {
@@ -610,9 +674,15 @@ impl Core {
                 _ => {}
             }
         }
+        let _closing = {
+            let _intake = gate.intake.lock().await;
+            gate.raise(Flag::Closed)
+        };
         if let Some(detail) = self.close(&binding).await? {
             return Err(CoreError::new(ErrorCode::EngineFailed, detail));
         }
+        // Before the record: a bot of the same name must not get them.
+        self.cancel_waiting(&bot, CancelReason::BotRemoved).await?;
         self.registry.remove(&bot)?;
         let note = self.provider(&binding)?.forget(&binding).await;
         Ok(CommandOutput::Removed { left: note })
@@ -638,6 +708,10 @@ impl Core {
         text: &str,
         from_bot: Option<&BotName>,
     ) -> Result<CommandOutput, CoreError> {
+        if let Some(queue) = &self.queue {
+            let sent = self.send_or_queue(context, queue, bot, text, from_bot);
+            return sent.await.map(CommandOutput::Sent);
+        }
         self.started(&bot)?;
         self.check_size(text)?;
         // From here the message is in the send log, whatever becomes of it.
@@ -672,11 +746,7 @@ impl Core {
         let Some(log) = &self.send_log else {
             return;
         };
-        let (via, actor) = match &context.caller {
-            // Nobody proved anything: auth is off (@ref SERVER-5).
-            Caller::Local => ("none".to_owned(), None),
-            Caller::Client { via, actor } => (via.clone(), actor.clone()),
-        };
+        let (via, actor) = queued::who(context);
         let (state, error) = match sent {
             Ok(sent) if sent.outcome == SendOutcome::Delivered => (LogState::Delivered, None),
             Ok(_) => (LogState::Uncertain, None),
@@ -690,6 +760,7 @@ impl Core {
             text: crate::terminal::clean_text(text).text,
             state,
             error,
+            mode: Mode::Queue,
         })
         .await;
     }
@@ -718,20 +789,38 @@ impl Core {
             .provider(binding)?
             .send(binding, text, from_bot)
             .await?;
+        self.gate(&binding.bot).memory().delivered();
+        self.delivered(binding.clone(), text, delivery).await
+    }
+
+    /// What follows a message that was typed, or may have been.
+    async fn delivered(
+        &self,
+        binding: Binding,
+        text: &str,
+        delivery: Delivery,
+    ) -> Result<SendResult, CoreError> {
         let at = crate::Timestamp::now_utc();
         let binding = match delivery.outcome {
-            SendOutcome::Delivered => self.asked(binding.clone(), Some(text)).await?,
-            _ => binding.clone(),
+            SendOutcome::Delivered => self.asked(binding, Some(text)).await?,
+            _ => binding,
         };
+        Ok(self.sent(binding, at, delivery))
+    }
+
+    /// Notes the delivery, and says what became of it.
+    fn sent(&self, binding: Binding, at: crate::Timestamp, delivery: Delivery) -> SendResult {
         self.touch(binding.clone(), at);
-        Ok(SendResult {
+        SendResult {
             bot: binding.bot.clone(),
             outcome: delivery.outcome,
             bytes: delivery.bytes,
             removed_chars: delivery.removed_chars,
             at,
             detail: delivery.detail,
-        })
+            mode: Mode::Queue,
+            queued: None,
+        }
     }
 
     // @ref CORE-5.
@@ -806,7 +895,12 @@ impl Core {
                 ),
             ));
         }
-        let _guard = self.lock(&bot).await?;
+        // It types nothing, so a send that meets it is not turned away.
+        let gate = self.gate(&bot);
+        let _guard = gate
+            .quiet(LOCK_WAIT)
+            .await
+            .ok_or_else(|| CoreError::new(ErrorCode::BotBusy, format!("{bot} is busy")))?;
         let binding = self.record(&bot)?;
         if binding.lifecycle != Lifecycle::Started {
             return Err(CoreError::new(

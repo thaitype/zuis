@@ -44,6 +44,12 @@ pub struct Started {
     pub end: StartEnd,
 }
 
+/// Where `prepare` found that a message may be typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ready {
+    pub session: String,
+}
+
 #[async_trait]
 pub trait AgentProvider: Send + Sync {
     /// Matches [`AgentBinding::provider`] of the bots it drives.
@@ -70,13 +76,32 @@ pub trait AgentProvider: Send + Sync {
     fn check_message(&self, _text: &str) -> Result<(), CoreError> {
         Ok(())
     }
-    /// `from_bot` is the bot the message is from, which tags it (@ref CORE-4).
+    /// Whether `ask_session` has something to ask after this message.
+    fn asks_after(&self, _binding: &Binding, _sent: &str) -> bool {
+        false
+    }
+    /// Looks whether a message may be typed now: two looks say ready, and one
+    /// pane has the expected process. An error says why not.
+    async fn prepare(&self, binding: &Binding) -> Result<Ready, CoreError>;
+    /// Types a message at what `prepare` found. `from_bot` is the bot the
+    /// message is from, which tags it (@ref CORE-4). `engine_unavailable` and
+    /// `bot_missing` say that nothing was typed.
+    async fn type_in(
+        &self,
+        binding: &Binding,
+        ready: &Ready,
+        text: &str,
+        from_bot: Option<&BotName>,
+    ) -> Result<Delivery, CoreError>;
     async fn send(
         &self,
         binding: &Binding,
         text: &str,
         from_bot: Option<&BotName>,
-    ) -> Result<Delivery, CoreError>;
+    ) -> Result<Delivery, CoreError> {
+        let ready = self.prepare(binding).await?;
+        self.type_in(binding, &ready, text, from_bot).await
+    }
     /// One look at a started bot.
     async fn observe(&self, binding: &Binding) -> Observed;
     /// Whether the place the bot ran in was removed outside zuis (@ref CORE-11). Asked also for a

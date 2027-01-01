@@ -733,6 +733,9 @@ try {
   await say('/new')
   await until(async () => !(await page.js(textOf('[data-testid=transcript]'))).includes('heard: work'), 'an empty conversation')
   await isStatus('idle', 20_000)
+  // A message this close behind `/new` would wait in the queue, and the page is
+  // not told when it is typed.
+  await sleep(2500)
   await say('second talk')
   await isStatus('working')
   await isStatus('idle', 20_000)

@@ -17,7 +17,7 @@ use zuis_core::terminal::{
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, CoreError, ErrorCode, KindName, Lifecycle,
     Profile, ProfileEdit, ProfileInfo, ProfileName, ProfileSet, ProfileSource, ProfileSpec,
-    ProfileStore, RuntimeName, Settings, SettingsStore, Team, Teams, Timestamp,
+    ProfileStore, RuntimeName, Settings, SettingsStore, Team, Teams, Timestamp, WhileWorking,
 };
 use zuis_store::{Db, DbError, Row, SqliteDb, Stmt};
 
@@ -42,8 +42,8 @@ pub enum RegistryError {
 const SAVE: &str = "\
 INSERT INTO bots (name, profile, home, provider, kind, engine, label, expect_process,
   agent_session, config_dir, config_dir_explicit, lifecycle, epoch, created_at, last_active_at,
-  runtime, box)
-VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  runtime, box, while_working, agent_seen)
+VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (name) DO UPDATE SET
   profile = excluded.profile, home = excluded.home, provider = excluded.provider,
   kind = excluded.kind,
@@ -51,7 +51,8 @@ ON CONFLICT (name) DO UPDATE SET
   expect_process = excluded.expect_process, agent_session = excluded.agent_session,
   config_dir = excluded.config_dir, config_dir_explicit = excluded.config_dir_explicit,
   lifecycle = excluded.lifecycle, epoch = excluded.epoch, created_at = excluded.created_at,
-  last_active_at = excluded.last_active_at, runtime = excluded.runtime, box = excluded.box";
+  last_active_at = excluded.last_active_at, runtime = excluded.runtime, box = excluded.box,
+  while_working = excluded.while_working, agent_seen = excluded.agent_seen";
 
 fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
     let AgentBinding::Terminal(t) = &binding.agent else {
@@ -91,7 +92,9 @@ fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
         .bind(created_at)
         .bind(last_active_at)
         .bind(binding.runtime.as_str())
-        .bind(binding.boxed.clone()))
+        .bind(binding.boxed.clone())
+        .bind(binding.while_working.as_str())
+        .bind(i64::from(binding.agent_seen)))
 }
 
 fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
@@ -127,6 +130,9 @@ fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
         }),
         runtime: RuntimeName::new(text("runtime")?),
         boxed: optional("box")?,
+        while_working: WhileWorking::parse(text("while_working")?)
+            .ok_or("an unknown while_working")?,
+        agent_seen: row.int("agent_seen").map_err(|e| e.to_string())? != 0,
         lifecycle: match text("lifecycle")? {
             "created" => Lifecycle::Created,
             "started" => Lifecycle::Started,

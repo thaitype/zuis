@@ -460,6 +460,7 @@ impl Client {
         let message = SendMessage {
             text: text.into(),
             from_bot: from_bot.map(str::to_owned),
+            mode: None,
         };
         Call::new(request.map(|r| r.json(&message)))
     }

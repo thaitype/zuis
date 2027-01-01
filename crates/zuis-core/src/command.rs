@@ -44,6 +44,8 @@ pub enum Command {
         text: String,
         /// The bot the message is from (@ref SERVER-6).
         from_bot: Option<BotName>,
+        /// The bot's default if absent (@ref CORE-14).
+        mode: Option<crate::Mode>,
     },
     SendKeys {
         bot: BotName,
@@ -155,6 +157,8 @@ pub struct BotView {
     pub volume: Option<String>,
     /// What a gone bot is missing; `None` for a bot that is not gone.
     pub missing: Option<crate::Missing>,
+    /// How many waiting messages the start or stop that this answers cancelled.
+    pub cancelled: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

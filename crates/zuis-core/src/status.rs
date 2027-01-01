@@ -120,6 +120,7 @@ open_enum! {
     SendOutcome {
         Delivered => "delivered",
         Uncertain => "uncertain",
+        Queued => "queued",
         Unknown => "unknown",
     } fallback Unknown
 }
@@ -155,4 +156,7 @@ pub struct SendResult {
     pub removed_chars: usize,
     pub at: crate::Timestamp,
     pub detail: Option<String>,
+    pub mode: crate::Mode,
+    /// Set when the outcome is `queued`.
+    pub queued: Option<crate::Waiting>,
 }

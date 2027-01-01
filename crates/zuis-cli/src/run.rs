@@ -163,6 +163,9 @@ fn say_bot(bot: BotInfo) {
         word(bot.status.as_str()),
         bot.epoch
     ));
+    if let Some(count) = bot.cancelled {
+        print(&format!("cancelled {count} waiting messages"));
+    }
     if let Some(detail) = bot.detail {
         warn(&format!("warning: {}", clean(&detail)));
     }
@@ -228,6 +231,19 @@ async fn send(
     Ok(say_sent(name, &sent, json))
 }
 
+/// Where a queued message stands, and what its sender has to know.
+fn queued(name: &str, sent: &SendResult) -> String {
+    let place = sent
+        .position
+        .map_or_else(String::new, |p| format!("place {p}, "));
+    let waits = match (&sent.waiting_for, &sent.reason) {
+        (Some(waiting_for), _) => format!("waiting for {}", word(waiting_for)),
+        (None, Some(reason)) => format!("while {} is {}", word(name), word(reason.as_str())),
+        (None, None) => "waiting".to_owned(),
+    };
+    format!("{place}{waits}. If the bot stops first, the message is cancelled; see zuis logs.")
+}
+
 /// What became of a message, and the exit code that says so.
 pub(crate) fn say_sent(name: &str, sent: &SendResult, json: bool) -> u8 {
     if !json {
@@ -247,6 +263,12 @@ pub(crate) fn say_sent(name: &str, sent: &SendResult, json: bool) -> u8 {
         }
     }
     if sent.outcome == SendOutcome::Delivered {
+        return OK;
+    }
+    if sent.outcome == SendOutcome::Queued {
+        if !json {
+            print(&queued(name, sent));
+        }
         return OK;
     }
     warn(&format!(

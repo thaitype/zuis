@@ -194,6 +194,7 @@ impl Sandbox {
             bot: name(bot),
             text: text.into(),
             from_bot: None,
+            mode: None,
         })
         .await
     }

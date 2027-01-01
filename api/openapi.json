@@ -1951,6 +1951,14 @@
             ],
             "description": "The conversation that continue would resume. Absent until a start of an\nagent that has sessions."
           },
+          "cancelled": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "In the answer to a start or a stop that cancelled waiting messages.",
+            "minimum": 0
+          },
           "created_at": {
             "type": "string",
             "description": "RFC 3339."
@@ -2808,6 +2816,13 @@
             ],
             "description": "The bot the message is from: a bot name, which is not checked against\nthe bots there are. It tags the message and is kept in the send log."
           },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`queue`, the only one this zuisd takes. The bot's default if absent."
+          },
           "text": {
             "type": "string"
           }
@@ -2820,6 +2835,7 @@
         "enum": [
           "delivered",
           "uncertain",
+          "queued",
           "unknown"
         ]
       },
@@ -2850,12 +2866,50 @@
               "null"
             ]
           },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The mode the message took."
+          },
           "outcome": {
             "$ref": "#/components/schemas/SendOutcome"
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "queue_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "These are set when the outcome is `queued`: the message's id in the\nqueue, its place (1 is next), and what the bot was and waited for."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StatusReason"
+              }
+            ]
           },
           "removed_chars": {
             "type": "integer",
             "minimum": 0
+          },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

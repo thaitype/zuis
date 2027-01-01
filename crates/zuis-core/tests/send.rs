@@ -10,8 +10,8 @@ use zuis_core::terminal::Found;
 use zuis_core::terminal::{EngineError, StateHint, builtin_profiles};
 use zuis_core::{
     AgentProvider, Binding, BotName, Command, CommandOutput, Core, CoreError, Delivery, ErrorCode,
-    Input, Key, NewAgent, Observed, PaneSize, Profile, ScreenRequest, ScreenText, SendOutcome,
-    StartMode, Started, StatusReason,
+    Input, Key, NewAgent, Observed, PaneSize, Profile, Ready, ScreenRequest, ScreenText,
+    SendOutcome, StartMode, Started, StatusReason,
 };
 
 /// A provider with no terminal, no label and no process.
@@ -41,9 +41,15 @@ impl AgentProvider for PlainProvider {
     async fn stop(&self, _binding: &Binding) -> Result<Option<String>, CoreError> {
         Ok(None)
     }
-    async fn send(
+    async fn prepare(&self, _binding: &Binding) -> Result<Ready, CoreError> {
+        Ok(Ready {
+            session: "plain".into(),
+        })
+    }
+    async fn type_in(
         &self,
         _binding: &Binding,
+        _ready: &Ready,
         text: &str,
         _from_bot: Option<&BotName>,
     ) -> Result<Delivery, CoreError> {

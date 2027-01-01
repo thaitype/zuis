@@ -85,7 +85,8 @@ fn every_message_to_an_agent_goes_through_deliver() {
     let at = core.find(".send(binding, text, from_bot)").expect("send");
     let end = core[deliver..].find("\n    }\n").expect("end") + deliver;
     assert!(deliver < at && at < end, "and it is inside deliver");
-    // The providers' send is called by nothing else in the core.
+    // The providers' send is called by nothing else in the core, and the typing
+    // under it only by the two ways of a queue: `queued.rs`.
     assert_eq!(
         files_with(".send(")
             .iter()
@@ -93,5 +94,6 @@ fn every_message_to_an_agent_goes_through_deliver() {
             .count(),
         0
     );
+    assert_eq!(files_with(".type_in("), ["core/queued.rs", "provider.rs"]);
     assert!(calls("self.deliver(") >= 2, "the callers of deliver");
 }

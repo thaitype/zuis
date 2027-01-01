@@ -1,0 +1,761 @@
+//! The queue and its worker over the fake engine (@ref CORE-14): what is typed,
+//! when, and what becomes of a message that is not.
+
+mod support;
+
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use support::*;
+use tokio::time::{Instant, sleep};
+use zuis_core::terminal::{EngineError, Found, StateHint, TerminalAgent, builtin_profiles};
+use zuis_core::{
+    Added, BotName, BotRegistry, CancelReason, Command, CommandOutput, Core, CoreError, ErrorCode,
+    Lifecycle, NewMessage, Outcome, Queued, SendOutcome, SendQueue, SendResult, StartMode,
+    StatusReason,
+};
+use zuis_grok::Grok;
+
+struct Row {
+    bot: BotName,
+    message: Queued,
+}
+
+/// A queue in memory. `left` is what has left it, as `text: word`.
+#[derive(Default)]
+struct MemoryQueue {
+    rows: Mutex<Vec<Row>>,
+    left: Mutex<Vec<String>>,
+    next: AtomicI64,
+    /// While set, `take` panics.
+    broken: AtomicBool,
+}
+
+impl MemoryQueue {
+    fn rows(&self) -> MutexGuard<'_, Vec<Row>> {
+        self.rows.lock().expect("rows")
+    }
+
+    fn left(&self) -> Vec<String> {
+        self.left.lock().expect("left").clone()
+    }
+
+    fn waiting(&self) -> Vec<String> {
+        self.rows().iter().map(|r| r.message.text.clone()).collect()
+    }
+
+    fn leave(&self, text: &str, how: &str) {
+        let row = format!("{text}: {how}");
+        self.left.lock().expect("left").push(row);
+    }
+
+    fn remove(&self, id: i64, how: &str) {
+        let mut rows = self.rows();
+        let at = rows.iter().position(|r| r.message.id == id).expect("row");
+        let row = rows.remove(at);
+        self.leave(&row.message.text, how);
+    }
+}
+
+#[async_trait]
+impl SendQueue for MemoryQueue {
+    async fn add(&self, message: &NewMessage) -> Result<Added, CoreError> {
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut rows = self.rows();
+        rows.push(Row {
+            bot: message.bot.clone(),
+            message: Queued {
+                id,
+                text: message.text.clone(),
+                from_bot: message.from_bot.clone(),
+                sending: false,
+            },
+        });
+        let position = rows.iter().filter(|r| r.bot == message.bot).count() as i64;
+        Ok(Added { id, position })
+    }
+
+    async fn list(&self, bot: &BotName) -> Result<Vec<Queued>, CoreError> {
+        let rows = self.rows();
+        let mine = rows.iter().filter(|r| r.bot == *bot);
+        Ok(mine.map(|r| r.message.clone()).collect())
+    }
+
+    async fn bots(&self) -> Result<Vec<BotName>, CoreError> {
+        let mut bots: Vec<_> = self.rows().iter().map(|r| r.bot.clone()).collect();
+        bots.sort();
+        bots.dedup();
+        Ok(bots)
+    }
+
+    async fn take(&self, bot: &BotName) -> Result<Option<Queued>, CoreError> {
+        assert!(!self.broken.load(Ordering::SeqCst), "the queue is broken");
+        let mut rows = self.rows();
+        if rows.iter().any(|r| r.bot == *bot && r.message.sending) {
+            return Ok(None);
+        }
+        let head = rows.iter_mut().find(|r| r.bot == *bot);
+        Ok(head.map(|row| {
+            row.message.sending = true;
+            row.message.clone()
+        }))
+    }
+
+    async fn put_back(&self, id: i64) -> Result<(), CoreError> {
+        for row in self.rows().iter_mut().filter(|r| r.message.id == id) {
+            row.message.sending = false;
+        }
+        Ok(())
+    }
+
+    async fn finish(&self, id: i64, outcome: Outcome) -> Result<(), CoreError> {
+        let how = match outcome {
+            Outcome::Delivered => "delivered",
+            Outcome::Uncertain => "uncertain",
+            Outcome::Failed(_) => "failed",
+        };
+        self.remove(id, how);
+        Ok(())
+    }
+
+    async fn cancel_all(&self, bot: &BotName, reason: CancelReason) -> Result<usize, CoreError> {
+        let how = match reason {
+            CancelReason::Deleted => "deleted",
+            CancelReason::BotStopped => "bot_stopped",
+            CancelReason::BotRemoved => "bot_removed",
+        };
+        let ids: Vec<i64> = self
+            .rows()
+            .iter()
+            .filter(|r| r.bot == *bot && !r.message.sending)
+            .map(|r| r.message.id)
+            .collect();
+        for id in &ids {
+            self.remove(*id, how);
+        }
+        Ok(ids.len())
+    }
+
+    async fn recover(&self) -> Result<usize, CoreError> {
+        let ids: Vec<i64> = self
+            .rows()
+            .iter()
+            .filter(|r| r.message.sending)
+            .map(|r| r.message.id)
+            .collect();
+        for id in &ids {
+            self.remove(*id, "uncertain");
+        }
+        Ok(ids.len())
+    }
+}
+
+const GROK_READY: &str = "minimal · /help\n❯\nstatus";
+const GROK_WORKING: &str = "⠸ Waiting for response… 1.1s\n❯\nstatus";
+const OLD: &str = "11111111-1111-4111-8111-111111111111";
+const NEW: &str = "22222222-2222-4222-8222-222222222222";
+
+fn report(id: &str) -> String {
+    format!(
+        "  Shell version: 2.0.25 [unified]\n  Session ID: {id}\n  Context: 0 / 1 tokens\n{GROK_READY}"
+    )
+}
+
+fn idle() -> Found {
+    agent(StateHint::Idle)
+}
+
+fn working() -> Found {
+    agent(StateHint::Working)
+}
+
+fn grok(hint: StateHint) -> Found {
+    Found {
+        foreground: vec!["grok".into()],
+        agent: Some("grok".into()),
+        ..agent(hint)
+    }
+}
+
+struct Queue {
+    w: World,
+    queue: Arc<MemoryQueue>,
+    core: Arc<Core>,
+    log: Arc<MemoryLog>,
+    /// The lines for the operator.
+    said: Arc<Mutex<Vec<String>>>,
+}
+
+impl Queue {
+    async fn send(&self, bot: &str, text: &str) -> Result<SendResult, CoreError> {
+        let command = Command::SendMessage {
+            bot: name(bot),
+            text: text.into(),
+            from_bot: None,
+            mode: None,
+        };
+        match run(&self.core, command).await? {
+            CommandOutput::Sent(sent) => Ok(sent),
+            other => panic!("not a send: {other:?}"),
+        }
+    }
+
+    async fn stop(&self) -> Result<CommandOutput, CoreError> {
+        self.w.engine.script().after_submit = None;
+        run(&self.core, Command::StopBot { bot: name("a") }).await
+    }
+
+    /// Waits until `text` was typed `times` times.
+    async fn until_typed(&self, text: &str, times: usize) {
+        for _ in 0..600 {
+            if self.typed().iter().filter(|t| *t == text).count() >= times {
+                return;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        panic!(
+            "{text} not typed {times} times: typed {:?}, calls {:?}",
+            self.typed(),
+            self.w
+                .engine
+                .calls()
+                .iter()
+                .rev()
+                .take(20)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    fn typed(&self) -> Vec<String> {
+        self.w.engine.script().submitted.clone()
+    }
+}
+
+async fn run(core: &Core, command: Command) -> Result<CommandOutput, CoreError> {
+    let context = zuis_core::Context {
+        caller: zuis_core::Caller::Local,
+    };
+    core.execute(&context, command).await
+}
+
+/// A started bot `a` of `profile` on a ready screen, and a core with a queue
+/// that has not looked at the bot yet.
+async fn setup(profile: &str) -> Queue {
+    let mut w = world();
+    let kinds = kinds().with(Arc::new(Grok::new()));
+    let profiles = Arc::new(MemoryProfiles::new(
+        builtin_profiles(&kinds).expect("profiles"),
+    ));
+    let runtimes = w.runtimes(Arc::new(Saved::everything()));
+    let agent = TerminalAgent::new(runtimes.clone(), kinds);
+    let queue = Arc::new(MemoryQueue::default());
+    let core = Core::new(
+        w.registry.clone(),
+        runtimes.clone(),
+        profiles.clone(),
+        vec![Arc::new(agent)],
+    );
+    let log = Arc::new(MemoryLog::default());
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let lines = said.clone();
+    let core = core
+        .with_queue(queue.clone())
+        .with_send_log(log.clone())
+        .with_say(move |line| lines.lock().expect("said").push(line.to_owned()));
+    let core = Arc::new(core);
+    core.start_queue().await.expect("queue");
+    let create = Command::CreateBot {
+        bot: name("a"),
+        profile: zuis_core::ProfileName::new(profile).expect("profile"),
+        home: None,
+        runtime: None,
+    };
+    run(&core, create).await.expect("create");
+    let found = if profile == "grok" {
+        w.engine.script().screen = Some(GROK_READY.into());
+        grok(StateHint::Idle)
+    } else {
+        idle()
+    };
+    w.engine.play([vec![], vec![found.clone()]]);
+    let start = Command::StartBot {
+        bot: name("a"),
+        mode: StartMode::Fresh,
+        message: None,
+        from_bot: None,
+    };
+    run(&core, start).await.expect("start");
+    w.engine.set(vec![found]);
+    w.engine.forget();
+    // Unused from here: the core above is the one under test.
+    w.core = Core::new(w.registry.clone(), runtimes, profiles, Vec::new());
+    Queue {
+        w,
+        queue,
+        core,
+        log,
+        said,
+    }
+}
+
+fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ready_bot_takes_one_message_and_the_next_waits_the_gap() {
+    let q = setup("claude").await;
+    let first = q.send("a", "one").await.expect("one");
+    assert_eq!(first.outcome, SendOutcome::Delivered);
+    let second = q.send("a", "two").await.expect("two");
+    assert_eq!(second.outcome, SendOutcome::Queued);
+    let waiting = second.queued.expect("waiting");
+    assert_eq!((waiting.position, waiting.reason), (1, StatusReason::Ready));
+    sleep(Duration::from_millis(1900)).await;
+    assert_eq!(q.typed(), ["one"]);
+    sleep(secs(2)).await;
+    assert_eq!(q.typed(), ["one", "two"]);
+    assert_eq!(q.queue.left(), ["two: delivered"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bot_seen_working_since_takes_the_next_at_once_when_ready() {
+    let q = setup("claude").await;
+    q.send("a", "one").await.expect("one");
+    q.w.engine.set(vec![working()]);
+    let queued = q.send("a", "two").await.expect("two");
+    assert_eq!(
+        queued.queued.expect("waiting").reason,
+        StatusReason::Working
+    );
+    sleep(secs(10)).await;
+    assert_eq!(q.typed(), ["one"]);
+    q.w.engine.set(vec![idle()]);
+    sleep(Duration::from_millis(900)).await;
+    assert_eq!(q.typed(), ["one", "two"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_messages_keep_their_order() {
+    let q = setup("claude").await;
+    q.w.engine.set(vec![working()]);
+    for text in ["1", "2", "3"] {
+        q.send("a", text).await.expect("queued");
+    }
+    q.w.engine.set(vec![idle()]);
+    sleep(secs(20)).await;
+    assert_eq!(q.typed(), ["1", "2", "3"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_did_not_take_it_fails_the_message_at_the_third_try() {
+    let q = setup("claude").await;
+    q.w.engine.set(vec![working()]);
+    q.send("a", "one").await.expect("queued");
+    q.w.engine.script().submit_error = Some(EngineError::Unavailable("p1".into()));
+    q.w.engine.set(vec![idle()]);
+    sleep(secs(20)).await;
+    assert_eq!(q.typed(), ["one", "one", "one"]);
+    assert_eq!(q.queue.left(), ["one: failed"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_may_have_arrived_is_never_typed_again() {
+    for error in [
+        EngineError::Timeout,
+        EngineError::Lost,
+        EngineError::Rejected {
+            code: "x".into(),
+            message: "y".into(),
+        },
+    ] {
+        let q = setup("claude").await;
+        q.w.engine.set(vec![working()]);
+        q.send("a", "one").await.expect("queued");
+        q.w.engine.script().submit_error = Some(error);
+        q.w.engine.set(vec![idle()]);
+        sleep(secs(20)).await;
+        assert_eq!(q.typed(), ["one"]);
+        assert_eq!(q.queue.left(), ["one: uncertain"]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_seen_gone_for_five_seconds_cancels_what_waits() {
+    let q = setup("claude").await;
+    q.w.engine.set(vec![working()]);
+    for text in ["1", "2", "3"] {
+        q.send("a", text).await.expect("queued");
+    }
+    q.w.engine.set(vec![stale_idle()]);
+    sleep(Duration::from_millis(4500)).await;
+    assert_eq!(q.queue.waiting(), ["1", "2", "3"]);
+    sleep(secs(2)).await;
+    assert_eq!(
+        q.queue.left(),
+        ["1: bot_stopped", "2: bot_stopped", "3: bot_stopped"]
+    );
+    let refused = q.send("a", "4").await.expect_err("gone");
+    assert_eq!(refused.code, ErrorCode::BotNotRunning);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_without_an_answer_cancels_nothing() {
+    let q = setup("claude").await;
+    q.w.engine.set(vec![working()]);
+    q.send("a", "one").await.expect("queued");
+    q.w.engine.script().down = true;
+    sleep(secs(3600)).await;
+    assert_eq!(q.queue.waiting(), ["one"]);
+    q.w.engine.script().down = false;
+    q.w.engine.set(vec![idle()]);
+    sleep(secs(5)).await;
+    assert_eq!(q.typed(), ["one"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_during_the_looks_goes_first_and_types_nothing() {
+    // Once for a message of the worker, once for a send typed at once.
+    let q = setup("claude").await;
+    q.w.engine.set(vec![working()]);
+    q.send("a", "one").await.expect("queued");
+    q.w.engine.script().peek_delay = secs(4);
+    q.w.engine.set(vec![idle()]);
+    sleep(secs(6)).await;
+    // The look in hand still has seconds to go; the stop's own reads are quick.
+    q.w.engine.script().peek_delay = Duration::ZERO;
+    q.w.engine.script().after_submit = Some(vec![stale_idle()]);
+    let began = Instant::now();
+    run(&q.core, Command::StopBot { bot: name("a") })
+        .await
+        .expect("stop");
+    assert!(began.elapsed() < secs(1), "{:?}", began.elapsed());
+    assert_eq!(q.queue.left(), ["one: bot_stopped"]);
+    assert!(!q.typed().contains(&"one".to_owned()));
+
+    let q = setup("claude").await;
+    q.w.engine.script().peek_delay = secs(4);
+    let (sent, stopped) = tokio::join!(q.send("a", "now"), async {
+        sleep(secs(1)).await;
+        q.stop().await
+    });
+    stopped.expect("stop");
+    assert_eq!(sent.expect_err("stopped").code, ErrorCode::BotNotStarted);
+    assert!(!q.typed().contains(&"now".to_owned()));
+    assert!(q.queue.waiting().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_during_the_typing_waits_for_it() {
+    let q = setup("claude").await;
+    q.w.engine.set(vec![working()]);
+    q.send("a", "one").await.expect("queued");
+    q.send("a", "two").await.expect("queued");
+    q.w.engine.script().submit_delay = secs(5);
+    q.w.engine.set(vec![idle()]);
+    q.until_typed("one", 1).await;
+    q.stop().await.expect("stop");
+    assert_eq!(q.queue.left(), ["one: delivered", "two: bot_stopped"]);
+    assert_eq!(q.typed().iter().filter(|t| *t == "one").count(), 1);
+}
+
+/// `/new` is delivered to a Grok bot and the question after it is under way.
+async fn asking(q: &Queue) {
+    let mut record = q.w.registry.get(&name("a")).expect("record");
+    let zuis_core::AgentBinding::Terminal(terminal) = &mut record.agent else {
+        panic!("not in a terminal");
+    };
+    terminal.agent_session = Some(OLD.into());
+    q.w.registry.save(&record).expect("save");
+    // Queued behind a working screen, so that the worker types it and asks.
+    q.w.engine.script().screen = Some(GROK_WORKING.into());
+    let sent = q.send("a", "/new").await.expect("queued");
+    assert_eq!(sent.outcome, SendOutcome::Queued);
+    q.w.engine.script().screen = Some(GROK_READY.into());
+    q.until_typed("/session-info", 1).await;
+}
+
+fn session(q: &Queue) -> Option<String> {
+    let record = q.w.registry.get(&name("a")).expect("record");
+    let zuis_core::AgentBinding::Terminal(terminal) = record.agent else {
+        panic!("not in a terminal");
+    };
+    terminal.agent_session
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_during_the_session_question_finds_the_new_conversation() {
+    let q = setup("grok").await;
+    asking(&q).await;
+    // The delivery's question has no answer. The stop asks at once for itself,
+    // and only that one is answered.
+    let began = Instant::now();
+    let (stopped, ()) = tokio::join!(q.stop(), async {
+        q.until_typed("/session-info", 2).await;
+        assert!(began.elapsed() < secs(1), "{:?}", began.elapsed());
+        q.w.engine.script().screen = Some(report(NEW));
+    });
+    stopped.expect("stop");
+    assert_eq!(session(&q).as_deref(), Some(NEW));
+    assert_eq!(q.queue.left(), ["/new: delivered"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_that_gave_way_is_asked_again_when_the_stop_fails() {
+    let q = setup("grok").await;
+    asking(&q).await;
+    q.w.engine.script().close_error = Some(EngineError::Unavailable("p1".into()));
+    // Two panes: the stop is refused and nothing is ended.
+    q.w.engine
+        .set(vec![grok(StateHint::Idle), grok(StateHint::Idle)]);
+    let refused = q.stop().await.expect_err("ambiguous");
+    assert_eq!(refused.code, ErrorCode::BotAmbiguous);
+    q.w.engine.set(vec![grok(StateHint::Idle)]);
+    assert_eq!(session(&q).as_deref(), Some(OLD));
+    q.w.engine.forget();
+    q.until_typed("/session-info", 1).await;
+    q.w.engine.script().screen = Some(report(NEW));
+    sleep(secs(2)).await;
+    assert_eq!(session(&q).as_deref(), Some(NEW));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_of_the_process_ends_what_no_bot_can_take() {
+    let q = setup("claude").await;
+    q.w.engine.set(vec![working()]);
+    q.send("a", "held").await.expect("queued");
+    let orphan = NewMessage {
+        bot: name("nobody"),
+        text: "orphan".into(),
+        via: "none".into(),
+        actor: None,
+        from_bot: None,
+        mode: zuis_core::Mode::Queue,
+    };
+    q.queue.add(&orphan).await.expect("add");
+    let mut record = q.w.registry.get(&name("a")).expect("record");
+    record.lifecycle = Lifecycle::Stopped;
+    q.w.registry.save(&record).expect("save");
+    q.core.start_queue().await.expect("again");
+    assert_eq!(q.queue.left(), ["held: bot_stopped", "orphan: bot_removed"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_core_that_just_started_does_not_know_what_was_typed_last() {
+    let mut q = setup("claude").await;
+    let kinds = kinds();
+    let profiles = Arc::new(MemoryProfiles::new(
+        builtin_profiles(&kinds).expect("profiles"),
+    ));
+    let runtimes = q.w.runtimes(Arc::new(Saved::everything()));
+    let agent = TerminalAgent::new(runtimes.clone(), kinds);
+    let core = Core::new(
+        q.w.registry.clone(),
+        runtimes,
+        profiles,
+        vec![Arc::new(agent)],
+    );
+    q.core = Arc::new(core.with_queue(q.queue.clone()));
+    q.core.start_queue().await.expect("queue");
+    let sent = q.send("a", "one").await.expect("one");
+    assert_eq!(sent.outcome, SendOutcome::Queued);
+    sleep(Duration::from_millis(1900)).await;
+    assert!(q.typed().is_empty());
+    sleep(secs(1)).await;
+    assert_eq!(q.typed(), ["one"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_gap_ends_as_soon_as_the_bot_was_seen_busy() {
+    let q = setup("claude").await;
+    q.send("a", "one").await.expect("one");
+    q.w.engine.set(vec![working()]);
+    q.send("a", "two").await.expect("two");
+    sleep(Duration::from_millis(600)).await;
+    q.w.engine.set(vec![idle()]);
+    sleep(Duration::from_millis(900)).await;
+    assert_eq!(q.typed(), ["one", "two"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_send_to_a_ready_bot_does_not_pass_what_waits() {
+    let q = setup("claude").await;
+    q.w.engine.set(vec![working()]);
+    q.send("a", "one").await.expect("one");
+    sleep(secs(3)).await;
+    q.w.engine.set(vec![idle()]);
+    let sent = q.send("a", "two").await.expect("two");
+    assert_eq!(sent.outcome, SendOutcome::Queued);
+    sleep(secs(10)).await;
+    assert_eq!(q.typed(), ["one", "two"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_seconds_after_a_core_started_a_send_is_typed_at_once() {
+    let mut q = setup("claude").await;
+    let kinds = kinds();
+    let profiles = Arc::new(MemoryProfiles::new(
+        builtin_profiles(&kinds).expect("profiles"),
+    ));
+    let runtimes = q.w.runtimes(Arc::new(Saved::everything()));
+    let agent = TerminalAgent::new(runtimes.clone(), kinds);
+    let core = Core::new(
+        q.w.registry.clone(),
+        runtimes,
+        profiles,
+        vec![Arc::new(agent)],
+    );
+    q.core = Arc::new(core.with_queue(q.queue.clone()));
+    q.core.start_queue().await.expect("queue");
+    sleep(secs(2)).await;
+    let sent = q.send("a", "one").await.expect("one");
+    assert_eq!(sent.outcome, SendOutcome::Delivered);
+}
+
+/// Stops the bot of `setup`, and starts it again over `finds` with `during`
+/// sent while it starts.
+async fn restart(
+    q: &Queue,
+    finds: Vec<Vec<Found>>,
+    during: Option<&str>,
+) -> Result<CommandOutput, CoreError> {
+    q.w.engine.script().after_submit = Some(vec![stale_idle()]);
+    run(&q.core, Command::StopBot { bot: name("a") })
+        .await
+        .expect("stop");
+    q.w.engine.forget();
+    q.w.engine.play(finds);
+    let start = Command::StartBot {
+        bot: name("a"),
+        mode: StartMode::Fresh,
+        message: None,
+        from_bot: None,
+    };
+    let (started, ()) = tokio::join!(run(&q.core, start), async {
+        if let Some(text) = during {
+            sleep(Duration::from_millis(50)).await;
+            let sent = q.send("a", text).await.expect("queued");
+            assert_eq!(sent.outcome, SendOutcome::Queued);
+        }
+    });
+    started
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_that_fails_cancels_what_was_sent_during_it() {
+    let q = setup("claude").await;
+    let finds = vec![vec![], vec![agent(StateHint::Unknown)], vec![stale_idle()]];
+    let failed = restart(&q, finds, Some("during")).await;
+    assert_eq!(failed.expect_err("failed").code, ErrorCode::StartFailed);
+    assert_eq!(q.queue.left(), ["during: bot_stopped"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_that_timed_out_keeps_it_and_types_it_when_ready() {
+    let q = setup("claude").await;
+    let finds = vec![vec![], vec![agent(StateHint::Unknown)]];
+    let slow = restart(&q, finds, Some("during")).await;
+    assert_eq!(slow.expect_err("slow").code, ErrorCode::StartTimeout);
+    sleep(secs(60)).await;
+    assert_eq!(q.queue.waiting(), ["during"]);
+    q.w.engine.set(vec![idle()]);
+    sleep(secs(5)).await;
+    assert_eq!(q.typed(), ["during"]);
+    assert_eq!(q.queue.left(), ["during: delivered"]);
+}
+
+/// A start ends at a question, a person answers it, and the send typed at once
+/// is the first to see the agent.
+#[tokio::test(start_paused = true)]
+async fn an_agent_first_seen_by_a_send_can_be_gone() {
+    let q = setup("claude").await;
+    let finds = vec![vec![], vec![agent(StateHint::Unknown)]];
+    let slow = restart(&q, finds, None).await;
+    assert_eq!(slow.expect_err("slow").code, ErrorCode::StartTimeout);
+    q.w.engine.set(vec![idle()]);
+    let sent = q.send("a", "one").await.expect("one");
+    assert_eq!(sent.outcome, SendOutcome::Delivered);
+    q.w.engine.set(vec![stale_idle()]);
+    let refused = q.send("a", "two").await.expect_err("gone");
+    assert_eq!(refused.code, ErrorCode::BotNotRunning);
+    assert!(q.queue.waiting().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_and_a_start_say_how_many_they_cancelled() {
+    let q = setup("claude").await;
+    q.w.engine.set(vec![working()]);
+    for text in ["1", "2"] {
+        q.send("a", text).await.expect("queued");
+    }
+    let Ok(CommandOutput::Stopped { bot, .. }) = q.stop().await else {
+        panic!("not stopped");
+    };
+    assert_eq!(bot.cancelled, 2);
+    // A row an earlier run left behind.
+    let left = NewMessage {
+        bot: name("a"),
+        text: "left".into(),
+        via: "none".into(),
+        actor: None,
+        from_bot: None,
+        mode: zuis_core::Mode::Queue,
+    };
+    q.queue.add(&left).await.expect("add");
+    q.w.engine.play([vec![], vec![idle()]]);
+    let start = Command::StartBot {
+        bot: name("a"),
+        mode: StartMode::Fresh,
+        message: None,
+        from_bot: None,
+    };
+    let Ok(CommandOutput::Bot(bot)) = run(&q.core, start).await else {
+        panic!("not started");
+    };
+    assert_eq!(bot.cancelled, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_look_that_panics_is_said_once_and_the_message_waits_for_the_next() {
+    let q = setup("claude").await;
+    q.w.engine.set(vec![working()]);
+    q.send("a", "one").await.expect("queued");
+    q.queue.broken.store(true, Ordering::SeqCst);
+    q.w.engine.set(vec![idle()]);
+    sleep(secs(20)).await;
+    assert_eq!(q.said.lock().expect("said").len(), 1, "{:?}", q.said);
+    assert!(q.typed().is_empty());
+    q.queue.broken.store(false, Ordering::SeqCst);
+    sleep(secs(2)).await;
+    assert_eq!(q.typed(), ["one"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_delivered_message_is_logged_though_the_record_cannot_be_saved_after() {
+    let q = setup("grok").await;
+    q.w.registry.2.store(true, Ordering::SeqCst);
+    let (sent, ()) = tokio::join!(q.send("a", "/new"), async {
+        q.until_typed("/session-info", 1).await;
+        q.w.engine.script().screen = Some(report(NEW));
+    });
+    assert_eq!(sent.expect("sent").outcome, SendOutcome::Delivered);
+    let rows = q.log.rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].state, zuis_core::LogState::Delivered);
+}
+
+/// The same within one send: it finds the agent working, and gone a moment
+/// later.
+#[tokio::test(start_paused = true)]
+async fn an_agent_seen_and_gone_within_one_send_is_refused() {
+    let q = setup("claude").await;
+    let finds = vec![vec![], vec![agent(StateHint::Unknown)]];
+    let slow = restart(&q, finds, None).await;
+    assert_eq!(slow.expect_err("slow").code, ErrorCode::StartTimeout);
+    q.w.engine.play([vec![working()], vec![stale_idle()]]);
+    let refused = q.send("a", "one").await.expect_err("gone");
+    assert_eq!(refused.code, ErrorCode::BotNotRunning);
+    assert!(q.queue.waiting().is_empty());
+}

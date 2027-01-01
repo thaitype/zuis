@@ -41,6 +41,11 @@ pub struct Binding {
     /// The name of the container and volume of a runtime that has them.
     pub boxed: Option<String>,
     pub lifecycle: Lifecycle,
+    /// What a send without a mode does while the bot is busy: as its profile
+    /// said at the last start (@ref CORE-14).
+    pub while_working: crate::profile::WhileWorking,
+    /// Whether the agent was seen running in this run.
+    pub agent_seen: bool,
     /// Goes up by one on every successful start.
     pub epoch: u32,
     pub created_at: crate::Timestamp,

@@ -21,6 +21,7 @@ fn row(n: usize) -> NewLog {
         text: format!("message {n}"),
         state: "delivered".into(),
         error: None,
+        mode: None,
     }
 }
 
@@ -200,6 +201,7 @@ async fn mixed(db: &SqliteDb) {
                 text: text.into(),
                 state: state.into(),
                 error: (state == "failed").then(|| "bot_blocked".to_owned()),
+                mode: None,
             }
         };
     let rows = [

@@ -7,11 +7,13 @@ pub mod command;
 mod core;
 pub mod error;
 pub mod files;
+mod gate;
 pub mod guide;
 pub mod key;
 pub mod name;
 pub mod profile;
 pub mod provider;
+mod queue;
 pub mod registry;
 pub mod runtime;
 pub mod sendlog;
@@ -33,7 +35,8 @@ pub use profile::{
     KindName, Profile, ProfileEdit, ProfileInfo, ProfileSet, ProfileSource, ProfileSpec,
     WhileWorking,
 };
-pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl};
+pub use provider::{AgentProvider, NewAgent, Ready, StartEnd, StartMode, Started, TerminalControl};
+pub use queue::{Added, CancelReason, Mode, NewMessage, Outcome, Queued, SendQueue, Waiting};
 pub use registry::{BotRegistry, HomeMaker, ProfileStore, Settings, SettingsStore};
 pub use runtime::{
     AgentEnv, Availability, BotRef, Leftover, Missing, NewBot, Provisioned, Removal, RunAs,

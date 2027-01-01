@@ -55,6 +55,8 @@ fn binding(bot: &str) -> Binding {
         runtime: zuis_core::RuntimeName::new("docker"),
         boxed: Some("box".into()),
         lifecycle: Lifecycle::Started,
+        while_working: Default::default(),
+        agent_seen: false,
         epoch: 1,
         created_at: Timestamp::from_unix_timestamp(1_800_000_000).expect("time"),
         last_active_at: None,
@@ -83,7 +85,7 @@ struct Rig {
     _dir: tempfile::TempDir,
     state: PathBuf,
     socket: PathBuf,
-    registry: SqliteRegistry,
+    registry: Arc<SqliteRegistry>,
     tokens: Arc<RunnerTokenStore>,
     hub: Arc<RunnerHub>,
     sends: Arc<Sends>,
@@ -117,7 +119,7 @@ async fn rig_with(timing: Timing) -> Rig {
         _dir: dir,
         state,
         socket,
-        registry,
+        registry: Arc::new(registry),
         tokens,
         hub,
         sends,
@@ -620,4 +622,130 @@ async fn a_runner_of_another_version_is_closed_with_the_version_wanted() {
     );
     assert!(ends(&mut ws).await);
     assert!(r.hub.unavailable(&name("alice")).unwrap().contains("0.0.1"));
+}
+
+/// A runner of a bot whose Claude is always ready. `typed` is what it was told
+/// to submit.
+fn ready_runner(typed: Arc<Mutex<Vec<String>>>) -> impl Fn(&Frame) -> Option<Frame> + Send {
+    move |frame: &Frame| {
+        Some(match frame.kind {
+            Kind::TermCheck => frame.ok::<TermCheck>(&CheckRes {
+                version: "0.5.1".into(),
+            }),
+            Kind::TermFind => frame.ok::<TermFind>(&FindRes {
+                found: vec![zuis_runner_proto::body::WireFound {
+                    session: "p1".into(),
+                    foreground: vec!["claude".into()],
+                    agent: Some("claude".into()),
+                    hint: zuis_runner_proto::body::WireHint::Idle,
+                }],
+            }),
+            Kind::TermPeek => frame.ok::<TermPeek>(&zuis_runner_proto::body::WireScreen {
+                text: "screen".into(),
+                size: None,
+            }),
+            Kind::TermSubmit => {
+                let request = frame.request_body::<SubmitReq>().ok()?;
+                typed.lock().unwrap().push(request.text);
+                frame.ok::<TermSubmit>(&Empty {})
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// Messages wait while a bot's runner is away, and arrive once each when it is
+/// back (@ref CORE-14).
+#[tokio::test]
+async fn what_waits_behind_a_runner_arrives_after_it_was_away() {
+    let r = rig().await;
+    let mut bot = binding("alice");
+    bot.runtime = zuis_core::RuntimeName::new("local");
+    bot.boxed = None;
+    r.registry.save(&bot).expect("save");
+    let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new())]);
+    let registry = r.registry.clone();
+    let runtimes = Arc::new(zuis_core::RuntimeSet::new(vec![Arc::new(
+        zuis_server::local::LocalRuntime::new(
+            vec![r.hub.engine(&name("alice"))],
+            Arc::new(zuis_server::home::HomeDirs::in_dir(r.state.join("homes"))),
+            r.state.join("sessions"),
+        ),
+    )]));
+    let queue = Arc::new(zuis_server::queue::Queue::new(registry.db()));
+    let agent = zuis_core::terminal::TerminalAgent::new(runtimes.clone(), kinds);
+    let core = zuis_core::Core::new(
+        registry.clone(),
+        runtimes,
+        registry.clone(),
+        vec![Arc::new(agent)],
+    );
+    let core = Arc::new(core.with_queue(queue.clone()));
+    core.start_queue().await.expect("queue");
+
+    let typed = Arc::new(Mutex::new(Vec::new()));
+    let token = r.token("alice").await;
+    let (ws, _) = r
+        .join_with(&token, "alice", "alice", PROTOCOL_VERSION, 1)
+        .await;
+    let (drop_it, dropped) = tokio::sync::oneshot::channel::<()>();
+    let serving = serve_until(ws, ready_runner(typed.clone()), dropped);
+
+    let send = async |text: &str| {
+        let command = zuis_core::Command::SendMessage {
+            bot: name("alice"),
+            text: text.into(),
+            from_bot: None,
+            mode: None,
+        };
+        let context = zuis_core::Context {
+            caller: zuis_core::Caller::Local,
+        };
+        match core.execute(&context, command).await.expect("send") {
+            zuis_core::CommandOutput::Sent(sent) => sent.outcome.as_str().to_owned(),
+            other => panic!("not a send: {other:?}"),
+        }
+    };
+    // The first look begins the gap, so even this one waits.
+    for text in ["one", "two", "three"] {
+        assert_eq!(send(text).await, "queued");
+    }
+    drop_it.send(()).expect("serving");
+    serving.await.expect("the runner");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(typed.lock().unwrap().is_empty());
+
+    let (ws, _) = r
+        .join_with(&token, "alice", "alice", PROTOCOL_VERSION, 1)
+        .await;
+    serve_fake(ws, ready_runner(typed.clone()));
+    for _ in 0..200 {
+        if typed.lock().unwrap().len() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(*typed.lock().unwrap(), ["one", "two", "three"]);
+}
+
+/// [`serve_fake`], until `stop` says to drop the socket.
+fn serve_until(
+    mut ws: Ws,
+    reply: impl Fn(&Frame) -> Option<Frame> + Send + 'static,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = &mut stop => return,
+                frame = next_frame(&mut ws) => {
+                    let Some(frame) = frame else { return };
+                    if let Some(answer) = reply(&frame) {
+                        let _ = ws.send(Message::Text(answer.to_text().into())).await;
+                    }
+                }
+            }
+        }
+    })
 }

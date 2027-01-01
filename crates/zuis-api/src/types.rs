@@ -115,6 +115,7 @@ open_enum! {
     SendOutcome: "`delivered` means written to the agent, not read by it. After\n`uncertain`, or a value you do not know, look before sending again." {
         Delivered => "delivered",
         Uncertain => "uncertain",
+        Queued => "queued",
         Unknown => "unknown",
     }
 }
@@ -451,6 +452,9 @@ pub struct BotInfo {
     /// agent that has sessions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session: Option<String>,
+    /// In the answer to a start or a stop that cancelled waiting messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled: Option<usize>,
     /// Set when stopping left something behind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -561,6 +565,9 @@ pub struct SendMessage {
     /// the bots there are. It tags the message and is kept in the send log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_bot: Option<String>,
+    /// `queue`, the only one this zuisd takes. The bot's default if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// One row of the send log.
@@ -641,6 +648,19 @@ pub struct SendResult {
     pub removed_chars: usize,
     pub at: String,
     pub detail: Option<String>,
+    /// The mode the message took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// These are set when the outcome is `queued`: the message's id in the
+    /// queue, its place (1 is next), and what the bot was and waited for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<StatusReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_for: Option<String>,
 }
 
 /// One key by name, or a text.

@@ -34,6 +34,8 @@ pub struct SendRecord {
     pub state: LogState,
     /// The error code of a failed message.
     pub error: Option<String>,
+    /// How the message was sent (@ref CORE-14).
+    pub mode: crate::Mode,
 }
 
 #[async_trait]

@@ -671,6 +671,8 @@ export interface components {
              *     agent that has sessions.
              */
             agent_session?: string | null;
+            /** @description In the answer to a start or a stop that cancelled waiting messages. */
+            cancelled?: number | null;
             /** @description RFC 3339. */
             created_at: string;
             /** @description Set when stopping left something behind. */
@@ -985,6 +987,8 @@ export interface components {
              *     the bots there are. It tags the message and is kept in the send log.
              */
             from_bot?: string | null;
+            /** @description `queue`, the only one this zuisd takes. The bot's default if absent. */
+            mode?: string | null;
             text: string;
         };
         /**
@@ -992,15 +996,27 @@ export interface components {
          *     `uncertain`, or a value you do not know, look before sending again.
          * @enum {string}
          */
-        SendOutcome: "delivered" | "uncertain" | "unknown";
+        SendOutcome: "delivered" | "uncertain" | "queued" | "unknown";
         SendResult: {
             at: string;
             bot: string;
             /** @description Bytes written, after control characters were removed. */
             bytes: number;
             detail?: string | null;
+            /** @description The mode the message took. */
+            mode?: string | null;
             outcome: components["schemas"]["SendOutcome"];
+            /** Format: int64 */
+            position?: number | null;
+            /**
+             * Format: int64
+             * @description These are set when the outcome is `queued`: the message's id in the
+             *     queue, its place (1 is next), and what the bot was and waited for.
+             */
+            queue_id?: number | null;
+            reason?: null | components["schemas"]["StatusReason"];
             removed_chars: number;
+            waiting_for?: string | null;
         };
         SessionInfo: {
             id: string;

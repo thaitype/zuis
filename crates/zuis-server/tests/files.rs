@@ -46,6 +46,8 @@ fn binding(bot: &str) -> Binding {
         runtime: zuis_core::RuntimeName::new("box-a"),
         boxed: Some("c0ffee".into()),
         lifecycle: Lifecycle::Started,
+        while_working: Default::default(),
+        agent_seen: false,
         epoch: 3,
         created_at: Timestamp::from_unix_timestamp(1_800_000_000).expect("time"),
         last_active_at: Timestamp::from_unix_timestamp(1_800_000_100).ok(),

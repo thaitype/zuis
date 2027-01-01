@@ -151,6 +151,20 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **`zuis` does not stop Grok from updating itself.** Grok's own setting applies.
 - **A narrow terminal** has not been tried with real Grok.
 
+## Waiting messages
+
+- **A message that waited is cancelled when its bot stops,** is removed, or its agent exits, and
+  its sender is not told. `zuis logs` shows it as `cancelled`.
+- **While an agent looks gone, a send is refused** (`bot_not_running` or `bot_missing`). zuis
+  ends the run only after two looks 5 seconds apart, and until then types and cancels nothing. It
+  is safe to send again.
+- **A message that may have arrived is not typed again.** It is `uncertain` in the send log, for
+  example after `zuisd` was ended while it typed.
+- **A second message right after a first one waits** until the bot was seen busy, or 2 seconds,
+  so that it does not land in the turn the first one began.
+- **A stop of a container can outlast the 90 seconds `zuis` waits** when each call to its runner
+  runs out. `zuis` then gives up without knowing whether the bot stopped: look with `zuis ls`.
+
 ## Auto trust
 
 - **The file is replaced, not edited in place,** so another owner, an access control list and hard

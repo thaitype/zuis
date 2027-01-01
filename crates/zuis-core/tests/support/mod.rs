@@ -61,6 +61,8 @@ pub struct Script {
     pub keys_error: Option<EngineError>,
     pub close_error: Option<EngineError>,
     pub submit_delay: Duration,
+    /// How long a read of the screen takes.
+    pub peek_delay: Duration,
     pub slow_label: Option<String>,
     /// What `find` answers once text was submitted.
     pub after_submit: Option<Vec<Found>>,
@@ -200,6 +202,8 @@ impl TerminalEngine for FakeEngine {
         _session: &SessionRef,
         request: &ScreenRequest,
     ) -> Result<ScreenText, EngineError> {
+        let delay = self.script().peek_delay;
+        tokio::time::sleep(delay).await;
         let mut script = self.script();
         script.calls.push("peek".into());
         let next = script.screens.pop_front().or_else(|| script.screen.clone());
@@ -876,6 +880,7 @@ impl World {
             bot: name(bot),
             text: text.into(),
             from_bot: None,
+            mode: None,
         })
         .await
     }

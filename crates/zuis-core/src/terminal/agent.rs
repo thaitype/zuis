@@ -26,7 +26,7 @@ use crate::key::Input;
 use crate::name::BotName;
 use crate::profile::Profile;
 use crate::provider::{
-    AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl, unsupported,
+    AgentProvider, NewAgent, Ready, StartEnd, StartMode, Started, TerminalControl, unsupported,
 };
 use crate::runtime::{
     BotRef, Missing, Removal, RunnerTokens, Runtime, RuntimeName, RuntimeSet, RuntimeStatus,
@@ -837,6 +837,12 @@ impl AgentProvider for TerminalAgent {
         Some(at.into())
     }
 
+    fn asks_after(&self, binding: &Binding, sent: &str) -> bool {
+        self.kind_of(binding)
+            .and_then(|kind| kind.session_query())
+            .is_some_and(|query| query.starts_conversation(sent))
+    }
+
     async fn ask_session(&self, binding: &Binding, sent: Option<&str>) -> Option<AgentBinding> {
         let kind = self.kind_of(binding)?;
         let query = kind.session_query()?;
@@ -1005,16 +1011,8 @@ impl AgentProvider for TerminalAgent {
         Ok(())
     }
 
-    async fn send(
-        &self,
-        binding: &Binding,
-        text: &str,
-        from_bot: Option<&BotName>,
-    ) -> Result<Delivery, CoreError> {
+    async fn prepare(&self, binding: &Binding) -> Result<Ready, CoreError> {
         let (terminal, engine) = self.terminal(binding).await?;
-        self.check_message(text)?;
-        let cleaned = clean_text(text);
-        // After the gate and the cleaning, and not counted in the size (@ref CORE-4).
         let (found, seen) = self
             .settled(&engine, terminal, self.kind_of(binding))
             .await?;
@@ -1030,13 +1028,25 @@ impl AgentProvider for TerminalAgent {
             StatusReason::Working => return refuse(ErrorCode::BotWorking, "still working"),
             _ => return refuse(ErrorCode::BotNotReady, "not ready for a message"),
         }
-        let (outcome, detail) = match typing::message(
-            &engine,
-            &found.session,
-            &cleaned.text,
-            from_bot.map(BotName::as_str),
-        )
-        .await
+        Ok(Ready {
+            session: found.session.0,
+        })
+    }
+
+    async fn type_in(
+        &self,
+        binding: &Binding,
+        ready: &Ready,
+        text: &str,
+        from_bot: Option<&BotName>,
+    ) -> Result<Delivery, CoreError> {
+        let (_, engine) = self.terminal(binding).await?;
+        self.check_message(text)?;
+        // After the gate and the cleaning, and not counted in the size (@ref CORE-4).
+        let cleaned = clean_text(text);
+        let session = SessionRef(ready.session.clone());
+        let from = from_bot.map(BotName::as_str);
+        let (outcome, detail) = match typing::message(&engine, &session, &cleaned.text, from).await
         {
             Ok(()) => (SendOutcome::Delivered, None),
             // Never sent again from here: the text may already be there (@ref PRN-5).

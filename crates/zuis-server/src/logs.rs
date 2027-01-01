@@ -126,6 +126,7 @@ impl SendLog for Logs {
             text: record.text,
             state: record.state.as_str().to_owned(),
             error: record.error,
+            mode: Some(record.mode.as_str().to_owned()),
         };
         if let Err(e) = store::insert(&*self.db, &row).await {
             (self.say)(&format!("cannot write the send log: {e}"));

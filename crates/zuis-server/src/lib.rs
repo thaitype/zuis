@@ -8,6 +8,7 @@ pub mod http;
 pub mod local;
 pub mod logs;
 pub mod migrate;
+pub mod queue;
 pub mod registry;
 pub mod runner;
 pub mod tokens;
