@@ -19,9 +19,9 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, BotView, Caller, Command, CommandOutput, Context,
-    Core, CoreError, ErrorCode, HomeMaker, Input, Key, Lifecycle, PaneSize, Profile, ProfileInfo,
-    ProfileName, ProfileSet, ProfileSpec, ProfileStore, ScreenRequest, ScreenText, SendLog,
-    SendRecord,
+    Core, CoreError, ErrorCode, HomeMaker, Input, Key, Lifecycle, PaneSize, Profile, ProfileEdit,
+    ProfileInfo, ProfileName, ProfileSet, ProfileSpec, ProfileStore, ScreenRequest, ScreenText,
+    SendLog, SendRecord,
 };
 
 pub fn agent(hint: StateHint) -> Found {
@@ -304,6 +304,11 @@ impl ProfileStore for MemoryProfiles {
         let mut stored = self.stored.lock().expect("profiles");
         stored.insert(name.clone(), profile);
         Ok(self.fixed.list().remove(0))
+    }
+
+    /// Edits are tested against the real store.
+    fn update(&self, _: &ProfileName, _: ProfileEdit) -> Result<ProfileInfo, CoreError> {
+        Err(CoreError::new(ErrorCode::Unsupported, "no edit here"))
     }
 
     fn remove(&self, name: &ProfileName) -> Result<(), CoreError> {

@@ -151,6 +151,11 @@ async fn anything_but_a_send_is_refused() {
         ("POST", "/v1/bots//messages"),
         ("POST", "/v1/bots/a/b/messages"),
         ("GET", "/v1/logs"),
+        ("GET", "/v1/profiles"),
+        ("POST", "/v1/profiles"),
+        ("PUT", "/v1/profiles/claude"),
+        ("GET", "/v1/settings"),
+        ("PUT", "/v1/settings"),
         ("POST", "/v1/runner"),
         ("GET", "/"),
     ];

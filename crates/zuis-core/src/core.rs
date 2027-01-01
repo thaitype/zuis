@@ -15,9 +15,9 @@ use crate::command::{
 use crate::error::{CoreError, ErrorCode};
 use crate::key::{Input, Key};
 use crate::name::{BotName, ProfileName};
-use crate::profile::ProfileSpec;
+use crate::profile::{ProfileEdit, ProfileSpec};
 use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
-use crate::registry::{BotRegistry, ProfileStore};
+use crate::registry::{BotRegistry, ProfileStore, SettingsStore};
 use crate::runtime::{NewBot, RuntimeFacts, RuntimeName, RuntimeSet};
 use crate::sendlog::{LogState, SendLog, SendRecord};
 use crate::status::{Observed, SendOutcome, SendResult, StatusReason};
@@ -43,6 +43,7 @@ pub struct Core {
     /// Read while a bot is made from a profile, written while one is removed:
     /// a bot not yet recorded would otherwise not count as using it.
     profile_use: tokio::sync::RwLock<()>,
+    settings: Option<Arc<dyn SettingsStore>>,
     providers: Vec<Arc<dyn AgentProvider>>,
     max_message: usize,
     send_log: Option<Arc<dyn SendLog>>,
@@ -63,6 +64,7 @@ impl Core {
             runtimes,
             profiles,
             profile_use: tokio::sync::RwLock::new(()),
+            settings: None,
             providers,
             max_message: DEFAULT_MAX_MESSAGE,
             send_log: None,
@@ -74,6 +76,12 @@ impl Core {
     /// Sets the message limit in bytes, up to [`MAX_MESSAGE_CAP`].
     pub fn with_max_message(mut self, bytes: usize) -> Self {
         self.max_message = bytes.min(MAX_MESSAGE_CAP);
+        self
+    }
+
+    /// Keeps the settings. Without this there are none to read or write.
+    pub fn with_settings(mut self, settings: Arc<dyn SettingsStore>) -> Self {
+        self.settings = Some(settings);
         self
     }
 
@@ -148,7 +156,17 @@ impl Core {
             }
             Command::ListProfiles => Ok(CommandOutput::Profiles(self.profiles.list())),
             Command::ListRuntimes => Ok(CommandOutput::Runtimes(self.runtimes.facts())),
-            Command::CreateProfile { profile, spec } => self.create_profile(&profile, spec),
+            Command::CreateProfile {
+                profile,
+                spec,
+                copy_command_from,
+            } => self.create_profile(&profile, spec, copy_command_from.as_ref()),
+            Command::UpdateProfile { profile, edit } => self.update_profile(&profile, edit).await,
+            Command::GetSettings => Ok(CommandOutput::Settings(self.settings_store()?.settings())),
+            Command::PutSettings(settings) => {
+                self.settings_store()?.set_settings(settings).await?;
+                Ok(CommandOutput::Settings(settings))
+            }
             Command::RemoveProfile { profile } => self.remove_profile(&profile).await,
         }
     }
@@ -375,10 +393,51 @@ impl Core {
     fn create_profile(
         &self,
         name: &ProfileName,
-        spec: ProfileSpec,
+        mut spec: ProfileSpec,
+        copy_command_from: Option<&ProfileName>,
     ) -> Result<CommandOutput, CoreError> {
+        if let Some(from) = copy_command_from {
+            let source = self.profiles.get(from).ok_or_else(|| {
+                CoreError::new(ErrorCode::ProfileNotFound, format!("no profile {from}"))
+            })?;
+            if source.kind.0 != spec.kind {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "profile {from} is of kind {}, so its command does not fit",
+                        source.kind.0
+                    ),
+                ));
+            }
+            spec.command = source.command;
+        }
         let info = self.profiles.create(name, spec)?;
         Ok(CommandOutput::ProfileCreated(info))
+    }
+
+    async fn update_profile(
+        &self,
+        name: &ProfileName,
+        edit: ProfileEdit,
+    ) -> Result<CommandOutput, CoreError> {
+        // No bot is made meanwhile, so the answer names all that use it.
+        let _editing = self.profile_use.write().await;
+        let profile = self.profiles.update(name, edit)?;
+        let mut bots: Vec<BotName> = self
+            .registry
+            .list()
+            .into_iter()
+            .filter(|binding| binding.profile == *name)
+            .map(|binding| binding.bot)
+            .collect();
+        bots.sort();
+        Ok(CommandOutput::ProfileUpdated { profile, bots })
+    }
+
+    fn settings_store(&self) -> Result<&dyn SettingsStore, CoreError> {
+        self.settings
+            .as_deref()
+            .ok_or_else(|| CoreError::new(ErrorCode::Unsupported, "this node keeps no settings"))
     }
 
     async fn remove_profile(&self, name: &ProfileName) -> Result<CommandOutput, CoreError> {

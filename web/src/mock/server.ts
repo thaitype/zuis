@@ -331,7 +331,8 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
         if (!['claude-code', 'grok'].includes(added.kind)) throw new Refused(422, 'profile_unknown_kind')
         // The command is kept by zuisd and never sent back.
         const { name: made, kind, description, model } = added
-        const info: ProfileInfo = { name: made, kind, description, model, while_working: added.while_working === 'steer' ? 'steer' : 'queue', source: 'stored' }
+        const permission_mode = added.permission_mode ?? (kind === 'claude-code' ? 'manual' : null)
+        const info: ProfileInfo = { name: made, kind, description, model, permission_mode, while_working: added.while_working === 'steer' ? 'steer' : 'queue', source: 'stored' }
         profiles.push(info)
         return new Made(info)
       }

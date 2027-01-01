@@ -48,6 +48,7 @@ fn t11_every_route_is_in_the_document() {
             "get /v1/logs",
             "get /v1/profiles",
             "get /v1/runtimes",
+            "get /v1/settings",
             "get /v1/teams",
             "post /v1/auth/clients",
             "post /v1/auth/clients/{name}/disable",
@@ -68,6 +69,8 @@ fn t11_every_route_is_in_the_document() {
             "post /v1/bots/{name}/start",
             "post /v1/bots/{name}/stop",
             "post /v1/profiles",
+            "put /v1/profiles/{name}",
+            "put /v1/settings",
             "put /v1/teams",
         ]
     );

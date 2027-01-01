@@ -53,11 +53,27 @@ pub struct ProfileSpec {
     pub while_working: Option<String>,
 }
 
+/// What an edit writes over a stored profile. It replaces: an optional field
+/// that is left out is emptied. Only the command is kept when it is left out,
+/// since nothing shows it (@ref SERVER-11).
+#[derive(Debug, Clone, Default)]
+pub struct ProfileEdit {
+    /// The kind cannot change; when named, it must be the profile's.
+    pub kind: Option<String>,
+    pub command: Option<String>,
+    pub description: Option<String>,
+    pub model: Option<String>,
+    pub permission_mode: Option<String>,
+    pub while_working: Option<String>,
+}
+
 /// A checked profile. Made by [`crate::terminal::resolve_profile`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
     pub name: ProfileName,
     pub kind: KindName,
+    /// As it was written, for a copy or an edit that keeps it. Never sent out.
+    pub command: String,
     /// Leading `KEY=VALUE` words of the command.
     pub env: Vec<(String, String)>,
     /// The rest of the command.
@@ -77,6 +93,9 @@ pub struct ProfileInfo {
     pub kind: KindName,
     pub description: Option<String>,
     pub model: Option<String>,
+    /// The mode in effect, the kind's own when the profile names none. An edit
+    /// replaces the profile, so a client has to be able to send it back.
+    pub permission_mode: Option<String>,
     pub while_working: WhileWorking,
     pub source: ProfileSource,
 }
@@ -102,6 +121,7 @@ impl ProfileSet {
                 kind: p.kind.clone(),
                 description: p.description.clone(),
                 model: p.model.clone(),
+                permission_mode: p.permission_mode.clone(),
                 while_working: p.while_working,
                 source: p.source,
             })

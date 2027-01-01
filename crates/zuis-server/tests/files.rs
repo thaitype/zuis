@@ -13,7 +13,8 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, ErrorCode, HomeMaker, KindName, Lifecycle,
-    ProfileName, ProfileSource, ProfileSpec, ProfileStore, Team, Teams, Timestamp, WhileWorking,
+    ProfileName, ProfileSource, ProfileSpec, ProfileStore, Settings, SettingsStore, Team, Teams,
+    Timestamp, WhileWorking,
 };
 use zuis_server::config::load_profiles;
 use zuis_server::home::HomeDirs;
@@ -383,6 +384,18 @@ fn base_clone(base: &ProfileBase) -> ProfileBase {
         kinds: base.kinds.clone(),
         user_home: base.user_home.clone(),
     }
+}
+
+#[tokio::test]
+async fn settings_are_kept_across_a_restart() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    {
+        let store = open(tmp.path()).await;
+        assert!(!store.settings().auto_trust, "off by default");
+        let on = Settings { auto_trust: true };
+        store.set_settings(on).await.expect("set");
+    }
+    assert!(open(tmp.path()).await.settings().auto_trust);
 }
 
 #[tokio::test]

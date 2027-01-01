@@ -305,6 +305,8 @@ pub struct ProfileInfo {
     pub kind: String,
     pub description: Option<String>,
     pub model: Option<String>,
+    /// The mode in effect; null when the kind has none.
+    pub permission_mode: Option<String>,
     pub while_working: WhileWorking,
     pub source: ProfileSource,
 }
@@ -333,7 +335,12 @@ open_enum! {
 pub struct CreateProfile {
     pub name: String,
     pub kind: String,
-    pub command: String,
+    /// Left out only with `copy_command_from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// A profile of any source and the same kind, whose command this one takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_command_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -343,6 +350,44 @@ pub struct CreateProfile {
     /// `queue` or `steer`; left out, it is `queue`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub while_working: Option<String>,
+}
+
+/// A stored profile as it is to be (`PUT`). An optional field that is left out
+/// is emptied. Without `command` the profile keeps its command.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateProfile {
+    /// The name and the kind cannot change. When named, they must be the profile's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub while_working: Option<String>,
+}
+
+/// The profile as it is now, and the bots that use it. The change holds from
+/// their next start.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdatedProfile {
+    pub profile: ProfileInfo,
+    pub bots: Vec<String>,
+}
+
+/// The settings of zuisd.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    /// zuis records the trust of each bot's home before a start.
+    pub auto_trust: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

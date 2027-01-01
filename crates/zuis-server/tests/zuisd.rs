@@ -388,6 +388,100 @@ async fn the_address_is_written_with_auth_off_too() {
     stop(child);
 }
 
+/// The command of a profile can hold an account's path or a secret: nothing
+/// zuisd answers, records or prints has it (@ref SERVER-11).
+#[tokio::test]
+async fn a_profile_command_never_leaves_zuisd() {
+    const SECRET: &str = "zz-secret";
+    let dir = tempfile::tempdir().expect("dir");
+    let config = dir.path().join(".zuis/node/config");
+    fs::create_dir_all(&config).expect("dir");
+    fs::write(
+        config.join("config.toml"),
+        "[profiles.cfg]\nkind = \"claude-code\"\ncommand = \"TOKEN=zz-secret claude\"\n",
+    )
+    .expect("config");
+    let mut child = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut child).expect("started");
+    let token = bearer(&url, &dir).await;
+    let http = zuis_api::tls::builder().no_proxy().build().expect("http");
+    let mut answers = String::new();
+    // The one that is sent, the status wanted, and the body.
+    for (method, path, wanted, body) in [
+        ("GET", "/v1/profiles", 200, ""),
+        ("GET", "/v1/settings", 200, ""),
+        (
+            "POST",
+            "/v1/profiles",
+            201,
+            r#"{"name":"copy","kind":"claude-code","copy_command_from":"cfg"}"#,
+        ),
+        ("PUT", "/v1/profiles/copy", 200, "{}"),
+        (
+            "PUT",
+            "/v1/profiles/copy",
+            200,
+            r#"{"command":"TOKEN=zz-secret claude"}"#,
+        ),
+        (
+            "PUT",
+            "/v1/profiles/copy",
+            400,
+            r#"{"kind":"grok","command":"TOKEN=zz-secret claude"}"#,
+        ),
+        (
+            "PUT",
+            "/v1/profiles/copy",
+            400,
+            r#"{"command":"TOKEN=zz-secret claude --settings x"}"#,
+        ),
+        (
+            "PUT",
+            "/v1/profiles/copy",
+            400,
+            r#"{"command":"TOKEN=zz-secret 'claude"}"#,
+        ),
+        (
+            "PUT",
+            "/v1/profiles/copy",
+            400,
+            r#""TOKEN=zz-secret claude""#,
+        ),
+        (
+            "PUT",
+            "/v1/profiles/cfg",
+            409,
+            r#"{"command":"TOKEN=zz-secret claude"}"#,
+        ),
+        (
+            "POST",
+            "/v1/profiles",
+            409,
+            r#"{"name":"copy","kind":"claude-code","command":"TOKEN=zz-secret claude"}"#,
+        ),
+        ("POST", "/v1/profiles", 400, r#""TOKEN=zz-secret claude""#),
+        ("GET", "/v1/auth/log", 200, ""),
+    ] {
+        let method = method.parse::<reqwest::Method>().expect("method");
+        let answer = http
+            .request(method.clone(), format!("{url}{path}"))
+            .bearer_auth(&token)
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .expect("answer");
+        let status = answer.status().as_u16();
+        let text = answer.text().await.expect("body");
+        assert_eq!(status, wanted, "{method} {path} {body}: {text}");
+        answers.push_str(&text);
+    }
+    assert!(answers.contains("PUT /v1/profiles/{name}"), "the audit log");
+    assert!(!answers.contains(SECRET), "{answers}");
+    let said = stopped(child);
+    assert!(!said.contains(SECRET), "{said}");
+}
+
 #[tokio::test]
 async fn t21_a_web_dir_without_a_page_is_refused() {
     let dir = tempfile::tempdir().expect("dir");

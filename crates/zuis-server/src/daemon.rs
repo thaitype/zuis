@@ -484,6 +484,7 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
     for facts in runtimes.facts() {
         eprintln!("zuisd: {}", runtime_line(&facts));
     }
+    let settings = registry.clone();
     let core = Core::new(
         registry.clone(),
         runtimes.clone(),
@@ -499,7 +500,8 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
         )],
     )
     .with_max_message(options.max_message)
-    .with_send_log(logs.clone());
+    .with_send_log(logs.clone())
+    .with_settings(settings);
     let public = options.auth.public_url.as_ref();
     let hosts = if options.auth.enabled {
         HostRule::any()

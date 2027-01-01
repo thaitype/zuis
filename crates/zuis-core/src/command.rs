@@ -6,8 +6,9 @@ use crate::binding::Binding;
 use crate::error::CoreError;
 use crate::key::Input;
 use crate::name::{BotName, ProfileName};
-use crate::profile::{ProfileInfo, ProfileSpec};
+use crate::profile::{ProfileEdit, ProfileInfo, ProfileSpec};
 use crate::provider::StartMode;
+use crate::registry::Settings;
 use crate::status::{SendResult, StatusReason};
 use crate::teams::Teams;
 use crate::transcript::{SessionSummary, Transcript, TranscriptStamp, Window};
@@ -89,7 +90,16 @@ pub enum Command {
     CreateProfile {
         profile: ProfileName,
         spec: ProfileSpec,
+        /// Take the command of this profile, of any source, in place of one in `spec`.
+        copy_command_from: Option<ProfileName>,
     },
+    /// Write a stored profile anew.
+    UpdateProfile {
+        profile: ProfileName,
+        edit: ProfileEdit,
+    },
+    GetSettings,
+    PutSettings(Settings),
     RemoveProfile {
         profile: ProfileName,
     },
@@ -165,6 +175,12 @@ pub enum CommandOutput {
     Runtimes(Vec<crate::RuntimeFacts>),
     ProfileCreated(ProfileInfo),
     ProfileRemoved,
+    /// The profile as it is now, and the bots that use it.
+    ProfileUpdated {
+        profile: ProfileInfo,
+        bots: Vec<BotName>,
+    },
+    Settings(Settings),
     Stopped {
         bot: BotView,
         detail: Option<String>,

@@ -13,8 +13,8 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use zuis_api::*;
 use zuis_core::{
     AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Input, Key,
-    PaneSize, ProfileName, ProfileSpec, RuntimeName, ScreenRequest, SessionId, StartMode,
-    Timestamp,
+    PaneSize, ProfileEdit, ProfileName, ProfileSpec, RuntimeName, ScreenRequest, SessionId,
+    StartMode, Timestamp,
 };
 
 use super::App;
@@ -44,8 +44,19 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
         })?;
         serde_json::from_slice(&bytes)
             .map(Body)
-            .map_err(|e| Failure::invalid(format!("invalid body: {e}")))
+            .map_err(|e| Failure::invalid(format!("invalid body: {}", without_values(&e))))
     }
+}
+
+/// Why a body was refused, without what it held: serde quotes a value of the
+/// wrong type, and that can be a command or a password.
+fn without_values(error: &serde_json::Error) -> String {
+    let said = error.to_string();
+    if said.starts_with("invalid type") || said.starts_with("invalid value") {
+        let (line, column) = (error.line(), error.column());
+        return format!("a value of the wrong type at line {line} column {column}");
+    }
+    said
 }
 
 /// Query parameters, with the same error shape.
@@ -293,6 +304,7 @@ fn profile_info(p: zuis_core::ProfileInfo) -> ProfileInfo {
         kind: p.kind.0,
         description: p.description,
         model: p.model,
+        permission_mode: p.permission_mode,
         while_working: WhileWorking::from_wire(p.while_working.as_str()),
         source,
     }
@@ -304,11 +316,18 @@ async fn create_profile(
     State(app): Shared,
     Body(body): Body<CreateProfile>,
 ) -> Result<(StatusCode, Json<ProfileInfo>), Failure> {
+    let copy_command_from = body.copy_command_from.map(ProfileName::new).transpose()?;
+    if body.command.is_some() == copy_command_from.is_some() {
+        return Err(Failure::invalid(
+            "give command or copy_command_from, one of them".to_owned(),
+        ));
+    }
     let command = Command::CreateProfile {
+        copy_command_from,
         profile: ProfileName::new(body.name)?,
         spec: ProfileSpec {
             kind: body.kind,
-            command: body.command,
+            command: body.command.unwrap_or_default(),
             description: body.description,
             model: body.model,
             permission_mode: body.permission_mode,
@@ -317,6 +336,62 @@ async fn create_profile(
     };
     match app.execute(command).await? {
         CommandOutput::ProfileCreated(made) => Ok((StatusCode::CREATED, Json(profile_info(made)))),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(put, path = "/v1/profiles/{name}", params(("name" = String, Path)),
+    request_body = UpdateProfile, responses(
+    (status = 200, body = UpdatedProfile), (status = "default", body = ErrorEnvelope)))]
+async fn update_profile(
+    State(app): Shared,
+    ProfilePath(profile): ProfilePath,
+    Body(body): Body<UpdateProfile>,
+) -> Answer<UpdatedProfile> {
+    if body.name.is_some_and(|name| name != profile.to_string()) {
+        return Err(Failure::invalid(
+            "a profile keeps its name, since its bots depend on it".to_owned(),
+        ));
+    }
+    let edit = ProfileEdit {
+        kind: body.kind,
+        command: body.command,
+        description: body.description,
+        model: body.model,
+        permission_mode: body.permission_mode,
+        while_working: body.while_working,
+    };
+    match app
+        .execute(Command::UpdateProfile { profile, edit })
+        .await?
+    {
+        CommandOutput::ProfileUpdated { profile, bots } => Ok(Json(UpdatedProfile {
+            profile: profile_info(profile),
+            bots: bots.iter().map(ToString::to_string).collect(),
+        })),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(get, path = "/v1/settings", responses(
+    (status = 200, body = Settings), (status = "default", body = ErrorEnvelope)))]
+async fn get_settings(State(app): Shared) -> Answer<Settings> {
+    match app.execute(Command::GetSettings).await? {
+        CommandOutput::Settings(now) => Ok(Json(Settings {
+            auto_trust: now.auto_trust,
+        })),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(put, path = "/v1/settings", request_body = Settings, responses(
+    (status = 200, body = Settings), (status = "default", body = ErrorEnvelope)))]
+async fn put_settings(State(app): Shared, Body(body): Body<Settings>) -> Answer<Settings> {
+    let settings = zuis_core::Settings {
+        auto_trust: body.auto_trust,
+    };
+    match app.execute(Command::PutSettings(settings)).await? {
+        CommandOutput::Settings(_) => Ok(Json(body)),
         other => Err(unexpected(other)),
     }
 }
@@ -763,6 +838,9 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
         profiles,
         create_profile,
         remove_profile,
+        update_profile,
+        get_settings,
+        put_settings,
         list,
         get_bot,
         create,
@@ -829,7 +907,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bots/{name}/sessions", routing::get(sessions))
         .route("/v1/runtimes", routing::get(runtimes))
         .route("/v1/profiles", routing::get(profiles).post(create_profile))
-        .route("/v1/profiles/{name}", routing::delete(remove_profile))
+        .route(
+            "/v1/profiles/{name}",
+            routing::delete(remove_profile).put(update_profile),
+        )
+        .route("/v1/settings", routing::get(get_settings).put(put_settings))
         .route("/v1/bots", routing::get(list).post(create))
         .route("/v1/bots/{name}", routing::get(get_bot).delete(remove))
         .route("/v1/bots/{name}/start", routing::post(start))

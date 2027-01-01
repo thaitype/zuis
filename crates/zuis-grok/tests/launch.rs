@@ -8,6 +8,7 @@ fn profile(words: &[&str]) -> Profile {
     Profile {
         name: ProfileName::new("grok").unwrap(),
         kind: KindName("grok".into()),
+        command: String::new(),
         env: Vec::new(),
         argv: words.iter().map(|w| (*w).to_owned()).collect(),
         description: None,

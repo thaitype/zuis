@@ -529,7 +529,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        put: operations["update_profile"];
         post?: never;
         delete: operations["remove_profile"];
         options?: never;
@@ -546,6 +546,22 @@ export interface paths {
         };
         get: operations["runtimes"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_settings"];
+        put: operations["put_settings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -760,7 +776,10 @@ export interface components {
          *     back.
          */
         CreateProfile: {
-            command: string;
+            /** @description Left out only with `copy_command_from`. */
+            command?: string | null;
+            /** @description A profile of any source and the same kind, whose command this one takes. */
+            copy_command_from?: string | null;
             description?: string | null;
             kind: string;
             model?: string | null;
@@ -864,6 +883,8 @@ export interface components {
             kind: string;
             model?: string | null;
             name: string;
+            /** @description The mode in effect; null when the kind has none. */
+            permission_mode?: string | null;
             source: components["schemas"]["ProfileSource"];
             while_working: components["schemas"]["WhileWorking"];
         };
@@ -994,6 +1015,11 @@ export interface components {
             /** @description The newest first. */
             items: components["schemas"]["SessionInfo"][];
         };
+        /** @description The settings of zuisd. */
+        Settings: {
+            /** @description zuis records the trust of each bot's home before a start. */
+            auto_trust: boolean;
+        };
         /** @description A new setup code (`POST /v1/auth/setup-code`). */
         SetupCode: {
             code: string;
@@ -1103,6 +1129,28 @@ export interface components {
             tool_use_id?: string | null;
             tools: components["schemas"]["ToolCall"][];
             usage?: null | components["schemas"]["Usage"];
+        };
+        /**
+         * @description A stored profile as it is to be (`PUT`). An optional field that is left out
+         *     is emptied. Without `command` the profile keeps its command.
+         */
+        UpdateProfile: {
+            command?: string | null;
+            description?: string | null;
+            kind?: string | null;
+            model?: string | null;
+            /** @description The name and the kind cannot change. When named, they must be the profile's. */
+            name?: string | null;
+            permission_mode?: string | null;
+            while_working?: string | null;
+        };
+        /**
+         * @description The profile as it is now, and the bots that use it. The change holds from
+         *     their next start.
+         */
+        UpdatedProfile: {
+            bots: string[];
+            profile: components["schemas"]["ProfileInfo"];
         };
         Usage: {
             /** Format: int64 */
@@ -2216,6 +2264,39 @@ export interface operations {
             };
         };
     };
+    update_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProfile"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdatedProfile"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     remove_profile: {
         parameters: {
             query?: never;
@@ -2258,6 +2339,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RuntimeList"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    put_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Settings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
                 };
             };
             default: {

@@ -134,6 +134,7 @@ pub fn resolve_profile(
             .permission_mode
             .or_else(|| rules.default_permission_mode.map(str::to_owned)),
         kind: KindName(spec.kind),
+        command: spec.command,
         env,
         argv,
         description: spec.description,

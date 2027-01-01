@@ -125,7 +125,7 @@ async fn serve_full(
     let core = Core::new(
         registry.clone(),
         runtimes.clone(),
-        registry,
+        registry.clone(),
         vec![Arc::new(TerminalAgent::new(runtimes, kinds).with_host(
             Host {
                 user_home: dir.path().to_owned(),
@@ -136,7 +136,8 @@ async fn serve_full(
             },
         ))],
     )
-    .with_send_log(logs.clone());
+    .with_send_log(logs.clone())
+    .with_settings(registry);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -715,7 +716,7 @@ async fn t21_profiles_never_show_a_command() {
         body,
         json!({ "items": [
             { "name": "claude", "kind": "claude-code", "description": "Claude Code",
-              "model": null, "while_working": "queue", "source": "builtin" },
+              "model": null, "permission_mode": "manual", "while_working": "queue", "source": "builtin" },
         ]})
     );
 }
@@ -893,6 +894,212 @@ async fn profiles_are_made_and_removed_over_http() {
     s.client.remove("a", false).await.expect("rm");
     s.client.remove_profile("mine").await.expect("removed");
     assert_eq!(s.client.profiles().await.expect("list").items.len(), 1);
+}
+
+impl Server {
+    /// A `PUT` of JSON: the status and the body.
+    async fn put(&self, path: &str, body: &str) -> (StatusCode, Value) {
+        let json = [("content-type", "application/json")];
+        let (status, body, _) = self.raw(Method::PUT, path, &json, body).await;
+        (status, body)
+    }
+
+    /// The row of a stored profile, as the database has it.
+    async fn stored_profile(&self, name: &str) -> zuis_store::Row {
+        let db = SqliteDb::open(&self.dir.path().join("state/zuis.db")).expect("db");
+        let row = Stmt::new("SELECT * FROM profiles WHERE name = ?").bind(name);
+        db.query(row).await.expect("query").remove(0)
+    }
+}
+
+#[tokio::test]
+async fn a_stored_profile_is_edited_and_keeps_its_command() {
+    let s = serve().await;
+    let full = r#"{"name":"mine","kind":"claude-code","command":"X=1 claude",
+        "description":"Work","model":"sonnet","permission_mode":"plan","while_working":"steer"}"#;
+    assert_eq!(s.post("/v1/profiles", full).await.0, StatusCode::CREATED);
+    for name in ["b", "a"] {
+        let bot = CreateBot {
+            name: name.into(),
+            profile: "mine".into(),
+            home: None,
+            runtime: None,
+        };
+        s.client.create(&bot).await.expect("a bot of it");
+    }
+    s.create("other").await;
+
+    // What is left out is emptied, but the command stays.
+    let (status, body) = s
+        .put(
+            "/v1/profiles/mine",
+            r#"{"name":"mine","kind":"claude-code","model":"opus"}"#,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "profile": { "name": "mine", "kind": "claude-code", "description": null,
+                "model": "opus", "permission_mode": "manual", "while_working": "queue", "source": "stored" },
+            "bots": ["a", "b"],
+        })
+    );
+    let row = s.stored_profile("mine").await;
+    assert_eq!(row.text("command").expect("command"), "X=1 claude");
+    assert_eq!(row.opt_text("description").expect("description"), None);
+    assert_eq!(
+        row.opt_text("permission_mode").expect("mode"),
+        None,
+        "left out"
+    );
+    assert_eq!(row.text("while_working").expect("mode"), "queue");
+
+    let (status, body) = s
+        .put(
+            "/v1/profiles/mine",
+            r#"{"command":"claude --two","while_working":"steer"}"#,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["profile"]["while_working"], "steer");
+    let row = s.stored_profile("mine").await;
+    assert_eq!(row.text("command").expect("command"), "claude --two");
+
+    // Refused, and nothing changes.
+    for (path, body, expected) in [
+        ("/v1/profiles/claude", "{}", (409, "profile_read_only")),
+        ("/v1/profiles/none", "{}", (404, "profile_not_found")),
+        (
+            "/v1/profiles/mine",
+            r#"{"name":"yours"}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            "/v1/profiles/mine",
+            r#"{"kind":"grok"}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            "/v1/profiles/mine",
+            r#"{"command":""}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            "/v1/profiles/mine",
+            r#"{"while_working":"now"}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            "/v1/profiles/mine",
+            r#"{"copy_command_from":"claude"}"#,
+            (400, "invalid_request"),
+        ),
+    ] {
+        let (status, answer) = s.put(path, body).await;
+        let code = answer["error"]["code"].as_str().unwrap_or("");
+        assert_eq!((status.as_u16(), code), expected, "{path} {body}");
+    }
+    let row = s.stored_profile("mine").await;
+    assert_eq!(row.text("command").expect("command"), "claude --two");
+    assert_eq!(row.text("while_working").expect("mode"), "steer");
+}
+
+/// An edit replaces the profile, so what a client reads has to hold all that it
+/// must send back.
+#[tokio::test]
+async fn an_edit_with_what_was_read_keeps_the_permission_mode() {
+    let s = serve().await;
+    let made =
+        r#"{"name":"mine","kind":"claude-code","command":"claude","permission_mode":"plan"}"#;
+    assert_eq!(s.post("/v1/profiles", made).await.0, StatusCode::CREATED);
+    let (_, list, _) = s.raw(Method::GET, "/v1/profiles", &[], "").await;
+    let items = list["items"].as_array().expect("items");
+    let mut read = items
+        .iter()
+        .find(|p| p["name"] == "mine")
+        .expect("mine")
+        .clone();
+    assert_eq!(read["permission_mode"], "plan");
+    read.as_object_mut().expect("object").remove("source");
+    read["model"] = json!("opus");
+    let (status, body) = s.put("/v1/profiles/mine", &read.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["profile"]["permission_mode"], "plan");
+    let row = s.stored_profile("mine").await;
+    let mode = row.opt_text("permission_mode").expect("mode");
+    assert_eq!(mode, Some("plan"));
+}
+
+#[tokio::test]
+async fn a_new_profile_takes_the_command_of_another() {
+    let s = serve().await;
+    let source = r#"{"name":"mine","kind":"claude-code","command":"X=~/w claude"}"#;
+    assert_eq!(s.post("/v1/profiles", source).await.0, StatusCode::CREATED);
+    for (name, from, command) in [
+        ("two", "mine", "X=~/w claude"),
+        ("three", "claude", "claude"),
+    ] {
+        let copy =
+            format!(r#"{{"name":"{name}","kind":"claude-code","copy_command_from":"{from}"}}"#);
+        let (status, code) = s.post("/v1/profiles", &copy).await;
+        assert_eq!(status, StatusCode::CREATED, "{code}");
+        let row = s.stored_profile(name).await;
+        assert_eq!(row.text("command").expect("command"), command, "as written");
+    }
+    for (body, expected) in [
+        (
+            r#"{"name":"b","kind":"claude-code","command":"claude","copy_command_from":"mine"}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            r#"{"name":"b","kind":"claude-code"}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            r#"{"name":"b","kind":"grok","copy_command_from":"mine"}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            r#"{"name":"b","kind":"claude-code","copy_command_from":"none"}"#,
+            (404, "profile_not_found"),
+        ),
+    ] {
+        let (status, code) = s.post("/v1/profiles", body).await;
+        assert_eq!((status.as_u16(), code.as_str()), expected, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn settings_are_read_and_replaced_and_a_change_is_audited() {
+    let s = serve().await;
+    let read = || async { s.raw(Method::GET, "/v1/settings", &[], "").await.1 };
+    assert_eq!(
+        read().await,
+        json!({ "auto_trust": false }),
+        "off by default"
+    );
+    let (status, body) = s.put("/v1/settings", r#"{"auto_trust":true}"#).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "auto_trust": true }));
+    assert_eq!(read().await, json!({ "auto_trust": true }));
+    for body in [
+        "{}",
+        r#"{"auto_trust":false,"autotrust":false}"#,
+        r#"{"auto_trust":"no"}"#,
+    ] {
+        let (status, answer) = s.put("/v1/settings", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(answer["error"]["code"], "invalid_request", "{body}");
+    }
+    assert_eq!(read().await, json!({ "auto_trust": true }), "unchanged");
+    let (_, log, _) = s.raw(Method::GET, "/v1/auth/log", &[], "").await;
+    let rows = log["items"].as_array().expect("rows");
+    assert!(
+        rows.iter()
+            .any(|r| r["action"] == "PUT /v1/settings" && r["outcome"] == "ok"),
+        "{log}"
+    );
 }
 
 /// The UI is served next to the API and takes none of its paths.
@@ -1218,6 +1425,9 @@ async fn t30_every_route_needs_a_credential_except_the_public_ones() {
         (Method::GET, "/v1/profiles"),
         (Method::POST, "/v1/profiles"),
         (Method::DELETE, "/v1/profiles/p"),
+        (Method::PUT, "/v1/profiles/p"),
+        (Method::GET, "/v1/settings"),
+        (Method::PUT, "/v1/settings"),
         (Method::GET, "/v1/bots"),
         (Method::POST, "/v1/bots"),
         (Method::GET, "/v1/bots/a"),

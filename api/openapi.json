@@ -1484,6 +1484,52 @@
       }
     },
     "/v1/profiles/{name}": {
+      "put": {
+        "tags": [],
+        "operationId": "update_profile",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatedProfile"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [],
         "operationId": "remove_profile",
@@ -1525,6 +1571,70 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RuntimeList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/settings": {
+      "get": {
+        "tags": [],
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "operationId": "put_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
                 }
               }
             }
@@ -2115,12 +2225,22 @@
         "description": "A profile as `config.toml` has it. The command goes in and is never sent\nback.",
         "required": [
           "name",
-          "kind",
-          "command"
+          "kind"
         ],
         "properties": {
           "command": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Left out only with `copy_command_from`."
+          },
+          "copy_command_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A profile of any source and the same kind, whose command this one takes."
           },
           "description": {
             "type": [
@@ -2416,6 +2536,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "permission_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The mode in effect; null when the kind has none."
           },
           "source": {
             "$ref": "#/components/schemas/ProfileSource"
@@ -2773,6 +2900,20 @@
           }
         }
       },
+      "Settings": {
+        "type": "object",
+        "description": "The settings of zuisd.",
+        "required": [
+          "auto_trust"
+        ],
+        "properties": {
+          "auto_trust": {
+            "type": "boolean",
+            "description": "zuis records the trust of each bot's home before a start."
+          }
+        },
+        "additionalProperties": false
+      },
       "SetupCode": {
         "type": "object",
         "description": "A new setup code (`POST /v1/auth/setup-code`).",
@@ -3083,6 +3224,75 @@
                 "$ref": "#/components/schemas/Usage"
               }
             ]
+          }
+        }
+      },
+      "UpdateProfile": {
+        "type": "object",
+        "description": "A stored profile as it is to be (`PUT`). An optional field that is left out\nis emptied. Without `command` the profile keeps its command.",
+        "properties": {
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name and the kind cannot change. When named, they must be the profile's."
+          },
+          "permission_mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "while_working": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdatedProfile": {
+        "type": "object",
+        "description": "The profile as it is now, and the bots that use it. The change holds from\ntheir next start.",
+        "required": [
+          "profile",
+          "bots"
+        ],
+        "properties": {
+          "bots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ProfileInfo"
           }
         }
       },

@@ -278,7 +278,7 @@ async fn a_stored_profile_starts_its_command() {
     let profile = zuis_api::CreateProfile {
         name: "mine".into(),
         kind: "claude-code".into(),
-        command: format!("MARK=1 {}", stand_in.display()),
+        command: Some(format!("MARK=1 {}", stand_in.display())),
         ..zuis_api::CreateProfile::default()
     };
     let client = api(&url).await;

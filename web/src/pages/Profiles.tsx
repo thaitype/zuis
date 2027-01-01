@@ -90,7 +90,7 @@ function AddProfile({ onClose }: { onClose: () => void }) {
         </label>
         <label className="flex flex-col gap-1">
           Command
-          <input required value={draft.command} onChange={set('command')} className={`${FIELD} font-mono text-xs`} />
+          <input required value={draft.command ?? ''} onChange={set('command')} className={`${FIELD} font-mono text-xs`} />
           <span className="text-xs text-muted-fg">The full start command. It may begin with KEY=VALUE. It is not shown again.</span>
         </label>
         <label className="flex flex-col gap-1">

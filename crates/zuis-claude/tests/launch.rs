@@ -12,6 +12,7 @@ fn settings(logs: &std::path::Path) -> Value {
     let profile = Profile {
         name: ProfileName::new("claude").unwrap(),
         kind: KindName("claude-code".into()),
+        command: String::new(),
         env: Vec::new(),
         argv: vec!["claude".to_owned()],
         description: None,

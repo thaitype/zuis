@@ -9,19 +9,21 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use async_trait::async_trait;
 use time::format_description::well_known::Rfc3339;
 use zuis_core::terminal::{
     BotLabel, ConfigDir, EngineKind, KindTable, TerminalBinding, resolve_profile,
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, CoreError, ErrorCode, KindName, Lifecycle,
-    Profile, ProfileInfo, ProfileName, ProfileSet, ProfileSource, ProfileSpec, ProfileStore,
-    RuntimeName, Team, Teams, Timestamp,
+    Profile, ProfileEdit, ProfileInfo, ProfileName, ProfileSet, ProfileSource, ProfileSpec,
+    ProfileStore, RuntimeName, Settings, SettingsStore, Team, Teams, Timestamp,
 };
 use zuis_store::{Db, DbError, Row, SqliteDb, Stmt};
 
 const FILE: &str = "zuis.db";
 const LOCK: &str = "zuisd.lock";
+const AUTO_TRUST: &str = "auto_trust";
 
 #[derive(Debug, thiserror::Error)]
 pub enum RegistryError {
@@ -181,6 +183,9 @@ pub struct SqliteRegistry {
     teams: Mutex<Teams>,
     base: ProfileBase,
     stored: Mutex<BTreeMap<ProfileName, Profile>>,
+    settings: Mutex<Settings>,
+    /// One write of the settings at a time, so the copy above stays what is on disk.
+    writing_settings: tokio::sync::Mutex<()>,
     /// Held for as long as the registry lives: two daemons would not see each
     /// other's writes.
     _lock: File,
@@ -268,7 +273,13 @@ impl SqliteRegistry {
             let profile = base.check(&name, spec).map_err(|e| invalid(e.message))?;
             stored.insert(name, profile);
         }
+        let written = zuis_store::settings::read(&*db).await.map_err(failed)?;
+        let settings = Settings {
+            auto_trust: written.get(AUTO_TRUST).is_some_and(|v| v == "true"),
+        };
         Ok(Self {
+            settings: Mutex::new(settings),
+            writing_settings: tokio::sync::Mutex::new(()),
             db,
             bots: Mutex::new(bots),
             teams: Mutex::new(teams),
@@ -389,6 +400,7 @@ fn info(profile: &Profile) -> ProfileInfo {
         kind: profile.kind.clone(),
         description: profile.description.clone(),
         model: profile.model.clone(),
+        permission_mode: profile.permission_mode.clone(),
         while_working: profile.while_working,
         source: profile.source,
     }
@@ -455,6 +467,23 @@ impl BotRegistry for SqliteRegistry {
     }
 }
 
+#[async_trait]
+impl SettingsStore for SqliteRegistry {
+    fn settings(&self) -> Settings {
+        *self.settings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn set_settings(&self, settings: Settings) -> Result<(), CoreError> {
+        let _writing = self.writing_settings.lock().await;
+        let auto_trust = if settings.auto_trust { "true" } else { "false" };
+        zuis_store::settings::write(&*self.db, &[(AUTO_TRUST, auto_trust)])
+            .await
+            .map_err(|e| unwritten(e.to_string()))?;
+        *self.settings.lock().unwrap_or_else(PoisonError::into_inner) = settings;
+        Ok(())
+    }
+}
+
 impl ProfileStore for SqliteRegistry {
     fn get(&self, name: &ProfileName) -> Option<Profile> {
         let fixed = self.base.fixed.get(name).cloned();
@@ -497,6 +526,52 @@ impl ProfileStore for SqliteRegistry {
         .bind(spec.permission_mode)
         .bind(profile.while_working.as_str());
         self.write(insert)?;
+        let made = info(&profile);
+        stored.insert(name.clone(), profile);
+        Ok(made)
+    }
+
+    fn update(&self, name: &ProfileName, edit: ProfileEdit) -> Result<ProfileInfo, CoreError> {
+        let mut stored = self.stored();
+        let refused = |code, why: &str| CoreError::new(code, format!("profile {name} {why}"));
+        if self.base.fixed.get(name).is_some() {
+            return Err(refused(
+                ErrorCode::ProfileReadOnly,
+                "is built in or in config.toml",
+            ));
+        }
+        let Some(old) = stored.get(name) else {
+            return Err(refused(
+                ErrorCode::ProfileNotFound,
+                "is not a stored profile",
+            ));
+        };
+        if edit.kind.as_ref().is_some_and(|kind| *kind != old.kind.0) {
+            return Err(refused(
+                ErrorCode::InvalidRequest,
+                "keeps its kind, since its bots depend on it",
+            ));
+        }
+        let spec = ProfileSpec {
+            kind: old.kind.0.clone(),
+            command: edit.command.unwrap_or_else(|| old.command.clone()),
+            description: edit.description,
+            model: edit.model,
+            permission_mode: edit.permission_mode,
+            while_working: edit.while_working,
+        };
+        let profile = self.base.check(name, spec.clone())?;
+        let update = Stmt::new(
+            "UPDATE profiles SET command = ?, description = ?, model = ?, permission_mode = ?, \
+             while_working = ? WHERE name = ?",
+        )
+        .bind(spec.command)
+        .bind(spec.description)
+        .bind(spec.model)
+        .bind(spec.permission_mode)
+        .bind(profile.while_working.as_str())
+        .bind(name.to_string());
+        self.write(update)?;
         let made = info(&profile);
         stored.insert(name.clone(), profile);
         Ok(made)

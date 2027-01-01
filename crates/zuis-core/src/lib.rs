@@ -30,10 +30,11 @@ pub use files::{BotFiles, Entry, FileType, FilesError, MAX_READ, NoFiles, Stat};
 pub use key::{Input, Key};
 pub use name::{BotName, ProfileName, SessionId};
 pub use profile::{
-    KindName, Profile, ProfileInfo, ProfileSet, ProfileSource, ProfileSpec, WhileWorking,
+    KindName, Profile, ProfileEdit, ProfileInfo, ProfileSet, ProfileSource, ProfileSpec,
+    WhileWorking,
 };
 pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl};
-pub use registry::{BotRegistry, HomeMaker, ProfileStore};
+pub use registry::{BotRegistry, HomeMaker, ProfileStore, Settings, SettingsStore};
 pub use runtime::{
     AgentEnv, Availability, BotRef, Leftover, Missing, NewBot, Provisioned, Removal, RunAs,
     RunnerToken, RunnerTokens, Runtime, RuntimeFacts, RuntimeName, RuntimeSet, RuntimeStatus,
