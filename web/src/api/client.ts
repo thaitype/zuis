@@ -1,7 +1,7 @@
 import createClient from 'openapi-fetch'
 import type { paths } from '../../../api/schema'
 import type { ErrorEnvelope, KeyItem, TeamsDoc, Transcript } from './types'
-import type { AuthSession, AuthStatus, BotInfo, BotRemoved, Health, LogPage, LogsQuery, NewProfile, RuntimeInfo, Screen, SendResult, StartBot } from './types'
+import type { AuthSession, AuthStatus, EditedProfile, NodeSettings, ProfileEdit, BotInfo, BotRemoved, Health, LogPage, LogsQuery, NewProfile, RuntimeInfo, Screen, SendResult, StartBot } from './types'
 
 export class ApiError extends Error {
   readonly code: string
@@ -116,6 +116,10 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
     profiles: async () => (await unwrap(client.GET('/v1/profiles'))).items,
 
     addProfile: (profile: NewProfile) => unwrap(client.POST('/v1/profiles', { body: profile })),
+    editProfile: (name: string, edit: ProfileEdit) =>
+      unwrap<EditedProfile>(client.PUT('/v1/profiles/{name}', { params: at(name), body: edit })),
+    settings: () => unwrap<NodeSettings>(client.GET('/v1/settings')),
+    putSettings: (settings: NodeSettings) => unwrap<NodeSettings>(client.PUT('/v1/settings', { body: settings })),
     removeProfile: (name: string) => unwrap<void>(client.DELETE('/v1/profiles/{name}', { params: at(name) })),
     async transcript(name: string, limit: number, offset: number): Promise<Transcript> {
       const window = await unwrap(

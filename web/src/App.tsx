@@ -8,19 +8,17 @@ import { BotsDetail } from '@/pages/BotsDetail'
 import { BotsIndex } from '@/pages/BotsIndex'
 import { BotsLayout } from '@/pages/BotsLayout'
 import { Logs } from '@/pages/Logs'
-import { Profiles } from '@/pages/Profiles'
 import { Settings } from '@/pages/Settings'
 
 function Layout() {
   const bot = useMatch('/bots/:name')?.params.name
-  const profiles = useMatch('/profiles')
   const settings = useMatch('/settings')
   const logs = useMatch('/logs')
   const desktop = useIsDesktop()
   useEffect(() => {
-    const page = bot ?? (profiles ? 'Profiles' : settings ? 'Settings' : logs ? 'Logs' : 'Bots')
+    const page = bot ?? (settings ? 'Settings' : logs ? 'Logs' : 'Bots')
     document.title = `${page} · zuis`
-  }, [bot, profiles, settings, logs])
+  }, [bot, settings, logs])
 
   return (
     <div className="flex h-dvh flex-col bg-background text-foreground">
@@ -54,7 +52,8 @@ function Pages() {
           <Route path=":name" element={<BotsDetail />} />
         </Route>
         <Route path="/logs" element={<Logs />} />
-        <Route path="/profiles" element={<Profiles />} />
+        {/* Where the profiles were: an old link still leads to them. */}
+        <Route path="/profiles" element={<Navigate replace to="/settings" />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="*" element={<Navigate replace to="/bots" />} />
       </Route>

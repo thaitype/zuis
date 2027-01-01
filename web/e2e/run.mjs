@@ -2,7 +2,7 @@
 // real Herdr and a stand-in agent. `pnpm --filter web e2e`. SHOTS=<dir> keeps
 // pictures of the steps.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { openBrowser, sleep, until } from './browser.mjs'
 import { build, createStack } from './stack.mjs'
@@ -156,7 +156,7 @@ try {
   if (shots) await page.shot(`${shots}/login-5-signed-in-again.png`)
 
   await begin('add a profile for the stand-in, and one that cannot start')
-  await page.goto(`${stack.url}/profiles`)
+  await page.goto(`${stack.url}/settings`)
   await addProfile('stand-in', stack.standIn)
   await addProfile('broken', '/nonexistent/claude')
 
@@ -658,7 +658,7 @@ try {
   if (shots) await page.shot(`${shots}/teams.png`)
 
   await begin('grok: add a bot, which asks to trust its folder')
-  await page.goto(`${stack.url}/profiles`)
+  await page.goto(`${stack.url}/settings`)
   await addProfile('stand-in-grok', stack.grok, 'grok')
   await page.goto(`${stack.url}/bots`)
   await addBot('grok-1', 'stand-in-grok')
@@ -782,6 +782,57 @@ try {
   await see('unsupported Grok session format', 20_000)
   assert.equal(await bodyHas('Nothing here yet.'), false)
   if (shots) await page.shot(`${shots}/grok-unreadable.png`)
+
+  await begin('Settings: auto trust on')
+  await page.goto(`${stack.url}/settings`)
+  const autoTrust = () => page.js(`document.querySelector('[role=switch]').getAttribute('aria-checked')`)
+  await until(() => page.js(`document.querySelector('[role=switch]:not([disabled])') !== null`), 'the switch')
+  assert.equal(await autoTrust(), 'false', 'off by default')
+  await page.click('[role=switch]')
+  await see('now use it after their next start')
+  assert.equal(await autoTrust(), 'true')
+  if (shots) await page.shot(`${shots}/settings-trust-on.png`)
+
+  await begin('Settings: edit a profile, and its permission mode stays')
+  // The page has no field for the mode, so the profile is made through the API.
+  await page.js(`fetch('/v1/auth/session').then((r) => r.json()).then((s) => fetch('/v1/profiles', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Zuis-CSRF': s.csrf },
+    body: JSON.stringify({ name: 'planner', kind: 'claude-code', command: ${JSON.stringify(stack.standIn)}, permission_mode: 'plan' }),
+  }))`)
+  await page.goto(`${stack.url}/settings`)
+  await see('planner')
+  const planner = () => page.js(`fetch('/v1/profiles').then((r) => r.json()).then((l) => l.items.find((p) => p.name === 'planner'))`)
+  await page.js(`[...document.querySelectorAll('main li')].find((li) => li.querySelector('b').textContent === 'planner').querySelector('button').click()`)
+  await see('Permission mode: plan')
+  await page.click('[role=dialog] input:not([type=radio])')
+  await page.type('Plans first')
+  await page.click('=Save profile')
+  await see('Saved planner. No bot uses it yet.')
+  const edited = await planner()
+  assert.deepEqual([edited.description, edited.permission_mode], ['Plans first', 'plan'])
+
+  await begin('Settings: duplicate it, and start a bot of the copy with its command')
+  await page.click('[aria-label="More for planner"]')
+  await page.click('[role=menu] [role=menuitem]')
+  await see('Copied from planner. zuis does not show it.')
+  await page.click('=Create profile')
+  await until(() => page.js(`!document.querySelector('[role=dialog]')`), 'the dialog to close')
+  await see('planner-copy')
+  await page.goto(`${stack.url}/bots`)
+  await addBot('planned-1', 'planner-copy')
+  await isStatus('blocked')
+  await screenHas('❯ No, exit')
+  const claudeFile = path.join(stack.base, 'h/.claude.json')
+  const trusted = () => JSON.parse(readFileSync(claudeFile, 'utf8')).projects[path.join(stack.bots, 'planned-1')]
+  assert.deepEqual(trusted(), { hasTrustDialogAccepted: true }, 'zuisd recorded the trust before the start')
+
+  await begin('Settings: auto trust off, and what was given stays')
+  await page.goto(`${stack.url}/settings`)
+  await until(async () => (await autoTrust()) === 'true', 'the switch as it was left')
+  await page.click('[role=switch]')
+  await see('Folders that are trusted stay trusted.')
+  assert.equal(await autoTrust(), 'false')
+  assert.deepEqual(trusted(), { hasTrustDialogAccepted: true })
 
   // While zuisd is down the browser itself reports each request that fails.
   const errors = page.errors.filter((e) => !String(e).includes('Failed to load resource'))

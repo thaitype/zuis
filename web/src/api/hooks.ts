@@ -24,6 +24,11 @@ export function useProfiles() {
   return useQuery({ queryKey: ['profiles'], queryFn: api.profiles })
 }
 
+export function useSettings() {
+  const api = useApi()
+  return useQuery({ queryKey: ['settings'], queryFn: api.settings })
+}
+
 /**
  * Where bots can run. Asked each time the Add bot dialog opens, and not
  * retried: a failure is shown with a button to ask again.
@@ -114,6 +119,20 @@ export function useAction<V, R>(run: (api: Api, value: V) => Promise<R>) {
   const api = useApi()
   const client = useQueryClient()
   return useMutation({ mutationFn: (value: V) => run(api, value), onSettled: () => client.invalidateQueries() })
+}
+
+/**
+ * As `useAction`, for a value that holds a command: it is kept nowhere once
+ * what asked for it has closed.
+ */
+export function useSecretAction<V, R>(run: (api: Api, value: V) => Promise<R>) {
+  const api = useApi()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (value: V) => run(api, value),
+    gcTime: 0,
+    onSettled: () => client.invalidateQueries(),
+  })
 }
 
 /**

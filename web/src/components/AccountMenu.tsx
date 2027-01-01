@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRound, LogOut, Menu as MenuIcon, Moon, ScrollText, Settings, Sun, User } from 'lucide-react'
+import { LogOut, Menu as MenuIcon, Moon, ScrollText, Settings, Sun, User } from 'lucide-react'
 import { Link } from 'react-router'
 import { useApi } from '@/api/context'
 import { useHealth } from '@/api/hooks'
@@ -32,7 +32,6 @@ export function AccountMenu() {
 
   const csrf = !!session.data?.csrf
   const name = session.data?.via === 'web-oidc' ? (session.data.actor ?? null) : null
-  const password = csrf && session.data?.password_set != null
   const icon = name ? null : csrf ? <User className="h-4 w-4" /> : <MenuIcon className="h-4 w-4" />
 
   return (
@@ -63,17 +62,10 @@ export function AccountMenu() {
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild className={ROW}>
-          <Link to="/profiles">
-            <Settings className="h-4 w-4" /> Profiles
+          <Link to="/settings">
+            <Settings className="h-4 w-4" /> Settings
           </Link>
         </DropdownMenuItem>
-        {password && (
-          <DropdownMenuItem asChild className={ROW}>
-            <Link to="/settings">
-              <KeyRound className="h-4 w-4" /> Password
-            </Link>
-          </DropdownMenuItem>
-        )}
         <DropdownMenuItem
           className={cn(ROW, 'justify-between')}
           // The menu stays open: the change is seen where it is made.

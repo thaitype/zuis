@@ -113,8 +113,9 @@ try {
 
   begin('Settings: set a password, with no current one and no setup code')
   await page.click('[aria-label^="Account menu"]')
-  await page.click('=Password')
-  await until(() => has('Set a password'), 'the Settings page')
+  await page.click('=Settings')
+  await until(() => has('Set a password…'), 'the Settings page')
+  await page.click('=Set a password…')
   assert.equal(await page.js(`!!document.querySelector('input[autocomplete=current-password]')`), false, 'no current password field')
   const password = 'an sso user password, long enough'
   await focus('input[autocomplete=new-password]', 0)
@@ -124,7 +125,7 @@ try {
   if (shots) await page.shot(`${shots}/oidc-0d-settings-set-password.png`)
   await page.click('button[type=submit]')
   await until(() => has('The password is set'), 'the answer')
-  await until(() => has('Change the password'), 'the change form, now that a password is there')
+  await until(() => has('Change password…'), 'the way to change it, now that a password is there')
   if (shots) await page.shot(`${shots}/oidc-0e-settings-password-set.png`)
 
   begin('sign out, and sign in with that password')
@@ -137,7 +138,7 @@ try {
   await page.type(password)
   await page.click('button[type=submit]')
   // The login comes back to the page that was open: Settings, which now has a password to change.
-  await until(() => has('Change the password'), 'the page that was open, signed in')
+  await until(() => has('Change password…'), 'the page that was open, signed in')
   const second = await page.js(`fetch('/v1/auth/session').then((r) => r.json())`)
   assert.deepEqual([second.via, second.password_set], ['web-password', true])
   const audit = await page.js(`fetch('/v1/auth/log?limit=50').then((r) => r.json())`)
@@ -188,7 +189,8 @@ try {
   if (shots) await page.shot(`${shots}/oidc-4-signed-in.png`)
 
   begin('one write through the UI: add a profile')
-  await page.goto(`${home}/profiles`)
+  await page.goto(`${home}/settings`)
+  await until(() => has('Add profile'), 'the Settings page')
   await page.click('=Add profile')
   await page.click('[role=dialog] input')
   await page.type('sso-profile')

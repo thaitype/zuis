@@ -104,7 +104,8 @@ describe('the app on the mock', () => {
     const row = (await screen.findByText('mine')).closest('li')!
     const listed = await mock.fetch(new Request('http://zuis.test/v1/profiles'))
     expect(await listed.text()).not.toContain('claude --flag')
-    fireEvent.click(within(row).getByRole('button', { name: 'Delete' }))
+    fireEvent.pointerDown(within(row).getByRole('button', { name: 'More for mine' }), { button: 0 })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(screen.queryByText('mine')).toBeNull())
     expect(mock.calls).toContain('DELETE /v1/profiles/mine')

@@ -2,12 +2,22 @@
 // contract closely enough to drive every screen.
 import type { Turn } from '../api/types'
 import type { TeamsDoc } from '../api/types'
-import type { BotInfo, BotStatus, NewProfile, RuntimeInfo, StatusReason, ProfileInfo } from '../api/types'
+import type { BotInfo, BotStatus, NewProfile, NodeSettings, ProfileEdit, RuntimeInfo, StatusReason, ProfileInfo } from '../api/types'
 import type { LogEntry } from '../lib/logs'
 import * as fixtures from './fixtures'
 
 const PAGE = 50
 const NAME = /^[a-z][a-z0-9-]{0,31}$/
+
+/** What a create or an edit writes: an edit replaces, so what is left out is emptied. */
+function written(kind: string, body: ProfileEdit) {
+  return {
+    description: body.description ?? null,
+    model: body.model ?? null,
+    permission_mode: body.permission_mode ?? (kind === 'claude-code' ? 'manual' : null),
+    while_working: body.while_working === 'steer' ? ('steer' as const) : ('queue' as const),
+  }
+}
 
 /** Answered with 201. */
 class Made {
@@ -51,6 +61,8 @@ export interface MockOptions {
   auth?: MockAuth
   /** The send log, oldest first. Without it the log is made up. */
   logs?: LogEntry[]
+  /** The profiles. Without it, those of the fixtures. */
+  profiles?: ProfileInfo[]
   /** Where bots can run. Without it, local and an available docker. */
   runtimes?: RuntimeInfo[]
 }
@@ -58,13 +70,14 @@ export interface MockOptions {
 /** What a session of the mock sends back, and wants with each write. */
 export const MOCK_CSRF = 'mock-csrf-value'
 
-export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: seeded, runtimes: seededRuntimes }: MockOptions = {}) {
+export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: seeded, runtimes: seededRuntimes, profiles: seededProfiles }: MockOptions = {}) {
   let password = auth?.password
   let signedIn = auth?.signedIn ?? false
   const byName = new Map(bots.map((bot) => [bot.name, bot]))
   const turns = new Map<string, Turn[]>()
   const sizes = new Map<string, { cols: number; rows: number }>()
-  const profiles = fixtures.profiles()
+  const profiles = seededProfiles ?? fixtures.profiles()
+  let settings: NodeSettings = { auto_trust: false }
   let teams = fixtures.teams()
   /** Every request, for tests. */
   const calls: string[] = []
@@ -323,23 +336,35 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
       byName.set(wanted, bot)
       return bot
     }
+    if (root === 'settings') {
+      if (method === 'PUT') settings = { auto_trust: (body as NodeSettings).auto_trust }
+      return settings
+    }
     if (root === 'profiles') {
       if (method === 'GET') return { items: profiles }
       if (method === 'POST') {
         const added = body as NewProfile
         if (profiles.some((p) => p.name === added.name)) throw new Refused(409, 'profile_exists')
         if (!['claude-code', 'grok'].includes(added.kind)) throw new Refused(422, 'profile_unknown_kind')
+        if (!added.command === !added.copy_command_from) throw new Refused(400, 'invalid_request', 'Give command or copy_command_from.')
+        const source = profiles.find((p) => p.name === added.copy_command_from)
+        if (added.copy_command_from && source?.kind !== added.kind) throw new Refused(400, 'invalid_request', 'The command does not fit.')
         // The command is kept by zuisd and never sent back.
-        const { name: made, kind, description, model } = added
-        const permission_mode = added.permission_mode ?? (kind === 'claude-code' ? 'manual' : null)
-        const info: ProfileInfo = { name: made, kind, description, model, permission_mode, while_working: added.while_working === 'steer' ? 'steer' : 'queue', source: 'stored' }
+        const info: ProfileInfo = { name: added.name, kind: added.kind, source: 'stored', ...written(added.kind, added) }
         profiles.push(info)
         return new Made(info)
       }
       const index = profiles.findIndex((p) => p.name === name)
+      if (method === 'PUT' && index >= 0 && profiles[index].source !== 'stored') throw new Refused(409, 'profile_read_only')
       if (index < 0) throw new Refused(404, 'profile_not_found')
+      const users = [...byName.values()].filter((bot) => bot.profile === name).map((bot) => bot.name).sort()
+      if (method === 'PUT') {
+        const edit = body as ProfileEdit
+        profiles[index] = { ...profiles[index], ...written(profiles[index].kind, edit) }
+        return { profile: profiles[index], bots: users }
+      }
       if (profiles[index].source !== 'stored') throw new Refused(409, 'profile_read_only')
-      if ([...byName.values()].some((bot) => bot.profile === name)) throw new Refused(409, 'profile_in_use')
+      if (users.length) throw new Refused(409, 'profile_in_use')
       profiles.splice(index, 1)
       return undefined
     }
