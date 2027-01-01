@@ -12,6 +12,6 @@ export default mergeConfig(
         'react-resizable-panels': path.resolve(import.meta.dirname, 'node_modules/react-resizable-panels/dist/react-resizable-panels.browser.js'),
       },
     },
-    test: { environment: 'jsdom', include: ['src/**/*.test.{ts,tsx}'], setupFiles: ['./src/test/setup.ts'] },
+    test: { environment: 'jsdom', include: ['src/**/*.test.{ts,tsx}'], setupFiles: ['./src/test/setup.ts'], css: { include: /src\/index\.css/ } },
   }),
 )
