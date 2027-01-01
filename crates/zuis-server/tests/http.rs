@@ -3089,15 +3089,16 @@ async fn a_row_of_a_state_this_zuisd_does_not_know_is_skipped_and_said_once() {
     s.db.batch(vec![
         row("sleeping", "x"),
         row("queued", "q"),
+        row("cancelled", "c"),
         row("sleeping", "y"),
     ])
     .await
     .expect("rows");
     s.say("a", "two", None).await;
     let page = s.logs("").await;
-    assert_eq!(texts(&page), ["one", "q", "two"]);
+    assert_eq!(texts(&page), ["one", "q", "c", "two"]);
     // The skipped rows are passed: the cursor is at the end.
-    assert_eq!(page["next"], "5");
+    assert_eq!(page["next"], "6");
     s.logs("").await;
     s.logs("sender=program").await;
     let said = s.said.lock().expect("said").clone();

@@ -4,7 +4,9 @@
 pub mod auth;
 pub mod db;
 pub mod logs;
+pub mod queue;
 pub mod schema;
+pub mod settings;
 pub mod sqlite;
 
 use std::path::Path;
@@ -42,6 +44,11 @@ const SCHEMA: &[Migration] = &[
         version: 5,
         name: "runner_tokens",
         sql: include_str!("../schema/0005_runner_tokens.sql"),
+    },
+    Migration {
+        version: 6,
+        name: "queue",
+        sql: include_str!("../schema/0006_queue.sql"),
     },
 ];
 

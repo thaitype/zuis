@@ -15,7 +15,7 @@ use zuis_store::logs::{self as store, Direction, LogQuery, NewLog, Sender};
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 1000;
 /// What a reader of this zuisd knows. A row of any other state is skipped.
-const STATES: [&str; 4] = ["delivered", "uncertain", "failed", "queued"];
+const STATES: [&str; 5] = ["delivered", "uncertain", "failed", "cancelled", "queued"];
 
 pub struct Logs {
     db: Arc<SqliteDb>,

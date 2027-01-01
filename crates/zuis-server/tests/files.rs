@@ -140,7 +140,8 @@ async fn t9_state_holds_no_pane_id() {
     assert_eq!(
         found[0].text("n").expect("names"),
         "name,profile,home,provider,kind,engine,label,expect_process,agent_session,\
-         config_dir,config_dir_explicit,lifecycle,epoch,created_at,last_active_at,runtime,box"
+         config_dir,config_dir_explicit,lifecycle,epoch,created_at,last_active_at,runtime,box,\
+         while_working,can_steer,agent_seen"
     );
 }
 
@@ -628,8 +629,9 @@ fn the_instruction_file_names_the_bot_and_says_how_to_answer_a_sender() {
 // is left.
 const FIXTURE_06: &[u8] = include_bytes!("fixtures/zuis-0.6.db");
 
-/// Every table of the file but the record of its own migrations, as it is.
-async fn snapshot(dir: &Path) -> Vec<(String, Vec<Row>)> {
+/// The columns each table of the file has now, but the record of its own
+/// migrations.
+async fn columns_of(dir: &Path) -> Vec<(&'static str, String)> {
     let tables = [
         "audit_log",
         "instance_password",
@@ -644,11 +646,19 @@ async fn snapshot(dir: &Path) -> Vec<(String, Vec<Row>)> {
     ];
     let mut all = Vec::new();
     for table in tables {
-        let rows = database(dir)
-            .query(Stmt::new(format!("SELECT * FROM {table} ORDER BY rowid")))
-            .await
-            .expect("rows");
-        all.push((table.to_owned(), rows));
+        let sql = format!("SELECT group_concat(name) AS n FROM pragma_table_info('{table}')");
+        let found = database(dir).query(Stmt::new(sql)).await.expect("columns");
+        all.push((table, found[0].text("n").expect("names").to_owned()));
+    }
+    all
+}
+
+/// Those columns of those tables, as they are.
+async fn snapshot(dir: &Path, columns: &[(&str, String)]) -> Vec<Vec<Row>> {
+    let mut all = Vec::new();
+    for (table, columns) in columns {
+        let sql = format!("SELECT {columns} FROM {table} ORDER BY rowid");
+        all.push(database(dir).query(Stmt::new(sql)).await.expect("rows"));
     }
     all
 }
@@ -676,7 +686,8 @@ async fn a_0_6_database_opens_with_every_bot_local_and_nothing_else_changed() {
     let tmp = tempfile::tempdir().expect("tmp");
     fs::write(tmp.path().join("zuis.db"), FIXTURE_06).expect("copy");
     let before_rows = rows(tmp.path()).await;
-    let before = snapshot(tmp.path()).await;
+    let columns = columns_of(tmp.path()).await;
+    let before = snapshot(tmp.path(), &columns).await;
     let first = migrations(tmp.path()).await;
     assert_eq!(first.len(), 3, "the file is a 0.6 one");
     assert_eq!(before_rows.len(), 4);
@@ -699,7 +710,7 @@ async fn a_0_6_database_opens_with_every_bot_local_and_nothing_else_changed() {
     assert!(ProfileStore::get(&store, &profile_name("review")).is_some());
     drop(store);
 
-    // Every old column of every bot is as it was; only the two new ones are there.
+    // Every old column of every bot is as it was.
     let after_rows = rows(tmp.path()).await;
     assert_eq!(after_rows.len(), before_rows.len());
     for (old, new) in before_rows.iter().zip(&after_rows) {
@@ -730,13 +741,14 @@ async fn a_0_6_database_opens_with_every_bot_local_and_nothing_else_changed() {
         assert_eq!(new.opt_text("box").expect("box"), None);
     }
     // The logs, the team, the profile, the client and the audit trail did not move.
-    assert_eq!(snapshot(tmp.path()).await, before);
+    assert_eq!(snapshot(tmp.path(), &columns).await, before);
     // The record of the migrations: the three old hashes are untouched.
     let second = migrations(tmp.path()).await;
-    assert_eq!(second.len(), 5);
+    assert_eq!(second.len(), 6);
     assert_eq!(second[..3], first[..]);
     assert_eq!((second[3].0, second[3].1.as_str()), (4, "runtime"));
     assert_eq!((second[4].0, second[4].1.as_str()), (5, "runner_tokens"));
+    assert_eq!((second[5].0, second[5].1.as_str()), (6, "queue"));
 
     // A second open applies nothing.
     drop(open(tmp.path()).await);

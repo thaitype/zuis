@@ -1,7 +1,12 @@
 //! The send log (@ref SERVER-6): `logs` and its epoch. Storage only. Nothing here
-//! changes or removes a row of `logs`; the one writer is [`insert`].
+//! changes or removes a row of `logs`. Rows are added by [`insert`], and by the
+//! queue for a message that leaves it (`crate::queue`); what they write is
+//! said here.
 
-use crate::db::{Db, DbError, Row, Stmt};
+use crate::db::{Db, DbError, Row, Stmt, Value};
+
+/// What every new row is given.
+const WRITTEN: &str = "ts, via, actor, from_bot, bot, text, state, error";
 
 /// One row to add. `ts` is given by the caller: RFC 3339 in UTC with nine
 /// decimals, so that text order is time order.
@@ -29,6 +34,10 @@ pub struct LogRow {
     pub text: String,
     pub state: String,
     pub error: Option<String>,
+    /// These three are set for a message that waited in the queue.
+    pub mode: Option<String>,
+    pub queue_id: Option<i64>,
+    pub queued_at: Option<String>,
 }
 
 /// A kind of sender (@ref SERVER-6), told by `from_bot` and `via`.
@@ -77,10 +86,9 @@ pub struct LogPage {
 /// Adds a row. A single transaction on the single writer, so the order of
 /// `id` is the order in which rows become readable.
 pub async fn insert(db: &dyn Db, row: &NewLog) -> Result<(), DbError> {
-    let stmt = Stmt::new(
-        "INSERT INTO logs (ts, via, actor, from_bot, bot, text, state, error) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    )
+    let stmt = Stmt::new(format!(
+        "INSERT INTO logs ({WRITTEN}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    ))
     .bind(row.ts.as_str())
     .bind(row.via.as_str())
     .bind(row.actor.clone())
@@ -91,6 +99,28 @@ pub async fn insert(db: &dyn Db, row: &NewLog) -> Result<(), DbError> {
     .bind(row.error.clone());
     db.batch(vec![stmt]).await?;
     Ok(())
+}
+
+/// The statement that adds a row for each message of `send_queue` that `filter`
+/// picks, oldest first. `filter` is a fixed text of the queue, `args` are its
+/// parameters.
+pub(crate) fn insert_from_queue(
+    ts: &str,
+    state: &str,
+    error: Option<&str>,
+    filter: &str,
+    args: Vec<Value>,
+) -> Stmt {
+    let mut stmt = Stmt::new(format!(
+        "INSERT INTO logs ({WRITTEN}, mode, queue_id, queued_at) \
+         SELECT ?, via, actor, from_bot, bot, text, ?, ?, mode, id, queued_at \
+         FROM send_queue WHERE {filter} ORDER BY id"
+    ))
+    .bind(ts)
+    .bind(state)
+    .bind(error);
+    stmt.args.extend(args);
+    stmt
 }
 
 /// The epoch: the random id of this log.
@@ -128,6 +158,9 @@ fn row_of(row: &Row) -> Result<LogRow, DbError> {
         text: row.text("text")?.to_owned(),
         state: row.text("state")?.to_owned(),
         error: row.opt_text("error")?.map(str::to_owned),
+        mode: row.opt_text("mode")?.map(str::to_owned),
+        queue_id: row.opt_int("queue_id")?,
+        queued_at: row.opt_text("queued_at")?.map(str::to_owned),
     })
 }
 
@@ -204,7 +237,7 @@ pub async fn page(db: &dyn Db, query: &LogQuery) -> Result<LogPage, DbError> {
         format!("WHERE {}", clauses.join(" AND "))
     };
     let sql = format!(
-        "SELECT id, ts, via, actor, from_bot, bot, text, state, error FROM logs \
+        "SELECT id, {WRITTEN}, mode, queue_id, queued_at FROM logs \
          {filter} ORDER BY id {order} LIMIT ?"
     );
     let mut stmt = Stmt::new(sql);
