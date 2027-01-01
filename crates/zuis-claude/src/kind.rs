@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use zuis_core::terminal::{
@@ -5,6 +6,7 @@ use zuis_core::terminal::{
     RefusedKey, Screen, SessionStore, StateHint, quote,
 };
 use zuis_core::{CoreError, Key, Observed, guide};
+use zuis_core::{TrustFile, TrustFormat};
 
 use crate::screen;
 use crate::sessions::Sessions;
@@ -83,6 +85,16 @@ impl AgentKind for ClaudeCode {
             // Claude Code keeps only the last one (measured on 2.1.353).
             reserved_flags: &["--settings"],
         }
+    }
+
+    /// By the rule of the config directory: unset, the user's settings file is beside the
+    /// default folder, not in it (@ref CLAUDE-3).
+    fn trust_file(&self, config_dir: &Path, explicit: bool, user_home: &Path) -> Option<TrustFile> {
+        let dir = if explicit { config_dir } else { user_home };
+        Some(TrustFile {
+            path: dir.join(".claude.json"),
+            format: TrustFormat::Claude,
+        })
     }
 
     fn builtin_profile(&self) -> Option<BuiltinProfile> {

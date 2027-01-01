@@ -8,7 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use zuis_core::terminal::{AgentKind, SessionStore, TerminalEngine};
 use zuis_core::{BotFiles, BotName, CoreError};
-use zuis_runner_proto::calls::{PrepareReq, ProvisionReq, ProvisionRes};
+use zuis_runner_proto::calls::{PrepareReq, PrepareRes, ProvisionReq, ProvisionRes};
 
 #[async_trait]
 pub trait RunnerLink: Send + Sync {
@@ -31,7 +31,7 @@ pub trait RunnerLink: Send + Sync {
     /// `bot.provision`: the first start only (@ref PRN-10 refuses a home that has files).
     async fn provision(&self, bot: &BotName, req: ProvisionReq) -> Result<ProvisionRes, CoreError>;
     /// `bot.prepare`: at every start, before the agent.
-    async fn prepare(&self, bot: &BotName, req: PrepareReq) -> Result<(), CoreError>;
+    async fn prepare(&self, bot: &BotName, req: PrepareReq) -> Result<PrepareRes, CoreError>;
     /// The bot's terminal, through its runner. Every call is `Unavailable` while no runner is
     /// connected.
     fn engine(&self, bot: &BotName) -> Arc<dyn TerminalEngine>;

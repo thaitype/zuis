@@ -14,6 +14,7 @@ use zuis_core::terminal::{
     BotLabel, KindTable, SessionRef, SessionSpec, SessionStore, TerminalEngine, Where,
 };
 use zuis_core::{BotFiles, Input};
+use zuis_core::{TrustFile, TrustFormat};
 use zuis_runner_proto::body::{WireFound, WireScreen, WireSession, WireTranscript, WireWhere};
 use zuis_runner_proto::calls::*;
 use zuis_runner_proto::{Call, Code, ErrorBody, Frame, Kind, encode_data};
@@ -403,7 +404,7 @@ impl Dispatcher {
 
     /// Before the agent starts: lets the files reach its config directory, and
     /// seeds what asks to be seeded.
-    async fn prepare(&self, r: PrepareReq) -> Result<Empty, ErrorBody> {
+    async fn prepare(&self, r: PrepareReq) -> Result<PrepareRes, ErrorBody> {
         let config = r.config_dir.map(PathBuf::from);
         let roots = std::iter::once(self.setup.home.clone()).chain(config.clone());
         *self.files.lock().unwrap_or_else(PoisonError::into_inner) =
@@ -415,7 +416,27 @@ impl Dispatcher {
                 .map_err(|e| ErrorBody::new(Code::Internal, e.to_string()))?
                 .map_err(|e| ErrorBody::new(Code::FilesIo, e))?;
         }
-        Ok(Empty {})
+        let mut trust_problem = None;
+        if let Some(asked) = r.trust {
+            let file = asked.file.clone();
+            let trust = TrustFile {
+                path: PathBuf::from(asked.file),
+                format: match asked.format {
+                    TrustFileFormat::Claude => TrustFormat::Claude,
+                    TrustFileFormat::Grok => TrustFormat::Grok,
+                },
+            };
+            let home = self.setup.home.clone();
+            let written =
+                tokio::task::spawn_blocking(move || zuis_botfiles::record_trust(&trust, &home));
+            // The agent asks instead; the start goes on.
+            if let Err(why) = written.await.unwrap_or_else(|e| Err(e.to_string())) {
+                let line = format!("trust not recorded in {file}: {why}");
+                eprintln!("zuis-runner: {line}");
+                trust_problem = Some(line);
+            }
+        }
+        Ok(PrepareRes { trust_problem })
     }
 
     async fn status(&self) -> Result<StatusRes, ErrorBody> {

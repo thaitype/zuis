@@ -38,7 +38,7 @@ pub use registry::{BotRegistry, HomeMaker, ProfileStore, Settings, SettingsStore
 pub use runtime::{
     AgentEnv, Availability, BotRef, Leftover, Missing, NewBot, Provisioned, Removal, RunAs,
     RunnerToken, RunnerTokens, Runtime, RuntimeFacts, RuntimeName, RuntimeSet, RuntimeStatus,
-    StartContext, UserNamespace,
+    StartContext, TrustFile, TrustFormat, UserNamespace,
 };
 pub use sendlog::{LogState, SendLog, SendRecord, sender_text};
 pub use status::{

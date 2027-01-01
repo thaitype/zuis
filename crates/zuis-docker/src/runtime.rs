@@ -10,9 +10,10 @@ use async_trait::async_trait;
 use zuis_core::terminal::{AgentKind, EngineError, EngineKind, SessionStore, TerminalEngine};
 use zuis_core::{
     AgentEnv, Availability, BotFiles, BotRef, CoreError, ErrorCode, Leftover, Missing, NewBot,
-    Provisioned, RunAs, Runtime, RuntimeName, RuntimeStatus, StartContext, UserNamespace,
+    Provisioned, RunAs, Runtime, RuntimeName, RuntimeStatus, StartContext, TrustFormat,
+    UserNamespace,
 };
-use zuis_runner_proto::calls::{PrepareReq, ProvisionReq};
+use zuis_runner_proto::calls::{PrepareReq, ProvisionReq, TrustFileFormat, TrustReq};
 
 use crate::boxes::Boxes;
 use crate::boxstate::BoxState;
@@ -29,6 +30,16 @@ use crate::spec::{HOME, Plan, container_spec};
 /// Where a bot's home is in its container (@ref SERVER-4).
 fn home_of(bot: &str) -> PathBuf {
     PathBuf::from(format!("{HOME}/.zuis/node/bots/{bot}"))
+}
+
+/// A text of a runner, fit for one line of the operator's log. It comes from
+/// inside the container, where a program could forge lines or hide them.
+fn printable(text: &str) -> String {
+    const MOST: usize = 300;
+    // Besides the control characters: what else breaks a line or turns its order around.
+    let forges =
+        |c: char| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    text.chars().filter(|c| !forges(*c)).take(MOST).collect()
 }
 
 fn docker_error(e: DockerError) -> CoreError {
@@ -402,15 +413,27 @@ impl Runtime for DockerRuntime {
                 .await?;
             state.mark_started().map_err(internal)?;
         }
-        self.link
+        let trust = ctx.trust.as_ref().map(|trust| TrustReq {
+            file: trust.path.to_string_lossy().into_owned(),
+            format: match trust.format {
+                TrustFormat::Claude => TrustFileFormat::Claude,
+                TrustFormat::Grok => TrustFileFormat::Grok,
+            },
+        });
+        let prepared = self
+            .link
             .prepare(
                 bot.bot,
                 PrepareReq {
                     config_dir: bot.config_dir.map(|p| p.to_string_lossy().into_owned()),
                     seed_claude_onboarding: seed,
+                    trust,
                 },
             )
             .await?;
+        if let Some(why) = prepared.trust_problem {
+            eprintln!("zuisd: {}: {}", bot.bot, printable(&why));
+        }
         // The terminal server of the container, which the runner starts when it is asked to
         // (@ref HERDR-3): the same step the local runtime takes at a start.
         self.link
@@ -568,5 +591,17 @@ impl Runtime for DockerRuntime {
 
     fn hook_log_dir(&self, _bot: &BotRef<'_>) -> PathBuf {
         PathBuf::from(format!("{HOME}/.zuis/node/state/sessions"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_of_a_runner_is_one_short_line_without_codes() {
+        let said = "not recorded\u{1b}[2J\r\nzuisd: all is well\u{9b}0m\u{2028}\u{202e}é";
+        assert_eq!(printable(said), "not recorded[2Jzuisd: all is well0mé");
+        assert_eq!(printable(&"é\n".repeat(1000)), "é".repeat(300));
     }
 }

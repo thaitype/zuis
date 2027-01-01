@@ -2,6 +2,7 @@
 //! first: text typed after an agent has gone is run by the shell (@ref PRN-2). What
 //! is typed goes through `typing`, and what the screen says is read in `state`.
 
+use crate::registry::SettingsStore;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -84,6 +85,7 @@ pub struct TerminalAgent {
     real_homes: std::sync::Mutex<std::collections::HashMap<BotName, (PathBuf, PathBuf)>>,
     /// Where the token of a runner is made, for a runtime that has one.
     tokens: Option<Arc<dyn RunnerTokens>>,
+    settings: Option<Arc<dyn SettingsStore>>,
 }
 
 /// The conversations' directory the last start used.
@@ -144,12 +146,19 @@ impl TerminalAgent {
             defaults: Vec::new(),
             real_homes: std::sync::Mutex::default(),
             tokens: None,
+            settings: None,
         }
     }
 
     /// Where a runner's token is made at each start of a bot whose runtime has a runner.
     pub fn with_runner_tokens(mut self, tokens: Arc<dyn RunnerTokens>) -> Self {
         self.tokens = Some(tokens);
+        self
+    }
+
+    /// Read at every start. Without this zuis records no trust.
+    pub fn with_settings(mut self, settings: Arc<dyn SettingsStore>) -> Self {
+        self.settings = Some(settings);
         self
     }
 
@@ -640,8 +649,17 @@ impl AgentProvider for TerminalAgent {
             config
         });
         let config_explicit = config.as_ref().is_some_and(|c| c.explicit);
+        let auto_trust = self
+            .settings
+            .as_ref()
+            .is_some_and(|s| s.settings().auto_trust);
         let bot = bot_ref(binding, &terminal, dir.as_deref());
         let runtime = self.runtime(binding)?;
+        let trust = dir.as_deref().filter(|_| auto_trust).and_then(|dir| {
+            let agent_home = runtime.agent_home();
+            let user_home = agent_home.as_deref().unwrap_or(&self.host.user_home);
+            kind.trust_file(dir, config_explicit, user_home)
+        });
         // What the runtime puts in the environment: its own values, and credentials as files.
         let extra = runtime.agent_env(&bot, &binding.profile)?;
         for (key, value) in extra.set {
@@ -661,11 +679,13 @@ impl AgentProvider for TerminalAgent {
                 runner_token: Some(tokens.issue(&binding.bot).await?),
                 profile: Some(binding.profile.clone()),
                 config_explicit,
+                trust,
             }
         } else {
             StartContext {
                 profile: Some(binding.profile.clone()),
                 config_explicit,
+                trust,
                 ..StartContext::default()
             }
         };

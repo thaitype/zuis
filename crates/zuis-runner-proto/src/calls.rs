@@ -205,6 +205,30 @@ pub struct PrepareReq {
     /// agent: `<config dir>/.claude.json` when the profile sets the config folder, else
     /// `~/.claude.json`. The sender says which, and the runner writes the file it is given.
     pub seed_claude_onboarding: Option<String>,
+    /// Record the trust of the bot's home in this file, only when the user turned on auto
+    /// trust. The home is the runner's own, never one that is sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust: Option<TrustReq>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustReq {
+    pub file: String,
+    pub format: TrustFileFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrustFileFormat {
+    Claude,
+    Grok,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrepareRes {
+    /// Why no trust was recorded, in one line. The start goes on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_problem: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusRes {
@@ -228,6 +252,6 @@ pub struct SendRes {
 
 call!(BotHello, BotHello, HelloReq, Empty);
 call!(BotProvision, BotProvision, ProvisionReq, ProvisionRes);
-call!(BotPrepare, BotPrepare, PrepareReq, Empty);
+call!(BotPrepare, BotPrepare, PrepareReq, PrepareRes);
 call!(BotStatus, BotStatus, Empty, StatusRes);
 call!(BotSend, BotSend, SendReq, SendRes);

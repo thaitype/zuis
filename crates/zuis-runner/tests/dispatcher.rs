@@ -416,6 +416,7 @@ async fn bot_prepare_seeds_the_onboarding_and_keeps_every_other_key() {
     let req = PrepareReq {
         config_dir: Some(text(&p.config)),
         seed_claude_onboarding: Some(text(&file)),
+        trust: None,
     };
     ask::<BotPrepare>(&p, &req).await.unwrap();
     let now: serde_json::Value =
@@ -449,6 +450,7 @@ async fn bot_prepare_seeds_the_onboarding_and_keeps_every_other_key() {
     let req = PrepareReq {
         config_dir: Some(text(&fresh)),
         seed_claude_onboarding: Some(text(&fresh.join(".claude.json"))),
+        trust: None,
     };
     ask::<BotPrepare>(&p, &req).await.unwrap();
     assert!(
@@ -462,6 +464,7 @@ async fn bot_prepare_seeds_the_onboarding_and_keeps_every_other_key() {
     let req = PrepareReq {
         config_dir: Some(text(&broken)),
         seed_claude_onboarding: Some(text(&broken.join(".claude.json"))),
+        trust: None,
     };
     assert_eq!(
         ask::<BotPrepare>(&p, &req).await.unwrap_err().code,
@@ -476,6 +479,7 @@ async fn bot_prepare_seeds_the_onboarding_and_keeps_every_other_key() {
     let req = PrepareReq {
         config_dir: Some(text(&quiet)),
         seed_claude_onboarding: None,
+        trust: None,
     };
     ask::<BotPrepare>(&p, &req).await.unwrap();
     assert!(!quiet.join(".claude.json").exists());
@@ -495,6 +499,7 @@ async fn the_seed_goes_to_the_file_it_is_given_and_the_config_folder_stays_a_fil
     let req = PrepareReq {
         config_dir: Some(text(&folder)),
         seed_claude_onboarding: Some(text(&beside)),
+        trust: None,
     };
     ask::<BotPrepare>(&p, &req).await.unwrap();
     assert!(
@@ -533,6 +538,7 @@ async fn prepare_lets_the_files_reach_the_config_directory() {
         &PrepareReq {
             config_dir: Some(text(&p.config)),
             seed_claude_onboarding: None,
+            trust: None,
         },
     )
     .await
@@ -577,6 +583,7 @@ async fn session_calls_use_the_reader_of_the_agent_and_read_its_own_hook_log() {
         &PrepareReq {
             config_dir: Some(text(&p.config)),
             seed_claude_onboarding: None,
+            trust: None,
         },
     )
     .await
@@ -640,4 +647,41 @@ async fn session_calls_use_the_reader_of_the_agent_and_read_its_own_hook_log() {
             .code,
         Code::BadRequest
     );
+}
+
+// @ref SERVER-11, Auto trust.
+#[tokio::test]
+async fn bot_prepare_records_the_trust_of_the_runners_own_home() {
+    let p = place();
+    std::fs::create_dir_all(&p.config).unwrap();
+    std::fs::create_dir_all(&p.home).unwrap();
+    let file = p.config.join(".claude.json");
+    let req = PrepareReq {
+        config_dir: Some(text(&p.config)),
+        seed_claude_onboarding: None,
+        trust: Some(TrustReq {
+            file: text(&file),
+            format: TrustFileFormat::Claude,
+        }),
+    };
+    let done = ask::<BotPrepare>(&p, &req).await.unwrap();
+    assert_eq!(done.trust_problem, None);
+    let now: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let projects = now["projects"].as_object().unwrap();
+    assert_eq!(projects.len(), 1, "{now}");
+    let (home, entry) = projects.iter().next().unwrap();
+    assert_eq!(entry["hasTrustDialogAccepted"], true);
+    let own = std::fs::canonicalize(&p.home).unwrap();
+    assert_eq!(home.as_str(), own.to_str().unwrap());
+
+    // A file that cannot be read: the start goes on, and the node is told why.
+    std::fs::write(&file, "secret").unwrap();
+    let done = ask::<BotPrepare>(&p, &req).await.unwrap();
+    let why = done.trust_problem.expect("a problem");
+    assert!(
+        why.contains(".claude.json") && !why.contains("secret"),
+        "{why}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "secret");
 }

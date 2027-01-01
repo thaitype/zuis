@@ -1,6 +1,7 @@
 //! One agent program in a terminal. Everything that is true of one program and
 //! not of the others is behind [`AgentKind`], which has a crate per program.
 
+use crate::runtime::TrustFile;
 use std::path::Path;
 
 use async_trait::async_trait;
@@ -181,6 +182,17 @@ pub trait AgentKind: Send + Sync {
     fn engine_agent(&self) -> Option<&'static str>;
     fn instruction_file(&self) -> &'static str;
     fn config_dir(&self) -> Option<ConfigDirVar> {
+        None
+    }
+    /// The file a start records the trust of the home in. `config_dir` is the one this start
+    /// uses, `explicit` whether the agent is given it, `user_home` the home of the user the
+    /// agent runs as.
+    fn trust_file(
+        &self,
+        _config_dir: &Path,
+        _explicit: bool,
+        _user_home: &Path,
+    ) -> Option<TrustFile> {
         None
     }
     fn profile_rules(&self) -> ProfileRules {

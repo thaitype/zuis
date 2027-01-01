@@ -258,9 +258,10 @@ fn every_kind_has_a_request_and_a_good_answer_that_round_trip() {
     let prepare = PrepareReq {
         config_dir: Some("/c".into()),
         seed_claude_onboarding: Some("/c/.claude.json".into()),
+        trust: None,
     };
     round::<BotPrepare>(&prepare);
-    answered::<BotPrepare>(&prepare, &Empty {});
+    answered::<BotPrepare>(&prepare, &PrepareRes::default());
     round::<BotStatus>(&Empty {});
     answered::<BotStatus>(
         &Empty {},

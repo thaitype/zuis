@@ -86,3 +86,16 @@ fn t2_the_start_text_has_the_bot_name_and_several_lines() {
     assert!(text.starts_with("You are the bot hello, "));
     assert!(text.lines().count() > 3 && text.lines().count() <= 8);
 }
+
+// @ref CLAUDE-3: unset, the settings file is beside `~/.claude`, not in it.
+#[test]
+fn trust_is_recorded_in_the_settings_file_the_start_uses() {
+    use std::path::Path;
+    for (explicit, path) in [(false, "/u/.claude.json"), (true, "/dir/.claude.json")] {
+        let file = ClaudeCode::new()
+            .trust_file(Path::new("/dir"), explicit, Path::new("/u"))
+            .expect("a file");
+        assert_eq!(file.path, Path::new(path));
+        assert_eq!(file.format, zuis_core::TrustFormat::Claude);
+    }
+}

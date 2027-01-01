@@ -13,8 +13,8 @@ use zuis_core::terminal::{AgentKind, SessionStore, TerminalEngine};
 use zuis_core::{BotFiles, BotName, CoreError, ErrorCode};
 use zuis_docker::RunnerLink;
 use zuis_runner_proto::calls::{
-    BotPrepare, BotProvision, BotStatus, Empty, PrepareReq, ProvisionReq, ProvisionRes, SendReq,
-    SendRes,
+    BotPrepare, BotProvision, BotStatus, Empty, PrepareReq, PrepareRes, ProvisionReq, ProvisionRes,
+    SendReq, SendRes,
 };
 use zuis_runner_proto::{Call, ErrorBody, Frame};
 
@@ -302,10 +302,9 @@ impl RunnerLink for RunnerHub {
             .map_err(core)
     }
 
-    async fn prepare(&self, bot: &BotName, req: PrepareReq) -> Result<(), CoreError> {
+    async fn prepare(&self, bot: &BotName, req: PrepareReq) -> Result<PrepareRes, CoreError> {
         self.call::<BotPrepare>(bot, &req, self.timing.request)
             .await
-            .map(|Empty {}| ())
             .map_err(core)
     }
 

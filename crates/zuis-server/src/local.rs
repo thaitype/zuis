@@ -83,7 +83,7 @@ impl Runtime for LocalRuntime {
 
     /// Brings the engine's server up if it is not (@ref HERDR-3). The runner token
     /// is for a runtime with a runner and is not used here.
-    async fn start(&self, bot: &BotRef<'_>, _ctx: &StartContext) -> Result<(), CoreError> {
+    async fn start(&self, bot: &BotRef<'_>, ctx: &StartContext) -> Result<(), CoreError> {
         let engine = self.engine_of(bot.engine).ok_or_else(|| {
             CoreError::new(
                 zuis_core::ErrorCode::EngineUnavailable,
@@ -93,7 +93,18 @@ impl Runtime for LocalRuntime {
         engine
             .ensure_running()
             .await
-            .map_err(zuis_core::terminal::engine_error)
+            .map_err(zuis_core::terminal::engine_error)?;
+        // A start that cannot record it goes on: the agent asks (@ref SERVER-11).
+        if let Some(trust) = ctx.trust.clone() {
+            let home = bot.home.to_owned();
+            let file = trust.path.display().to_string();
+            let written =
+                tokio::task::spawn_blocking(move || zuis_botfiles::record_trust(&trust, &home));
+            if let Err(why) = written.await.unwrap_or_else(|e| Err(e.to_string())) {
+                eprintln!("zuisd: trust not recorded in {file}: {why}");
+            }
+        }
+        Ok(())
     }
 
     /// The agent is stopped by the provider (@ref CORE-6); there is no place to stop.

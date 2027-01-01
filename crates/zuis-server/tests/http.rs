@@ -126,15 +126,17 @@ async fn serve_full(
         registry.clone(),
         runtimes.clone(),
         registry.clone(),
-        vec![Arc::new(TerminalAgent::new(runtimes, kinds).with_host(
-            Host {
-                user_home: dir.path().to_owned(),
-                env: vec![(
-                    "CLAUDE_CONFIG_DIR".into(),
-                    dir.path().join("config").to_str().expect("utf8").into(),
-                )],
-            },
-        ))],
+        vec![Arc::new(
+            TerminalAgent::new(runtimes, kinds)
+                .with_settings(registry.clone())
+                .with_host(Host {
+                    user_home: dir.path().to_owned(),
+                    env: vec![(
+                        "CLAUDE_CONFIG_DIR".into(),
+                        dir.path().join("config").to_str().expect("utf8").into(),
+                    )],
+                }),
+        )],
     )
     .with_send_log(logs.clone())
     .with_settings(registry);
@@ -1100,6 +1102,59 @@ async fn settings_are_read_and_replaced_and_a_change_is_audited() {
             .any(|r| r["action"] == "PUT /v1/settings" && r["outcome"] == "ok"),
         "{log}"
     );
+}
+
+/// The trust entries zuis wrote in a `.claude.json`.
+fn trusted(file: &std::path::Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    let json: Value = serde_json::from_str(&text).expect("json");
+    let projects = json["projects"].as_object().expect("projects");
+    projects
+        .iter()
+        .filter(|(_, entry)| entry["hasTrustDialogAccepted"] == true)
+        .map(|(home, _)| home.clone())
+        .collect()
+}
+
+// @ref SERVER-11, Auto trust. Every folder here is the test's own: the
+// server's user home and its `CLAUDE_CONFIG_DIR` are in `s.dir`.
+#[tokio::test]
+async fn a_start_records_the_trust_of_the_home_only_with_auto_trust_on() {
+    let s = serve().await;
+    let file = s.dir.path().join("config/.claude.json");
+    s.create("off").await;
+    s.start("off").await;
+    assert!(!file.exists(), "off by default");
+
+    let on = r#"{"auto_trust":true}"#;
+    assert_eq!(s.put("/v1/settings", on).await.0, StatusCode::OK);
+    s.create("on").await;
+    s.start("on").await;
+    let home = s.client.bot("on").await.expect("bot").home;
+    let home = std::fs::canonicalize(home).expect("home");
+    assert_eq!(trusted(&file), [home.to_str().expect("utf8")]);
+
+    // A profile with a config directory of its own gets it there.
+    let own = r#"{"name":"own","kind":"claude-code","command":"CLAUDE_CONFIG_DIR=~/own claude"}"#;
+    assert_eq!(s.post("/v1/profiles", own).await.0, StatusCode::CREATED);
+    let bot = CreateBot {
+        name: "third".into(),
+        profile: "own".into(),
+        home: None,
+        runtime: None,
+    };
+    s.client.create(&bot).await.expect("create");
+    s.start("third").await;
+    assert_eq!(trusted(&s.dir.path().join("own/.claude.json")).len(), 1);
+    assert_eq!(trusted(&file).len(), 1, "not in the other one");
+
+    // A file that cannot be taken as it is stays, and the bot starts.
+    std::fs::write(&file, "not json").expect("write");
+    s.create("fourth").await;
+    s.start("fourth").await;
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), "not json");
 }
 
 /// The UI is served next to the API and takes none of its paths.

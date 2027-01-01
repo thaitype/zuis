@@ -1,9 +1,11 @@
+use std::path::Path;
 use std::sync::Arc;
 use zuis_core::terminal::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, Launch, LaunchInput, ProfileRules,
     Screen, SessionQuery, SessionStore, StateHint,
 };
 use zuis_core::{CoreError, Key, Observed, guide};
+use zuis_core::{TrustFile, TrustFormat};
 
 use crate::screen;
 use crate::sessions::Sessions;
@@ -43,6 +45,13 @@ impl AgentKind for Grok {
         Some(ConfigDirVar {
             var: "GROK_HOME",
             default: ".grok",
+        })
+    }
+
+    fn trust_file(&self, config_dir: &Path, _: bool, _: &Path) -> Option<TrustFile> {
+        Some(TrustFile {
+            path: config_dir.join("trusted_folders.toml"),
+            format: TrustFormat::Grok,
         })
     }
 

@@ -22,7 +22,7 @@ use zuis_core::{
     StartContext,
 };
 use zuis_docker::{DockerConfig, DockerRuntime, RunnerLink};
-use zuis_runner_proto::calls::{PrepareReq, ProvisionReq, ProvisionRes};
+use zuis_runner_proto::calls::{PrepareReq, PrepareRes, ProvisionReq, ProvisionRes};
 
 const PREFIX: &str = "zuis-test-real-";
 
@@ -93,8 +93,8 @@ impl RunnerLink for Hello {
             home: "/home/zuis/.zuis/node/bots/alice".into(),
         })
     }
-    async fn prepare(&self, _bot: &BotName, _req: PrepareReq) -> Result<(), CoreError> {
-        Ok(())
+    async fn prepare(&self, _bot: &BotName, _req: PrepareReq) -> Result<PrepareRes, CoreError> {
+        Ok(PrepareRes::default())
     }
     fn engine(&self, _bot: &BotName) -> Arc<dyn TerminalEngine> {
         Arc::new(NoPanes(NoEngine("not part of this test".into())))

@@ -496,6 +496,7 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
                     env: dirs.config_dirs.clone(),
                 })
                 .with_defaults(bot_env(address, &dirs.home))
+                .with_settings(settings.clone())
                 .with_runner_tokens(tokens.clone()),
         )],
     )

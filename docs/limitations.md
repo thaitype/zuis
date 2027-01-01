@@ -151,6 +151,18 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **`zuis` does not stop Grok from updating itself.** Grok's own setting applies.
 - **A narrow terminal** has not been tried with real Grok.
 
+## Auto trust
+
+- **The file is replaced, not edited in place,** so another owner, an access control list and hard
+  links of it are not carried over. Its mode stays, and a symbolic link stays a link.
+- **Only one `zuisd` writes one after the other.** Two of them, or an agent that writes the same
+  file, are only guarded by a last read right before the replace. zuis then writes nothing, and
+  the bot asks.
+- **A profile command that sets `HOME`** is not followed: without `CLAUDE_CONFIG_DIR` the entry
+  goes to `~/.claude.json` of the user of `zuisd`.
+- **A Docker image built from an older zuis** ignores the setting, and no line says so: the bot
+  asks. Build the images again after an upgrade.
+
 ## Status and live view
 
 - **A badge can lag.** The web UI's list refreshes every 5 seconds. `zuisd` checks the live state

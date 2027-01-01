@@ -1998,8 +1998,11 @@ version = "0.7.0"
 dependencies = [
  "async-trait",
  "libc",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
+ "toml",
  "zuis-core",
 ]
 

@@ -198,6 +198,25 @@ pub struct StartContext {
     /// Whether the profile sets the agent's config folder itself (`CLAUDE_CONFIG_DIR`). If it
     /// does not, the agent keeps its own settings file in its home, beside the default folder.
     pub config_explicit: bool,
+    /// Where to record the trust of the bot's home before the agent starts; none unless the
+    /// user turned on auto trust (@ref SERVER-11).
+    pub trust: Option<TrustFile>,
+}
+
+/// The agent's own file that says which folders are trusted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustFile {
+    /// Where it is for the agent: in the runtime.
+    pub path: PathBuf,
+    pub format: TrustFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustFormat {
+    /// `.claude.json` (@ref CLAUDE-4).
+    Claude,
+    /// `trusted_folders.toml` (@ref GROK-3).
+    Grok,
 }
 
 /// What a runtime sets in the agent's environment, over what zuisd gives.

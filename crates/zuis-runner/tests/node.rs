@@ -225,6 +225,7 @@ async fn the_runner_makes_the_home_and_the_node_reads_it_through_the_runner() {
                         .display()
                         .to_string(),
                 ),
+                trust: None,
             },
         )
         .await
