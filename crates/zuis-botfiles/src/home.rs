@@ -36,7 +36,11 @@ pub fn make_home(home: &Path, bot: &str, instruction_file: &str) -> Result<(), C
     let not_empty = || {
         CoreError::new(
             ErrorCode::HomeNotEmpty,
-            format!("{} exists and is not empty", home.display()),
+            format!(
+                "{} exists and is not empty. It may be the home of a removed bot: use another \
+                 name, give --home, or move the folder away.",
+                home.display()
+            ),
         )
     };
     match fs::read_dir(home) {

@@ -250,6 +250,13 @@ async fn bot_provision_makes_the_home_once_and_refuses_a_home_with_files() {
     std::fs::write(p.home.join("work.txt"), "mine").unwrap();
     let error = ask::<BotProvision>(&p, &req).await.unwrap_err();
     assert_eq!(error.code, Code::FilesDenied);
+    // Here the advice for a local bot would be wrong: the volume is the bot's own.
+    let said = format!(
+        "{} exists and is not empty. An earlier first start of this bot may have broken off: \
+         remove the bot and create it again.",
+        text(&p.home)
+    );
+    assert_eq!(error.message, said);
     assert_eq!(
         std::fs::read_to_string(p.home.join("work.txt")).unwrap(),
         "mine"

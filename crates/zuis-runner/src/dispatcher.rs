@@ -382,13 +382,19 @@ impl Dispatcher {
         tokio::task::spawn_blocking(move || zuis_botfiles::make_home(&at, &bot, &file))
             .await
             .map_err(|e| ErrorBody::new(Code::Internal, e.to_string()))?
-            .map_err(|e| {
-                let code = match e.code {
-                    zuis_core::ErrorCode::HomeNotEmpty => Code::FilesDenied,
-                    zuis_core::ErrorCode::InvalidRequest => Code::BadRequest,
-                    _ => Code::FilesIo,
-                };
-                ErrorBody::new(code, e.message)
+            .map_err(|e| match e.code {
+                // The node sends this only until a first start worked, into a volume that
+                // was new: what is there is left from a start that broke off.
+                zuis_core::ErrorCode::HomeNotEmpty => ErrorBody::new(
+                    Code::FilesDenied,
+                    format!(
+                        "{} exists and is not empty. An earlier first start of this bot may \
+                         have broken off: remove the bot and create it again.",
+                        home.display()
+                    ),
+                ),
+                zuis_core::ErrorCode::InvalidRequest => ErrorBody::new(Code::BadRequest, e.message),
+                _ => ErrorBody::new(Code::FilesIo, e.message),
             })?;
         Ok(ProvisionRes {
             home: home.to_string_lossy().into_owned(),
