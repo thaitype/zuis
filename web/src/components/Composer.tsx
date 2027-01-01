@@ -1,5 +1,5 @@
 import { ArrowUp, History, Maximize2, Minimize2, MoreVertical, Square } from 'lucide-react'
-import { useState } from 'react'
+import { useLayoutEffect, useState, type RefObject, useRef } from 'react'
 import { Modal } from '@/components/Modal'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -30,6 +30,8 @@ export function Composer({
   const enter = enterToSend.useValue()
   const wide = fullWidth.useValue()
   const canSend = !blocker && !sending && text.trim() !== ''
+  const box = useRef<HTMLTextAreaElement>(null)
+  useGrowWithText(box, text, expanded)
 
   const change = (next: string) => {
     setText(next)
@@ -58,6 +60,7 @@ export function Composer({
       {blocker && <p className="text-xs text-muted-fg">{blocker}</p>}
       <div className="rounded-xl border border-border bg-surface p-2">
         <textarea
+          ref={box}
           aria-label="Message"
           value={text}
           placeholder="Send a message…"
@@ -81,7 +84,8 @@ export function Composer({
               change(step.text)
             }
           }}
-          className={cn('w-full resize-none bg-transparent text-sm focus:outline-none', expanded && 'h-[min(42vh,360px)]')}
+          // It grows with its text; expanded, it is never less than its full size.
+          className={cn('max-h-[40vh] w-full resize-none bg-transparent text-sm focus:outline-none', expanded && 'min-h-[min(42vh,360px)]')}
         />
         <div className="flex items-center justify-end gap-1">
           <Button
@@ -135,6 +139,34 @@ export function Composer({
       )}
     </div>
   )
+}
+
+/** Makes the box as tall as its text. `rows` is the least, and its classes set the most. */
+function useGrowWithText(ref: RefObject<HTMLTextAreaElement | null>, text: string, expanded: boolean) {
+  const fit = (el: HTMLTextAreaElement) => {
+    // Held while measuring: a box that shrinks for a moment would move the chat.
+    const around = el.parentElement!
+    around.style.minHeight = `${around.offsetHeight}px`
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+    around.style.minHeight = ''
+  }
+  useLayoutEffect(() => {
+    if (ref.current) fit(ref.current)
+  }, [ref, text, expanded])
+  // A box of another width wraps its text anew.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    let width = el.clientWidth
+    const sizes = new ResizeObserver(() => {
+      if (el.clientWidth === width) return
+      width = el.clientWidth
+      fit(el)
+    })
+    sizes.observe(el)
+    return () => sizes.disconnect()
+  }, [ref])
 }
 
 function PromptHistory({ history, onPick }: { history: string[]; onPick: (text: string) => void }) {
