@@ -72,6 +72,49 @@ open_enum! {
 }
 
 open_enum! {
+    /// What a started bot waits for when it is neither ready nor working
+    /// (@ref CORE-15). `Other` is also a value this build does not know.
+    WaitingFor {
+        Trust => "trust",
+        SignIn => "sign_in",
+        Permission => "permission",
+        Picker => "picker",
+        Draft => "draft",
+        Other => "other",
+    } fallback Other
+}
+
+/// What one look at a bot says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Observed {
+    pub reason: StatusReason,
+    pub waiting_for: Option<WaitingFor>,
+}
+
+impl Observed {
+    /// For a screen that names what it waits for: the bot is blocked.
+    pub fn waiting(waiting_for: WaitingFor) -> Self {
+        Self {
+            reason: StatusReason::Blocked,
+            waiting_for: Some(waiting_for),
+        }
+    }
+}
+
+/// A reason alone: a bot that is blocked or unknown waits for something that is
+/// not named, and no other reason waits.
+impl From<StatusReason> for Observed {
+    fn from(reason: StatusReason) -> Self {
+        let waiting_for = matches!(reason, StatusReason::Blocked | StatusReason::Unknown)
+            .then_some(WaitingFor::Other);
+        Self {
+            reason,
+            waiting_for,
+        }
+    }
+}
+
+open_enum! {
     /// `Delivered` means written to the agent, not read by it. `Uncertain`
     /// means the request may have arrived; look before sending again.
     SendOutcome {

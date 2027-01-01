@@ -389,6 +389,10 @@ pub struct BotInfo {
     pub status: BotStatus,
     /// The detail behind `status`.
     pub reason: StatusReason,
+    /// What a bot that is `blocked` or `unknown` waits for: `trust`, `sign_in`,
+    /// `permission`, `picker`, `draft` or `other`. `null` for any other bot.
+    #[schema(required)]
+    pub waiting_for: Option<String>,
     pub epoch: u32,
     /// RFC 3339.
     pub created_at: String,

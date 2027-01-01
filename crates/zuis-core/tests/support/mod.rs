@@ -47,6 +47,8 @@ pub fn stale_idle() -> Found {
 pub struct Script {
     /// What the screen shows; `screen` when not set.
     pub screen: Option<String>,
+    /// What the next reads show, before `screen` does.
+    pub screens: VecDeque<String>,
     pub calls: Vec<String>,
     /// Answers of `find`; the last one stays.
     pub finds: VecDeque<Vec<Found>>,
@@ -198,13 +200,11 @@ impl TerminalEngine for FakeEngine {
         _session: &SessionRef,
         request: &ScreenRequest,
     ) -> Result<ScreenText, EngineError> {
-        self.script().calls.push("peek".into());
+        let mut script = self.script();
+        script.calls.push("peek".into());
+        let next = script.screens.pop_front().or_else(|| script.screen.clone());
         Ok(ScreenText {
-            text: self
-                .script()
-                .screen
-                .clone()
-                .unwrap_or_else(|| "screen".into()),
+            text: next.unwrap_or_else(|| "screen".into()),
             size: request.size.then_some(PaneSize { cols: 80, rows: 24 }),
         })
     }

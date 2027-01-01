@@ -11,8 +11,10 @@ use crate::error::CoreError;
 use crate::files::{BotFiles, FilesError};
 use crate::key::Key;
 use crate::profile::Profile;
-use crate::status::StatusReason;
+use crate::status::Observed;
 use crate::transcript::{SessionSummary, Transcript, Window};
+
+use super::{Screen, StateHint};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConfigDirVar {
@@ -188,14 +190,20 @@ pub trait AgentKind: Send + Sync {
         None
     }
     fn launch(&self, input: &LaunchInput) -> Result<Launch, CoreError>;
-    /// Whether the engine's hint is not enough, so the screen is read too.
-    fn reads_screen(&self) -> bool {
+    /// Whether the engine's hint is not enough, so a look with this hint reads
+    /// the screen too (@ref CORE-15).
+    fn reads_screen(&self, _hint: StateHint) -> bool {
         false
     }
     /// What the screen says, asked only if [`AgentKind::reads_screen`]. `None`
     /// keeps the engine's hint.
-    fn screen_reason(&self, _screen: &str) -> Option<StatusReason> {
+    fn screen_reason(&self, _screen: &Screen) -> Option<Observed> {
         None
+    }
+    /// Whether the input box holds text, also while the agent works. Nothing is
+    /// typed then, since it would join that text.
+    fn holds_draft(&self, _screen: &Screen) -> bool {
+        false
     }
     /// Typed to ask the agent to exit.
     fn exit_text(&self) -> Option<&'static str> {

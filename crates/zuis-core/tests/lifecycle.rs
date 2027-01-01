@@ -75,7 +75,9 @@ async fn t18_start_waits_for_all_three_signs() {
     assert_eq!((view.reason, view.binding.epoch), (StatusReason::Ready, 1));
     assert_eq!(
         w.engine.calls(),
-        ["find", "start", "find", "find", "find", "find"]
+        [
+            "find", "start", "find", "find", "peek", "find", "find", "peek"
+        ]
     );
     assert_eq!(w.record("a"), view.binding);
 

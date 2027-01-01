@@ -1,0 +1,16 @@
+────────────────────────────────────────
+  [0m[1mRewind[0m
+
+  Restore the code and/or conversation to the point before…
+
+    Count from 1 to 150, one number on each line, nothing else.
+    [0m[38;2;168;168;168mNo code changes[0m
+
+    Use your shell tool to run exactly this command: touch made.txt
+[0m[38;2;168;168;168m    No code changes[0m
+
+  [0m[38;2;177;185;249m❯ [0m[3m[38;2;177;185;249m(current)[0m
+
+
+
+  [0m[38;2;168;168;168m↑/↓ to navigate · enter to continue · esc to cancel[0m

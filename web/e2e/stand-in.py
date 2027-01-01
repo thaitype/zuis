@@ -37,6 +37,8 @@ signal.signal(signal.SIGWINCH, note_size)
 note_size()
 
 RULE = "─" * 60
+# The input box of Claude Code has a no-break space after its mark.
+PROMPT = "❯\u00a0"
 PASTE = re.compile(rb"\x1b\[20[01]~")
 
 
@@ -45,7 +47,7 @@ def draw(*lines):
 
 
 def idle(*said):
-    draw(*said, RULE, "❯ ", RULE, "  ? for shortcuts")
+    draw(*said, RULE, PROMPT, RULE, "  ? for shortcuts")
 
 
 def trust(yes):
@@ -134,7 +136,7 @@ with open(here + "/input", "ab", buffering=0) as log:
             state = "permission"
             permission()
         elif message == "work":
-            draw("❯ work", "", "✳ Working… (3s · esc to interrupt)", RULE, "❯ ", RULE, "  esc to interrupt")
+            draw("❯ work", "", "✳ Working… (3s · esc to interrupt)", RULE, PROMPT, RULE, "  esc to interrupt")
             # Escape ends the work early. It is read here: left unread, it
             # would be taken as the start of the next message.
             if select.select([0], [], [], 8)[0]:
@@ -151,6 +153,6 @@ with open(here + "/input", "ab", buffering=0) as log:
             answer("burst over")
         elif message == "rows":
             os.write(1, "".join("row %d\r\n" % i for i in range(1, 601)).encode())
-            os.write(1, "\r\n".join((RULE, "❯ ", RULE, "  ? for shortcuts")).encode())
+            os.write(1, "\r\n".join((RULE, PROMPT, RULE, "  ? for shortcuts")).encode())
         else:
             answer("got: " + message.split("\r")[0].split("\n")[0][:60])

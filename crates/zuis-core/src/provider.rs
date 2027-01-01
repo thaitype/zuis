@@ -10,7 +10,7 @@ use crate::key::Input;
 use crate::name::{BotName, SessionId};
 use crate::profile::Profile;
 use crate::runtime::RuntimeName;
-use crate::status::{Delivery, StatusReason};
+use crate::status::{Delivery, Observed};
 use crate::transcript::{SessionSummary, Transcript, Window};
 
 /// What a provider sets up for a new bot.
@@ -32,7 +32,7 @@ pub enum StartMode {
 
 #[derive(Debug, Clone)]
 pub enum StartEnd {
-    Running(StatusReason),
+    Running(Observed),
     /// Not ready in time, with the last screen. The agent may still come up.
     TimedOut(String),
 }
@@ -77,7 +77,8 @@ pub trait AgentProvider: Send + Sync {
         text: &str,
         from_bot: Option<&BotName>,
     ) -> Result<Delivery, CoreError>;
-    async fn reason(&self, binding: &Binding) -> StatusReason;
+    /// One look at a started bot.
+    async fn observe(&self, binding: &Binding) -> Observed;
     /// Whether the place the bot ran in was removed outside zuis (@ref CORE-11). Asked also for a
     /// bot that is created or stopped, since its start would be refused.
     async fn runtime_gone(&self, _binding: &Binding) -> Option<crate::Missing> {

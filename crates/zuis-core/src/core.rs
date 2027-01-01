@@ -20,7 +20,7 @@ use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
 use crate::registry::{BotRegistry, ProfileStore};
 use crate::runtime::{NewBot, RuntimeFacts, RuntimeName, RuntimeSet};
 use crate::sendlog::{LogState, SendLog, SendRecord};
-use crate::status::{SendOutcome, SendResult, StatusReason};
+use crate::status::{Observed, SendOutcome, SendResult, StatusReason};
 
 pub const DEFAULT_MAX_MESSAGE: usize = 32 * 1024;
 /// Engines drop much larger requests without an answer.
@@ -258,7 +258,7 @@ impl Core {
     }
 
     async fn view(&self, binding: Binding) -> Result<BotView, CoreError> {
-        let reason = match binding.lifecycle {
+        let seen: Observed = match binding.lifecycle {
             // A bot whose container or volume was removed outside zuis is `gone`, started or not.
             Lifecycle::Created | Lifecycle::Stopped
                 if self
@@ -267,11 +267,11 @@ impl Core {
                     .await
                     .is_some() =>
             {
-                StatusReason::Gone
+                StatusReason::Gone.into()
             }
-            Lifecycle::Created => StatusReason::Created,
-            Lifecycle::Stopped => StatusReason::Stopped,
-            Lifecycle::Started => self.provider(&binding)?.reason(&binding).await,
+            Lifecycle::Created => StatusReason::Created.into(),
+            Lifecycle::Stopped => StatusReason::Stopped.into(),
+            Lifecycle::Started => self.provider(&binding)?.observe(&binding).await,
         };
         let written = match self.provider(&binding) {
             Ok(provider) => provider.last_write(&binding).await,
@@ -282,9 +282,10 @@ impl Core {
         Ok(BotView {
             runtime: self.facts(&binding.runtime),
             volume: self.kept_name(&binding),
-            missing: self.missing(&binding, reason).await,
+            missing: self.missing(&binding, seen.reason).await,
             binding,
-            reason,
+            reason: seen.reason,
+            waiting_for: seen.waiting_for,
             last_active_at,
         })
     }
@@ -402,7 +403,7 @@ impl Core {
         let binding = self.refresh(self.record(&bot)?).await?;
         let provider = self.provider(&binding)?;
         if binding.lifecycle == Lifecycle::Started {
-            match provider.reason(&binding).await {
+            match provider.observe(&binding).await.reason {
                 // An engine that is gone took its agents with it, and the
                 // start may bring it back. The provider looks again then.
                 StatusReason::NotRunning | StatusReason::Missing | StatusReason::Unavailable => {}
@@ -454,7 +455,7 @@ impl Core {
         binding.agent = started.agent;
         binding.lifecycle = Lifecycle::Started;
         match started.end {
-            StartEnd::Running(reason) => {
+            StartEnd::Running(seen) => {
                 binding.epoch += 1;
                 binding.last_active_at = Some(crate::Timestamp::now_utc());
                 self.registry.save(&binding)?;
@@ -463,9 +464,10 @@ impl Core {
                     return Ok(CommandOutput::Bot(BotView {
                         runtime: self.facts(&binding.runtime),
                         volume: self.kept_name(&binding),
-                        missing: self.missing(&binding, reason).await,
+                        missing: self.missing(&binding, seen.reason).await,
                         binding,
-                        reason,
+                        reason: seen.reason,
+                        waiting_for: seen.waiting_for,
                         last_active_at,
                     }));
                 };
@@ -479,9 +481,10 @@ impl Core {
                 let bot = BotView {
                     runtime: self.facts(&binding.runtime),
                     volume: self.kept_name(&binding),
-                    missing: self.missing(&binding, reason).await,
+                    missing: self.missing(&binding, seen.reason).await,
                     binding,
-                    reason,
+                    reason: seen.reason,
+                    waiting_for: seen.waiting_for,
                     last_active_at,
                 };
                 Ok(CommandOutput::StartedWithMessage { bot, message })
@@ -536,7 +539,7 @@ impl Core {
         let _guard = self.lock(&bot).await?;
         let binding = self.record(&bot)?;
         if binding.lifecycle != Lifecycle::Stopped {
-            match self.provider(&binding)?.reason(&binding).await {
+            match self.provider(&binding)?.observe(&binding).await.reason {
                 StatusReason::NotRunning | StatusReason::Missing | StatusReason::Gone => {}
                 StatusReason::Ambiguous => return Err(ambiguous(&bot)),
                 // Removing now could leave an agent nobody knows about.

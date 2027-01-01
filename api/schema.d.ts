@@ -696,6 +696,11 @@ export interface components {
              *     `null` when it keeps nothing.
              */
             volume: string | null;
+            /**
+             * @description What a bot that is `blocked` or `unknown` waits for: `trust`, `sign_in`,
+             *     `permission`, `picker`, `draft` or `other`. `null` for any other bot.
+             */
+            waiting_for: string | null;
         };
         BotList: {
             items: components["schemas"]["BotInfo"][];

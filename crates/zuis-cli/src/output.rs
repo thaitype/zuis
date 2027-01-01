@@ -91,6 +91,7 @@ pub fn bots(bots: &[BotInfo]) -> String {
                 word(&b.name),
                 word(b.status.as_str()),
                 word(reason(b).unwrap_or("-")),
+                word(b.waiting_for.as_deref().unwrap_or("-")),
                 word(&b.profile),
                 word(&b.kind),
                 word(&b.runtime),
@@ -102,7 +103,8 @@ pub fn bots(bots: &[BotInfo]) -> String {
         .collect();
     table(
         &[
-            "NAME", "STATUS", "REASON", "PROFILE", "KIND", "RUNTIME", "SANDBOX", "USER", "HOME",
+            "NAME", "STATUS", "REASON", "WAITS", "PROFILE", "KIND", "RUNTIME", "SANDBOX", "USER",
+            "HOME",
         ],
         &rows,
     )

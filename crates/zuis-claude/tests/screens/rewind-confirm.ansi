@@ -1,0 +1,17 @@
+[0m[38;2;177;185;249m────────────────────────────────────────[0m
+[0m[38;2;177;185;249m  [0m[1m[38;2;177;185;249mRewind[0m
+
+  Restore to the point before you sent this message:
+
+  [0m[2m│ [0m[38;2;255;255;255mUse your shell tool to run exactly this command: touch made.txt[0m
+[0m[38;2;255;255;255m  [0m[2m│ [0m[38;2;168;168;168m(14s ago)[0m
+
+  [0m[38;2;168;168;168mThe conversation goes back to before this message.[0m
+  [0m[38;2;168;168;168mThe code will be unchanged.[0m
+
+[0m[38;2;168;168;168m  [0m[38;2;177;185;249m❯ [0m[38;2;168;168;168m1. [0m[38;2;177;185;249mRestore conversation[0m
+[0m[38;2;177;185;249m    [0m[38;2;168;168;168m2. [0mSummarize from here
+    [0m[38;2;168;168;168m3. [0mSummarize up to here
+    [0m[38;2;168;168;168m4. [0mNever mind
+
+  [0m[38;2;168;168;168menter to confirm · esc to go back[0m

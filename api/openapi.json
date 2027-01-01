@@ -1824,6 +1824,7 @@
           "missing",
           "status",
           "reason",
+          "waiting_for",
           "epoch",
           "created_at",
           "last_active_at",
@@ -1938,6 +1939,13 @@
               "null"
             ],
             "description": "What the runtime keeps after a remove (the name of a docker volume), or\n`null` when it keeps nothing."
+          },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a bot that is `blocked` or `unknown` waits for: `trust`, `sign_in`,\n`permission`, `picker`, `draft` or `other`. `null` for any other bot."
           }
         }
       },

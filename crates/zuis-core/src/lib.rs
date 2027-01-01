@@ -40,7 +40,9 @@ pub use runtime::{
     StartContext, UserNamespace,
 };
 pub use sendlog::{LogState, SendLog, SendRecord, sender_text};
-pub use status::{BotStatus, Delivery, SendOutcome, SendResult, StatusReason};
+pub use status::{
+    BotStatus, Delivery, Observed, SendOutcome, SendResult, StatusReason, WaitingFor,
+};
 pub use teams::{Team, Teams};
 pub use time::OffsetDateTime as Timestamp;
 pub use transcript::{

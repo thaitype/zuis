@@ -135,6 +135,8 @@ pub struct ScreenText {
 pub struct BotView {
     pub binding: Binding,
     pub reason: StatusReason,
+    /// Set for a blocked or unknown bot whose agent runs (@ref CORE-15).
+    pub waiting_for: Option<crate::WaitingFor>,
     /// The newest of what zuis did with the bot and what its agent last saved.
     pub last_active_at: Option<crate::Timestamp>,
     /// Where the bot runs.

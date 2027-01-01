@@ -1,9 +1,9 @@
 use std::sync::Arc;
 use zuis_core::terminal::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, Launch, LaunchInput, ProfileRules,
-    SessionQuery, SessionStore,
+    Screen, SessionQuery, SessionStore, StateHint,
 };
-use zuis_core::{CoreError, Key, StatusReason, guide};
+use zuis_core::{CoreError, Key, Observed, guide};
 
 use crate::screen;
 use crate::sessions::Sessions;
@@ -106,12 +106,16 @@ impl AgentKind for Grok {
         })
     }
 
-    fn reads_screen(&self) -> bool {
+    fn reads_screen(&self, _hint: StateHint) -> bool {
         true
     }
 
-    fn screen_reason(&self, screen: &str) -> Option<StatusReason> {
-        Some(screen::reason(screen))
+    fn screen_reason(&self, screen: &Screen) -> Option<Observed> {
+        Some(screen::read(&screen.text()))
+    }
+
+    fn holds_draft(&self, screen: &Screen) -> bool {
+        screen::holds_draft(&screen.text())
     }
 
     fn exit_text(&self) -> Option<&'static str> {

@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use zuis_core::terminal::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, Launch, LaunchInput, ProfileRules,
-    RefusedKey, SessionStore, quote,
+    RefusedKey, Screen, SessionStore, StateHint, quote,
 };
-use zuis_core::{CoreError, Key, guide};
+use zuis_core::{CoreError, Key, Observed, guide};
 
+use crate::screen;
 use crate::sessions::Sessions;
 
 /// Set for every start, over what a profile says. One Left key opens the agent
@@ -125,6 +126,19 @@ impl AgentKind for ClaudeCode {
             env,
             session: session.map(|(_, id)| id.to_owned()),
         })
+    }
+
+    // Herdr says idle at the sign-in screens and at the Rewind screens.
+    fn reads_screen(&self, hint: StateHint) -> bool {
+        matches!(hint, StateHint::Idle | StateHint::Blocked)
+    }
+
+    fn screen_reason(&self, screen: &Screen) -> Option<Observed> {
+        screen::read(screen)
+    }
+
+    fn holds_draft(&self, screen: &Screen) -> bool {
+        screen::holds_draft(screen)
     }
 
     fn exit_text(&self) -> Option<&'static str> {

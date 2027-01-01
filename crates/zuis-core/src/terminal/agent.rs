@@ -9,12 +9,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::time::{Instant, sleep};
 
-use super::state::{self, FAILURE_LINES, STATUS_LINES, runs};
+use super::state::{self, ANSWER_LINES, FAILURE_LINES, runs};
 use super::typing;
 use super::{
     AgentKind, BotLabel, ConfigDir, ConfigDirVar, Conversation, EngineError, Found, KindTable,
-    LaunchInput, SessionRef, SessionSpec, SessionStore, TerminalBinding, TerminalEngine, Where,
-    clean_text, command_line, only_a_shell,
+    LaunchInput, SessionRef, SessionSpec, SessionStore, StateHint, TerminalBinding, TerminalEngine,
+    Where, clean_text, command_line, only_a_shell,
 };
 use crate::Timestamp;
 use crate::binding::{AgentBinding, Binding, Lifecycle};
@@ -31,7 +31,7 @@ use crate::runtime::{
     BotRef, Missing, Removal, RunnerTokens, Runtime, RuntimeName, RuntimeSet, RuntimeStatus,
     StartContext,
 };
-use crate::status::{Delivery, SendOutcome, StatusReason};
+use crate::status::{Delivery, Observed, SendOutcome, StatusReason, WaitingFor};
 use crate::transcript::{SessionSummary, Transcript, TranscriptStamp, Window};
 
 /// The variable that names the bot to the program inside it (@ref CORE-8).
@@ -48,6 +48,8 @@ pub struct Timing {
     pub shell_grace: Duration,
     /// For an agent to answer which conversation it is in.
     pub answer: Duration,
+    /// Between the two looks that must both say ready before text is typed.
+    pub look_gap: Duration,
 }
 
 impl Default for Timing {
@@ -58,6 +60,7 @@ impl Default for Timing {
             exit: Duration::from_secs(20),
             shell_grace: Duration::from_secs(5),
             answer: Duration::from_secs(5),
+            look_gap: Duration::from_millis(300),
         }
     }
 }
@@ -100,6 +103,18 @@ fn bot_ref<'a>(
         home: &binding.home,
         config_dir,
         boxed: binding.boxed.as_deref(),
+    }
+}
+
+/// What a blocked bot waits at, for the caller who is refused.
+fn blocked_by(waiting_for: Option<WaitingFor>) -> &'static str {
+    match waiting_for {
+        Some(WaitingFor::Trust) => "waiting at the question whether to trust the folder",
+        Some(WaitingFor::SignIn) => "not signed in",
+        Some(WaitingFor::Permission) => "waiting at a permission question",
+        Some(WaitingFor::Picker) => "a picker is open",
+        Some(WaitingFor::Draft) => "its input box holds text that zuis did not put there",
+        _ => "waiting at a question",
     }
 }
 
@@ -291,6 +306,25 @@ impl TerminalAgent {
         }
     }
 
+    /// The bot's pane and what two looks at it say: ready only when both say
+    /// so, with the gap between them. One look can miss a sign of work
+    /// (@ref CORE-15).
+    async fn settled(
+        &self,
+        engine: &Arc<dyn TerminalEngine>,
+        terminal: &TerminalBinding,
+        kind: Option<&Arc<dyn AgentKind>>,
+    ) -> Result<(Found, Observed), CoreError> {
+        let mut found = self.pane(engine, &terminal.label).await?;
+        let mut seen = state::bot_state(engine, kind, &terminal.expect_process, &found).await;
+        if seen.reason == StatusReason::Ready {
+            sleep(self.timing.look_gap).await;
+            found = self.pane(engine, &terminal.label).await?;
+            seen = state::bot_state(engine, kind, &terminal.expect_process, &found).await;
+        }
+        Ok((found, seen))
+    }
+
     fn kind_of(&self, binding: &Binding) -> Option<&Arc<dyn AgentKind>> {
         self.kinds.get(&binding.kind.0)
     }
@@ -327,13 +361,13 @@ impl TerminalAgent {
                     session = found.session.clone();
                     if runs(found, kind.process()) {
                         seen = true;
-                        if kind.engine_agent().is_none() && !kind.reads_screen() {
-                            return Ok(StartEnd::Running(StatusReason::Unknown));
+                        if kind.engine_agent().is_none() && !kind.reads_screen(StateHint::Idle) {
+                            return Ok(StartEnd::Running(StatusReason::Unknown.into()));
                         }
-                        let reason =
+                        let seen =
                             state::bot_state(engine, Some(kind), kind.process(), found).await;
-                        if matches!(reason, StatusReason::Ready | StatusReason::Blocked) {
-                            return Ok(StartEnd::Running(reason));
+                        if matches!(seen.reason, StatusReason::Ready | StatusReason::Blocked) {
+                            return Ok(StartEnd::Running(seen));
                         }
                     } else {
                         // Right after typing, the shell is still there.
@@ -378,16 +412,31 @@ impl TerminalAgent {
         terminal: &TerminalBinding,
         found: &Found,
     ) {
-        // Only when it surely reads input: text typed at a question picks an
-        // answer.
-        let reason = state::bot_state(engine, kind, &terminal.expect_process, found).await;
-        if !matches!(reason, StatusReason::Ready | StatusReason::Working) {
-            return;
-        }
-        let Some(text) = kind.and_then(|k| k.exit_text()) else {
+        let Some((kind, text)) = kind.and_then(|k| Some((k, k.exit_text()?))) else {
             return;
         };
-        if typing::command(engine, &found.session, text).await.is_err() {
+        // Only when it surely reads input: text typed at a question picks an
+        // answer.
+        let takes = async |found: &Found| {
+            let seen = state::bot_state(engine, Some(kind), &terminal.expect_process, found).await;
+            matches!(seen.reason, StatusReason::Ready | StatusReason::Working)
+        };
+        if !takes(found).await {
+            return;
+        }
+        sleep(self.timing.look_gap).await;
+        let Ok(again) = self.pane(engine, &terminal.label).await else {
+            return;
+        };
+        if !takes(&again).await {
+            return;
+        }
+        // Text in the box would go with the command, also while it works.
+        match state::visible(engine, &again.session).await {
+            Ok(screen) if !kind.holds_draft(&screen) => {}
+            _ => return,
+        }
+        if typing::command(engine, &again.session, text).await.is_err() {
             return;
         }
         let began = Instant::now();
@@ -776,10 +825,8 @@ impl AgentProvider for TerminalAgent {
         }
         let (terminal, engine) = self.terminal(binding).await.ok()?;
         let ready = async || {
-            let found = self.pane(&engine, &terminal.label).await.ok()?;
-            let reason =
-                state::bot_state(&engine, Some(kind), &terminal.expect_process, &found).await;
-            (reason == StatusReason::Ready).then_some(found)
+            let (found, seen) = self.settled(&engine, terminal, Some(kind)).await.ok()?;
+            (seen.reason == StatusReason::Ready).then_some(found)
         };
         let began = Instant::now();
         // A new conversation takes a moment. Before a stop there is no waiting:
@@ -800,7 +847,7 @@ impl AgentProvider for TerminalAgent {
         let began = Instant::now();
         while began.elapsed() < self.timing.answer {
             sleep(self.timing.poll).await;
-            let request = ScreenRequest::text(STATUS_LINES);
+            let request = ScreenRequest::text(ANSWER_LINES);
             let Ok(screen) = state::screen(&engine, &found.session, &request).await else {
                 continue;
             };
@@ -947,22 +994,19 @@ impl AgentProvider for TerminalAgent {
         let (terminal, engine) = self.terminal(binding).await?;
         self.check_message(text)?;
         let cleaned = clean_text(text);
-        let found = self.pane(&engine, &terminal.label).await?;
         // After the gate and the cleaning, and not counted in the size (@ref CORE-4).
+        let (found, seen) = self
+            .settled(&engine, terminal, self.kind_of(binding))
+            .await?;
         let refuse = |code, why: &str| Err(CoreError::new(code, format!("{}: {why}", binding.bot)));
-        match state::bot_state(
-            &engine,
-            self.kind_of(binding),
-            &terminal.expect_process,
-            &found,
-        )
-        .await
-        {
+        match seen.reason {
             StatusReason::Ready => {}
             StatusReason::NotRunning => {
                 return refuse(ErrorCode::BotNotRunning, "the agent is not running");
             }
-            StatusReason::Blocked => return refuse(ErrorCode::BotBlocked, "waiting at a question"),
+            StatusReason::Blocked => {
+                return refuse(ErrorCode::BotBlocked, blocked_by(seen.waiting_for));
+            }
             StatusReason::Working => return refuse(ErrorCode::BotWorking, "still working"),
             _ => return refuse(ErrorCode::BotNotReady, "not ready for a message"),
         }
@@ -999,30 +1043,30 @@ impl AgentProvider for TerminalAgent {
         }
     }
 
-    async fn reason(&self, binding: &Binding) -> StatusReason {
+    async fn observe(&self, binding: &Binding) -> Observed {
         let Ok((terminal, engine)) = self.terminal(binding).await else {
-            return StatusReason::Unavailable;
+            return StatusReason::Unavailable.into();
         };
         let bot = bot_ref(binding, terminal, config_path(terminal));
         let status = match self.runtime(binding) {
             Ok(runtime) => runtime.status(&bot).await,
-            Err(_) => return StatusReason::Unavailable,
+            Err(_) => return StatusReason::Unavailable.into(),
         };
         match status {
             RuntimeStatus::Running => {}
-            RuntimeStatus::Exited | RuntimeStatus::Missing => return StatusReason::Missing,
-            RuntimeStatus::Gone(_) => return StatusReason::Gone,
-            RuntimeStatus::Unavailable => return StatusReason::Unavailable,
+            RuntimeStatus::Exited | RuntimeStatus::Missing => return StatusReason::Missing.into(),
+            RuntimeStatus::Gone(_) => return StatusReason::Gone.into(),
+            RuntimeStatus::Unavailable => return StatusReason::Unavailable.into(),
         }
         match engine.find(&terminal.label).await.as_deref() {
             // A server that is gone took its panes with it.
-            Ok([]) | Err(EngineError::NoServer(_)) => StatusReason::Missing,
-            Err(_) => StatusReason::Unavailable,
+            Ok([]) | Err(EngineError::NoServer(_)) => StatusReason::Missing.into(),
+            Err(_) => StatusReason::Unavailable.into(),
             Ok([found]) => {
                 let kind = self.kind_of(binding);
                 state::bot_state(&engine, kind, &terminal.expect_process, found).await
             }
-            Ok(_) => StatusReason::Ambiguous,
+            Ok(_) => StatusReason::Ambiguous.into(),
         }
     }
 
@@ -1051,10 +1095,22 @@ impl TerminalControl for TerminalAgent {
         let kind = self
             .kind_of(binding)
             .ok_or_else(|| unsupported("an interrupt of this kind of agent"))?;
-        let reason = state::bot_state(&engine, Some(kind), &terminal.expect_process, &found).await;
-        // The turn has ended. Grok quits on a second Ctrl+C at its composer.
-        if reason == StatusReason::Ready {
-            return Ok(());
+        let seen = state::bot_state(&engine, Some(kind), &terminal.expect_process, &found).await;
+        match seen.reason {
+            // The turn has ended. Grok quits on a second Ctrl+C at its composer.
+            StatusReason::Ready => return Ok(()),
+            // The key would answer the question, or act on the draft (@ref PRN-3).
+            StatusReason::Blocked => {
+                return Err(CoreError::new(
+                    ErrorCode::BotBlocked,
+                    format!(
+                        "{}: {}; no key was pressed",
+                        binding.bot,
+                        blocked_by(seen.waiting_for)
+                    ),
+                ));
+            }
+            _ => {}
         }
         engine
             .send_keys(&found.session, &[Input::Key(kind.interrupt_key())])

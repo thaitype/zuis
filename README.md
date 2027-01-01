@@ -120,7 +120,7 @@ whether to trust it. `zuis` does not type a message into a question:
 ```console
 $ zuis start a "What is 2 + 2? Answer with the number only."
 a: blocked (epoch 1)
-started, but the message was not sent: bot_blocked: a: waiting at a question
+started, but the message was not sent: bot_blocked: a: waiting at the question whether to trust the folder
 hint: zuis peek a
 
 $ zuis peek a -n 20
@@ -137,8 +137,8 @@ Answer it with keys, then send the message:
 $ zuis keys a Down Enter
 
 $ zuis ls
-NAME  STATUS  REASON  PROFILE  KIND         HOME
-a     idle    ready   claude   claude-code  ~/.zuis/node/bots/a
+NAME  STATUS  REASON  WAITS  PROFILE  KIND         HOME
+a     idle    ready   -      claude   claude-code  ~/.zuis/node/bots/a
 
 $ zuis send a "What is 2 + 2? Answer with the number only."
 delivered (43 bytes)
@@ -151,7 +151,8 @@ $ zuis peek a -n 12
 ```
 
 `STATUS` says what the bot is doing and `REASON` says more: a message goes in only when the reason
-is `ready`. Bots start in Claude Code's `manual` permission mode, so it asks before it acts.
+is `ready`. `WAITS` names what a `blocked` bot waits at, such as `trust`, `permission` or `draft`
+(text in its input box). Bots start in Claude Code's `manual` permission mode, so it asks before it acts.
 Answer those questions with `peek` and `keys` too.
 
 Every message sent to a bot is kept in the send log, with who sent it and what became of it.

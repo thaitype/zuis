@@ -160,8 +160,8 @@ async fn t14_a_bot_from_create_to_remove() {
         .lines()
         .map(|l| l.split_whitespace().take(4).collect())
         .collect();
-    assert_eq!(rows[0], ["NAME", "STATUS", "REASON", "PROFILE"]);
-    assert_eq!(rows[1], ["a", "idle", "ready", "claude"]);
+    assert_eq!(rows[0], ["NAME", "STATUS", "REASON", "WAITS"]);
+    assert_eq!(rows[1], ["a", "idle", "ready", "-"]);
 
     s.engine.forget();
     assert_eq!(s.ok(&["send", "a", "hello"]).await, "delivered (5 bytes)\n");
@@ -417,7 +417,10 @@ async fn t27_ls_sorts_by_status_and_shows_a_reason_that_says_more() {
         ("g", "blocked", "blocked"),
         ("h", "stopped", "stopped"),
     ]
-    .map(|(name, status, reason)| named(name, status, reason, "/srv/x"));
+    .map(|(name, status, reason)| {
+        let waits = r#""name":"g","waiting_for":"draft""#;
+        named(name, status, reason, "/srv/x").replace(r#""name":"g""#, waits)
+    });
     let page = format!(r#"{{"items":[{}],"next":null}}"#, bots.join(","));
     let body = page.clone();
     let (url, _) = stub(move |_| Some(body.clone())).await;
@@ -431,21 +434,22 @@ async fn t27_ls_sorts_by_status_and_shows_a_reason_that_says_more() {
     assert_eq!(
         rows[0],
         [
-            "NAME", "STATUS", "REASON", "PROFILE", "KIND", "RUNTIME", "SANDBOX", "USER", "HOME"
+            "NAME", "STATUS", "REASON", "WAITS", "PROFILE", "KIND", "RUNTIME", "SANDBOX", "USER",
+            "HOME"
         ]
     );
-    let shown: Vec<_> = rows[1..].iter().map(|r| (r[0], r[1], r[2])).collect();
+    let shown: Vec<_> = rows[1..].iter().map(|r| (r[0], r[1], r[2], r[3])).collect();
     assert_eq!(
         shown,
         [
-            ("g", "blocked", "-"),
-            ("e", "working", "-"),
-            ("d", "idle", "ready"),
-            ("c", "unknown", "unavailable"),
-            ("f", "sleeping", "dreaming"),
-            ("b", "created", "-"),
-            ("a", "stopped", "not_running"),
-            ("h", "stopped", "-"),
+            ("g", "blocked", "-", "draft"),
+            ("e", "working", "-", "-"),
+            ("d", "idle", "ready", "-"),
+            ("c", "unknown", "unavailable", "-"),
+            ("f", "sleeping", "dreaming", "-"),
+            ("b", "created", "-", "-"),
+            ("a", "stopped", "not_running", "-"),
+            ("h", "stopped", "-", "-"),
         ]
     );
     // Both fields, in the order they came.
@@ -1981,7 +1985,7 @@ async fn t45_ls_shows_runtime_sandbox_and_user() {
                 .collect()
         })
         .collect();
-    let shown: Vec<_> = rows[1..].iter().map(|r| (r[0], r[5], r[6], r[7])).collect();
+    let shown: Vec<_> = rows[1..].iter().map(|r| (r[0], r[6], r[7], r[8])).collect();
     assert_eq!(
         shown,
         [

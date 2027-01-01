@@ -4,14 +4,14 @@
 
 use std::sync::Arc;
 
-use super::{AgentKind, EngineError, Found, SessionRef, StateHint, TerminalEngine};
+use super::{AgentKind, EngineError, Found, Screen, SessionRef, StateHint, TerminalEngine};
 use crate::command::{ScreenRequest, ScreenText};
-use crate::status::StatusReason;
+use crate::status::{Observed, StatusReason};
 
-/// Screen lines a kind that reads the screen is given.
-pub(super) const STATUS_LINES: u16 = 100;
 /// Screen lines kept with a failed start.
 pub(super) const FAILURE_LINES: u16 = 200;
+/// Screen lines searched for the answer to a kind's own question.
+pub(super) const ANSWER_LINES: u16 = 100;
 
 /// Whether the process the bot's agent runs as is in the foreground of the pane.
 pub(super) fn runs(found: &Found, process: &str) -> bool {
@@ -27,38 +27,55 @@ pub(super) async fn screen(
     engine.peek(session, request).await
 }
 
-/// Ready needs the process, the engine's agent name and an idle hint. A
-/// hint alone can stay "idle" after the agent has exited.
+/// The visible screen with its styles: the one read of a look.
+pub(super) async fn visible(
+    engine: &Arc<dyn TerminalEngine>,
+    session: &SessionRef,
+) -> Result<Screen, EngineError> {
+    let request = ScreenRequest {
+        lines: 0,
+        visible: true,
+        ansi: true,
+        size: false,
+    };
+    let read = engine.peek(session, &request).await?;
+    Ok(Screen::parse(&read.text))
+}
+
+/// One look. Ready needs the process, the engine's agent name and an idle hint:
+/// a hint alone can stay "idle" after the agent has exited. A screen the kind
+/// knows wins over the hint (@ref CORE-15).
 pub(super) async fn bot_state(
     engine: &Arc<dyn TerminalEngine>,
     kind: Option<&Arc<dyn AgentKind>>,
     expect_process: &str,
     found: &Found,
-) -> StatusReason {
+) -> Observed {
     if !runs(found, expect_process) {
-        return StatusReason::NotRunning;
+        return StatusReason::NotRunning.into();
     }
     let Some(kind) = kind else {
-        return StatusReason::Unknown;
+        return StatusReason::Unknown.into();
     };
-    if kind.reads_screen() {
-        let request = ScreenRequest::text(STATUS_LINES);
+    if kind.reads_screen(found.hint) {
         // A screen that cannot be read says nothing about being ready.
-        let Ok(screen) = engine.peek(&found.session, &request).await else {
-            return StatusReason::Unknown;
+        let Ok(screen) = visible(engine, &found.session).await else {
+            return StatusReason::Unknown.into();
         };
-        match kind.screen_reason(&screen.text) {
+        match kind.screen_reason(&screen) {
             // The engine saw a question that the screen does not show.
-            Some(StatusReason::Unknown) if found.hint == StateHint::Blocked => {
-                return StatusReason::Blocked;
+            Some(seen)
+                if seen.reason == StatusReason::Unknown && found.hint == StateHint::Blocked =>
+            {
+                return StatusReason::Blocked.into();
             }
-            Some(reason) => return reason,
+            Some(seen) => return seen,
             None => {}
         }
     }
     let expected = kind.engine_agent();
     if expected.is_none() || found.agent.as_deref() != expected {
-        return StatusReason::Unknown;
+        return StatusReason::Unknown.into();
     }
     match found.hint {
         StateHint::Idle => StatusReason::Ready,
@@ -66,4 +83,5 @@ pub(super) async fn bot_state(
         StateHint::Blocked => StatusReason::Blocked,
         StateHint::Unknown => StatusReason::Unknown,
     }
+    .into()
 }

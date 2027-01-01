@@ -7,11 +7,12 @@ use std::sync::Arc;
 
 use support::*;
 use zuis_core::terminal::{
-    AgentKind, KindTable, Launch, LaunchInput, RefusedKey, StateHint, TerminalAgent,
+    AgentKind, KindTable, Launch, LaunchInput, RefusedKey, Screen, StateHint, TerminalAgent,
     builtin_profiles, resolve_profile,
 };
 use zuis_core::{
-    Command, Core, CoreError, ErrorCode, Key, ProfileName, ProfileSpec, StartMode, StatusReason,
+    Command, Core, CoreError, ErrorCode, Key, Observed, ProfileName, ProfileSpec, StartMode,
+    StatusReason,
 };
 
 /// A stand-in that runs as `claude` does, and reads its screen.
@@ -42,12 +43,13 @@ impl AgentKind for StandIn {
         })
     }
 
-    fn reads_screen(&self) -> bool {
+    fn reads_screen(&self, _hint: StateHint) -> bool {
         true
     }
 
-    fn screen_reason(&self, screen: &str) -> Option<StatusReason> {
-        screen.contains("trust?").then_some(StatusReason::Blocked)
+    fn screen_reason(&self, screen: &Screen) -> Option<Observed> {
+        let asks = screen.text().contains("trust?");
+        asks.then_some(StatusReason::Blocked.into())
     }
 
     fn refused_keys(&self) -> &'static [RefusedKey] {
