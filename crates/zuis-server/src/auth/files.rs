@@ -123,25 +123,38 @@ fn private_dir(dir: &Path, said: &mut Vec<String>) -> Result<(), FileError> {
     }
 }
 
-/// Writes the client file: a temporary file made with `O_EXCL` and mode 0600,
-/// then a rename. Returns what to tell the user. Refuses a file that is a link.
+/// Writes the client file. Returns what to tell the user.
 pub fn write_client_file(state: &Path, id: &str, secret: &str) -> Result<Vec<String>, FileError> {
-    let path = client_file(state);
-    let dir = path.parent().unwrap_or(state);
+    let text = format!("client_id={id}\nclient_secret={secret}\n");
+    write_private(client_file(state), &text)
+}
+
+/// Writes `url` in `state`: the address of this zuisd, which `zuis` reads
+/// (@ref SERVER-11). Returns what to tell the user.
+pub fn write_url_file(state: &Path, url: &str) -> Result<Vec<String>, FileError> {
+    write_private(state.join("url"), &format!("{url}\n"))
+}
+
+/// A file only its owner reads: a temporary file made with `O_EXCL` and mode
+/// 0600, then a rename. Refuses a file that is a link.
+fn write_private(path: PathBuf, text: &str) -> Result<Vec<String>, FileError> {
+    let dir = path.parent().unwrap_or(&path).to_owned();
+    let dir = dir.as_path();
     let mut said = Vec::new();
     private_dir(dir, &mut said)?;
     if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(FileError(format!("{}: is a link", path.display())));
     }
     let suffix = hex(&random(8).map_err(|e| io_error(&path, e))?);
-    let temp = dir.join(format!("client.{suffix}.tmp"));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let temp = dir.join(format!("{name}.{suffix}.tmp"));
     let written = (|| {
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(&temp)?;
-        file.write_all(format!("client_id={id}\nclient_secret={secret}\n").as_bytes())?;
+        file.write_all(text.as_bytes())?;
         file.sync_all()?;
         fs::rename(&temp, &path)
     })();

@@ -9,6 +9,7 @@ use zuis_api::{
 };
 use zuis_api::{LogPage, LogsQuery};
 
+use crate::address::{self, Unknown};
 use crate::output::{self, clean, print, print_open, warn, word};
 use crate::prompt::Passwords;
 use crate::token::{self, Failed, Identity, Problem};
@@ -706,9 +707,34 @@ fn guide(topic: Option<&str>) -> u8 {
 
 pub async fn run(args: Args) -> u8 {
     let Args { url, json, command } = args;
+    // Before the address is looked for: the guide reads nothing.
     if let Action::Guide { topic } = &command {
         return guide(topic.as_deref());
     }
+    let env = |name: &str| std::env::var(name).ok();
+    let found = match address::find(url, &env) {
+        Ok(found) => found,
+        Err(Unknown::Usage(message)) => {
+            warn(&format!("error: {}", clean(&message)));
+            return USAGE;
+        }
+        Err(Unknown::Broken(message)) => {
+            warn(&format!("error: {}", clean(&message)));
+            return UNREACHABLE;
+        }
+    };
+    let code = talk(found.url, json, command).await;
+    if let (UNREACHABLE, Some(file)) = (code, found.file) {
+        warn(&format!(
+            "hint: that address is from {}: {}",
+            clean(&file.display().to_string()),
+            address::WAY_OUT
+        ));
+    }
+    code
+}
+
+async fn talk(url: String, json: bool, command: Action) -> u8 {
     if url.starts_with("unix:") {
         return crate::unix::run(&url, json, command).await;
     }

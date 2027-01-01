@@ -3,6 +3,7 @@
 //!
 //! Exit codes: @ref CLI-1.
 
+mod address;
 mod output;
 mod prompt;
 mod run;
@@ -17,14 +18,10 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "zuis", version)]
 pub struct Args {
-    /// Address of zuisd.
-    #[arg(
-        long,
-        global = true,
-        env = "ZUIS_URL",
-        default_value = "http://127.0.0.1:7420"
-    )]
-    pub url: String,
+    /// Address of zuisd. Without it: the one zuisd wrote in its home
+    /// (ZUIS_HOME), else http://127.0.0.1:7420.
+    #[arg(long, global = true, env = "ZUIS_URL")]
+    pub url: Option<String>,
     /// Print what zuisd answers, as JSON.
     #[arg(long, global = true)]
     pub json: bool,

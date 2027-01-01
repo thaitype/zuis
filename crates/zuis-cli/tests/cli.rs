@@ -8,7 +8,7 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use common::{Ran, zuis, zuis_env};
+use common::{Ran, zuis, zuis_bare, zuis_env};
 use serde_json::{Value, json};
 use support::{FakeEngine, agent, stale_idle};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -131,6 +131,17 @@ impl Server {
     fn json(text: &str) -> Value {
         serde_json::from_str(text).expect(text)
     }
+}
+
+#[tokio::test]
+async fn with_only_the_home_the_address_file_is_enough() {
+    let s = serve_auth().await;
+    let file = s.home.join("node/state/url");
+    std::fs::write(&file, format!("{}\n", s.url)).expect("url");
+    let home = [("ZUIS_HOME", s.home.to_str().expect("utf8"))];
+    let ran = zuis_bare(&["ls"], "", &home).await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(ran.out.starts_with("NAME"), "{}", ran.out);
 }
 
 #[tokio::test]

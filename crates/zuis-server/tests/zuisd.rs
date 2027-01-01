@@ -342,6 +342,53 @@ async fn t12_an_unfinished_request_does_not_hold_it_open() {
 }
 
 #[tokio::test]
+async fn the_address_is_written_as_the_machine_reaches_it() {
+    // A port of zuisd's choice, and the addresses that take any local one.
+    for (listen, host) in [
+        ("127.0.0.1:0", "127.0.0.1"),
+        ("0.0.0.0:0", "127.0.0.1"),
+        ("[::]:0", "[::1]"),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let dirs =
+            Dirs::from_env(|name| (name == "HOME").then(|| dir.path().into())).expect("dirs");
+        // What an earlier start left is written over.
+        let file = dirs.state.join("url");
+        fs::create_dir_all(&dirs.state).expect("dir");
+        fs::set_permissions(&dirs.state, fs::Permissions::from_mode(0o700)).expect("mode");
+        fs::write(&file, "http://127.0.0.1:1\n").expect("stale");
+        let options = Options {
+            listen: listen.parse().expect("address"),
+            herdr_socket: Some("/nonexistent/herdr.sock".into()),
+            ..Options::default()
+        };
+        let daemon = prepare(&options, &dirs).await.expect(listen);
+        let port = daemon.address.port();
+        let written = fs::read_to_string(&file).expect("url file");
+        assert_eq!(written, format!("http://{host}:{port}\n"), "{listen}");
+        let mode = fs::metadata(&file).expect("metadata").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[tokio::test]
+async fn the_address_is_written_with_auth_off_too() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut child = zuisd_with(
+        &dir,
+        &["--listen", "127.0.0.1:0"],
+        &[("ZUIS_AUTH", "false")],
+    );
+    let url = started(&mut child).expect("started");
+    let state = dir.path().join(".zuis/node/state");
+    assert_eq!(
+        fs::read_to_string(state.join("url")).expect("url file"),
+        format!("{url}\n")
+    );
+    stop(child);
+}
+
+#[tokio::test]
 async fn t21_a_web_dir_without_a_page_is_refused() {
     let dir = tempfile::tempdir().expect("dir");
     let dirs = Dirs::from_env(|name| (name == "HOME").then(|| dir.path().into())).expect("dirs");
@@ -944,8 +991,9 @@ fn as_0_5(dir: &tempfile::TempDir) {
         let name = name.to_string_lossy().into_owned();
         match name.as_str() {
             "client" => fs::rename(new.join(&name), config.join(&name)).expect("move"),
-            // Made by zuisd, not by 0.5: the sessions and the socket of runners.
-            "sessions" | "runner" => {}
+            // Made by zuisd, not by 0.5: the sessions, the socket of runners and
+            // its address.
+            "sessions" | "runner" | "url" => {}
             _ => fs::rename(new.join(&name), state.join(&name)).expect("move"),
         }
     }

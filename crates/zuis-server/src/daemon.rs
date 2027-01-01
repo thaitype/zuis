@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,7 +17,7 @@ use zuis_grok::Grok;
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 
 use crate::auth::config::{AuthConfig, ConfigError, OidcConfig, PublicUrl, SecretSource};
-use crate::auth::files::read_secret_file;
+use crate::auth::files::{FileError, read_secret_file, write_url_file};
 use crate::auth::oidc::Oidc;
 use crate::auth::oidc::idp::{FILE as JWKS_FILE, Idp, Pacing, Settings as IdpSettings, keep_fresh};
 use crate::auth::{Auth, start_local};
@@ -166,22 +167,24 @@ impl Dirs {
 }
 
 /// `ZUIS_URL` and `ZUIS_HOME` for the bots (@ref CORE-8): where this zuisd answers,
-/// as the machine itself reaches it, and its home. An address that takes any
-/// local one is reached by the loopback of its kind.
+/// and its home.
 pub fn bot_env(address: SocketAddr, home: &Path) -> Vec<(String, String)> {
+    vec![
+        ("ZUIS_URL".to_owned(), machine_url(address)),
+        ("ZUIS_HOME".to_owned(), home.display().to_string()),
+    ]
+}
+
+/// Where this zuisd answers, as the machine itself reaches it. An address that
+/// takes any local one is reached by the loopback of its kind.
+fn machine_url(address: SocketAddr) -> String {
     let host = match address.ip() {
         std::net::IpAddr::V4(ip) if ip.is_unspecified() => "127.0.0.1".to_owned(),
         std::net::IpAddr::V6(ip) if ip.is_unspecified() => "[::1]".to_owned(),
         std::net::IpAddr::V4(ip) => ip.to_string(),
         std::net::IpAddr::V6(ip) => format!("[{ip}]"),
     };
-    vec![
-        (
-            "ZUIS_URL".to_owned(),
-            format!("http://{host}:{}", address.port()),
-        ),
-        ("ZUIS_HOME".to_owned(), home.display().to_string()),
-    ]
+    format!("http://{host}:{}", address.port())
 }
 
 /// The kinds of agent this zuisd knows.
@@ -201,6 +204,8 @@ pub enum StartError {
     Auth(#[from] ConfigError),
     #[error("invalid Herdr session name {0:?}")]
     Session(String),
+    #[error(transparent)]
+    AddressFile(#[from] FileError),
     #[error("no index.html in --web-dir {0:?}")]
     WebDir(PathBuf),
     #[error("--max-message must be 1 to {MAX_MESSAGE_CAP}")]
@@ -442,6 +447,19 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
         };
     let tokens = Arc::new(registry.runner_tokens());
     let address = listener.local_addr().map_err(listen)?;
+    // With auth off too: `zuis` needs only `ZUIS_HOME` (@ref SERVER-11).
+    // A folder that could not be made private above stays as it is, and zuisd
+    // starts without the file.
+    if std::fs::metadata(&dirs.state).is_ok_and(|m| m.permissions().mode() & 0o077 == 0) {
+        for note in write_url_file(&dirs.state, &machine_url(address))? {
+            eprintln!("zuisd: {note}");
+        }
+    } else {
+        eprintln!(
+            "zuisd: {} is open to others, so the address of zuisd is not written in it",
+            dirs.state.display()
+        );
+    }
 
     let logs = Arc::new(Logs::new(registry.db(), options.logs_warn_size));
     let local_runtime = LocalRuntime::new(
