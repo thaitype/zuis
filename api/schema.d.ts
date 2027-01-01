@@ -761,6 +761,8 @@ export interface components {
             model?: string | null;
             name: string;
             permission_mode?: string | null;
+            /** @description `queue` or `steer`; left out, it is `queue`. */
+            while_working?: string | null;
         };
         EngineHealth: {
             available: boolean;
@@ -858,6 +860,7 @@ export interface components {
             model?: string | null;
             name: string;
             source: components["schemas"]["ProfileSource"];
+            while_working: components["schemas"]["WhileWorking"];
         };
         ProfileList: {
             items: components["schemas"]["ProfileInfo"][];
@@ -1112,6 +1115,11 @@ export interface components {
             kept: boolean;
             name: string;
         };
+        /**
+         * @description What a send to a busy bot does when it names no mode.
+         * @enum {string}
+         */
+        WhileWorking: "queue" | "steer";
     };
     responses: never;
     parameters: never;

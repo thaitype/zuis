@@ -13,6 +13,7 @@ fn profile(words: &[&str]) -> Profile {
         description: None,
         model: None,
         permission_mode: None,
+        while_working: Default::default(),
         source: ProfileSource::Config,
     }
 }

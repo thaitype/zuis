@@ -321,6 +321,7 @@ fn profile_row(row: &Row) -> Result<(ProfileName, ProfileSpec), String> {
         description: optional("description")?,
         model: optional("model")?,
         permission_mode: optional("permission_mode")?,
+        while_working: optional("while_working")?,
     };
     let name = ProfileName::new(text("name")?).map_err(|e| e.message)?;
     Ok((name, spec))
@@ -388,6 +389,7 @@ fn info(profile: &Profile) -> ProfileInfo {
         kind: profile.kind.clone(),
         description: profile.description.clone(),
         model: profile.model.clone(),
+        while_working: profile.while_working,
         source: profile.source,
     }
 }
@@ -483,15 +485,17 @@ impl ProfileStore for SqliteRegistry {
         }
         let profile = self.base.check(name, spec.clone())?;
         let insert = Stmt::new(
-            "INSERT INTO profiles (name, kind, command, description, model, permission_mode) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO profiles \
+             (name, kind, command, description, model, permission_mode, while_working) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(name.to_string())
         .bind(spec.kind)
         .bind(spec.command)
         .bind(spec.description)
         .bind(spec.model)
-        .bind(spec.permission_mode);
+        .bind(spec.permission_mode)
+        .bind(profile.while_working.as_str());
         self.write(insert)?;
         let made = info(&profile);
         stored.insert(name.clone(), profile);

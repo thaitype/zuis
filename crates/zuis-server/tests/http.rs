@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use support::{FakeEngine, agent, stale_idle};
 use zuis_api::{
     Client, ClientError, CreateBot, KeyItem, KeyText, ProfileSource, ResizePane, SendKeys,
-    SendOutcome, StartBot, StatusReason,
+    SendOutcome, StartBot, StatusReason, WhileWorking,
 };
 use zuis_claude::{ClaudeCode, slug};
 use zuis_core::terminal::{
@@ -715,7 +715,7 @@ async fn t21_profiles_never_show_a_command() {
         body,
         json!({ "items": [
             { "name": "claude", "kind": "claude-code", "description": "Claude Code",
-              "model": null, "source": "builtin" },
+              "model": null, "while_working": "queue", "source": "builtin" },
         ]})
     );
 }
@@ -839,6 +839,10 @@ async fn profiles_are_made_and_removed_over_http() {
             r#"{"name":"b","kind":"claude-code","command":"claude","extra":1}"#,
             (StatusCode::BAD_REQUEST, "invalid_request"),
         ),
+        (
+            r#"{"name":"b","kind":"claude-code","command":"claude","while_working":"now"}"#,
+            (StatusCode::BAD_REQUEST, "invalid_request"),
+        ),
     ] {
         let (status, code) = s.post("/v1/profiles", body).await;
         assert_eq!((status, code.as_str()), expected, "{body}");
@@ -853,6 +857,15 @@ async fn profiles_are_made_and_removed_over_http() {
     let list = s.client.profiles().await.expect("list");
     let mine = list.items.iter().find(|p| p.name == "mine").expect("mine");
     assert_eq!(mine.source, ProfileSource::Stored);
+    assert_eq!(mine.while_working, WhileWorking::Queue);
+    let steers =
+        r#"{"name":"two","kind":"claude-code","command":"claude","while_working":"steer"}"#;
+    let (status, _) = s.post("/v1/profiles", steers).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let list = s.client.profiles().await.expect("list");
+    let two = list.items.iter().find(|p| p.name == "two").expect("two");
+    assert_eq!(two.while_working, WhileWorking::Steer);
+    s.client.remove_profile("two").await.expect("removed");
 
     let bot = CreateBot {
         name: "a".into(),

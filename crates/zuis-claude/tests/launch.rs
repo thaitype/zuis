@@ -17,6 +17,7 @@ fn settings(logs: &std::path::Path) -> Value {
         description: None,
         model: None,
         permission_mode: None,
+        while_working: Default::default(),
         source: ProfileSource::Config,
     };
     let argv = ClaudeCode::new()

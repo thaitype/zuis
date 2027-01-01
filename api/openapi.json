@@ -2137,6 +2137,13 @@
               "string",
               "null"
             ]
+          },
+          "while_working": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`queue` or `steer`; left out, it is `queue`."
           }
         },
         "additionalProperties": false
@@ -2380,6 +2387,7 @@
         "required": [
           "name",
           "kind",
+          "while_working",
           "source"
         ],
         "properties": {
@@ -2403,6 +2411,9 @@
           },
           "source": {
             "$ref": "#/components/schemas/ProfileSource"
+          },
+          "while_working": {
+            "$ref": "#/components/schemas/WhileWorking"
           }
         }
       },
@@ -3120,6 +3131,14 @@
             "type": "string"
           }
         }
+      },
+      "WhileWorking": {
+        "type": "string",
+        "description": "What a send to a busy bot does when it names no mode.",
+        "enum": [
+          "queue",
+          "steer"
+        ]
       }
     }
   }

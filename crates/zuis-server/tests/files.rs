@@ -13,7 +13,7 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, ErrorCode, HomeMaker, KindName, Lifecycle,
-    ProfileName, ProfileSource, ProfileSpec, ProfileStore, Team, Teams, Timestamp,
+    ProfileName, ProfileSource, ProfileSpec, ProfileStore, Team, Teams, Timestamp, WhileWorking,
 };
 use zuis_server::config::load_profiles;
 use zuis_server::home::HomeDirs;
@@ -259,7 +259,8 @@ fn t21_config_file_profiles() {
     fs::write(
         &path,
         "[profiles.claude]\nkind = \"claude-code\"\ncommand = \"X=~/w claude\"\n\
-         [profiles.work]\nkind = \"claude-code\"\ncommand = \"claude\"\nmodel = \"sonnet\"\n",
+         [profiles.work]\nkind = \"claude-code\"\ncommand = \"claude\"\nmodel = \"sonnet\"\n\
+         while_working = \"steer\"\n",
     )
     .expect("write");
     let set = load().expect("load");
@@ -268,12 +269,17 @@ fn t21_config_file_profiles() {
     assert_eq!(replaced.source, ProfileSource::Config);
     assert_eq!(replaced.env, [("X".to_owned(), "/srv/user/w".to_owned())]);
     assert_eq!(set.list().len(), 2);
+    assert_eq!(replaced.while_working, WhileWorking::Queue);
+    let work = ProfileName::new("work").expect("name");
+    let work = set.get(&work).expect("work");
+    assert_eq!(work.while_working, WhileWorking::Steer);
 
     for bad in [
         "[profiles.a]\nkind = \"claude-code\"\n",
         "[profiles.a]\ncommand = \"claude\"\n",
         "[profiles.a]\nkind = \"nope\"\ncommand = \"x\"\n",
         "[profiles.a]\nkind = \"claude-code\"\ncommand = \"x\"\ntypo = 1\n",
+        "[profiles.a]\nkind = \"claude-code\"\ncommand = \"x\"\nwhile_working = \"now\"\n",
     ] {
         fs::write(&path, bad).expect("write");
         let error = load().expect_err(bad).to_string();
@@ -386,6 +392,7 @@ async fn a_stored_profile_comes_back_as_it_was_written() {
         description: Some("Work".into()),
         model: Some("sonnet".into()),
         permission_mode: Some("plan".into()),
+        while_working: Some("steer".into()),
         ..spec("CLAUDE_CONFIG_DIR=~/w claude")
     };
     let made = {
@@ -394,6 +401,7 @@ async fn a_stored_profile_comes_back_as_it_was_written() {
         ProfileStore::get(&store, &profile_name("mine")).expect("kept")
     };
     assert_eq!(made.source, ProfileSource::Stored);
+    assert_eq!(made.while_working, WhileWorking::Steer);
     assert_eq!(
         made.env,
         [("CLAUDE_CONFIG_DIR".into(), "/srv/user/w".into())]

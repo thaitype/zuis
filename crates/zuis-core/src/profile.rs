@@ -16,6 +16,31 @@ pub enum ProfileSource {
     Stored,
 }
 
+/// What a send to a bot that is busy does when it names no mode (@ref CORE-14).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WhileWorking {
+    /// It waits, and goes when the bot is ready.
+    #[default]
+    Queue,
+    /// It goes into the turn that runs.
+    Steer,
+}
+
+impl WhileWorking {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queue => "queue",
+            Self::Steer => "steer",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Self> {
+        [Self::Queue, Self::Steer]
+            .into_iter()
+            .find(|mode| mode.as_str() == word)
+    }
+}
+
 /// A profile as a user writes it, before it is checked.
 #[derive(Debug, Clone, Default)]
 pub struct ProfileSpec {
@@ -24,6 +49,8 @@ pub struct ProfileSpec {
     pub description: Option<String>,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
+    /// `queue` or `steer`; left out, it is `queue`.
+    pub while_working: Option<String>,
 }
 
 /// A checked profile. Made by [`crate::terminal::resolve_profile`].
@@ -38,6 +65,7 @@ pub struct Profile {
     pub description: Option<String>,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
+    pub while_working: WhileWorking,
     pub source: ProfileSource,
 }
 
@@ -49,6 +77,7 @@ pub struct ProfileInfo {
     pub kind: KindName,
     pub description: Option<String>,
     pub model: Option<String>,
+    pub while_working: WhileWorking,
     pub source: ProfileSource,
 }
 
@@ -73,6 +102,7 @@ impl ProfileSet {
                 kind: p.kind.clone(),
                 description: p.description.clone(),
                 model: p.model.clone(),
+                while_working: p.while_working,
                 source: p.source,
             })
             .collect()

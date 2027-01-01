@@ -292,6 +292,7 @@ fn profile_info(p: zuis_core::ProfileInfo) -> ProfileInfo {
         kind: p.kind.0,
         description: p.description,
         model: p.model,
+        while_working: WhileWorking::from_wire(p.while_working.as_str()),
         source,
     }
 }
@@ -310,6 +311,7 @@ async fn create_profile(
             description: body.description,
             model: body.model,
             permission_mode: body.permission_mode,
+            while_working: body.while_working,
         },
     };
     match app.execute(command).await? {

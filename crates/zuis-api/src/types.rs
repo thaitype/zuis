@@ -305,6 +305,7 @@ pub struct ProfileInfo {
     pub kind: String,
     pub description: Option<String>,
     pub model: Option<String>,
+    pub while_working: WhileWorking,
     pub source: ProfileSource,
 }
 
@@ -314,6 +315,14 @@ open_enum! {
         Builtin => "builtin",
         Config => "config",
         Stored => "stored",
+    }
+}
+
+open_enum! {
+    /// What a send to a busy bot of the profile does when it names no mode.
+    WhileWorking: "What a send to a busy bot does when it names no mode." {
+        Queue => "queue",
+        Steer => "steer",
     }
 }
 
@@ -331,6 +340,9 @@ pub struct CreateProfile {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// `queue` or `steer`; left out, it is `queue`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub while_working: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

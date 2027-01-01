@@ -29,7 +29,9 @@ pub use error::{CoreError, ErrorCode};
 pub use files::{BotFiles, Entry, FileType, FilesError, MAX_READ, NoFiles, Stat};
 pub use key::{Input, Key};
 pub use name::{BotName, ProfileName, SessionId};
-pub use profile::{KindName, Profile, ProfileInfo, ProfileSet, ProfileSource, ProfileSpec};
+pub use profile::{
+    KindName, Profile, ProfileInfo, ProfileSet, ProfileSource, ProfileSpec, WhileWorking,
+};
 pub use provider::{AgentProvider, NewAgent, StartEnd, StartMode, Started, TerminalControl};
 pub use registry::{BotRegistry, HomeMaker, ProfileStore};
 pub use runtime::{
