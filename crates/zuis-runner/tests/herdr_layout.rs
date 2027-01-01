@@ -1,3 +1,6 @@
+#[path = "../../zuis-server/tests/common/guard.rs"]
+mod guard;
+
 use std::path::Path;
 
 use zuis_runner::Config;
@@ -75,7 +78,11 @@ fn a_stale_link_is_replaced_and_a_folder_with_files_is_not_touched() {
 async fn no_socket_lands_under_the_home() {
     use std::os::unix::fs::FileTypeExt;
     use zuis_core::terminal::TerminalEngine;
-    let dir = tempfile::tempdir().unwrap();
+    // Where the clean-up of a killed run looks.
+    let dir = tempfile::Builder::new()
+        .prefix("zt.")
+        .tempdir_in("/tmp")
+        .unwrap();
 
     let root = dir.path().canonicalize().unwrap();
     let mut config = config(&root);
@@ -94,6 +101,13 @@ async fn no_socket_lands_under_the_home() {
     ];
     let herdr = zuis_runner::herdr::config(&config).unwrap().with_env(env);
     let engine = zuis_herdr::HerdrEngine::new(herdr);
+    let config_home = config.config_home.strip_prefix(&root).unwrap();
+    guard::own(
+        &root,
+        &config.herdr_session,
+        "home",
+        config_home.to_str().unwrap(),
+    );
     engine.ensure_running().await.unwrap();
     let sockets_under = |at: &Path| {
         let mut found = Vec::new();
@@ -113,13 +127,7 @@ async fn no_socket_lands_under_the_home() {
     let in_home = sockets_under(&root.join("home"));
     let in_run = sockets_under(&root.join("run"));
     // Stop the server before judging, so that nothing is left running.
-    let _ = std::process::Command::new("herdr")
-        .args(["--session", &config.herdr_session, "server", "stop"])
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("HOME", root.join("home"))
-        .env("XDG_CONFIG_HOME", &config.config_home)
-        .output();
+    guard::release(&root);
     assert!(in_home.is_empty(), "{in_home:?}");
     assert!(
         in_run.iter().any(|p| p.ends_with("herdr.sock")),

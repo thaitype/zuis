@@ -1,18 +1,12 @@
 // A Herdr session, a stand-in agent and a zuisd of the test's own: everything
 // lives under one temporary directory, so no server of the user is touched.
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import { findHerdr, onSignal, own, ownChild, remove, stop, sweep } from './cleanup.mjs'
 
 const repo = path.resolve(import.meta.dirname, '../..')
-
-function findHerdr() {
-  if (process.env.HERDR_BIN) return process.env.HERDR_BIN
-  const found = (process.env.PATH ?? '').split(':').map((d) => path.join(d, 'herdr')).find(existsSync)
-  if (!found) throw new Error('herdr is needed: put it on PATH or set HERDR_BIN')
-  return found
-}
 
 /** Builds the UI and then zuisd, so that the daemon under test holds this UI. */
 export function build() {
@@ -28,9 +22,15 @@ export function build() {
 /** `env` adds variables for zuisd; `listen` is the port it asks for (0: any). */
 export function createStack({ env: more = {}, listen = 0 } = {}) {
   const herdr = findHerdr()
+  if (!herdr) throw new Error('herdr is needed: put it on PATH or set HERDR_BIN')
+  sweep()
   // Under /tmp: a socket path may only be about 100 bytes long.
   const base = mkdtempSync('/tmp/zt.')
   const session = `zuis-try-${path.basename(base).slice(3)}`
+  own(base, { session, home: 'h', config: 'c' })
+  const forget = onSignal(() => {
+    if (stop(base)) remove(base)
+  })
   const env = {
     PATH: `${path.dirname(herdr)}:/usr/local/bin:/usr/bin:/bin`,
     TERM: 'xterm-256color',
@@ -73,6 +73,7 @@ export function createStack({ env: more = {}, listen = 0 } = {}) {
     read: (name) => (existsSync(path.join(base, name)) ? readFileSync(path.join(base, name), 'utf8') : ''),
     async startDaemon() {
       daemon = spawn(path.join(repo, 'target/debug/zuisd'), ['--listen', `127.0.0.1:${port}`, '--herdr-session', session], { env: { ...env, ...more } })
+      ownChild(base, daemon.pid)
       daemon.stderr.on('data', (d) => log.push(String(d)))
       const line = await new Promise((ok, fail) => {
         createInterface({ input: daemon.stdout }).once('line', ok)
@@ -97,8 +98,9 @@ export function createStack({ env: more = {}, listen = 0 } = {}) {
     },
     async close() {
       await stack.stopDaemon()
-      stack.stopHerdr()
-      rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      stop(base)
+      forget()
+      remove(base)
     },
   }
   return stack

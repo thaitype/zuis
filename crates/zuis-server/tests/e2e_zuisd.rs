@@ -55,6 +55,7 @@ async fn t16_a_bot_over_http() {
             .spawn()
             .expect("zuisd"),
     );
+    herdr.owns(&daemon.0);
     let mut line = String::new();
     BufReader::new(daemon.0.stdout.take().expect("stdout"))
         .read_line(&mut line)

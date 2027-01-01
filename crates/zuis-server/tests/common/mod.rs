@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+mod guard;
+
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -199,20 +201,6 @@ while True:
             ready("\u276f " + line, "heard: " + line)
 "#;
 
-fn find_herdr() -> PathBuf {
-    if let Some(path) = std::env::var_os("HERDR_BIN") {
-        let path = PathBuf::from(path);
-        assert!(path.is_file(), "HERDR_BIN is not a file");
-        return path;
-    }
-    std::env::var_os("PATH")
-        .iter()
-        .flat_map(std::env::split_paths)
-        .map(|dir| dir.join("herdr"))
-        .find(|p| p.is_file())
-        .expect("herdr is needed for this test: put it on PATH or set HERDR_BIN")
-}
-
 pub struct Herdr {
     dir: tempfile::TempDir,
     pub program: PathBuf,
@@ -223,7 +211,8 @@ pub struct Herdr {
 
 impl Herdr {
     pub fn new() -> Self {
-        let program = find_herdr();
+        let program = guard::find_herdr()
+            .expect("herdr is needed for this test: put it on PATH or set HERDR_BIN");
         // Under /tmp: a socket path may only be about 100 bytes long.
         let dir = tempfile::Builder::new()
             .prefix("zt.")
@@ -235,6 +224,7 @@ impl Herdr {
             .expect("clock")
             .subsec_nanos();
         let session = format!("zuis-try-{nanos:08x}");
+        guard::own(&base, &session, "h", "c");
 
         let mut env: Vec<(OsString, OsString)> = [
             ("PATH", "/usr/local/bin:/usr/bin:/bin"),
@@ -273,6 +263,11 @@ impl Herdr {
 
     pub fn base(&self) -> &Path {
         self.dir.path()
+    }
+
+    /// Notes a `zuisd` of this session, to be stopped if the run is killed.
+    pub fn owns(&self, daemon: &std::process::Child) {
+        guard::child(self.base(), daemon.id());
     }
 
     /// Writes the stand-in agent and returns its path. It notes its arguments
@@ -321,8 +316,8 @@ impl Herdr {
 
 impl Drop for Herdr {
     fn drop(&mut self) {
-        // Ends the server the test started, and with it its panes. No panic
-        // here: a test that already failed would abort.
-        let _ = self.command(&["server", "stop"]).output();
+        // Ends the server the test started, and with it its panes. The test's
+        // own `zuisd` is declared after this, so it is gone already.
+        guard::release(self.base());
     }
 }

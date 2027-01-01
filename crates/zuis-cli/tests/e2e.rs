@@ -134,6 +134,7 @@ async fn t16_a_bot_through_the_cli() {
             .spawn()
             .expect("zuisd"),
     );
+    herdr.owns(&daemon.0);
     let mut line = String::new();
     BufReader::new(daemon.0.stdout.take().expect("stdout"))
         .read_line(&mut line)
@@ -195,6 +196,7 @@ async fn t16_a_first_message_and_a_chosen_session() {
             .spawn()
             .expect("zuisd"),
     );
+    herdr.owns(&daemon.0);
     let mut line = String::new();
     BufReader::new(daemon.0.stdout.take().expect("stdout"))
         .read_line(&mut line)
@@ -263,6 +265,7 @@ async fn a_stored_profile_starts_its_command() {
                 .spawn()
                 .expect("zuisd"),
         );
+        herdr.owns(&daemon.0);
         let mut line = String::new();
         BufReader::new(daemon.0.stdout.take().expect("stdout"))
             .read_line(&mut line)
@@ -346,6 +349,7 @@ async fn t20_the_transcript_follows_clear() {
             .spawn()
             .expect("zuisd"),
     );
+    herdr.owns(&daemon.0);
     let mut line = String::new();
     BufReader::new(daemon.0.stdout.take().expect("stdout"))
         .read_line(&mut line)
@@ -442,6 +446,7 @@ fn serve(herdr: &Herdr) -> (Daemon, String) {
             .spawn()
             .expect("zuisd"),
     );
+    herdr.owns(&daemon.0);
     let mut line = String::new();
     BufReader::new(daemon.0.stdout.take().expect("stdout"))
         .read_line(&mut line)

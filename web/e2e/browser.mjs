@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { onSignal, ownChild } from './cleanup.mjs'
 
 export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms))
 
@@ -37,6 +38,12 @@ function findChromium() {
 
 export async function openBrowser(profile) {
   const proc = spawn(findChromium(), ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'])
+  // Before its profile folder goes, which is often inside a test's own folder.
+  const forget = onSignal(() => proc.kill('SIGKILL'))
+  proc.on('exit', forget)
+  // A killed run leaves the browser running: the next one stops it.
+  const folder = path.dirname(profile)
+  if (existsSync(path.join(folder, 'owner'))) ownChild(folder, proc.pid)
   let seen = ''
   const endpoint = await new Promise((ok, fail) => {
     proc.stderr.on('data', (d) => {

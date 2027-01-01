@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { openBrowser, sleep, until } from './browser.mjs'
 import { AUDIENCE, admin, browserClient, containerName, docker, freePort, hydraReady, loginPages, startHydra } from './hydra.mjs'
+import { onSignal } from './cleanup.mjs'
 import { build, createStack } from './stack.mjs'
 
 const CLIENT = 'zuis-web'
@@ -34,16 +35,19 @@ let stack
 let page
 let secretDir
 
-async function cleanup() {
-  await page?.close().catch(() => {})
-  await stack?.close().catch(() => {})
-  accepting?.close()
+// What is outside the stack and the browser, which clean up after themselves on a signal.
+function removeOwn() {
   if (secretDir) rmSync(secretDir, { recursive: true, force: true })
   // Only the container of this run, by its own name.
   if (started) docker('rm', '-f', name)
 }
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => cleanup().finally(() => process.exit(130)))
+onSignal(removeOwn)
+
+async function cleanup() {
+  await page?.close().catch(() => {})
+  await stack?.close().catch(() => {})
+  accepting?.close()
+  removeOwn()
 }
 
 build()
