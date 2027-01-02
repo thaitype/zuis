@@ -53,8 +53,17 @@ export async function openBrowser(profile) {
     })
     proc.on('exit', () => fail(new Error(`Chromium left: ${seen.slice(-500)}`)))
   })
-  const targets = await (await fetch(`http://127.0.0.1:${new URL(endpoint).port}/json`)).json()
-  const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl)
+  // The address is printed before the first tab is sure to be listed.
+  const list = `http://127.0.0.1:${new URL(endpoint).port}/json`
+  const tab = await until(
+    async () => (await (await fetch(list)).json()).find((t) => t.type === 'page')?.webSocketDebuggerUrl,
+    'Chromium to have a tab',
+    10_000,
+  ).catch((error) => {
+    proc.kill()
+    throw error
+  })
+  const ws = new WebSocket(tab)
   await new Promise((ok) => (ws.onopen = ok))
 
   let id = 0

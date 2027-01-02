@@ -70,6 +70,7 @@ describe('the app on the mock', () => {
     const { mock } = open('/bots')
     fireEvent.click(await screen.findByRole('button', { name: 'Add bot' }))
     const dialog = screen.getByRole('dialog', { name: 'Add bot' })
+    expect(within(dialog).getByRole('link', { name: 'Add profile…' }).getAttribute('href')).toBe('/settings')
     await within(dialog).findByRole('option', { name: 'claude (Claude Code)' })
     fireEvent.change(within(dialog).getByPlaceholderText('e.g. reviewer'), { target: { value: 'fresh' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
