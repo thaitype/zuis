@@ -1,11 +1,11 @@
 import { AlertTriangle, ArrowUp, Info, Loader2, ScrollText, Search } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useBots } from '@/api/hooks'
 import { useLogs } from '@/api/useLogs'
 import { FoldRow, LogRow } from '@/components/logs/LogRow'
 import { Toolbar } from '@/components/logs/Toolbar'
-import { atTop, filtersFromParams, filtersToParams, isFiltering, isRunOpen, listItems, nearEnd, NO_FILTERS, pageSize, toggleRun, type LogFilters } from '@/lib/logs'
+import { asRow, atTop, filtersFromParams, filtersToParams, isFiltering, isRunOpen, listItems, nearEnd, NO_FILTERS, pageSize, stillWaiting, toggleRun, waitsWords, type LogFilters } from '@/lib/logs'
 import { readFoldLogs, writeFoldLogs } from '@/lib/prefs'
 import { useIsDesktop } from '@/lib/useMediaQuery'
 
@@ -49,6 +49,8 @@ export function Logs() {
   const filtering = isFiltering(filters)
   const items = useMemo(() => listItems(logs.rows, fold && !filtering), [logs.rows, fold, filtering])
   const failed = useMemo(() => logs.rows.filter((r) => r.state === 'failed').length, [logs.rows])
+  // Above the newest row, what waits: its fate is not known yet.
+  const waiting = useMemo(() => stillWaiting(logs.queued.entries, [...logs.rows, ...logs.pending]), [logs.queued, logs.rows, logs.pending])
 
   const { loadOlder, flush } = logs
   /** Where the reader is: what is held back comes in at the top. */
@@ -56,6 +58,23 @@ export function Logs() {
     if (scroller.current) setTop(atTop(scroller.current.scrollTop))
   }, [])
   useEffect(look, [look, logs.rows.length, logs.phase])
+  // A read that changes the waiting ones leaves what stands at the top of the
+  // view where it is. The rows in view are noted after every render and scroll,
+  // so that a click, which reads nothing, scrolls nothing. The browser's own
+  // anchoring is off for this, as not every browser has one.
+  const inView = useRef<[Element, number][]>([])
+  const note = useCallback(() => {
+    const el = scroller.current
+    const edge = el?.getBoundingClientRect().top ?? 0
+    const seen: [Element, number][] = []
+    for (const row of el?.querySelectorAll('[data-id]') ?? []) {
+      const at = row.getBoundingClientRect()
+      // More than one: the first may be gone after the read.
+      if (at.bottom > edge) seen.push([row, at.top - edge])
+      if (seen.length === 20) break
+    }
+    inView.current = seen
+  }, [])
   // Older rows are the reader's to ask for: by going to the end, or with the button. Never by the
   // page itself (folded rows may not fill the screen, and a log is as long as it is), and not by
   // scrolling after a failure: Retry is there for that.
@@ -63,11 +82,20 @@ export function Logs() {
     const el = scroller.current
     if (!el) return
     setTop(atTop(el.scrollTop))
+    note()
     if (nearEnd(el.scrollTop, el.clientHeight, el.scrollHeight) && logs.older === 'idle') void loadOlder()
-  }, [loadOlder, logs.older])
+  }, [loadOlder, logs.older, note])
   useEffect(() => {
     if (top && logs.pending.length) flush()
   }, [top, logs.pending.length, flush])
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || atTop(el.scrollTop)) return
+    const held = inView.current.find(([row]) => row.isConnected)
+    if (held) el.scrollTop += held[0].getBoundingClientRect().top - el.getBoundingClientRect().top - held[1]
+  }, [logs.queued])
+  // After the one above, which needs what was noted before the change.
+  useLayoutEffect(note)
 
   const toggleFold = (on: boolean) => {
     setFold(on)
@@ -78,9 +106,10 @@ export function Logs() {
     if (!next.delete(v)) next.add(v)
     return next
   }
-  const row = (entry: (typeof logs.rows)[number]) => (
-    <LogRow key={entry.id} entry={entry} open={open.has(entry.id)} fresh={logs.fresh.has(entry.id)} onToggle={() => setOpen((s) => flip(s, entry.id))} />
+  const row = (entry: (typeof logs.rows)[number], waits?: string) => (
+    <LogRow key={entry.id} entry={entry} waits={waits} open={open.has(entry.id)} fresh={logs.fresh.has(entry.id)} onToggle={() => setOpen((s) => flip(s, entry.id))} />
   )
+  const band = 'border-b border-border bg-surface px-3.5 py-1 text-xs font-medium text-muted-fg'
   const clear = () => setFilters({ ...NO_FILTERS })
 
   let body
@@ -97,7 +126,7 @@ export function Logs() {
         </Empty>
       </div>
     )
-  } else if (!logs.rows.length) {
+  } else if (!logs.rows.length && !waiting.length) {
     body = filtering || filters.sender.length || filters.q ? (
       <Empty icon={<Search className="h-5 w-5" />} title="No messages match">
         Searched the whole log.
@@ -115,10 +144,19 @@ export function Logs() {
     body = (
       <>
         <div className="overflow-hidden rounded-[10px] border border-border bg-surface/40" data-testid="log-list">
+          {waiting.length > 0 && (
+            <div role="group" aria-label="Waiting now">
+              <div className={band}>
+                Waiting now · {waiting.length}
+                {logs.queued.entries.length >= logs.queued.limit && '+'}
+              </div>
+              {waiting.map((entry) => row(asRow(entry), waitsWords(entry)))}
+            </div>
+          )}
           {items.map((item) => {
             if (item.kind === 'day') {
               return (
-                <div key={item.key} className="border-b border-border bg-surface px-3.5 py-1 text-xs font-medium text-muted-fg">
+                <div key={item.key} className={band}>
                   {item.label}
                 </div>
               )
@@ -126,35 +164,38 @@ export function Logs() {
             if (item.kind === 'row') return row(item.entry)
             return (
               <FoldRow key={item.key} entries={item.entries} names={item.names} open={isRunOpen(item.entries, folds)} onToggle={() => setFolds((s) => toggleRun(item.entries, s))}>
-                {item.entries.map(row)}
+                {item.entries.map((entry) => row(entry))}
               </FoldRow>
             )
           })}
         </div>
-        <div className="flex min-h-[60px] items-center justify-center gap-2.5 text-[12.5px] text-hint-fg">
-          {logs.older === 'loading' ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              <span>Loading older messages…</span>
-            </>
-          ) : logs.older === 'error' ? (
-            <>
-              <span className="text-status-blocked">Could not load older messages.</span>
-              <button type="button" className="h-8 rounded-md border border-border px-3 hover:bg-raised" onClick={() => void logs.loadOlder()}>
-                Retry
-              </button>
-            </>
-          ) : logs.more ? (
-            <>
-              <span>Showing the last {logs.rows.length} messages</span>
-              <button type="button" className="h-8 rounded-md border border-border px-3 hover:bg-raised" onClick={() => void logs.loadOlder()}>
-                Load older
-              </button>
-            </>
-          ) : (
-            <span>Showing all {logs.rows.length} messages · start of the log</span>
-          )}
-        </div>
+        {/* With no row there is nothing to say about older ones. */}
+        {logs.rows.length > 0 && (
+          <div className="flex min-h-[60px] items-center justify-center gap-2.5 text-[12.5px] text-hint-fg">
+            {logs.older === 'loading' ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                <span>Loading older messages…</span>
+              </>
+            ) : logs.older === 'error' ? (
+              <>
+                <span className="text-status-blocked">Could not load older messages.</span>
+                <button type="button" className="h-8 rounded-md border border-border px-3 hover:bg-raised" onClick={() => void logs.loadOlder()}>
+                  Retry
+                </button>
+              </>
+            ) : logs.more ? (
+              <>
+                <span>Showing the last {logs.rows.length} messages</span>
+                <button type="button" className="h-8 rounded-md border border-border px-3 hover:bg-raised" onClick={() => void logs.loadOlder()}>
+                  Load older
+                </button>
+              </>
+            ) : (
+              <span>Showing all {logs.rows.length} messages · start of the log</span>
+            )}
+          </div>
+        )}
       </>
     )
   }
@@ -193,7 +234,7 @@ export function Logs() {
         </div>
       )}
       <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={scrolled} data-testid="log-scroll" className="h-full overflow-y-auto">
+        <div ref={scroller} onScroll={scrolled} data-testid="log-scroll" className="h-full overflow-y-auto [overflow-anchor:none]">
           <div className="mx-auto w-full max-w-[1056px] px-4 pb-4">{body}</div>
         </div>
         {logs.pending.length > 0 && !top && (

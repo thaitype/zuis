@@ -102,9 +102,11 @@ function Panel({ filters, bots, desktop, onChange, onClose }: { filters: LogFilt
         value={filters.state}
         options={[
           ['', 'Any state'],
-          ['failed', 'Failed'],
-          ['uncertain', 'Uncertain'],
+          ['queued', 'Queued'],
           ['delivered', 'Delivered'],
+          ['uncertain', 'Uncertain'],
+          ['failed', 'Failed'],
+          ['cancelled', 'Cancelled'],
         ]}
         onChange={(state) => onChange({ ...filters, state })}
       />

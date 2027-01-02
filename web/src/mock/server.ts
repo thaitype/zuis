@@ -3,7 +3,7 @@
 import type { QueueMessage, Turn } from '../api/types'
 import type { TeamsDoc } from '../api/types'
 import type { BotInfo, BotStatus, NewProfile, NodeSettings, ProfileEdit, RuntimeInfo, StatusReason, ProfileInfo } from '../api/types'
-import type { LogEntry } from '../lib/logs'
+import type { LogEntry, QueuedEntry } from '../lib/logs'
 import * as fixtures from './fixtures'
 
 const PAGE = 50
@@ -95,9 +95,9 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
   let logsDown: number | null = null
   /** While set, a read of the log waits for it. */
   let logsHold: Promise<void> | null = null
-  const record = (bot: string, text: string, state = 'delivered', error: string | null = null, from: Partial<Pick<LogEntry, 'via' | 'actor' | 'from_bot'>> = {}) => {
-    const { via = 'web-password', actor = null, from_bot = null } = from
-    ledger.push({ id: (ledger.at(-1)?.id ?? 0) + 1, ts: new Date().toISOString(), via, actor, from_bot, bot, text, state, error })
+  const record = (bot: string, text: string, state = 'delivered', error: string | null = null, from: Partial<Pick<LogEntry, 'via' | 'actor' | 'from_bot' | 'mode' | 'queued_at'>> & { id?: number } = {}) => {
+    const { via = 'web-password', actor = null, from_bot = null, mode = 'queue', queued_at = null, id: queue_id = null } = from
+    ledger.push({ id: (ledger.at(-1)?.id ?? 0) + 1, ts: new Date().toISOString(), via, actor, from_bot, bot, text, state, error, mode, queue_id, queued_at })
   }
 
   const find = (name: string) => {
@@ -329,26 +329,35 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
     const kinds = q.get('sender')?.split(',')
     const kind = (e: LogEntry) => (e.from_bot ? 'bot' : e.via.startsWith('client-') ? 'program' : 'person')
     const text = q.get('q')?.toLowerCase()
-    const matching = ledger.filter(
-      (e) =>
-        (!q.get('bot') || e.bot === q.get('bot')) &&
-        (!q.get('from_bot') || e.from_bot === q.get('from_bot')) &&
-        (!q.get('state') || e.state === q.get('state')) &&
-        (!kinds || kinds.includes(kind(e))) &&
-        (!text || e.text.toLowerCase().includes(text)),
-    )
+    const matches = (e: LogEntry) =>
+      (!q.get('bot') || e.bot === q.get('bot')) &&
+      (!q.get('from_bot') || e.from_bot === q.get('from_bot')) &&
+      (!q.get('state') || e.state === q.get('state')) &&
+      (!kinds || kinds.includes(kind(e))) &&
+      (!text || e.text.toLowerCase().includes(text))
+    const matching = ledger.filter(matches)
+    // What waits for any bot, the oldest first, filtered as the rows are.
+    const queued: QueuedEntry[] = [...queues.entries()]
+      .flatMap(([name, queue]) => asked(queue).map((m) => ({ ...m, bot: name })))
+      .sort((a, b) => a.id - b.id)
+      .filter((m) => matches({ ...m, ts: m.queued_at, state: 'queued' }))
+      .slice(0, limit)
+      .map(({ id, bot, via, actor, from_bot, text, mode, queued_at, position }) => {
+        const { reason, waiting_for } = find(bot)
+        return { queue_id: id, bot, via, actor, from_bot, text, mode, queued_at, position, reason: reason as QueuedEntry['reason'], waiting_for }
+      })
     const newest = ledger.at(-1)?.id ?? 0
     const after = q.get('after')
     if (after !== null) {
       const rest = matching.filter((e) => e.id > Number(after))
       const entries = rest.slice(0, limit)
-      return { epoch, entries, has_more: rest.length > entries.length, next: String(entries.length ? entries.at(-1)!.id : Math.max(Number(after), newest)) }
+      return { epoch, entries, queued, has_more: rest.length > entries.length, next: String(entries.length ? entries.at(-1)!.id : Math.max(Number(after), newest)) }
     }
     const before = q.get('before') ?? 'latest'
     const older = before === 'latest' ? matching : matching.filter((e) => e.id < Number(before))
     const entries = older.slice(-limit)
     const next = before === 'latest' ? newest : entries.length ? entries.at(-1)!.id : Number(before) - 1
-    return { epoch, entries, has_more: older.length > entries.length, next: String(before === 'latest' ? newest : next) }
+    return { epoch, entries, queued, has_more: older.length > entries.length, next: String(before === 'latest' ? newest : next) }
   }
 
   function authRoute(method: string, action: string, body: unknown): unknown {
