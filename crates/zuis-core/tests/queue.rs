@@ -31,6 +31,8 @@ struct MemoryQueue {
     next: AtomicI64,
     /// While set, `take` panics.
     broken: AtomicBool,
+    /// While set, `places` fails.
+    uncounted: AtomicBool,
 }
 
 impl MemoryQueue {
@@ -70,6 +72,10 @@ impl SendQueue for MemoryQueue {
                 id,
                 text: message.text.clone(),
                 from_bot: message.from_bot.clone(),
+                via: message.via.clone(),
+                actor: message.actor.clone(),
+                mode: message.mode,
+                queued_at: String::new(),
                 sending: false,
             },
         });
@@ -88,6 +94,14 @@ impl SendQueue for MemoryQueue {
         bots.sort();
         bots.dedup();
         Ok(bots)
+    }
+
+    async fn places(&self, bot: &BotName) -> Result<Vec<(i64, bool)>, CoreError> {
+        if self.uncounted.load(Ordering::SeqCst) {
+            return Err(CoreError::new(ErrorCode::Internal, "no count"));
+        }
+        let list = self.list(bot).await?;
+        Ok(list.iter().map(|m| (m.id, m.sending)).collect())
     }
 
     async fn take(&self, bot: &BotName) -> Result<Option<Queued>, CoreError> {
@@ -118,6 +132,40 @@ impl SendQueue for MemoryQueue {
         };
         self.remove(id, how);
         Ok(())
+    }
+
+    async fn delete(&self, bot: &BotName, id: i64) -> Result<bool, CoreError> {
+        let waits = self
+            .rows()
+            .iter()
+            .any(|r| r.bot == *bot && r.message.id == id && !r.message.sending);
+        if waits {
+            self.remove(id, "deleted");
+        }
+        Ok(waits)
+    }
+
+    async fn move_before(
+        &self,
+        bot: &BotName,
+        id: i64,
+        before: Option<i64>,
+    ) -> Result<bool, CoreError> {
+        let mut rows = self.rows();
+        let waiting = |rows: &[Row], id: i64| {
+            rows.iter()
+                .position(|r| r.bot == *bot && r.message.id == id && !r.message.sending)
+        };
+        let Some(at) = waiting(&rows, id) else {
+            return Ok(false);
+        };
+        if before.is_some_and(|b| waiting(&rows, b).is_none()) {
+            return Ok(false);
+        }
+        let row = rows.remove(at);
+        let to = before.and_then(|b| waiting(&rows, b)).unwrap_or(rows.len());
+        rows.insert(to, row);
+        Ok(true)
     }
 
     async fn cancel_all(&self, bot: &BotName, reason: CancelReason) -> Result<usize, CoreError> {
@@ -758,4 +806,73 @@ async fn an_agent_seen_and_gone_within_one_send_is_refused() {
     let refused = q.send("a", "one").await.expect_err("gone");
     assert_eq!(refused.code, ErrorCode::BotNotRunning);
     assert!(q.queue.waiting().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_message_being_typed_is_listed_and_is_not_deleted_or_moved() {
+    let q = setup("claude").await;
+    q.w.engine.set(vec![working()]);
+    q.send("a", "one").await.expect("queued");
+    q.send("a", "two").await.expect("queued");
+    q.w.engine.script().submit_delay = secs(5);
+    q.w.engine.set(vec![idle()]);
+    q.until_typed("one", 1).await;
+
+    let bot = || name("a");
+    let list = run(&q.core, Command::ListQueue { bot: bot() }).await;
+    let Ok(CommandOutput::Queue(view)) = list else {
+        panic!("not a queue: {list:?}");
+    };
+    let states: Vec<bool> = view.messages.iter().map(|m| m.sending).collect();
+    assert_eq!(states, [true, false]);
+    let first = view.messages[0].id;
+    for command in [
+        Command::DeleteQueued {
+            bot: bot(),
+            id: Some(first),
+        },
+        Command::MoveQueued {
+            bot: bot(),
+            id: first,
+            before: None,
+        },
+    ] {
+        let refused = run(&q.core, command).await;
+        assert_eq!(code(refused), ErrorCode::QueueItemGone);
+    }
+    let all = Command::DeleteQueued {
+        bot: bot(),
+        id: None,
+    };
+    run(&q.core, all).await.expect("delete all");
+    assert_eq!(q.queue.left(), ["two: deleted"]);
+    sleep(secs(6)).await;
+    assert_eq!(q.queue.left(), ["two: deleted", "one: delivered"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_count_that_cannot_be_read_does_not_undo_a_start() {
+    for message in [None, Some("hello".to_owned())] {
+        let q = setup("claude").await;
+        q.stop().await.expect("stop");
+        q.queue.uncounted.store(true, Ordering::SeqCst);
+        q.w.engine.play([vec![], vec![idle()]]);
+        let start = Command::StartBot {
+            bot: name("a"),
+            mode: StartMode::Fresh,
+            message: message.clone(),
+            from_bot: None,
+        };
+        let started = run(&q.core, start).await;
+        let bot = match started {
+            Ok(CommandOutput::Bot(bot)) => bot,
+            Ok(CommandOutput::StartedWithMessage { bot, message }) => {
+                message.expect("sent");
+                bot
+            }
+            other => panic!("not started: {other:?}"),
+        };
+        assert_eq!(bot.waiting, 0);
+        assert_eq!(q.said.lock().expect("said").len(), 1, "{:?}", q.said);
+    }
 }

@@ -536,6 +536,7 @@ async fn a_send_of_a_bot_reaches_the_node_as_that_bot_and_not_as_another() {
         &SendReq {
             to: "bob".into(),
             text: "hi".into(),
+            mode: None,
         },
     );
     ws.send(Message::Text(send.to_text().into())).await.unwrap();
@@ -552,6 +553,7 @@ async fn a_send_of_a_bot_reaches_the_node_as_that_bot_and_not_as_another() {
         &SendReq {
             to: "alice".into(),
             text: "as bob".into(),
+            mode: None,
         },
     );
     ws.send(Message::Text(other.to_text().into()))

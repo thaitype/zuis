@@ -30,6 +30,8 @@ fn t11_every_route_is_in_the_document() {
         routes,
         [
             "delete /v1/bots/{name}",
+            "delete /v1/bots/{name}/queue",
+            "delete /v1/bots/{name}/queue/{id}",
             "delete /v1/profiles/{name}",
             "get /v1/auth/clients",
             "get /v1/auth/log",
@@ -40,6 +42,7 @@ fn t11_every_route_is_in_the_document() {
             "get /v1/bots",
             "get /v1/bots/{name}",
             "get /v1/bots/{name}/events",
+            "get /v1/bots/{name}/queue",
             "get /v1/bots/{name}/screen",
             "get /v1/bots/{name}/sessions",
             "get /v1/bots/{name}/transcript",
@@ -65,6 +68,7 @@ fn t11_every_route_is_in_the_document() {
             "post /v1/bots/{name}/interrupt",
             "post /v1/bots/{name}/keys",
             "post /v1/bots/{name}/messages",
+            "post /v1/bots/{name}/queue/{id}/move",
             "post /v1/bots/{name}/resize",
             "post /v1/bots/{name}/start",
             "post /v1/bots/{name}/stop",
@@ -85,7 +89,7 @@ fn t11_query_parameters_are_optional_and_in_the_query() {
             for p in operation["parameters"].as_array().into_iter().flatten() {
                 let name = p["name"].as_str().expect("name");
                 match p["in"].as_str() {
-                    Some("path") => assert_eq!(name, "name"),
+                    Some("path") => assert!(["name", "id"].contains(&name), "{name}"),
                     _ => {
                         assert_ne!(p["required"], true, "{name}");
                         queries.push(name.to_owned());

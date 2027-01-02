@@ -120,12 +120,13 @@ async fn a_send_over_the_socket_reaches_the_node_as_the_bots_own() {
             "POST",
             "/v1/bots/gone/messages",
             "",
-            r#"{"text":"x"}"#,
+            r#"{"text":"x","mode":"now"}"#,
         )
         .await
     });
     let conn = rig.conn.as_mut().unwrap();
     let frame = conn.next().await;
+    assert_eq!(frame.body["mode"], "now", "the mode goes with the text");
     let body = json!({"error": {"code": "bot_not_found", "message": "no", "retry_safe": false}});
     conn.send(&frame.ok::<BotSend>(&SendRes {
         status: 404,
@@ -170,7 +171,14 @@ async fn anything_but_a_send_is_refused() {
 #[tokio::test]
 async fn a_bad_body_is_invalid_request_and_nothing_is_sent() {
     let mut rig = rig(true).await;
-    for body in ["", "not json", "[]", r#"{"nope":1}"#, r#"{"text":5}"#] {
+    for body in [
+        "",
+        "not json",
+        "[]",
+        r#"{"nope":1}"#,
+        r#"{"text":5}"#,
+        r#"{"text":"x","mode":5}"#,
+    ] {
         let (status, answer) = http(&rig.socket, "POST", "/v1/bots/bot-b/messages", "", body).await;
         assert_eq!(status, 400, "{body}");
         assert_eq!(answer["error"]["code"], "invalid_request");

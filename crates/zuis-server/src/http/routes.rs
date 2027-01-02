@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
 use axum::body::Bytes;
@@ -138,6 +139,20 @@ impl<S: Send + Sync> FromRequestParts<S> for Name {
     }
 }
 
+/// A bot and the id of a message in its queue.
+struct QueuedPath(BotName, i64);
+
+impl<S: Send + Sync> FromRequestParts<S> for QueuedPath {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Failure> {
+        let Path((name, id)) = Path::<(String, i64)>::from_request_parts(parts, state)
+            .await
+            .map_err(|e| Failure::invalid(e.body_text()))?;
+        Ok(QueuedPath(bot_name(name)?, id))
+    }
+}
+
 struct ProfilePath(ProfileName);
 
 impl<S: Send + Sync> FromRequestParts<S> for ProfilePath {
@@ -189,6 +204,7 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         volume: view.volume,
         missing: view.missing.map(|m| m.as_str().to_owned()),
         waiting_for: view.waiting_for.map(|w| w.as_str().to_owned()),
+        waiting: view.waiting,
         epoch: binding.epoch,
         created_at: time(binding.created_at)?,
         last_active_at: view.last_active_at.map(time).transpose()?,
@@ -494,7 +510,157 @@ fn from_bot(name: Option<String>) -> Result<Option<BotName>, Failure> {
 #[utoipa::path(get, path = "/v1/logs", params(LogsQuery), responses(
     (status = 200, body = LogPage), (status = "default", body = ErrorEnvelope)))]
 async fn logs(State(app): Shared, Params(query): Params<LogsQuery>) -> Answer<LogPage> {
-    Ok(Json(app.logs.read(&query).await?))
+    // The waiting ones first: a message that leaves the queue between the two
+    // reads is then in the page, and not in neither.
+    let waiting = waiting(&app, &query).await?;
+    let mut page = app.logs.read(&query).await?;
+    page.queued = without_rows(waiting, &page.entries);
+    Ok(Json(page))
+}
+
+/// Without the messages that have their row in the page by now.
+fn without_rows(mut waiting: Vec<QueuedEntry>, entries: &[LogEntry]) -> Vec<QueuedEntry> {
+    let told: HashSet<i64> = entries.iter().filter_map(|e| e.queue_id).collect();
+    waiting.retain(|message| !told.contains(&message.queue_id));
+    waiting
+}
+
+/// The waiting messages of a page of the log, each with its place and what its
+/// bot's worker saw last. No agent is asked: the log answers when one hangs.
+async fn waiting(app: &App, query: &LogsQuery) -> Result<Vec<QueuedEntry>, Failure> {
+    let rows = app.logs.waiting(query).await?;
+    let mut bots = BTreeMap::new();
+    for row in &rows {
+        if bots.contains_key(&row.bot) {
+            continue;
+        }
+        let command = Command::StampQueue {
+            bot: BotName::new(row.bot.as_str())?,
+        };
+        // A bot that is being removed has no queue to tell about.
+        if let Ok(CommandOutput::QueueStamp(stamp)) = app.execute(command).await {
+            bots.insert(row.bot.clone(), stamp);
+        }
+    }
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let stamp = bots.get(&row.bot);
+            let position = stamp.and_then(|stamp| {
+                let waiting = stamp.places.iter().filter(|(_, sending)| !sending);
+                let place = waiting.map(|(id, _)| *id).position(|id| id == row.id);
+                place.and_then(|index| i64::try_from(index + 1).ok())
+            });
+            QueuedEntry {
+                queue_id: row.id,
+                position,
+                reason: stamp
+                    .and_then(|stamp| stamp.reason)
+                    .map(|r| zuis_api::StatusReason::from_wire(r.as_str())),
+                waiting_for: stamp
+                    .and_then(|stamp| stamp.waiting_for)
+                    .map(|w| w.as_str().to_owned()),
+                bot: row.bot,
+                via: row.via,
+                actor: row.actor,
+                from_bot: row.from_bot,
+                text: row.text,
+                mode: row.mode.as_str().to_owned(),
+                queued_at: row.queued_at,
+            }
+        })
+        .collect())
+}
+
+fn queue_of(view: zuis_core::QueueView) -> Queue {
+    let mut next = 0;
+    let messages = view
+        .messages
+        .into_iter()
+        .map(|message| {
+            let position = (!message.sending).then(|| {
+                next += 1;
+                next
+            });
+            QueueMessage {
+                id: message.id,
+                text: message.text,
+                via: message.via,
+                actor: message.actor,
+                from_bot: message.from_bot,
+                mode: message.mode.as_str().to_owned(),
+                state: if message.sending {
+                    "sending".to_owned()
+                } else {
+                    "waiting".to_owned()
+                },
+                queued_at: message.queued_at,
+                position,
+            }
+        })
+        .collect();
+    Queue {
+        bot: view.bot.to_string(),
+        messages,
+        reason: zuis_api::StatusReason::from_wire(view.reason.as_str()),
+        waiting_for: view.waiting_for.map(|w| w.as_str().to_owned()),
+    }
+}
+
+#[utoipa::path(get, path = "/v1/bots/{name}/queue", params(("name" = String, Path)), responses(
+    (status = 200, body = Queue), (status = "default", body = ErrorEnvelope)))]
+async fn queue(State(app): Shared, Name(bot): Name) -> Answer<Queue> {
+    match app.execute(Command::ListQueue { bot }).await? {
+        CommandOutput::Queue(queue) => Ok(Json(queue_of(queue))),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(delete, path = "/v1/bots/{name}/queue", params(("name" = String, Path)),
+    responses((status = 204), (status = "default", body = ErrorEnvelope)))]
+async fn clear_queue(State(app): Shared, Name(bot): Name) -> Result<StatusCode, Failure> {
+    delete(&app, bot, None).await
+}
+
+#[utoipa::path(delete, path = "/v1/bots/{name}/queue/{id}",
+    params(("name" = String, Path), ("id" = i64, Path)),
+    responses((status = 204), (status = "default", body = ErrorEnvelope)))]
+async fn delete_queued(
+    State(app): Shared,
+    QueuedPath(bot, id): QueuedPath,
+) -> Result<StatusCode, Failure> {
+    delete(&app, bot, Some(id)).await
+}
+
+async fn delete(app: &App, bot: BotName, id: Option<i64>) -> Result<StatusCode, Failure> {
+    match app.execute(Command::DeleteQueued { bot, id }).await? {
+        CommandOutput::QueueChanged => Ok(StatusCode::NO_CONTENT),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(post, path = "/v1/bots/{name}/queue/{id}/move",
+    params(("name" = String, Path), ("id" = i64, Path)), request_body = QueueMove,
+    responses((status = 200, body = Queue), (status = "default", body = ErrorEnvelope)))]
+async fn move_queued(
+    State(app): Shared,
+    QueuedPath(bot, id): QueuedPath,
+    Body(body): Body<QueueMove>,
+) -> Answer<Queue> {
+    let command = Command::MoveQueued {
+        bot,
+        id,
+        before: body.before,
+    };
+    match app.execute(command).await? {
+        CommandOutput::Queue(queue) => Ok(Json(queue_of(queue))),
+        other => Err(unexpected(other)),
+    }
+}
+
+pub(super) fn mode(word: &str) -> Result<Mode, CoreError> {
+    Mode::parse(word)
+        .ok_or_else(|| CoreError::new(ErrorCode::InvalidRequest, "mode is queue, steer or now"))
 }
 
 pub(super) fn send_result(sent: zuis_core::SendResult) -> Result<SendResult, Failure> {
@@ -566,14 +732,7 @@ async fn send(
     Body(body): Body<SendMessage>,
 ) -> Answer<SendResult> {
     super::audit::note_size(body.text.len());
-    let mode = body
-        .mode
-        .map(|word| {
-            Mode::parse(&word).ok_or_else(|| {
-                CoreError::new(ErrorCode::InvalidRequest, "mode is queue, steer or now")
-            })
-        })
-        .transpose()?;
+    let mode = body.mode.as_deref().map(mode).transpose()?;
     let command = Command::SendMessage {
         bot,
         text: body.text,
@@ -837,6 +996,10 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
 #[openapi(
     info(title = "zuisd", description = "Run and talk to agent bots."),
     paths(
+        queue,
+        clear_queue,
+        delete_queued,
+        move_queued,
         health,
         health_engines,
         super::token::status,
@@ -940,6 +1103,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bots/{name}/stop", routing::post(stop))
         .route("/v1/bots/{name}/messages", routing::post(send))
         .route("/v1/logs", routing::get(logs))
+        .route(
+            "/v1/bots/{name}/queue",
+            routing::get(queue).delete(clear_queue),
+        )
+        .route("/v1/bots/{name}/queue/{id}", routing::delete(delete_queued))
+        .route(
+            "/v1/bots/{name}/queue/{id}/move",
+            routing::post(move_queued),
+        )
         .route("/v1/bots/{name}/keys", routing::post(keys))
         .route("/v1/bots/{name}/interrupt", routing::post(interrupt))
         .route("/v1/bots/{name}/resize", routing::post(resize))

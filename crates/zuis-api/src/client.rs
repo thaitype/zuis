@@ -465,6 +465,27 @@ impl Client {
         Call::new(request.map(|r| r.json(&message)))
     }
 
+    /// `GET /v1/bots/{name}/queue`: what waits, in order.
+    pub fn queue(&self, name: &str) -> Call<Queue> {
+        Call::new(self.request(Method::GET, &["v1", "bots", name, "queue"]))
+    }
+
+    /// `DELETE /v1/bots/{name}/queue[/{id}]`: one waiting message, or every one.
+    pub async fn delete_queued(&self, name: &str, id: Option<i64>) -> Result<(), ClientError> {
+        let id = id.map(|id| id.to_string());
+        let mut path = vec!["v1", "bots", name, "queue"];
+        path.extend(id.as_deref());
+        let request = self.request(Method::DELETE, &path)?;
+        Self::answer(request).await.map(drop)
+    }
+
+    /// `POST /v1/bots/{name}/queue/{id}/move`.
+    pub fn move_queued(&self, name: &str, id: i64, before: Option<i64>) -> Call<Queue> {
+        let id = id.to_string();
+        let request = self.request(Method::POST, &["v1", "bots", name, "queue", &id, "move"]);
+        Call::new(request.map(|r| r.json(&QueueMove { before })))
+    }
+
     /// `GET /v1/logs`: a page of the send log.
     pub fn logs(&self, query: &LogsQuery) -> Call<LogPage> {
         let request = self.request(Method::GET, &["v1", "logs"]);

@@ -25,7 +25,8 @@ pub mod transcript;
 pub use self::core::{Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP};
 pub use binding::{AgentBinding, Binding, Lifecycle};
 pub use command::{
-    BotView, Caller, Command, CommandOutput, Context, PaneSize, ScreenRequest, ScreenText,
+    BotView, Caller, Command, CommandOutput, Context, PaneSize, QueueStamp, QueueView,
+    ScreenRequest, ScreenText,
 };
 pub use error::{CoreError, ErrorCode};
 pub use files::{BotFiles, Entry, FileType, FilesError, MAX_READ, NoFiles, Stat};

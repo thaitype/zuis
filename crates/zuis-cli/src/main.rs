@@ -94,6 +94,14 @@ pub enum Action {
         #[arg(long)]
         follow: bool,
     },
+    /// The messages that wait for a bot until it is ready.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+    Queue {
+        #[arg(required = true)]
+        name: Option<String>,
+        #[command(subcommand)]
+        action: Option<QueueAction>,
+    },
     /// Show the screen of a bot.
     Peek {
         name: String,
@@ -128,6 +136,25 @@ pub enum Action {
     /// Machine clients of zuisd, such as scripts and this command.
     #[command(subcommand)]
     Client(ClientAction),
+}
+
+#[derive(Subcommand)]
+pub enum QueueAction {
+    /// Delete a waiting message, or with --all every one.
+    Rm {
+        name: String,
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        id: Option<i64>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// Move a waiting message before another, or without --before to the end.
+    Move {
+        name: String,
+        id: i64,
+        #[arg(long, value_name = "ID")]
+        before: Option<i64>,
+    },
 }
 
 #[derive(Subcommand)]

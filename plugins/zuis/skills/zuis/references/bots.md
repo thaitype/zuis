@@ -18,9 +18,9 @@ is a git repository that `zuisd` made for the bot, with the instruction file of 
 | --- | --- | --- |
 | `created` | never started | the person starts it |
 | `idle` (`ready`) | the agent waits for a message | `zuis send` |
-| `working` | it is in a turn | wait; `zuis send` is `bot_working` |
+| `working` | it is in a turn | nothing; `zuis send` says `queued` and the message waits |
 | `blocked` | it waits at a question | the person answers; `zuis peek` shows the question |
-| `unknown` | zuis cannot tell what the screen says | `zuis peek`; sends are refused (`bot_not_ready`) |
+| `unknown` | zuis cannot tell what the screen says | `zuis peek`; a message sent to it waits (`queued`) |
 | `stopped` | no agent runs (reason `not_running` when the agent exited by itself) | the person decides to start it |
 | `stopped`, reason `gone` | a Docker bot whose container or volume was removed outside zuis | `zuis start` is `runtime_gone`; tell the person; `zuis rm NAME` clears it |
 

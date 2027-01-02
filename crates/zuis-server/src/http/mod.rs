@@ -139,11 +139,16 @@ impl crate::runner::RunnerSends for App {
             Ok(to) => to,
             Err(e) => return failed(e.into()),
         };
+        let mode = match request.mode.as_deref().map(routes::mode) {
+            Some(Ok(mode)) => Some(mode),
+            Some(Err(e)) => return failed(e.into()),
+            None => None,
+        };
         let command = Command::SendMessage {
             bot: to,
             text: request.text,
             from_bot: Some(from.clone()),
-            mode: None,
+            mode,
         };
         let caller = Caller::Client {
             via: "runner".into(),

@@ -103,9 +103,9 @@ pub struct Added {
     pub position: i64,
 }
 
-const COLUMNS: &str = "id, bot, text, via, actor, from_bot, mode, state, queued_at";
+pub(crate) const COLUMNS: &str = "id, bot, text, via, actor, from_bot, mode, state, queued_at";
 
-fn queued(row: &Row) -> Result<Queued, DbError> {
+pub(crate) fn queued(row: &Row) -> Result<Queued, DbError> {
     let optional = |column| Ok::<_, DbError>(row.opt_text(column)?.map(str::to_owned));
     Ok(Queued {
         id: row.int("id")?,
@@ -181,6 +181,18 @@ pub async fn add(db: &dyn Db, message: &NewMessage) -> Result<Added, DbError> {
 
 /// The messages of a bot: the one being typed first, whatever its place, then
 /// the waiting ones, the next one first.
+/// The ids of `list` and whether each is being typed, without reading a text.
+pub async fn places(db: &dyn Db, bot: &str) -> Result<Vec<(i64, bool)>, DbError> {
+    let stmt = Stmt::new(
+        "SELECT id, state = 'sending' AS sending FROM send_queue WHERE bot = ? \
+         ORDER BY state <> 'sending', place, id",
+    );
+    let rows = db.query(stmt.bind(bot)).await?;
+    rows.iter()
+        .map(|row| Ok((row.int("id")?, row.int("sending")? != 0)))
+        .collect()
+}
+
 pub async fn list(db: &dyn Db, bot: &str) -> Result<Vec<Queued>, DbError> {
     let sql = format!(
         "SELECT {COLUMNS} FROM send_queue WHERE bot = ? \

@@ -8,7 +8,7 @@ use tokio::time::{Instant, sleep};
 
 use super::{Core, LOCK_WAIT};
 use crate::binding::{Binding, Lifecycle};
-use crate::command::{Caller, Context};
+use crate::command::{Caller, CommandOutput, Context, QueueStamp, QueueView};
 use crate::error::{CoreError, ErrorCode};
 use crate::gate::{Flag, Gate};
 use crate::name::BotName;
@@ -107,6 +107,89 @@ impl Core {
         }
     }
 
+    fn queue(&self) -> Result<&Arc<dyn SendQueue>, CoreError> {
+        self.queue
+            .as_ref()
+            .ok_or_else(|| CoreError::new(ErrorCode::Unsupported, "there is no queue"))
+    }
+
+    pub(super) async fn waiting_count(&self, bot: &BotName) -> Result<usize, CoreError> {
+        match &self.queue {
+            Some(queue) => {
+                let places = queue.places(bot).await?;
+                Ok(places.iter().filter(|(_, sending)| !sending).count())
+            }
+            None => Ok(0),
+        }
+    }
+
+    /// The count for the answer to a start. The agent runs by then, so a count
+    /// that cannot be read fails nothing.
+    pub(super) async fn waiting_after_start(&self, bot: &BotName) -> usize {
+        self.waiting_count(bot).await.unwrap_or_else(|e| {
+            (self.say)(&format!("the queue of {bot}: {}", e.message));
+            0
+        })
+    }
+
+    pub(super) async fn list_queue(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
+        let view = self.view(self.record(&bot)?).await?;
+        let messages = self.queue()?.list(&bot).await?;
+        Ok(CommandOutput::Queue(QueueView {
+            bot,
+            messages,
+            reason: view.reason,
+            waiting_for: view.waiting_for,
+        }))
+    }
+
+    /// The queue without its texts, and what the worker saw: nothing here asks
+    /// the agent.
+    pub(super) async fn stamp_queue(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
+        self.record(&bot)?;
+        let places = self.queue()?.places(&bot).await?;
+        let seen = self.gate(&bot).memory().seen;
+        Ok(CommandOutput::QueueStamp(QueueStamp {
+            places,
+            reason: seen.map(|seen| seen.reason),
+            waiting_for: seen.and_then(|seen| seen.waiting_for),
+        }))
+    }
+
+    pub(super) async fn delete_queued(
+        &self,
+        bot: BotName,
+        id: Option<i64>,
+    ) -> Result<CommandOutput, CoreError> {
+        self.record(&bot)?;
+        match id {
+            Some(id) => {
+                if !self.queue()?.delete(&bot, id).await? {
+                    return Err(item_gone(id));
+                }
+            }
+            None => {
+                self.queue()?
+                    .cancel_all(&bot, CancelReason::Deleted)
+                    .await?;
+            }
+        }
+        Ok(CommandOutput::QueueChanged)
+    }
+
+    pub(super) async fn move_queued(
+        &self,
+        bot: BotName,
+        id: i64,
+        before: Option<i64>,
+    ) -> Result<CommandOutput, CoreError> {
+        self.record(&bot)?;
+        if !self.queue()?.move_before(&bot, id, before).await? {
+            return Err(item_gone(id));
+        }
+        self.list_queue(bot).await
+    }
+
     /// Makes sure a worker looks at the bot's queue.
     pub(super) fn nudge_worker(&self, bot: &BotName) {
         let Some(me) = self.me.get() else {
@@ -159,6 +242,7 @@ impl Core {
         let Some(seen) = gate.give_way(provider.observe(&binding)).await else {
             return Ok(true);
         };
+        gate.memory().seen = Some(seen);
         if busy(seen.reason) {
             gate.memory().busy(looked);
         }
@@ -477,6 +561,13 @@ enum Now {
     Wait,
     /// A stop or a remove came first: nothing was typed.
     GaveWay,
+}
+
+fn item_gone(id: i64) -> CoreError {
+    CoreError::new(
+        ErrorCode::QueueItemGone,
+        format!("message {id}, or the one to go before, does not wait in the queue"),
+    )
 }
 
 /// Who a message is from, for the send log.

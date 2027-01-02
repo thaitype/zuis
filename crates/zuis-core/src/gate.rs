@@ -9,6 +9,8 @@ use std::time::Duration;
 use tokio::sync::{Notify, OwnedMutexGuard, watch};
 use tokio::time::Instant;
 
+use crate::status::Observed;
+
 /// A message follows a delivery only once the bot was seen busy since, or this
 /// much later.
 pub(crate) const AFTER_DELIVERY: Duration = Duration::from_secs(2);
@@ -35,6 +37,9 @@ pub(crate) struct Memory {
     pub owed: Option<String>,
     /// The message a failing look was last reported for.
     pub reported: Option<Option<i64>>,
+    /// What the worker last saw the bot to be, for a reader that must not ask
+    /// the agent.
+    pub seen: Option<Observed>,
 }
 
 impl Memory {
@@ -64,6 +69,7 @@ impl Memory {
         self.gone_since = None;
         self.failed.clear();
         self.owed = None;
+        self.seen = None;
     }
 }
 

@@ -439,6 +439,9 @@ pub struct BotInfo {
     /// `permission`, `picker`, `draft` or `other`. `null` for any other bot.
     #[schema(required)]
     pub waiting_for: Option<String>,
+    /// How many messages wait in the queue.
+    #[serde(default)]
+    pub waiting: usize,
     pub epoch: u32,
     /// RFC 3339.
     pub created_at: String,
@@ -584,10 +587,40 @@ pub struct LogEntry {
     pub bot: String,
     /// The text after cleaning, without the sender tag.
     pub text: String,
-    /// `delivered`, `uncertain` or `failed`.
+    /// `delivered`, `uncertain`, `failed` or `cancelled`.
     pub state: String,
-    /// The error code of a failed message.
+    /// The error code of a failed message, or why one was cancelled:
+    /// `deleted`, `bot_stopped` or `bot_removed`.
     pub error: Option<String>,
+    /// How it was sent: `queue`, `steer` or `now`. Null for a row of an older
+    /// zuisd.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Its id in the queue and when it was queued; null for a message that was
+    /// typed at once.
+    #[serde(default)]
+    pub queue_id: Option<i64>,
+    #[serde(default)]
+    pub queued_at: Option<String>,
+}
+
+/// A message that waits in the queue of its bot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct QueuedEntry {
+    /// The row that tells its fate has the same one.
+    pub queue_id: i64,
+    pub bot: String,
+    pub via: String,
+    pub actor: Option<String>,
+    pub from_bot: Option<String>,
+    pub text: String,
+    pub mode: String,
+    pub queued_at: String,
+    /// 1 is next. Null if it left the queue while the answer was made.
+    pub position: Option<i64>,
+    /// What the bot was, and what it waited for.
+    pub reason: Option<StatusReason>,
+    pub waiting_for: Option<String>,
 }
 
 /// What `GET /v1/logs` takes (@ref SERVER-6).
@@ -637,6 +670,45 @@ pub struct LogPage {
     pub has_more: bool,
     /// What to pass as `after` for what comes after the last entry.
     pub next: String,
+    /// The waiting messages that the filters match, the oldest first, at most
+    /// `limit`. `state=queued` gives these alone.
+    #[serde(default)]
+    pub queued: Vec<QueuedEntry>,
+}
+
+/// `GET /v1/bots/{name}/queue`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Queue {
+    pub bot: String,
+    /// The one being typed first, then the waiting ones, the next one first.
+    pub messages: Vec<QueueMessage>,
+    /// What the bot is, and so what the messages wait for.
+    pub reason: StatusReason,
+    pub waiting_for: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct QueueMessage {
+    pub id: i64,
+    pub text: String,
+    pub via: String,
+    pub actor: Option<String>,
+    pub from_bot: Option<String>,
+    pub mode: String,
+    /// `waiting` or `sending`.
+    pub state: String,
+    pub queued_at: String,
+    /// 1 is next; null for the one being typed.
+    pub position: Option<i64>,
+}
+
+/// The body of a move.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QueueMove {
+    /// The waiting message it is to go before; null for the end.
+    #[serde(default)]
+    pub before: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -838,6 +910,8 @@ pub struct Screen {
 pub enum EventChannel {
     Terminal,
     Transcript,
+    /// The queue of the bot changed.
+    Queue,
 }
 
 /// One message of `GET /v1/bots/{name}/events`.

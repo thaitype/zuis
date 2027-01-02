@@ -51,6 +51,12 @@ pub struct Queued {
     pub id: i64,
     pub text: String,
     pub from_bot: Option<String>,
+    /// The way the sender came in by, and who it is (@ref SERVER-6).
+    pub via: String,
+    pub actor: Option<String>,
+    pub mode: Mode,
+    /// UTC, RFC 3339 with nine decimals, as in the send log.
+    pub queued_at: String,
     /// Whether it is being typed.
     pub sending: bool,
 }
@@ -96,6 +102,8 @@ pub trait SendQueue: Send + Sync {
     async fn add(&self, message: &NewMessage) -> Result<Added, CoreError>;
     /// The one being typed first, then the waiting ones, the next one first.
     async fn list(&self, bot: &BotName) -> Result<Vec<Queued>, CoreError>;
+    /// The ids of `list` and whether each is being typed, without the texts.
+    async fn places(&self, bot: &BotName) -> Result<Vec<(i64, bool)>, CoreError>;
     /// The bots that have a message in the queue.
     async fn bots(&self) -> Result<Vec<BotName>, CoreError>;
     /// The head becomes `sending` and is returned. `None` when nothing waits or
@@ -105,6 +113,16 @@ pub trait SendQueue: Send + Sync {
     async fn put_back(&self, id: i64) -> Result<(), CoreError>;
     /// A message that was being typed leaves with its outcome.
     async fn finish(&self, id: i64, outcome: Outcome) -> Result<(), CoreError>;
+    /// Cancels one waiting message, as deleted. `false` if it does not wait.
+    async fn delete(&self, bot: &BotName, id: i64) -> Result<bool, CoreError>;
+    /// Puts a waiting message before another, or at the end. `false` if either
+    /// of them does not wait.
+    async fn move_before(
+        &self,
+        bot: &BotName,
+        id: i64,
+        before: Option<i64>,
+    ) -> Result<bool, CoreError>;
     /// Cancels every waiting message of a bot and returns how many.
     async fn cancel_all(&self, bot: &BotName, reason: CancelReason) -> Result<usize, CoreError>;
     /// For a start of the process: what was being typed is uncertain.

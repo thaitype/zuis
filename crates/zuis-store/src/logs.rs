@@ -4,6 +4,7 @@
 //! said here.
 
 use crate::db::{Db, DbError, Row, Stmt, Value};
+use crate::queue::{COLUMNS, Queued, queued};
 
 /// What every new row is given.
 const WRITTEN: &str = "ts, via, actor, from_bot, bot, text, state, error";
@@ -183,6 +184,59 @@ fn senders_clause(senders: &[Sender]) -> Option<String> {
     Some(format!("({})", parts.join(" OR ")))
 }
 
+/// The conditions of a query on the columns that the send log and the queue
+/// share. `time` is the column that `since` and `until` are about.
+fn filters(query: &LogQuery, time: &str) -> (Vec<String>, Vec<Value>) {
+    let mut clauses: Vec<String> = Vec::new();
+    let mut args: Vec<Value> = Vec::new();
+    let mut eq = |column: &str, value: &Option<String>| {
+        if let Some(value) = value {
+            clauses.push(format!("{column} = ?"));
+            args.push(value.as_str().into());
+        }
+    };
+    eq("bot", &query.bot);
+    eq("from_bot", &query.from_bot);
+    if let Some(clause) = senders_clause(&query.senders) {
+        clauses.push(clause);
+    }
+    if let Some(q) = &query.q {
+        clauses.push("instr(lower(text), lower(?)) > 0".into());
+        args.push(q.as_str().into());
+    }
+    if let Some(since) = &query.since {
+        clauses.push(format!("{time} >= ?"));
+        args.push(since.as_str().into());
+    }
+    if let Some(until) = &query.until {
+        clauses.push(format!("{time} < ?"));
+        args.push(until.as_str().into());
+    }
+    (clauses, args)
+}
+
+/// The waiting messages that the filters of `query` match, the oldest first, at
+/// most its limit. Where the page of the log is read from does not apply to
+/// them, and a state other than `queued` matches none.
+pub async fn waiting(db: &dyn Db, query: &LogQuery) -> Result<Vec<Queued>, DbError> {
+    if query
+        .state
+        .as_deref()
+        .is_some_and(|state| state != "queued")
+    {
+        return Ok(Vec::new());
+    }
+    let (mut clauses, args) = filters(query, "queued_at");
+    clauses.push("state = 'waiting'".into());
+    let mut stmt = Stmt::new(format!(
+        "SELECT {COLUMNS} FROM send_queue WHERE {} ORDER BY id LIMIT ?",
+        clauses.join(" AND ")
+    ));
+    stmt.args = args;
+    let rows = db.query(stmt.bind(i64::from(query.limit))).await?;
+    rows.iter().map(queued).collect()
+}
+
 /// One page. The filters are joined with AND. `q` matches ASCII letters in
 /// either case (`lower` and `instr` of SQLite fold ASCII only).
 pub async fn page(db: &dyn Db, query: &LogQuery) -> Result<LogPage, DbError> {
@@ -194,31 +248,10 @@ pub async fn page(db: &dyn Db, query: &LogQuery) -> Result<LogPage, DbError> {
         .first()
         .map_or(Ok(0), |r| r.int("id"))?;
 
-    let mut clauses: Vec<String> = Vec::new();
-    let mut args: Vec<crate::db::Value> = Vec::new();
-    let mut eq = |column: &str, value: &Option<String>| {
-        if let Some(value) = value {
-            clauses.push(format!("{column} = ?"));
-            args.push(value.as_str().into());
-        }
-    };
-    eq("bot", &query.bot);
-    eq("from_bot", &query.from_bot);
-    eq("state", &query.state);
-    if let Some(clause) = senders_clause(&query.senders) {
-        clauses.push(clause);
-    }
-    if let Some(q) = &query.q {
-        clauses.push("instr(lower(text), lower(?)) > 0".into());
-        args.push(q.as_str().into());
-    }
-    if let Some(since) = &query.since {
-        clauses.push("ts >= ?".into());
-        args.push(since.as_str().into());
-    }
-    if let Some(until) = &query.until {
-        clauses.push("ts < ?".into());
-        args.push(until.as_str().into());
+    let (mut clauses, mut args) = filters(query, "ts");
+    if let Some(state) = &query.state {
+        clauses.push("state = ?".into());
+        args.push(state.as_str().into());
     }
     let (order, ascending) = match query.direction {
         Direction::After(id) => {

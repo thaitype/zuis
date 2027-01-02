@@ -173,6 +173,7 @@ async fn t2_every_error_code_the_skill_names_is_one_zuis_can_give() {
         "profile_not_for_runtime",
         "runtime_unavailable",
         "runtime_gone",
+        "queue_item_gone",
         "engine_failed",
     ]
     .into_iter()

@@ -360,6 +360,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/bots/{name}/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["queue"];
+        put?: never;
+        post?: never;
+        delete: operations["clear_queue"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bots/{name}/queue/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_queued"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bots/{name}/queue/{id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["move_queued"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bots/{name}/resize": {
         parameters: {
             query?: never;
@@ -714,6 +762,8 @@ export interface components {
              *     `null` when it keeps nothing.
              */
             volume: string | null;
+            /** @description How many messages wait in the queue. */
+            waiting?: number;
             /**
              * @description What a bot that is `blocked` or `unknown` waits for: `trust`, `sign_in`,
              *     `permission`, `picker`, `draft` or `other`. `null` for any other bot.
@@ -806,7 +856,7 @@ export interface components {
          * @description What changed for the bot whose events are being listened to.
          * @enum {string}
          */
-        EventChannel: "terminal" | "transcript";
+        EventChannel: "terminal" | "transcript" | "queue";
         /** @description What `GET /v1/health/engines` says: the version and each engine. */
         Health: {
             engines: components["schemas"]["EngineHealth"][];
@@ -834,12 +884,27 @@ export interface components {
         LogEntry: {
             actor?: string | null;
             bot: string;
-            /** @description The error code of a failed message. */
+            /**
+             * @description The error code of a failed message, or why one was cancelled:
+             *     `deleted`, `bot_stopped` or `bot_removed`.
+             */
             error?: string | null;
             from_bot?: string | null;
             /** Format: int64 */
             id: number;
-            /** @description `delivered`, `uncertain` or `failed`. */
+            /**
+             * @description How it was sent: `queue`, `steer` or `now`. Null for a row of an older
+             *     zuisd.
+             */
+            mode?: string | null;
+            /**
+             * Format: int64
+             * @description Its id in the queue and when it was queued; null for a message that was
+             *     typed at once.
+             */
+            queue_id?: number | null;
+            queued_at?: string | null;
+            /** @description `delivered`, `uncertain`, `failed` or `cancelled`. */
             state: string;
             /** @description The text after cleaning, without the sender tag. */
             text: string;
@@ -858,6 +923,11 @@ export interface components {
             has_more: boolean;
             /** @description What to pass as `after` for what comes after the last entry. */
             next: string;
+            /**
+             * @description The waiting messages that the filters match, the oldest first, at most
+             *     `limit`. `state=queued` gives these alone.
+             */
+            queued?: components["schemas"]["QueuedEntry"][];
         };
         /** @description `POST /v1/auth/login`. */
         LoginRequest: {
@@ -898,6 +968,62 @@ export interface components {
          * @enum {string}
          */
         ProfileSource: "builtin" | "config" | "stored";
+        /** @description `GET /v1/bots/{name}/queue`. */
+        Queue: {
+            bot: string;
+            /** @description The one being typed first, then the waiting ones, the next one first. */
+            messages: components["schemas"]["QueueMessage"][];
+            /** @description What the bot is, and so what the messages wait for. */
+            reason: components["schemas"]["StatusReason"];
+            waiting_for?: string | null;
+        };
+        QueueMessage: {
+            actor?: string | null;
+            from_bot?: string | null;
+            /** Format: int64 */
+            id: number;
+            mode: string;
+            /**
+             * Format: int64
+             * @description 1 is next; null for the one being typed.
+             */
+            position?: number | null;
+            queued_at: string;
+            /** @description `waiting` or `sending`. */
+            state: string;
+            text: string;
+            via: string;
+        };
+        /** @description The body of a move. */
+        QueueMove: {
+            /**
+             * Format: int64
+             * @description The waiting message it is to go before; null for the end.
+             */
+            before?: number | null;
+        };
+        /** @description A message that waits in the queue of its bot. */
+        QueuedEntry: {
+            actor?: string | null;
+            bot: string;
+            from_bot?: string | null;
+            mode: string;
+            /**
+             * Format: int64
+             * @description 1 is next. Null if it left the queue while the answer was made.
+             */
+            position?: number | null;
+            /**
+             * Format: int64
+             * @description The row that tells its fate has the same one.
+             */
+            queue_id: number;
+            queued_at: string;
+            reason?: null | components["schemas"]["StatusReason"];
+            text: string;
+            via: string;
+            waiting_for?: string | null;
+        };
         ReplaceTeam: {
             id: string;
             members: string[];
@@ -1924,6 +2050,124 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SendResult"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    queue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Queue"];
+                };
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    clear_queue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_queued: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    move_queued: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueueMove"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Queue"];
                 };
             };
             default: {

@@ -63,6 +63,8 @@ pub struct Script {
     pub submit_delay: Duration,
     /// How long a read of the screen takes.
     pub peek_delay: Duration,
+    /// How long it takes to find a bot's pane.
+    pub find_delay: Duration,
     pub slow_label: Option<String>,
     /// What `find` answers once text was submitted.
     pub after_submit: Option<Vec<Found>>,
@@ -128,6 +130,8 @@ impl TerminalEngine for FakeEngine {
     }
 
     async fn find(&self, label: &BotLabel) -> Result<Vec<Found>, EngineError> {
+        let delay = self.script().find_delay;
+        tokio::time::sleep(delay).await;
         let mut script = self.script();
         script.calls.push("find".into());
         if script.gone {

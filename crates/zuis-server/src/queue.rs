@@ -61,6 +61,11 @@ impl SendQueue for Queue {
         Ok(rows.map_err(failed)?.into_iter().map(queued).collect())
     }
 
+    async fn places(&self, bot: &BotName) -> Result<Vec<(i64, bool)>, CoreError> {
+        let places = store::places(&*self.db, bot.as_str()).await;
+        places.map_err(failed)
+    }
+
     async fn bots(&self) -> Result<Vec<BotName>, CoreError> {
         let counts: BTreeMap<String, i64> =
             store::waiting_counts(&*self.db).await.map_err(failed)?;
@@ -88,6 +93,22 @@ impl SendQueue for Queue {
         Ok(())
     }
 
+    async fn delete(&self, bot: &BotName, id: i64) -> Result<bool, CoreError> {
+        let reason = store::Reason::Deleted;
+        let done = store::cancel(&*self.db, bot.as_str(), id, reason, &now()).await;
+        done.map_err(failed)
+    }
+
+    async fn move_before(
+        &self,
+        bot: &BotName,
+        id: i64,
+        before: Option<i64>,
+    ) -> Result<bool, CoreError> {
+        let done = store::move_message(&*self.db, bot.as_str(), id, before).await;
+        done.map_err(failed)
+    }
+
     async fn cancel_all(&self, bot: &BotName, reason: CancelReason) -> Result<usize, CoreError> {
         let reason = match reason {
             CancelReason::Deleted => store::Reason::Deleted,
@@ -108,6 +129,14 @@ fn queued(row: store::Queued) -> Queued {
         id: row.id,
         text: row.text,
         from_bot: row.from_bot,
+        via: row.via,
+        actor: row.actor,
+        mode: match row.mode {
+            store::Mode::Queue => zuis_core::Mode::Queue,
+            store::Mode::Steer => zuis_core::Mode::Steer,
+            store::Mode::Now => zuis_core::Mode::Now,
+        },
+        queued_at: row.queued_at,
         sending: row.state == store::State::Sending,
     }
 }

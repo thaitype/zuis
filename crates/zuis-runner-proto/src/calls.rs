@@ -242,6 +242,9 @@ pub struct StatusRes {
 pub struct SendReq {
     pub to: String,
     pub text: String,
+    /// As on the API; the receiver's default when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 /// The node's answer, as it is, for the runner to hand to `zuis`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

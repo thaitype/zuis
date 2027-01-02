@@ -131,6 +131,10 @@ impl Core {
             }
             Command::StopBot { bot } => self.stop(bot).await,
             Command::RemoveBot { bot, force } => self.remove(bot, force).await,
+            Command::ListQueue { bot } => self.list_queue(bot).await,
+            Command::StampQueue { bot } => self.stamp_queue(bot).await,
+            Command::DeleteQueued { bot, id } => self.delete_queued(bot, id).await,
+            Command::MoveQueued { bot, id, before } => self.move_queued(bot, id, before).await,
             Command::SendMessage {
                 bot,
                 text,
@@ -314,6 +318,7 @@ impl Core {
         };
         // `None` sorts below every time.
         let last_active_at = binding.last_active_at.max(written);
+        let waiting = self.waiting_count(&binding.bot).await?;
         Ok(BotView {
             runtime: self.facts(&binding.runtime),
             volume: self.kept_name(&binding),
@@ -322,6 +327,7 @@ impl Core {
             reason: seen.reason,
             waiting_for: seen.waiting_for,
             last_active_at,
+            waiting,
             cancelled: 0,
         })
     }
@@ -566,6 +572,7 @@ impl Core {
                 self.registry.save(&binding)?;
                 let Some(text) = message else {
                     let last_active_at = binding.last_active_at;
+                    let waiting = self.waiting_after_start(&binding.bot).await;
                     return Ok(CommandOutput::Bot(BotView {
                         runtime: self.facts(&binding.runtime),
                         volume: self.kept_name(&binding),
@@ -574,6 +581,7 @@ impl Core {
                         reason: seen.reason,
                         waiting_for: seen.waiting_for,
                         last_active_at,
+                        waiting,
                         cancelled: 0,
                     }));
                 };
@@ -584,6 +592,7 @@ impl Core {
                     binding.last_active_at = Some(sent.at);
                 }
                 let last_active_at = binding.last_active_at;
+                let waiting = self.waiting_after_start(&binding.bot).await;
                 let bot = BotView {
                     runtime: self.facts(&binding.runtime),
                     volume: self.kept_name(&binding),
@@ -592,6 +601,7 @@ impl Core {
                     reason: seen.reason,
                     waiting_for: seen.waiting_for,
                     last_active_at,
+                    waiting,
                     cancelled: 0,
                 };
                 Ok(CommandOutput::StartedWithMessage { bot, message })

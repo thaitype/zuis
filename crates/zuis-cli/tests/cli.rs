@@ -32,15 +32,20 @@ struct Server {
 }
 
 async fn serve() -> Server {
-    serve_with(false).await
+    serve_with(false, false).await
+}
+
+/// With the queue of `zuisd`, where a message to a busy bot waits.
+async fn serve_queued() -> Server {
+    serve_with(false, true).await
 }
 
 /// With auth on, as `zuisd` starts it: the client `local` and its file.
 async fn serve_auth() -> Server {
-    serve_with(true).await
+    serve_with(true, false).await
 }
 
-async fn serve_with(auth_on: bool) -> Server {
+async fn serve_with(auth_on: bool, queue: bool) -> Server {
     let dir = tempfile::tempdir().expect("dir");
     let engine = Arc::new(FakeEngine::default());
     let kinds = KindTable::new(vec![Arc::new(ClaudeCode::new())]);
@@ -71,10 +76,15 @@ async fn serve_with(auth_on: bool) -> Server {
     let core = Core::new(
         registry.clone(),
         runtimes.clone(),
-        registry,
+        registry.clone(),
         vec![Arc::new(TerminalAgent::new(runtimes, kinds))],
     )
     .with_send_log(logs.clone());
+    let core = if queue {
+        core.with_queue(Arc::new(zuis_server::queue::Queue::new(registry.db())))
+    } else {
+        core
+    };
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let address = listener.local_addr().expect("address");
     let hosts = HostRule::any();
@@ -2021,4 +2031,117 @@ async fn t45_rm_of_a_bot_that_left_a_volume_names_it_and_a_plain_rm_says_nothing
     assert_eq!(ran.out, "removed a; its home is kept\n");
     let ran = zuis(&url, &["--json", "rm", "a"], "").await;
     assert_eq!((ran.code, ran.out.as_str()), (0, ""), "{}", ran.err);
+}
+
+/// The first column of `zuis queue`, under its two heading lines.
+fn ids(table: &str) -> Vec<&str> {
+    let rows = table.lines().skip(2);
+    rows.filter_map(|line| line.split_whitespace().next())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_queue_of_a_bot_through_the_cli() {
+    let s = serve_queued().await;
+    s.ok(&["create", "a", "--profile", "claude"]).await;
+    s.engine.play([vec![], vec![agent(StateHint::Idle)]]);
+    s.ok(&["start", "a"]).await;
+    s.engine.set(vec![agent(StateHint::Working)]);
+    for text in ["one", "two", "three"] {
+        let sent = s.ok(&["send", "a", text]).await;
+        assert!(sent.starts_with("queued ("), "{sent}");
+        assert!(sent.contains("waiting") || sent.contains("place"), "{sent}");
+    }
+
+    let list = s.ok(&["queue", "a"]).await;
+    assert!(list.starts_with("a: working\n"), "{list}");
+    assert_eq!(ids(&list), ["1", "2", "3"]);
+    let moved = s.ok(&["queue", "move", "a", "3", "--before", "1"]).await;
+    assert_eq!(ids(&moved), ["3", "1", "2"]);
+    let moved = s.ok(&["queue", "move", "a", "3"]).await;
+    assert_eq!(ids(&moved), ["1", "2", "3"]);
+
+    let logs = s.ok(&["logs"]).await;
+    let last = logs.lines().last().expect("a line");
+    assert!(last.starts_with("- "), "{logs}");
+    assert!(
+        last.contains(" queued ") && last.ends_with("three"),
+        "{logs}"
+    );
+    let lines = s.ok(&["logs", "--json"]).await;
+    let line: Value = serde_json::from_str(lines.lines().next().expect("a line")).expect("json");
+    assert_eq!(line["state"], "queued");
+    assert_eq!(line["id"], Value::Null);
+    assert_eq!(line["queue_id"], 1);
+
+    assert_eq!(s.ok(&["queue", "rm", "a", "2"]).await, "");
+    let gone = s.run(&["queue", "rm", "a", "2"]).await;
+    assert_eq!(gone.code, 1);
+    assert!(gone.err.contains("queue_item_gone"), "{}", gone.err);
+    assert!(gone.err.contains("hint: zuis queue a"), "{}", gone.err);
+    assert_eq!(s.run(&["queue", "rm", "a"]).await.code, 2);
+    assert_eq!(s.ok(&["queue", "rm", "a", "--all"]).await, "");
+    assert_eq!(s.ok(&["queue", "a"]).await, "a: working\nnothing waits\n");
+}
+
+#[tokio::test]
+async fn follow_prints_a_waiting_message_once_and_then_what_became_of_it() {
+    let waiting = json!({
+        "queue_id": 7, "bot": "a", "via": "none", "actor": null, "from_bot": null,
+        "text": "later", "mode": "queue", "queued_at": "2026-12-25T10:00:00.000000000Z",
+        "position": 1, "reason": "working", "waiting_for": null
+    });
+    let (url, _) = stub(move |line| {
+        let after = query_of(line).get("after").cloned();
+        let (entries, queued, next) = match after.as_deref() {
+            // Waits for two polls, then it has its row.
+            None => (vec![], vec![waiting.clone()], 0),
+            Some("0") => {
+                let mut row = entry(1, None, "none", None, "later");
+                row["queue_id"] = json!(7);
+                (vec![row], vec![], 1)
+            }
+            Some(_) => (vec![], vec![waiting.clone()], 1),
+        };
+        let mut body: Value =
+            serde_json::from_str(&page("e1", &entries, false, next)).expect("page");
+        body["queued"] = json!(queued);
+        Some(body.to_string())
+    })
+    .await;
+    let child = common::spawn(&url, &["--json", "logs", "--follow"], &[]);
+    let (lines, _) = tokio::task::spawn_blocking(move || follow_lines(child, 2))
+        .await
+        .expect("join");
+    let told: Vec<(Value, Value)> = lines
+        .iter()
+        .map(|line| {
+            let line: Value = serde_json::from_str(line).expect("json");
+            (line["state"].clone(), line["queue_id"].clone())
+        })
+        .collect();
+    let both = [("queued", 7), ("delivered", 7)];
+    assert_eq!(told, both.map(|(s, i)| (json!(s), json!(i))), "{lines:?}");
+}
+
+#[tokio::test]
+async fn an_older_zuisd_is_named_as_the_reason_there_is_no_queue() {
+    let (url, _) = stub(|_| {
+        let body = r#"{"error":{"code":"not_found","message":"no such route","retry_safe":false}}"#;
+        Some(format!("!404 {body}"))
+    })
+    .await;
+    for args in [
+        &["queue", "a"][..],
+        &["queue", "rm", "a", "1"],
+        &["queue", "move", "a", "1"],
+    ] {
+        let ran = zuis(&url, args, "").await;
+        assert_eq!(ran.code, 1, "{args:?}: {}", ran.err);
+        assert!(
+            ran.err.contains("zuisd 0.8 or newer"),
+            "{args:?}: {}",
+            ran.err
+        );
+    }
 }

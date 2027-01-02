@@ -273,6 +273,7 @@ fn every_kind_has_a_request_and_a_good_answer_that_round_trip() {
     let send = SendReq {
         to: "bot-b".into(),
         text: "hello".into(),
+        mode: None,
     };
     round::<BotSend>(&send);
     answered::<BotSend>(

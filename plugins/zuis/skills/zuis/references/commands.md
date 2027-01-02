@@ -17,7 +17,8 @@ reached; 4 a message or keys may or may not have arrived. A refusal prints
 | --- | --- |
 | `zuis ls [--search TEXT]` | lists the bots: name, status, reason, profile, kind, runtime, sandbox, user (`1000 (you)` for the OS user of `zuisd`, another uid as a number, `-` when none), home |
 | `zuis peek NAME [-n LINES]` | prints the screen of a bot, 80 lines unless `-n` says otherwise |
-| `zuis logs [--bot NAME] [--from-bot NAME] [--sender KINDS] [-n ROWS] [--follow]` | prints the send log, the newest last: 50 rows unless `-n` (1 to 1000) says otherwise; `--sender` takes `person`, `program` and `bot`, joined by commas; `--follow` keeps printing new rows until stopped |
+| `zuis logs [--bot NAME] [--from-bot NAME] [--sender KINDS] [-n ROWS] [--follow]` | prints the send log, the newest last: 50 rows unless `-n` (1 to 1000) says otherwise; `--sender` takes `person`, `program` and `bot`, joined by commas; `--follow` keeps printing new rows until stopped; messages that still wait come after the rows, as `queued` with `-` as ID |
+| `zuis queue NAME` | lists the messages that wait for a bot, the next one first, and what the bot waits for |
 | `zuis profiles` | lists the profiles a bot can be made from |
 | `zuis guide [TOPIC]` | prints a short text built into `zuis` (`messages`, `bots`, `logs`); it asks nobody and needs no token |
 
@@ -25,7 +26,9 @@ reached; 4 a message or keys may or may not have arrived. A refusal prints
 
 | Command | Does |
 | --- | --- |
-| `zuis send NAME TEXT` | types TEXT into the bot and submits it; `-` as TEXT reads standard input, up to 5 MiB; the text itself is limited to 32 KiB |
+| `zuis send NAME TEXT` | types TEXT into the bot and submits it; `-` as TEXT reads standard input, up to 5 MiB; the text itself is limited to 32 KiB; to a busy bot it says `queued` and the message waits |
+| `zuis queue rm NAME ID` or `zuis queue rm NAME --all` | deletes a waiting message, or every one; the one being typed stays |
+| `zuis queue move NAME ID [--before OTHER]` | puts a waiting message before another, or at the end |
 | `zuis keys NAME KEY… [--epoch N]` | presses keys in order; without `--epoch` it reads the current one first |
 
 The names of keys: `Enter`, `Escape`, `Tab`, `BackTab`, `Up`, `Down`, `Left`, `Right`, `Backspace`,
@@ -70,7 +73,7 @@ These are for the person who runs `zuisd`. See [auth.md](auth.md).
 | `bot_not_started`, `no_session` | `zuis start NAME` |
 | `bot_not_running`, `bot_missing` | `zuis start NAME --continue` |
 | `bot_blocked`, `bot_not_ready`, `start_timeout` | `zuis peek NAME` |
-| `bot_working` | wait, then try again |
+| `queue_item_gone` | `zuis queue NAME`: the message is being typed, or has left the queue |
 | `runtime_unavailable` (503) | the runtime of the bot cannot be used now (Docker is not set up or not running); the message says why: tell the person |
 | `profile_not_for_runtime` (422) | the profile of a Docker bot sets a variable such as `CLAUDE_CONFIG_DIR` to a path on the machine of `zuisd`; the message names both; the person changes the profile (a path relative to the bot's home is right) |
 | `runtime_gone` (409) | the container or the volume of a Docker bot was removed outside zuis; `zuis rm NAME` clears it; tell the person |

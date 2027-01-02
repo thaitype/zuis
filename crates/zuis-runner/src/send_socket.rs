@@ -70,11 +70,22 @@ async fn handle(
             );
         }
     };
-    // Only the text is taken. A `from_bot` in the request is not the bot's to
-    // name: the node sets it from the connection.
-    let text = match serde_json::from_slice::<Value>(&body) {
+    // The text and the mode are taken. A `from_bot` in the request is not the
+    // bot's to name: the node sets it from the connection.
+    let (text, mode) = match serde_json::from_slice::<Value>(&body) {
         Ok(Value::Object(object)) => match object.get("text") {
-            Some(Value::String(text)) => text.clone(),
+            Some(Value::String(text)) => match object.get("mode") {
+                None | Some(Value::Null) => (text.clone(), None),
+                Some(Value::String(mode)) => (text.clone(), Some(mode.clone())),
+                Some(_) => {
+                    return reply(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_request",
+                        "mode is queue, steer or now",
+                        false,
+                    );
+                }
+            },
             _ => {
                 return reply(
                     StatusCode::BAD_REQUEST,
@@ -93,7 +104,7 @@ async fn handle(
             );
         }
     };
-    match outbox.send(&bot, SendReq { to, text }, wait).await {
+    match outbox.send(&bot, SendReq { to, text, mode }, wait).await {
         Ok(answer) => {
             let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY);
             json_reply(status, &answer.body)

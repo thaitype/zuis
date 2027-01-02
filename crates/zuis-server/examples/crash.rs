@@ -108,6 +108,10 @@ impl SendQueue for Queue {
         self.0.list(bot).await
     }
 
+    async fn places(&self, bot: &BotName) -> Result<Vec<(i64, bool)>, CoreError> {
+        self.0.places(bot).await
+    }
+
     async fn bots(&self) -> Result<Vec<BotName>, CoreError> {
         self.0.bots().await
     }
@@ -131,6 +135,19 @@ impl SendQueue for Queue {
         let finished = self.0.finish(id, outcome).await;
         die_at("finished");
         finished
+    }
+
+    async fn delete(&self, bot: &BotName, id: i64) -> Result<bool, CoreError> {
+        self.0.delete(bot, id).await
+    }
+
+    async fn move_before(
+        &self,
+        bot: &BotName,
+        id: i64,
+        before: Option<i64>,
+    ) -> Result<bool, CoreError> {
+        self.0.move_before(bot, id, before).await
     }
 
     async fn cancel_all(&self, bot: &BotName, reason: CancelReason) -> Result<usize, CoreError> {

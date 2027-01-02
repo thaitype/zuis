@@ -44,6 +44,17 @@ async fn serve() -> Server {
     serve_ui(None).await
 }
 
+thread_local! {
+    /// Whether the next server of this test has a queue. The other tests send
+    /// one message after another and expect each to be typed at once.
+    static QUEUE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+async fn serve_queued() -> Server {
+    QUEUE.set(true);
+    serve().await
+}
+
 /// `files` are written to a directory that the UI is then served from.
 async fn serve_ui(files: Option<&[(&str, &str)]>) -> Server {
     let dir = tempfile::tempdir().expect("dir");
@@ -139,7 +150,12 @@ async fn serve_full(
         )],
     )
     .with_send_log(logs.clone())
-    .with_settings(registry);
+    .with_settings(registry.clone());
+    let core = if QUEUE.get() {
+        core.with_queue(Arc::new(zuis_server::queue::Queue::new(registry.db())))
+    } else {
+        core
+    };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -157,6 +173,8 @@ async fn serve_full(
         app = app.with_ui(Ui::Dir(ui));
     }
     let app = Arc::new(app);
+    // As zuisd does: without it no worker looks at a queue.
+    app.start_queue().await.expect("queue");
     let routes = router(Arc::clone(&app));
     tokio::spawn(async move { axum::serve(listener, routes).await });
     let url = format!("http://{address}");
@@ -373,6 +391,7 @@ async fn a_send_of_a_runner_to_a_name_that_is_not_one_is_refused() {
         let request = SendReq {
             to: to.into(),
             text: "hello".into(),
+            mode: None,
         };
         RunnerSends::send(&*s.app, &from, request)
     };
@@ -1492,6 +1511,10 @@ async fn t30_every_route_needs_a_credential_except_the_public_ones() {
         (Method::POST, "/v1/bots/a/messages"),
         (Method::POST, "/v1/bots/a/keys"),
         (Method::POST, "/v1/bots/a/interrupt"),
+        (Method::GET, "/v1/bots/a/queue"),
+        (Method::DELETE, "/v1/bots/a/queue"),
+        (Method::DELETE, "/v1/bots/a/queue/1"),
+        (Method::POST, "/v1/bots/a/queue/1/move"),
         (Method::POST, "/v1/bots/a/resize"),
         (Method::GET, "/v1/bots/a/events"),
         (Method::GET, "/v1/bots/a/screen"),
@@ -3374,13 +3397,13 @@ async fn a_row_of_a_state_this_zuisd_does_not_know_is_skipped_and_said_once() {
     .expect("rows");
     s.say("a", "two", None).await;
     let page = s.logs("").await;
-    assert_eq!(texts(&page), ["one", "q", "c", "two"]);
+    assert_eq!(texts(&page), ["one", "c", "two"]);
     // The skipped rows are passed: the cursor is at the end.
     assert_eq!(page["next"], "6");
     s.logs("").await;
     s.logs("sender=program").await;
     let said = s.said.lock().expect("said").clone();
-    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said.len(), 2, "once for each state: {said:?}");
     assert!(said[0].contains("sleeping"), "{said:?}");
     // A reader at the end of a page of unknown rows only still moves on.
     let page = s.logs("after=1&limit=1").await;
@@ -3501,4 +3524,228 @@ async fn sends_from_many_bots_at_once_are_readable_in_the_order_of_their_ids() {
             (0..10).map(|i| format!("{bot}{i}")).collect::<Vec<_>>()
         );
     }
+}
+
+impl Server {
+    /// `a` is started and busy, so what is sent to it waits.
+    async fn busy(&self) {
+        self.ready("a").await;
+        self.engine.set(vec![agent(StateHint::Working)]);
+    }
+
+    /// A page of the log in which each waiting message says what it waits for.
+    async fn seen(&self) -> Value {
+        let seen = async {
+            loop {
+                let page = self.logs("").await;
+                let queued = page["queued"].as_array().expect("queued");
+                if queued.iter().all(|m| !m["reason"].is_null()) {
+                    break page;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let seen = tokio::time::timeout(Duration::from_secs(10), seen);
+        seen.await.expect("no look")
+    }
+
+    async fn queue(&self) -> Value {
+        let (status, body) = self.get("/v1/bots/a/queue").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+
+    /// The text and place of each message, in order.
+    async fn places(&self) -> Vec<(String, i64)> {
+        self.queue().await["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .map(|m| {
+                let text = m["text"].as_str().expect("text").to_owned();
+                (text, m["position"].as_i64().expect("place"))
+            })
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn the_queue_is_listed_moved_and_deleted() {
+    let s = serve_queued().await;
+    s.busy().await;
+    let mut ids = Vec::new();
+    for (text, from) in [("one", None), ("two", Some("b")), ("three", None)] {
+        let (status, body) = s.say("a", text, from).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["outcome"], "queued");
+        ids.push(body["queue_id"].as_i64().expect("queue id"));
+    }
+    let queue = s.queue().await;
+    assert_eq!(queue["bot"], "a");
+    assert_eq!(queue["reason"], "working");
+    assert_eq!(queue["messages"][1]["from_bot"], "b");
+    assert_eq!(queue["messages"][1]["mode"], "queue");
+    assert_eq!(queue["messages"][1]["state"], "waiting");
+    let bot = s.client.bot("a").await.expect("bot");
+    assert_eq!(bot.waiting, 3);
+    let listed = s.client.bots(None, None, None).await.expect("list");
+    assert_eq!(listed.items[0].waiting, 3);
+
+    // Waiting messages are in the log, without a row. What they wait for is
+    // there from the worker's first look on.
+    let page = s.seen().await;
+    assert_eq!(page["entries"], json!([]));
+    let queued = page["queued"].as_array().expect("queued");
+    assert_eq!(queued.len(), 3);
+    assert_eq!(queued[2]["queue_id"], ids[2]);
+    assert_eq!(queued[2]["position"], 3);
+    assert_eq!(queued[2]["reason"], "working");
+    for (query, count) in [
+        ("state=queued", 3),
+        ("state=delivered", 0),
+        ("bot=a", 3),
+        ("bot=b", 0),
+        ("from_bot=b", 1),
+        ("sender=bot", 1),
+        ("q=TW", 1),
+        ("limit=2", 2),
+        ("since=2000-01-01T00:00:00Z", 3),
+        ("until=2000-01-01T00:00:00Z", 0),
+    ] {
+        let page = s.logs(query).await;
+        let queued = page["queued"].as_array().expect("queued");
+        assert_eq!(queued.len(), count, "{query}");
+    }
+
+    let moved = s.client.move_queued("a", ids[2], Some(ids[0]));
+    let moved = moved.await.expect("move");
+    assert_eq!(moved.messages[0].text, "three");
+    s.client.move_queued("a", ids[2], None).await.expect("move");
+    let places = [("one", 1), ("two", 2), ("three", 3)];
+    let places = places.map(|(t, p)| (t.to_owned(), p));
+    assert_eq!(s.places().await, places);
+
+    s.client.delete_queued("a", Some(ids[1])).await.expect("rm");
+    assert_eq!(s.places().await.len(), 2);
+    let gone = s.client.delete_queued("a", Some(ids[1])).await;
+    assert_eq!(api_error(gone), (409, "queue_item_gone".into()));
+    let gone = s.client.move_queued("a", ids[0], Some(ids[1])).await;
+    assert_eq!(api_error(gone), (409, "queue_item_gone".into()));
+    let none = s.client.queue("ghost").await;
+    assert_eq!(api_error(none), (404, "bot_not_found".into()));
+
+    s.client.delete_queued("a", None).await.expect("all");
+    assert_eq!(s.places().await, []);
+    let page = s.logs("").await;
+    assert_eq!(page["queued"], json!([]));
+    let rows = page["entries"].as_array().expect("rows");
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        assert_eq!(row["state"], "cancelled");
+        assert_eq!(row["error"], "deleted");
+        assert_eq!(row["mode"], "queue");
+        assert!(ids.contains(&row["queue_id"].as_i64().expect("queue id")));
+        assert!(row["queued_at"].is_string());
+    }
+    assert!(s.engine.script().submitted.is_empty());
+}
+
+#[tokio::test]
+async fn a_message_typed_at_once_says_its_mode_in_the_log() {
+    let s = serve_queued().await;
+    s.ready("a").await;
+    let (_, body) = s.say("a", "hello", None).await;
+    assert_eq!(body["outcome"], "delivered", "{body}");
+    let row = s.logs("").await["entries"][0].clone();
+    assert_eq!(row["mode"], "queue");
+    assert_eq!(row["queue_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn events_tell_of_a_changed_queue() {
+    let s = serve_queued().await;
+    s.busy().await;
+    let mut socket = listen(&s, "a", Some(&s.url)).await.expect("socket");
+    assert_eq!(heard(&mut socket).await, None);
+    let told = Some(r#"{"channel":"queue"}"#);
+    let (_, body) = s.say("a", "one", None).await;
+    assert_eq!(heard(&mut socket).await.as_deref(), told);
+    assert_eq!(heard(&mut socket).await, None, "told once");
+    let id = body["queue_id"].as_i64();
+    s.client.delete_queued("a", id).await.expect("rm");
+    assert_eq!(heard(&mut socket).await.as_deref(), told);
+}
+
+#[tokio::test]
+async fn a_send_of_a_runner_takes_the_mode_and_says_queued() {
+    let s = serve_queued().await;
+    for name in ["alice", "bob"] {
+        s.create(name).await;
+        s.start(name).await;
+    }
+    s.engine.set(vec![agent(StateHint::Working)]);
+    let from = BotName::new("alice").expect("name");
+    let send = |mode: Option<&str>| {
+        let request = SendReq {
+            to: "bob".into(),
+            text: "hello".into(),
+            mode: mode.map(str::to_owned),
+        };
+        RunnerSends::send(&*s.app, &from, request)
+    };
+    for mode in ["soon", "steer"] {
+        let answer = send(Some(mode)).await;
+        assert_eq!(answer.status, 400, "{mode}: {}", answer.body);
+    }
+    for mode in [None, Some("queue")] {
+        let answer = send(mode).await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        assert_eq!(answer.body["outcome"], "queued");
+    }
+}
+
+#[tokio::test]
+async fn the_log_answers_when_no_agent_does() {
+    let s = serve_queued().await;
+    for name in ["a", "b"] {
+        s.ready(name).await;
+    }
+    s.engine.set(vec![agent(StateHint::Working)]);
+    for name in ["a", "b"] {
+        let (_, body) = s.say(name, "later", None).await;
+        assert_eq!(body["outcome"], "queued", "{body}");
+    }
+    // Each worker has had its look.
+    let seen = s.seen().await;
+    assert_eq!(seen["queued"].as_array().expect("queued").len(), 2);
+
+    s.engine.script().find_delay = Duration::from_secs(3600);
+    let read = tokio::time::timeout(Duration::from_secs(2), s.logs(""));
+    let page = read.await.expect("the log waits for an agent");
+    let queued = page["queued"].as_array().expect("queued");
+    assert_eq!(queued.len(), 2);
+    for message in queued {
+        assert_eq!(message["reason"], "working");
+        assert_eq!(message["position"], 1);
+    }
+}
+
+#[tokio::test]
+async fn a_message_that_has_its_row_in_the_page_is_not_listed_as_waiting() {
+    let s = serve_queued().await;
+    s.busy().await;
+    let mut ids = Vec::new();
+    for text in ["one", "two"] {
+        let (_, body) = s.say("a", text, None).await;
+        ids.push(body["queue_id"].as_i64().expect("queue id"));
+    }
+    // As when it left the queue between the two reads.
+    let row = Stmt::new("INSERT INTO logs (ts, via, bot, text, state, queue_id) VALUES ('2026-12-25T10:00:00.000000000Z', 'none', 'a', 'one', 'delivered', ?)")
+        .bind(ids[0]);
+    s.db.batch(vec![row]).await.expect("row");
+    let page = s.logs("").await;
+    let queued = page["queued"].as_array().expect("queued");
+    assert_eq!(queued.len(), 1, "{page}");
+    assert_eq!(queued[0]["queue_id"], ids[1]);
+    assert_eq!(queued[0]["position"], 2);
 }
