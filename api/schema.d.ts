@@ -869,6 +869,13 @@ export interface components {
             engines: components["schemas"]["EngineHealth"][];
             version: string;
         };
+        Interrupt: {
+            /**
+             * @description The bot that asks: a bot name, which is not checked against the bots
+             *     there are. It is named in the audit log.
+             */
+            from_bot?: string | null;
+        };
         /**
          * @description One key by name, or a text.
          *
@@ -1987,7 +1994,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["Interrupt"];
+            };
+        };
         responses: {
             204: {
                 headers: {

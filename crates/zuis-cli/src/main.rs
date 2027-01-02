@@ -57,6 +57,9 @@ pub enum Action {
     },
     /// Stop the agent of a bot.
     Stop { name: String },
+    /// End the turn under way, with the key of the bot's agent. The agent
+    /// stays, and what waits for the bot is still typed.
+    Interrupt { name: String },
     /// Forget a bot. Its home is kept.
     Rm {
         name: String,

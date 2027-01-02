@@ -70,6 +70,14 @@ pub struct Script {
     pub after_submit: Option<Vec<Found>>,
     pub specs: Vec<SessionSpec>,
     pub submitted: Vec<String>,
+    /// Every key sent, and when.
+    pub pressed: Vec<(tokio::time::Instant, Input)>,
+    /// The screen and the answer of `find` that each next key brings.
+    pub after_keys: VecDeque<(String, Vec<Found>)>,
+    /// Which of the next reads of the screen fail, in order.
+    pub peek_fails: VecDeque<bool>,
+    /// `peek_fails` as the next key leaves it.
+    pub fails_after_key: Vec<bool>,
     pub running: usize,
     pub most_running: usize,
 }
@@ -189,9 +197,18 @@ impl TerminalEngine for FakeEngine {
         script.submit_error.clone().map_or(Ok(()), Err)
     }
 
-    async fn send_keys(&self, _session: &SessionRef, _keys: &[Input]) -> Result<(), EngineError> {
+    async fn send_keys(&self, _session: &SessionRef, keys: &[Input]) -> Result<(), EngineError> {
         let mut script = self.script();
         script.calls.push("keys".into());
+        let now = tokio::time::Instant::now();
+        script.pressed.extend(keys.iter().map(|k| (now, k.clone())));
+        if let Some((screen, found)) = script.after_keys.pop_front() {
+            script.screen = Some(screen);
+            script.finds = VecDeque::from([found]);
+        }
+        if !script.fails_after_key.is_empty() {
+            script.peek_fails = std::mem::take(&mut script.fails_after_key).into();
+        }
         script.keys_error.clone().map_or(Ok(()), Err)
     }
 
@@ -210,6 +227,9 @@ impl TerminalEngine for FakeEngine {
         tokio::time::sleep(delay).await;
         let mut script = self.script();
         script.calls.push("peek".into());
+        if script.peek_fails.pop_front() == Some(true) {
+            return Err(EngineError::Timeout);
+        }
         let next = script.screens.pop_front().or_else(|| script.screen.clone());
         Ok(ScreenText {
             text: next.unwrap_or_else(|| "screen".into()),

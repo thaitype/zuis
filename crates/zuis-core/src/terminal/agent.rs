@@ -2,6 +2,7 @@
 //! first: text typed after an agent has gone is run by the shell (@ref PRN-2). What
 //! is typed goes through `typing`, and what the screen says is read in `state`.
 
+use crate::provider::{Composer, Glance, Turn, TurnKeys};
 use crate::registry::SettingsStore;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,7 +23,7 @@ use crate::binding::{AgentBinding, Binding, Lifecycle};
 use crate::command::{PaneSize, ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
 use crate::files::{BotFiles, MAX_READ};
-use crate::key::Input;
+use crate::key::{Input, Key};
 use crate::name::BotName;
 use crate::profile::Profile;
 use crate::provider::{
@@ -86,6 +87,42 @@ pub struct TerminalAgent {
     /// Where the token of a runner is made, for a runtime that has one.
     tokens: Option<Arc<dyn RunnerTokens>>,
     settings: Option<Arc<dyn SettingsStore>>,
+}
+
+/// What a screen and the engine's hint say of a turn. A screen the kind knows
+/// wins, except over text in the box, which is no question: with it the screen
+/// shows no sign of work (@ref CLAUDE-4), so the hint says. The text itself is
+/// told as [`Composer::Text`].
+fn turn_of(hint: StateHint, seen: Option<Observed>) -> Turn {
+    let blocked = |seen: Option<Observed>| {
+        let waiting_for = seen.and_then(|seen| seen.waiting_for);
+        Turn::Blocked(blocked_by(waiting_for).to_owned())
+    };
+    // A question the engine saw, which the screen may not show yet.
+    if hint == StateHint::Blocked {
+        return blocked(seen);
+    }
+    let by_hint = |otherwise| match hint {
+        StateHint::Working => Turn::Working,
+        _ => otherwise,
+    };
+    match seen {
+        Some(seen) if seen.reason == StatusReason::Working => Turn::Working,
+        Some(seen) if seen.waiting_for == Some(WaitingFor::Draft) => by_hint(match hint {
+            StateHint::Idle => Turn::Ready,
+            _ => Turn::Unsettled,
+        }),
+        Some(seen) if seen.reason == StatusReason::Blocked => blocked(Some(seen)),
+        Some(seen) if seen.reason == StatusReason::Ready => Turn::Ready,
+        // A screen the kind calls unknown may be a menu or a card, and the hint
+        // may be late: no key goes into it.
+        Some(_) => Turn::Unsettled,
+        None => match hint {
+            StateHint::Idle => Turn::Ready,
+            StateHint::Working => Turn::Working,
+            _ => Turn::Unsettled,
+        },
+    }
 }
 
 /// `None` if the file that says it cannot be read.
@@ -1053,41 +1090,65 @@ impl AgentProvider for TerminalAgent {
         })
     }
 
-    async fn prepare_steer(&self, binding: &Binding) -> Result<Ready, CoreError> {
+    async fn glance(&self, binding: &Binding) -> Result<Glance, CoreError> {
         let (terminal, engine) = self.terminal(binding).await?;
         let found = self.pane(&engine, &terminal.label).await?;
-        let refuse = || {
-            Err(CoreError::new(
-                ErrorCode::BotNotReady,
-                format!("{}: not at a turn that takes text", binding.bot),
-            ))
+        let session = found.session.0.clone();
+        let nothing = |turn| {
+            Ok(Glance {
+                session: session.clone(),
+                turn,
+                composer: Composer::Unreadable,
+            })
         };
-        let Some(kind) = self.kind_of(binding) else {
-            return refuse();
-        };
-        let expected = kind.engine_agent();
-        if !runs(&found, &terminal.expect_process)
-            || expected.is_none()
-            || found.agent.as_deref() != expected
-            // A question the engine saw, which the screen may not show yet.
-            || found.hint == StateHint::Blocked
-        {
-            return refuse();
+        if !runs(&found, &terminal.expect_process) {
+            return nothing(Turn::NotRunning);
         }
-        // The hint of a card comes late, and Enter at a card answers it.
+        let Some(kind) = self.kind_of(binding) else {
+            return nothing(Turn::Unsettled);
+        };
+        // The hint of a card comes late, and a key at a card answers it.
         let screen = state::visible(&engine, &found.session)
             .await
             .map_err(engine_error)?;
-        let working = match kind.screen_reason(&screen) {
-            Some(seen) => seen.reason == StatusReason::Working,
-            None => found.hint == StateHint::Working,
+        let composer = if !kind.has_composer(&screen) {
+            Composer::Unreadable
+        } else if kind.holds_draft(&screen) {
+            Composer::Text
+        } else {
+            Composer::Empty
         };
-        if !working || !kind.has_composer(&screen) || kind.holds_draft(&screen) {
-            return refuse();
-        }
-        Ok(Ready {
-            session: found.session.0,
+        let seen = kind.screen_reason(&screen);
+        let expected = kind.engine_agent();
+        let named = expected.is_some() && found.agent.as_deref() == expected;
+        let turn = match turn_of(found.hint, seen) {
+            Turn::Working | Turn::Ready if !named => Turn::Unsettled,
+            turn => turn,
+        };
+        Ok(Glance {
+            session,
+            turn,
+            composer,
         })
+    }
+
+    fn turn_keys(&self, binding: &Binding) -> Result<TurnKeys, CoreError> {
+        let kind = self
+            .kind_of(binding)
+            .ok_or_else(|| unsupported("an interrupt of this kind of agent"))?;
+        Ok(TurnKeys {
+            interrupt: kind.interrupt_key(),
+            clear: kind.clear_key(),
+        })
+    }
+
+    async fn press(&self, binding: &Binding, session: &str, key: Key) -> Result<(), CoreError> {
+        let (_, engine) = self.terminal(binding).await?;
+        let session = SessionRef(session.to_owned());
+        engine
+            .send_keys(&session, &[Input::Key(key)])
+            .await
+            .map_err(engine_error)
     }
 
     async fn type_in(
@@ -1176,35 +1237,6 @@ impl AgentProvider for TerminalAgent {
 
 #[async_trait]
 impl TerminalControl for TerminalAgent {
-    async fn interrupt(&self, binding: &Binding) -> Result<(), CoreError> {
-        let (terminal, engine) = self.terminal(binding).await?;
-        let found = self.running_pane(&engine, terminal).await?;
-        let kind = self
-            .kind_of(binding)
-            .ok_or_else(|| unsupported("an interrupt of this kind of agent"))?;
-        let seen = state::bot_state(&engine, Some(kind), &terminal.expect_process, &found).await;
-        match seen.reason {
-            // The turn has ended. Grok quits on a second Ctrl+C at its composer.
-            StatusReason::Ready => return Ok(()),
-            // The key would answer the question, or act on the draft (@ref PRN-3).
-            StatusReason::Blocked => {
-                return Err(CoreError::new(
-                    ErrorCode::BotBlocked,
-                    format!(
-                        "{}: {}; no key was pressed",
-                        binding.bot,
-                        blocked_by(seen.waiting_for)
-                    ),
-                ));
-            }
-            _ => {}
-        }
-        engine
-            .send_keys(&found.session, &[Input::Key(kind.interrupt_key())])
-            .await
-            .map_err(engine_error)
-    }
-
     async fn resize(&self, binding: &Binding, size: PaneSize) -> Result<(), CoreError> {
         let (terminal, engine) = self.terminal(binding).await?;
         let found = self.running_pane(&engine, terminal).await?;

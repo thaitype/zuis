@@ -11,6 +11,10 @@ use tokio::time::Instant;
 
 use crate::status::Observed;
 
+/// Never two Ctrl+C that zuis typed within this: a second one soon after the
+/// first quits Claude Code (@ref CLAUDE-4).
+pub(crate) const CTRL_C_APART: Duration = Duration::from_secs(3);
+
 /// A message follows a delivery only once the bot was seen busy since, or this
 /// much later.
 pub(crate) const AFTER_DELIVERY: Duration = Duration::from_secs(2);
@@ -25,6 +29,8 @@ enum Gap {
 #[derive(Default)]
 pub(crate) struct Memory {
     gap: Gap,
+    /// When zuis last typed Ctrl+C, whoever asked for it.
+    ctrl_c: Option<Instant>,
     /// Since when the agent has been seen gone.
     pub gone_since: Option<Instant>,
     /// For each message, how often it was typed at a ready bot in vain.
@@ -49,6 +55,16 @@ impl Memory {
             Gap::Open => true,
             Gap::Since(at) => at.elapsed() >= AFTER_DELIVERY,
         }
+    }
+
+    pub fn typed_ctrl_c(&mut self) {
+        self.ctrl_c = Some(Instant::now());
+    }
+
+    /// How long until a Ctrl+C is `apart` from the last one, if it is not yet.
+    pub fn ctrl_c_wait(&self, apart: Duration) -> Option<Duration> {
+        let since = self.ctrl_c?.elapsed();
+        apart.checked_sub(since).filter(|wait| !wait.is_zero())
     }
 
     pub fn delivered(&mut self) {
@@ -135,6 +151,7 @@ impl Gate {
     pub fn since(began: Instant) -> Self {
         let gate = Self::default();
         gate.memory().gap = Gap::Since(began);
+        gate.memory().ctrl_c = Some(began);
         gate
     }
 

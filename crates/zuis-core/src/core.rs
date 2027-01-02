@@ -1,6 +1,7 @@
 //! The layer every kind of bot shares. It knows bots, profiles, locks and
 //! limits, and nothing about where an agent runs (@ref CORE-1).
 
+mod interrupt;
 mod queued;
 
 use std::collections::{HashMap, HashSet};
@@ -702,18 +703,6 @@ impl Core {
         Ok(CommandOutput::Removed { left: note })
     }
 
-    async fn interrupt(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
-        self.started(&bot)?;
-        let _guard = self.lock(&bot).await?;
-        let binding = self.started(&bot)?;
-        let control = self
-            .provider(&binding)?
-            .control()
-            .ok_or_else(|| unsupported("an interrupt"))?;
-        control.interrupt(&binding).await?;
-        Ok(CommandOutput::KeysSent)
-    }
-
     // The order of the checks: @ref CORE-4.
     async fn send(
         &self,
@@ -897,6 +886,10 @@ impl Core {
             .provider(&binding)?
             .control()
             .ok_or_else(|| unsupported("keys"))?;
+        // Zuis's own Ctrl+C keeps its distance from a person's (@ref CLAUDE-4).
+        if keys.contains(&Input::Key(Key::Ctrl('c'))) {
+            self.gate(&bot).memory().typed_ctrl_c();
+        }
         control.send_keys(&binding, keys, binding.epoch).await?;
         self.touch(binding, crate::Timestamp::now_utc());
         Ok(CommandOutput::KeysSent)

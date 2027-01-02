@@ -13,8 +13,8 @@ use tokio::time::{Instant, sleep};
 use zuis_core::terminal::{EngineError, Found, StateHint, TerminalAgent, builtin_profiles};
 use zuis_core::{
     Added, BotName, BotRegistry, CancelReason, Command, CommandOutput, Core, CoreError, ErrorCode,
-    Lifecycle, Mode, NewMessage, Outcome, Queued, SendOutcome, SendQueue, SendResult, StartMode,
-    StatusReason, WhileWorking,
+    Input, Key, Lifecycle, Mode, NewMessage, Outcome, Queued, SendOutcome, SendQueue, SendResult,
+    StartMode, StatusReason, WhileWorking,
 };
 use zuis_grok::Grok;
 
@@ -1053,4 +1053,218 @@ async fn a_steer_does_not_join_what_a_person_is_typing() {
     let sent = send_as(&q, "steered", Some(Mode::Steer)).await;
     assert_eq!(sent.expect("queued").mode, Mode::Queue);
     assert!(q.typed().is_empty());
+}
+
+const RULE: &str = "────────────────────────────────────────";
+const ESCAPE: Input = Input::Key(Key::Escape);
+const CTRL_C: Input = Input::Key(Key::Ctrl('c'));
+
+/// Claude Code's input box with `text` in it.
+fn boxed(text: &str) -> String {
+    format!("{RULE}\n❯\u{a0}{text}\n{RULE}\n  ? for shortcuts\n")
+}
+
+/// Claude Code in a turn, whose screen and hint after each key are `after`.
+async fn turn(after: impl IntoIterator<Item = (String, Found)>) -> Queue {
+    let q = setup("claude").await;
+    let mut script = q.w.engine.script();
+    script.screen = Some(BUSY.into());
+    script.after_keys = after.into_iter().map(|(s, f)| (s, vec![f])).collect();
+    drop(script);
+    q.w.engine.set(vec![working()]);
+    q
+}
+
+async fn interrupt(q: &Queue) -> Result<CommandOutput, CoreError> {
+    run(&q.core, Command::Interrupt { bot: name("a") }).await
+}
+
+fn pressed(q: &Queue) -> Vec<Input> {
+    let script = q.w.engine.script();
+    script.pressed.iter().map(|(_, key)| key.clone()).collect()
+}
+
+// @ref CORE-5
+#[tokio::test(start_paused = true)]
+async fn what_an_interrupt_brings_back_into_the_box_is_cleared() {
+    let q = turn([(boxed("the old prompt"), idle()), (boxed(""), idle())]).await;
+    interrupt(&q).await.expect("interrupt");
+    assert_eq!(pressed(&q), [ESCAPE, CTRL_C]);
+
+    // Nothing came back.
+    let q = turn([(boxed(""), idle())]).await;
+    interrupt(&q).await.expect("interrupt");
+    assert_eq!(pressed(&q), [ESCAPE]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_draft_from_before_the_key_and_an_unread_box_are_not_cleared() {
+    for before in [boxed("held"), "no box".to_owned()] {
+        let q = turn([(boxed("held"), idle())]).await;
+        q.w.engine.script().screen = Some(before.clone());
+        interrupt(&q).await.expect("interrupt");
+        assert_eq!(pressed(&q), [ESCAPE], "{before}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupt_answers_when_the_turn_goes_on() {
+    let q = turn([]).await;
+    let began = Instant::now();
+    interrupt(&q).await.expect("interrupt");
+    assert_eq!(pressed(&q), [ESCAPE]);
+    assert!(
+        (secs(3)..secs(4)).contains(&began.elapsed()),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_cleared_at_a_card_that_came_up_after_the_key() {
+    let card = format!("{RULE}\n Do you want to proceed?\n ❯ 1. Yes\n esc to cancel\n");
+    let q = turn([(card, idle())]).await;
+    interrupt(&q).await.expect("interrupt");
+    assert_eq!(pressed(&q), [ESCAPE]);
+}
+
+// @ref CORE-15
+#[tokio::test(start_paused = true)]
+async fn an_interrupt_presses_nothing_where_the_screen_or_the_hint_forbids_it() {
+    let card = format!("{RULE}\n Do you want to proceed?\n ❯ 1. Yes\n esc to cancel\n");
+    let unknown = Found {
+        hint: StateHint::Unknown,
+        ..idle()
+    };
+    for (screen, found, code) in [
+        // The hint is late with a new card.
+        (card, working(), ErrorCode::BotBlocked),
+        (boxed("held"), idle(), ErrorCode::BotBlocked),
+        (boxed(""), unknown, ErrorCode::BotNotReady),
+    ] {
+        let q = setup("claude").await;
+        q.w.engine.script().screen = Some(screen.clone());
+        q.w.engine.set(vec![found]);
+        let refused = interrupt(&q).await.expect_err("refused");
+        assert_eq!(refused.code, code, "{screen}");
+        assert!(pressed(&q).is_empty(), "{screen}");
+    }
+}
+
+// @ref CLAUDE-4
+#[tokio::test(start_paused = true)]
+async fn zuis_types_no_ctrl_c_soon_after_one_it_passed_on() {
+    let q = turn([]).await;
+    let keys = Command::SendKeys {
+        bot: name("a"),
+        keys: vec![CTRL_C],
+        epoch: None,
+    };
+    run(&q.core, keys).await.expect("keys");
+    q.w.engine.script().after_keys = [
+        (boxed("the old prompt"), vec![idle()]),
+        (boxed(""), vec![idle()]),
+    ]
+    .into();
+    interrupt(&q).await.expect("interrupt");
+    assert_eq!(pressed(&q), [CTRL_C, ESCAPE, CTRL_C]);
+    let script = q.w.engine.script();
+    let apart = script.pressed[2].0 - script.pressed[0].0;
+    assert!(apart >= secs(3), "{apart:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_clean_up_of_an_interrupt_gives_way_to_a_stop() {
+    let q = turn([]).await;
+    let began = Instant::now();
+    let first = async {
+        let done = interrupt(&q).await;
+        (done, began.elapsed())
+    };
+    let stop = async {
+        sleep(Duration::from_millis(500)).await;
+        run(&q.core, Command::StopBot { bot: name("a") }).await
+    };
+    let ((interrupted, took), stopped) = tokio::join!(first, stop);
+    interrupted.expect("interrupt");
+    stopped.expect("stop");
+    assert!(took < secs(1), "{took:?}");
+}
+
+// @ref GROK-3
+#[tokio::test(start_paused = true)]
+async fn groks_interrupts_are_apart_and_clear_nothing() {
+    let q = setup("grok").await;
+    q.w.engine.script().screen = Some(GROK_WORKING.into());
+    q.w.engine.set(vec![grok(StateHint::Working)]);
+    interrupt(&q).await.expect("one");
+    interrupt(&q).await.expect("two");
+    assert_eq!(pressed(&q), [CTRL_C, CTRL_C]);
+    let script = q.w.engine.script();
+    let apart = script.pressed[1].0 - script.pressed[0].0;
+    assert!(apart >= secs(3), "{apart:?}");
+}
+
+// The read right before the Ctrl+C is the one that counts.
+#[tokio::test(start_paused = true)]
+async fn the_box_is_read_once_more_right_before_it_is_cleared() {
+    let card = format!("{RULE}\n Do you want to proceed?\n ❯ 1. Yes\n esc to cancel\n");
+    for last in [card, boxed(""), BUSY.to_owned()] {
+        let back = boxed("the old prompt");
+        // What the fresh read saw stays.
+        let q = turn([(last.clone(), idle())]).await;
+        q.w.engine.script().screens = [BUSY.to_owned(), back.clone(), back, last.clone()].into();
+        interrupt(&q).await.expect("interrupt");
+        assert_eq!(pressed(&q), [ESCAPE], "{last}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_look_that_fails_does_not_end_the_clean_up() {
+    // The first look after the key, and the fresh read before the Ctrl+C.
+    for fails in [vec![true], vec![false, false, true]] {
+        let back = (boxed("the old prompt"), idle());
+        let q = turn([back, (boxed(""), idle())]).await;
+        q.w.engine.script().fails_after_key = fails.clone();
+        interrupt(&q).await.expect("interrupt");
+        assert_eq!(pressed(&q), [ESCAPE, CTRL_C], "{fails:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_look_that_cannot_tell_does_not_end_the_clean_up() {
+    let unknown = Found {
+        hint: StateHint::Unknown,
+        ..idle()
+    };
+    let back = (boxed("the old prompt"), unknown);
+    let q = turn([back, (boxed(""), idle())]).await;
+    let settles = async {
+        sleep(Duration::from_millis(500)).await;
+        q.w.engine.set(vec![idle()]);
+    };
+    let (done, ()) = tokio::join!(interrupt(&q), settles);
+    done.expect("interrupt");
+    assert_eq!(pressed(&q), [ESCAPE, CTRL_C]);
+}
+
+// A menu, and a composer under words zuis does not know, with a hint that says
+// working.
+#[tokio::test(start_paused = true)]
+async fn a_grok_screen_zuis_does_not_know_gets_no_key_and_no_steer() {
+    let menu = include_str!("../../zuis-grok/tests/screens/menu.txt");
+    for screen in [menu, "new words\n❯\nstatus"] {
+        let q = setup("grok").await;
+        let mut record = q.w.record("a");
+        record.can_steer = Some(true);
+        q.w.registry.save(&record).expect("save");
+        q.w.engine.script().screen = Some(screen.to_owned());
+        q.w.engine.set(vec![grok(StateHint::Working)]);
+        let refused = interrupt(&q).await.expect_err("refused");
+        assert_eq!(refused.code, ErrorCode::BotNotReady, "{screen}");
+        let sent = send_as(&q, "steered", Some(Mode::Steer)).await;
+        assert_eq!(sent.expect("queued").mode, Mode::Queue, "{screen}");
+        assert!(pressed(&q).is_empty(), "{screen}");
+        assert!(q.typed().is_empty(), "{screen}");
+    }
 }

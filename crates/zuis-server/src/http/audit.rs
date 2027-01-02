@@ -21,6 +21,8 @@ pub(super) struct Note {
     size: Option<i64>,
     /// The mode of a send, if it is not `queue`.
     mode: Option<&'static str>,
+    /// The bot that asked for an interrupt, which has no row in the send log.
+    from: Option<String>,
     /// Who made a request that has no caller yet: the client name of a token
     /// request.
     actor: Option<String>,
@@ -44,6 +46,11 @@ pub(super) fn note_size(bytes: usize) {
 /// The mode a send asked for, and then the one it took.
 pub(super) fn note_mode(mode: zuis_core::Mode) {
     note(|n| n.mode = (mode != zuis_core::Mode::Queue).then(|| mode.as_str()));
+}
+
+/// The bot that asked, as it named itself.
+pub(super) fn note_from(bot: &str) {
+    note(|n| n.from = Some(bot.to_owned()));
 }
 
 /// The way a request that makes a session came in by.
@@ -111,11 +118,15 @@ pub(super) async fn audit(State(app): State<Arc<App>>, request: Request, next: N
         let mode = note
             .mode
             .map_or_else(String::new, |mode| format!(" ({mode})"));
+        let from = note
+            .from
+            .as_ref()
+            .map_or_else(String::new, |bot| format!(" (from {bot})"));
         Audit {
             at: unix_now(),
             via,
             actor,
-            action: format!("{method} {matched}{mode}"),
+            action: format!("{method} {matched}{mode}{from}"),
             target: target(&path),
             size: note.size,
             outcome,

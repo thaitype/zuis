@@ -840,6 +840,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Interrupt"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": ""
@@ -2538,6 +2554,19 @@
             "type": "string"
           }
         }
+      },
+      "Interrupt": {
+        "type": "object",
+        "properties": {
+          "from_bot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bot that asks: a bot name, which is not checked against the bots\nthere are. It is named in the audit log."
+          }
+        },
+        "additionalProperties": false
       },
       "KeyItem": {
         "oneOf": [

@@ -6,6 +6,7 @@ use std::time::Duration;
 use reqwest::{Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
 
+use crate::Interrupt;
 use crate::types::*;
 
 /// A start waits up to 30 s for the agent and a stop up to 20 s.
@@ -500,6 +501,15 @@ impl Client {
     pub async fn keys(&self, name: &str, keys: &SendKeys) -> Result<(), ClientError> {
         let request = self.request(Method::POST, &["v1", "bots", name, "keys"])?;
         Self::answer(request.json(keys)).await.map(drop)
+    }
+
+    /// Ends the turn under way; `from_bot` is the bot that asks.
+    pub async fn interrupt(&self, name: &str, from_bot: Option<&str>) -> Result<(), ClientError> {
+        let body = Interrupt {
+            from_bot: from_bot.map(str::to_owned),
+        };
+        let request = self.request(Method::POST, &["v1", "bots", name, "interrupt"])?;
+        Self::answer(request.json(&body)).await.map(drop)
     }
 
     pub fn screen(&self, name: &str, lines: u16) -> Call<Screen> {

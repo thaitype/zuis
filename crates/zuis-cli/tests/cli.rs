@@ -2145,3 +2145,21 @@ async fn an_older_zuisd_is_named_as_the_reason_there_is_no_queue() {
         );
     }
 }
+
+// @ref CLI-1
+#[tokio::test]
+async fn interrupt_ends_the_turn_and_says_which_bot_asked() {
+    let s = serve().await;
+    s.ready("a").await;
+    s.engine.set(vec![agent(StateHint::Working)]);
+    s.engine.forget();
+    let ran = s.with(&["interrupt", "a"], &[("ZUIS_BOT", "zed")]).await;
+    assert_eq!((ran.code, ran.out.as_str()), (0, ""), "{}", ran.err);
+    assert!(s.engine.calls().contains(&"keys".to_owned()));
+    let client = zuis_api::Client::new(&s.url).expect("client");
+    let audit = client.audit_log(Some(1)).await.expect("audit");
+    assert_eq!(
+        audit.items[0].action,
+        "POST /v1/bots/{name}/interrupt (from zed)"
+    );
+}

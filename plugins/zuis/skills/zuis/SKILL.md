@@ -126,6 +126,7 @@ More in [references/messaging.md](references/messaging.md).
 | `zuis start NAME --continue` | resumes the conversation of the last start (`no_session` if there is none) | yes |
 | `zuis start NAME --session ID` | resumes that conversation of the bot's home | yes |
 | `zuis stop NAME` | ends the agent; the record, the home and the conversation stay | yes |
+| `zuis interrupt NAME` | ends the turn under way; the agent stays, and what waits is still typed | yes, in another bot |
 | `zuis rm NAME [--force]` | forgets the bot; its home stays (for a `docker` bot its volume, which the answer names); `--force` stops it first | yes |
 | `zuis keys NAME KEY…` | presses keys: `Enter`, `Down`, `C-c`, `y` … | yes, in another bot |
 

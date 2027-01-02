@@ -153,6 +153,11 @@ impl AgentKind for ClaudeCode {
         screen::holds_draft(screen)
     }
 
+    // @ref CLAUDE-4.
+    fn clear_key(&self) -> Option<Key> {
+        Some(Key::Ctrl('c'))
+    }
+
     fn has_composer(&self, screen: &Screen) -> bool {
         screen::has_box(screen)
     }

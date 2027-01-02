@@ -240,6 +240,11 @@ pub trait AgentKind: Send + Sync {
     fn interrupt_key(&self) -> Key {
         Key::Escape
     }
+    /// The key that empties the input box of what the interrupt key brought
+    /// back into it; `None` where nothing comes back.
+    fn clear_key(&self) -> Option<Key> {
+        None
+    }
     fn refused_keys(&self) -> &'static [RefusedKey] {
         &[]
     }

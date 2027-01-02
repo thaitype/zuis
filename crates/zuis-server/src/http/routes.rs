@@ -32,6 +32,25 @@ type Answer<T> = Result<Json<T>, Failure>;
 /// A JSON body, with failures in the same shape as every other error.
 pub(super) struct Body<T>(pub(super) T);
 
+/// A [`Body`] that may be left out altogether.
+pub(super) struct Optional<T>(pub(super) T);
+
+impl<T: DeserializeOwned + Default, S: Send + Sync> FromRequest<S> for Optional<T> {
+    type Rejection = Failure;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Failure> {
+        let bytes = Bytes::from_request(request, state)
+            .await
+            .map_err(|e| Failure::invalid(e.body_text()))?;
+        if bytes.is_empty() {
+            return Ok(Self(T::default()));
+        }
+        serde_json::from_slice(&bytes)
+            .map(Self)
+            .map_err(|e| Failure::invalid(format!("invalid body: {}", without_values(&e))))
+    }
+}
+
 impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
     type Rejection = Failure;
 
@@ -791,9 +810,17 @@ async fn keys(
 
 /// Ends the turn under way with the key of the bot's kind of agent. A ready
 /// agent is given nothing.
-#[utoipa::path(post, path = "/v1/bots/{name}/interrupt", params(("name" = String, Path)), responses(
+#[utoipa::path(post, path = "/v1/bots/{name}/interrupt", params(("name" = String, Path)),
+    request_body = Option<Interrupt>, responses(
     (status = 204), (status = "default", body = ErrorEnvelope)))]
-async fn interrupt(State(app): Shared, Name(bot): Name) -> Result<StatusCode, Failure> {
+async fn interrupt(
+    State(app): Shared,
+    Name(bot): Name,
+    Optional(body): Optional<Interrupt>,
+) -> Result<StatusCode, Failure> {
+    if let Some(asker) = from_bot(body.from_bot)? {
+        super::audit::note_from(asker.as_str());
+    }
     match app.execute(Command::Interrupt { bot }).await? {
         CommandOutput::KeysSent => Ok(StatusCode::NO_CONTENT),
         other => Err(unexpected(other)),

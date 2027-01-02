@@ -567,6 +567,15 @@ pub struct StartBot {
     pub from_bot: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Interrupt {
+    /// The bot that asks: a bot name, which is not checked against the bots
+    /// there are. It is named in the audit log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_bot: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendMessage {

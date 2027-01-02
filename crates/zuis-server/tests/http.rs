@@ -3796,3 +3796,33 @@ async fn a_steer_over_http_says_its_mode_and_the_audit_row_names_it() {
         ]
     );
 }
+
+// @ref SERVER-11
+#[tokio::test]
+async fn an_interrupt_may_name_the_bot_that_asks_and_the_audit_row_says_it() {
+    let s = serve_queued().await;
+    s.busy().await;
+    let path = "/v1/bots/a/interrupt";
+    // Without a body, as before.
+    let json = [("content-type", "application/json")];
+    let (status, body, _) = s.raw(Method::POST, path, &json, "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    s.client
+        .interrupt("a", Some("zed"))
+        .await
+        .expect("interrupt");
+    let bad = s.client.interrupt("a", Some("BAD")).await;
+    bad.expect_err("not a name");
+
+    let audit = s.client.audit_log(Some(3)).await.expect("audit");
+    let actions: Vec<&str> = audit.items.iter().map(|e| e.action.as_str()).collect();
+    let interrupt = "POST /v1/bots/{name}/interrupt";
+    assert_eq!(
+        actions,
+        [
+            interrupt.to_owned(),
+            format!("{interrupt} (from zed)"),
+            interrupt.to_owned()
+        ]
+    );
+}

@@ -45,6 +45,7 @@ the next.
 | `zuis create NAME --profile P [--runtime local\|docker] [--home DIR]` | makes a bot; `--runtime` is where it runs: `local` (the default; prints a warning that it is not sandboxed) or `docker` (a container, with a volume as its home); DIR goes only with `local`, must be absolute and empty or missing; the default is a folder of `zuisd` |
 | `zuis start NAME [MESSAGE] [--continue \| --session ID]` | starts the agent; MESSAGE is sent when it is ready, `-` reads it from standard input; `--continue` resumes the conversation of the last start; `--session` resumes a conversation of the home (a UUID) |
 | `zuis stop NAME` | ends the agent; stopping a stopped bot is exit 0 |
+| `zuis interrupt NAME` | ends the turn under way with the key of the agent; at a ready bot it does nothing; no key is pressed at a question (`bot_blocked`) or when the state cannot be told (`bot_not_ready`) |
 | `zuis rm NAME [--force]` | forgets the bot and keeps its home; for a `docker` bot the container goes, the volume stays, and a second line names it; `--force` stops it first, else a running bot is `bot_running` |
 
 A start with a message: exit 0 if the message was delivered, 4 if it may or may not have arrived,

@@ -566,6 +566,9 @@ async fn perform(
             return Ok(start(client, &name, &how, json).await?);
         }
         Action::Stop { name } => show(client.stop(&name), json, say_bot).await?,
+        Action::Interrupt { name } => {
+            client.interrupt(&name, bot.as_deref()).await?;
+        }
         Action::Rm { name, force } => {
             let left = client.remove(&name, force).await?;
             if json {
@@ -753,6 +756,7 @@ fn target(command: &Action) -> (String, bool) {
     match command {
         Action::Send { name, .. }
         | Action::Keys { name, .. }
+        | Action::Interrupt { name }
         | Action::Start {
             name,
             message: Some(_),

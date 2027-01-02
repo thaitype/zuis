@@ -116,13 +116,16 @@ async fn an_interrupt_answers_no_question() {
         assert_eq!(code(interrupt(&w).await), ErrorCode::BotBlocked, "{screen}");
         assert!(w.engine.writes().is_empty(), "{screen}");
     }
-    // At a bot that works, and at one whose state cannot be told, the key goes.
-    for hint in [StateHint::Working, StateHint::Unknown] {
-        let w = bot_at(&ready()).await;
-        w.engine.set(vec![agent(hint)]);
-        interrupt(&w).await.expect("interrupt");
-        assert_eq!(w.engine.writes(), ["keys"]);
-    }
+    // At a bot that works the key goes, and at one whose state cannot be told
+    // it does not.
+    let w = bot_at(&ready()).await;
+    w.engine.set(vec![agent(StateHint::Working)]);
+    interrupt(&w).await.expect("interrupt");
+    assert_eq!(w.engine.writes(), ["keys"]);
+    let w = bot_at(&ready()).await;
+    w.engine.set(vec![agent(StateHint::Unknown)]);
+    assert_eq!(code(interrupt(&w).await), ErrorCode::BotNotReady);
+    assert!(w.engine.writes().is_empty());
     let w = bot_at(&ready()).await;
     interrupt(&w).await.expect("interrupt");
     assert!(w.engine.writes().is_empty());
