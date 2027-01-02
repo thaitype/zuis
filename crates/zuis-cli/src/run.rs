@@ -222,9 +222,10 @@ async fn send(
     name: &str,
     text: &str,
     from_bot: Option<&str>,
+    mode: Option<&str>,
     json: bool,
 ) -> Result<u8, ClientError> {
-    let body = client.send_from(name, text, from_bot).body().await?;
+    let body = client.send_as(name, text, from_bot, mode).body().await?;
     let sent = Call::<SendResult>::parse(&body)?;
     if json {
         print(&body);
@@ -584,9 +585,9 @@ async fn perform(
             }
         }
         Action::Ls { search } => list(client, search.as_deref(), json).await?,
-        Action::Send { name, text } => {
+        Action::Send { name, text, how } => {
             let text = message(text)?;
-            return Ok(send(client, &name, &text, bot.as_deref(), json).await?);
+            return Ok(send(client, &name, &text, bot.as_deref(), how.mode(), json).await?);
         }
         Action::Logs {
             bot,

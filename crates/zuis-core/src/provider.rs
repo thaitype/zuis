@@ -53,6 +53,8 @@ pub struct Glance {
     pub session: String,
     pub turn: Turn,
     pub composer: Composer,
+    /// The screen itself shows work, not only the engine's hint.
+    pub seen_working: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -41,6 +41,9 @@ Two bots in turn can answer each other for ever, each message prompting the othe
 
 ## A busy or blocked bot
 
+- With no flag a message takes what the bot was started with. `--steer` adds it to the turn under
+  way. `--now` stops that turn first, which loses the work in hand: use it only when the person
+  asked for that, or the turn is clearly wasted.
 - `queued`: your message waits until the bot is ready. It is sent: do not send it again. If the
   bot stops first it is cancelled; `zuis logs` shows that, and `zuis queue NAME` what still waits.
 - A bot that waits at a question takes nothing until the person answers it; `zuis queue NAME`

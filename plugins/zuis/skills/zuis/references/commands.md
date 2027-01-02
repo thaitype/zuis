@@ -27,6 +27,7 @@ reached; 4 a message or keys may or may not have arrived. A refusal prints
 | Command | Does |
 | --- | --- |
 | `zuis send NAME TEXT` | types TEXT into the bot and submits it; `-` as TEXT reads standard input, up to 5 MiB; the text itself is limited to 32 KiB; to a busy bot it says `queued` and the message waits |
+| `zuis send NAME TEXT [--queue \| --steer \| --now]` | only one of them; `--queue` waits until the bot is ready; `--steer` types into the turn under way where the bot can take that, else waits; `--now` stops the turn and types, else waits first in line; with none, as the bot was started. Not from a Docker bot |
 | `zuis queue rm NAME ID` or `zuis queue rm NAME --all` | deletes a waiting message, or every one; the one being typed stays |
 | `zuis queue move NAME ID [--before OTHER]` | puts a waiting message before another, or at the end |
 | `zuis keys NAME KEY… [--epoch N]` | presses keys in order; without `--epoch` it reads the current one first |

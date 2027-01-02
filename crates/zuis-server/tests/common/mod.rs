@@ -87,6 +87,23 @@ if os.path.exists(here + "/dialog"):
 if session:
     tell("resume" if value("--resume") else "startup")
 typed = b""
+# After `/work` the screen is that of Claude Code in a turn. Escape ends it and
+# brings the prompt back into the box, and Ctrl+C empties the box.
+box = None
+def paint(above, text, below):
+    rule = "\u2500" * 100
+    rows = [above, rule, "\u276f\u00a0" + text, rule, below]
+    os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(rows)).encode())
+def work(data):
+    global box
+    if box == "working" and data == b"\x1b":
+        box = "/work"
+    elif box == "/work" and data == b"\x03":
+        box = ""
+    if box == "working":
+        paint("\u273b Cooking\u2026", "", "  esc to interrupt")
+    elif box is not None:
+        paint("", box, "  ? for shortcuts")
 with open(here + "/input", "ab", buffering=0) as log:
     while b"/exit\r" not in seen:
         data = os.read(0, 65536)
@@ -100,6 +117,9 @@ with open(here + "/input", "ab", buffering=0) as log:
             line = re.sub("\x1b\\[[0-9;]*[~A-Za-z]", "", line.decode(errors="replace"))
             if line != "/exit":
                 heard(line.strip())
+            if line.endswith("/work"):
+                box = "working"
+        work(data)
 "#;
 
 /// A program that calls itself `grok`: the screens of its minimal mode, the

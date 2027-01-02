@@ -89,10 +89,15 @@ pub async fn run(url: &str, json: bool, command: Action) -> u8 {
             None,
         );
     }
-    let Action::Send { name, text } = command else {
+    let Action::Send { name, text, how } = command else {
         warn(&format!("error: refused: {ONLY_SEND}"));
         return REFUSED;
     };
+    // Not dropped without a word: the sender would think it was followed.
+    if how.mode().is_some() {
+        warn("error: refused: from a bot in a container a send takes no mode");
+        return REFUSED;
+    }
     let text = match message(text) {
         Ok(text) => text,
         Err(failure) => return report(failure, url, json, &name, false, None),

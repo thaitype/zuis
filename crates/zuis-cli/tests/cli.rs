@@ -2163,3 +2163,19 @@ async fn interrupt_ends_the_turn_and_says_which_bot_asked() {
         "POST /v1/bots/{name}/interrupt (from zed)"
     );
 }
+
+// @ref CLI-1
+#[tokio::test]
+async fn send_takes_one_mode() {
+    let s = serve_queued().await;
+    s.ready("a").await;
+    for flag in ["--queue", "--steer", "--now"] {
+        let ran = s.with(&["send", "a", "hi", flag], &[]).await;
+        assert_eq!(ran.code, 0, "{flag}: {}", ran.err);
+    }
+    let client = zuis_api::Client::new(&s.url).expect("client");
+    let audit = client.audit_log(Some(1)).await.expect("audit");
+    assert_eq!(audit.items[0].action, "POST /v1/bots/{name}/messages (now)");
+    let two = s.with(&["send", "a", "hi", "--now", "--steer"], &[]).await;
+    assert_eq!(two.code, 2, "{}", two.err);
+}

@@ -33,6 +33,10 @@ struct MemoryQueue {
     broken: AtomicBool,
     /// While set, `places` fails.
     uncounted: AtomicBool,
+    /// While set, the next `take` fails.
+    take_fails: AtomicBool,
+    /// While set, the next `finish` fails.
+    finish_fails: AtomicBool,
 }
 
 impl MemoryQueue {
@@ -66,7 +70,12 @@ impl SendQueue for MemoryQueue {
     async fn add(&self, message: &NewMessage) -> Result<Added, CoreError> {
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         let mut rows = self.rows();
-        rows.push(Row {
+        // As the store does: a `now` message goes behind earlier `now` ones only.
+        let place = rows.iter().position(|r| {
+            message.mode == Mode::Now && r.bot == message.bot && r.message.mode != Mode::Now
+        });
+        let place = place.unwrap_or(rows.len());
+        let row = Row {
             bot: message.bot.clone(),
             message: Queued {
                 id,
@@ -78,8 +87,10 @@ impl SendQueue for MemoryQueue {
                 queued_at: String::new(),
                 sending: false,
             },
-        });
-        let position = rows.iter().filter(|r| r.bot == message.bot).count() as i64;
+        };
+        rows.insert(place, row);
+        let ahead = rows[..=place].iter();
+        let position = ahead.filter(|r| r.bot == message.bot).count() as i64;
         Ok(Added { id, position })
     }
 
@@ -106,6 +117,9 @@ impl SendQueue for MemoryQueue {
 
     async fn take(&self, bot: &BotName) -> Result<Option<Queued>, CoreError> {
         assert!(!self.broken.load(Ordering::SeqCst), "the queue is broken");
+        if self.take_fails.swap(false, Ordering::SeqCst) {
+            return Err(CoreError::new(ErrorCode::Internal, "the store failed"));
+        }
         let mut rows = self.rows();
         if rows.iter().any(|r| r.bot == *bot && r.message.sending) {
             return Ok(None);
@@ -125,6 +139,9 @@ impl SendQueue for MemoryQueue {
     }
 
     async fn finish(&self, id: i64, outcome: Outcome) -> Result<(), CoreError> {
+        if self.finish_fails.swap(false, Ordering::SeqCst) {
+            return Err(CoreError::new(ErrorCode::Internal, "the store failed"));
+        }
         let how = match outcome {
             Outcome::Delivered => "delivered",
             Outcome::Uncertain => "uncertain",
@@ -1291,4 +1308,347 @@ async fn groks_key_does_not_go_to_a_box_with_text() {
         assert_eq!(refused.message, format!("a: {says}"));
         assert!(pressed(&q).is_empty(), "{screen}");
     }
+}
+
+async fn now(q: &Queue, text: &str) -> Result<SendResult, CoreError> {
+    send_as(q, text, Some(Mode::Now)).await
+}
+
+fn ready_box() -> (String, Found) {
+    (boxed(""), idle())
+}
+
+// @ref CORE-14
+#[tokio::test(start_paused = true)]
+async fn send_now_stops_the_turn_and_goes_before_what_waits() {
+    let q = turn([ready_box()]).await;
+    let waits = send_as(&q, "B", None).await.expect("queued");
+    assert_eq!(waits.outcome, SendOutcome::Queued);
+    let sent = now(&q, "C").await.expect("now");
+    assert_eq!(
+        (sent.outcome, sent.mode),
+        (SendOutcome::Delivered, Mode::Now)
+    );
+    assert_eq!(pressed(&q), [ESCAPE]);
+    assert_eq!(q.typed(), ["C"]);
+    sleep(secs(5)).await;
+    assert_eq!(q.typed(), ["C", "B"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_sends_now_are_typed_in_their_order() {
+    let q = turn([ready_box()]).await;
+    let (one, two) = tokio::join!(now(&q, "one"), now(&q, "two"));
+    assert_eq!(one.expect("one").outcome, SendOutcome::Delivered);
+    assert_eq!(two.expect("two").outcome, SendOutcome::Delivered);
+    assert_eq!(q.typed(), ["one", "two"]);
+    assert_eq!(pressed(&q), [ESCAPE]);
+}
+
+// The gap holds for a Send now too.
+#[tokio::test(start_paused = true)]
+async fn a_send_now_to_a_ready_bot_waits_out_the_gap() {
+    let q = setup("claude").await;
+    q.send("a", "one").await.expect("one");
+    let began = Instant::now();
+    let sent = now(&q, "two").await.expect("two");
+    assert_eq!(sent.outcome, SendOutcome::Delivered);
+    assert!(began.elapsed() >= Duration::from_millis(1700));
+    assert!(pressed(&q).is_empty());
+}
+
+// @ref CORE-15
+#[tokio::test(start_paused = true)]
+async fn send_now_presses_no_key_at_a_screen_that_is_not_a_turn() {
+    let card = format!("{RULE}\n Do you want to proceed?\n ❯ 1. Yes\n esc to cancel\n");
+    let unknown = Found {
+        hint: StateHint::Unknown,
+        ..idle()
+    };
+    for (screen, found) in [
+        (card, working()),
+        (boxed("held"), idle()),
+        (boxed(""), unknown),
+    ] {
+        let q = setup("claude").await;
+        q.w.engine.script().screen = Some(screen.clone());
+        q.w.engine.set(vec![found]);
+        let sent = now(&q, "C").await.expect("queued");
+        assert_eq!(
+            (sent.outcome, sent.mode),
+            (SendOutcome::Queued, Mode::Now),
+            "{screen}"
+        );
+        assert_eq!(sent.queued.expect("waiting").position, 1);
+        assert!(pressed(&q).is_empty(), "{screen}");
+        assert!(q.typed().is_empty(), "{screen}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn send_now_keeps_a_draft_and_waits() {
+    let q = turn([(boxed("held"), idle())]).await;
+    q.w.engine.script().screen = Some(boxed("held"));
+    let sent = now(&q, "C").await.expect("queued");
+    assert_eq!(sent.outcome, SendOutcome::Queued);
+    assert_eq!(pressed(&q), [ESCAPE]);
+    assert!(q.typed().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steered_line_that_had_joined_is_cleared_and_one_key_is_all() {
+    let q = turn([(boxed("line"), idle()), ready_box()]).await;
+    send_as(&q, "line", Some(Mode::Steer)).await.expect("steer");
+    let sent = now(&q, "C").await.expect("now");
+    assert_eq!(sent.outcome, SendOutcome::Delivered);
+    assert_eq!(pressed(&q), [ESCAPE, CTRL_C]);
+    assert_eq!(q.typed(), ["line", "C"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steered_line_that_runs_on_is_stopped_once_more() {
+    let q = turn([(BUSY.to_owned(), working()), ready_box()]).await;
+    send_as(&q, "line", Some(Mode::Steer)).await.expect("steer");
+    let sent = now(&q, "C").await.expect("now");
+    assert_eq!(sent.outcome, SendOutcome::Delivered);
+    assert_eq!(pressed(&q), [ESCAPE, ESCAPE]);
+    let script = q.w.engine.script();
+    assert!(script.pressed[1].0 - script.pressed[0].0 >= secs(1));
+}
+
+// A line a person typed in the terminal is not stopped, and neither is one the
+// screen does not show to run.
+#[tokio::test(start_paused = true)]
+async fn there_is_no_second_key_without_a_steer_or_without_work_on_the_screen() {
+    let quiet = format!("{RULE}\n❯\u{a0}\n{RULE}\n");
+    for (steered, after) in [(false, BUSY.to_owned()), (true, quiet)] {
+        let q = turn([(after, working())]).await;
+        if steered {
+            send_as(&q, "line", Some(Mode::Steer)).await.expect("steer");
+        }
+        let began = Instant::now();
+        let sent = now(&q, "C").await.expect("queued");
+        assert_eq!(sent.outcome, SendOutcome::Queued);
+        assert_eq!(pressed(&q), [ESCAPE], "{steered}");
+        assert!(began.elapsed() >= secs(10));
+    }
+}
+
+// @ref GROK-3
+#[tokio::test(start_paused = true)]
+async fn groks_second_key_goes_after_two_seconds() {
+    let q = setup("grok").await;
+    let mut record = q.w.record("a");
+    record.can_steer = Some(true);
+    q.w.registry.save(&record).expect("save");
+    q.w.engine.script().screen = Some(GROK_WORKING.into());
+    q.w.engine.set(vec![grok(StateHint::Working)]);
+    send_as(&q, "line", Some(Mode::Steer)).await.expect("steer");
+    q.w.engine.script().after_keys = [
+        (GROK_WORKING.to_owned(), vec![grok(StateHint::Working)]),
+        (GROK_READY.to_owned(), vec![grok(StateHint::Idle)]),
+    ]
+    .into();
+    let sent = now(&q, "C").await.expect("now");
+    assert_eq!(sent.outcome, SendOutcome::Delivered);
+    assert_eq!(pressed(&q), [CTRL_C, CTRL_C]);
+    let script = q.w.engine.script();
+    let apart = script.pressed[1].0 - script.pressed[0].0;
+    assert!((secs(2)..secs(3)).contains(&apart), "{apart:?}");
+}
+
+// @ref CLAUDE-4
+#[tokio::test(start_paused = true)]
+async fn the_clean_up_of_a_send_now_keeps_its_distance_from_a_persons_ctrl_c() {
+    let q = turn([]).await;
+    let keys = Command::SendKeys {
+        bot: name("a"),
+        keys: vec![CTRL_C],
+        epoch: None,
+    };
+    run(&q.core, keys).await.expect("keys");
+    q.w.engine.script().after_keys = [(boxed("old"), vec![idle()]), {
+        let (screen, found) = ready_box();
+        (screen, vec![found])
+    }]
+    .into();
+    let sent = now(&q, "C").await.expect("now");
+    assert_eq!(sent.outcome, SendOutcome::Delivered);
+    assert_eq!(pressed(&q), [CTRL_C, ESCAPE, CTRL_C]);
+    let script = q.w.engine.script();
+    assert!(script.pressed[2].0 - script.pressed[0].0 >= secs(3));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deleted_send_now_still_has_its_clean_up_done() {
+    let q = turn([(boxed("old"), idle()), ready_box()]).await;
+    let delete = async {
+        sleep(Duration::from_millis(100)).await;
+        let all = Command::DeleteQueued {
+            bot: name("a"),
+            id: None,
+        };
+        run(&q.core, all).await.expect("delete");
+        send_as(&q, "B", None).await.expect("B");
+    };
+    let (gone, ()) = tokio::join!(now(&q, "C"), delete);
+    assert_eq!(gone.expect_err("gone").code, ErrorCode::QueueItemGone);
+    assert_eq!(pressed(&q), [ESCAPE, CTRL_C]);
+    sleep(secs(5)).await;
+    assert_eq!(q.typed(), ["B"]);
+}
+
+// A stop during each wait: for the turn to end, and for the gap to be over.
+#[tokio::test(start_paused = true)]
+async fn a_stop_ends_a_send_now_and_its_message() {
+    for gap in [false, true] {
+        let q = if gap {
+            let q = setup("claude").await;
+            q.send("a", "one").await.expect("one");
+            q
+        } else {
+            turn([]).await
+        };
+        let stop = async {
+            sleep(Duration::from_millis(500)).await;
+            run(&q.core, Command::StopBot { bot: name("a") }).await
+        };
+        let (sent, stopped) = tokio::join!(now(&q, "C"), stop);
+        stopped.expect("stop");
+        let refused = sent.expect_err("cancelled");
+        assert_eq!(refused.code, ErrorCode::BotNotStarted, "{gap}");
+        assert!(refused.message.contains("cancelled"), "{}", refused.message);
+        assert!(!q.typed().contains(&"C".to_owned()));
+        assert!(
+            q.queue.left().contains(&"C: bot_stopped".to_owned()),
+            "{:?}",
+            q.queue.left()
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_during_the_look_of_a_steer_leaves_nothing() {
+    let q = turn([]).await;
+    q.w.engine.script().peek_delay = secs(2);
+    let stop = async {
+        sleep(Duration::from_millis(500)).await;
+        run(&q.core, Command::StopBot { bot: name("a") }).await
+    };
+    let (sent, stopped) = tokio::join!(send_as(&q, "S", Some(Mode::Steer)), stop);
+    stopped.expect("stop");
+    let refused = sent.expect_err("refused");
+    assert_eq!(refused.code, ErrorCode::BotNotStarted);
+    assert!(!q.typed().contains(&"S".to_owned()));
+    let listed = q.queue.list(&name("a")).await.expect("list");
+    assert!(listed.is_empty(), "{listed:?}");
+}
+
+// The message is stored by then, so the sender must not send it again.
+#[tokio::test(start_paused = true)]
+async fn a_send_now_that_waits_too_long_for_the_bot_answers_queued() {
+    let q = turn([]).await;
+    q.w.engine.script().peek_delay = secs(40);
+    let (_, sent) = tokio::join!(send_as(&q, "S", Some(Mode::Steer)), async {
+        sleep(Duration::from_millis(500)).await;
+        now(&q, "C").await
+    });
+    assert_eq!(sent.expect("queued").outcome, SendOutcome::Queued);
+    assert!(pressed(&q).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_send_now_that_fails_gives_its_place_back() {
+    let q = turn([]).await;
+    q.w.engine.script().keys_error = Some(EngineError::Timeout);
+    let sent = now(&q, "C").await.expect("queued");
+    assert_eq!(sent.outcome, SendOutcome::Queued);
+    q.w.engine.script().screen = Some(boxed(""));
+    q.w.engine.set(vec![idle()]);
+    sleep(secs(5)).await;
+    assert_eq!(q.typed(), ["C"]);
+}
+
+// @ref GROK-3
+#[tokio::test(start_paused = true)]
+async fn a_send_now_keeps_groks_draft_and_waits_first() {
+    let draft = GROK_WORKING.replace("\n❯\n", "\n❯ held\n");
+    let no_box = GROK_WORKING.replace("\n❯\n", "\n");
+    for screen in [draft, no_box] {
+        let q = setup("grok").await;
+        q.w.engine.script().screen = Some(screen.clone());
+        q.w.engine.set(vec![grok(StateHint::Working)]);
+        let sent = now(&q, "C").await.expect("queued");
+        assert_eq!(sent.outcome, SendOutcome::Queued, "{screen}");
+        assert_eq!(sent.queued.expect("waiting").position, 1);
+        assert!(pressed(&q).is_empty(), "{screen}");
+        assert!(q.typed().is_empty(), "{screen}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn groks_second_key_does_not_go_to_a_box_with_text() {
+    let q = setup("grok").await;
+    let mut record = q.w.record("a");
+    record.can_steer = Some(true);
+    q.w.registry.save(&record).expect("save");
+    q.w.engine.script().screen = Some(GROK_WORKING.into());
+    q.w.engine.set(vec![grok(StateHint::Working)]);
+    send_as(&q, "line", Some(Mode::Steer)).await.expect("steer");
+    // A person types right after the first key, and the turn goes on.
+    let draft = GROK_WORKING.replace("\n❯\n", "\n❯ held\n");
+    q.w.engine.script().after_keys = [(draft, vec![grok(StateHint::Working)])].into();
+    let sent = now(&q, "C").await.expect("queued");
+    assert_eq!(sent.outcome, SendOutcome::Queued);
+    assert_eq!(pressed(&q), [CTRL_C]);
+    assert_eq!(q.typed(), ["line"]);
+}
+
+// Sent again after an error, it would arrive twice.
+#[tokio::test(start_paused = true)]
+async fn a_send_now_that_still_waits_is_not_answered_with_an_error() {
+    let q = setup("claude").await;
+    q.queue.take_fails.store(true, Ordering::SeqCst);
+    let sent = now(&q, "C").await.expect("queued");
+    assert_eq!(sent.outcome, SendOutcome::Queued);
+    sleep(secs(10)).await;
+    assert_eq!(q.typed(), ["C"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_send_now_ends_what_was_steered() {
+    let q = turn([ready_box()]).await;
+    send_as(&q, "line", Some(Mode::Steer)).await.expect("steer");
+    now(&q, "C").await.expect("C");
+    // C's turn goes on after D's key.
+    q.w.engine.script().screen = Some(BUSY.into());
+    q.w.engine.script().after_keys = [(BUSY.to_owned(), vec![working()])].into();
+    q.w.engine.set(vec![working()]);
+    let sent = now(&q, "D").await.expect("D");
+    assert_eq!(sent.outcome, SendOutcome::Queued);
+    assert_eq!(pressed(&q), [ESCAPE, ESCAPE]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_typed_send_now_is_delivered_though_its_row_cannot_be_finished() {
+    let q = setup("claude").await;
+    q.queue.finish_fails.store(true, Ordering::SeqCst);
+    let sent = now(&q, "C").await.expect("delivered");
+    assert_eq!(sent.outcome, SendOutcome::Delivered);
+    sleep(secs(10)).await;
+    assert_eq!(q.typed(), ["C"]);
+    assert_eq!(q.queue.left(), ["C: uncertain"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_typed_send_now_is_delivered_though_the_question_after_it_fails() {
+    let q = setup("grok").await;
+    q.w.registry.2.store(true, Ordering::SeqCst);
+    let (sent, ()) = tokio::join!(now(&q, "/new"), async {
+        q.until_typed("/session-info", 1).await;
+        q.w.engine.script().screen = Some(report(NEW));
+    });
+    assert_eq!(sent.expect("delivered").outcome, SendOutcome::Delivered);
+    sleep(secs(10)).await;
+    assert_eq!(q.typed().iter().filter(|t| *t == "/new").count(), 1);
 }

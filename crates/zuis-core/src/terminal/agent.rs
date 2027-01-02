@@ -1099,6 +1099,7 @@ impl AgentProvider for TerminalAgent {
                 session: session.clone(),
                 turn,
                 composer: Composer::Unreadable,
+                seen_working: false,
             })
         };
         if !runs(&found, &terminal.expect_process) {
@@ -1119,6 +1120,7 @@ impl AgentProvider for TerminalAgent {
             Composer::Empty
         };
         let seen = kind.screen_reason(&screen);
+        let seen_working = seen.is_some_and(|seen| seen.reason == StatusReason::Working);
         let expected = kind.engine_agent();
         let named = expected.is_some() && found.agent.as_deref() == expected;
         let turn = match turn_of(found.hint, seen) {
@@ -1129,6 +1131,7 @@ impl AgentProvider for TerminalAgent {
             session,
             turn,
             composer,
+            seen_working,
         })
     }
 

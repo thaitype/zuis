@@ -3232,7 +3232,7 @@
               "string",
               "null"
             ],
-            "description": "`queue`, the only one this zuisd takes. The bot's default if absent."
+            "description": "`queue`, `steer` or `now`. The bot's default if absent."
           },
           "text": {
             "type": "string"

@@ -1127,7 +1127,7 @@ export interface components {
              *     the bots there are. It tags the message and is kept in the send log.
              */
             from_bot?: string | null;
-            /** @description `queue`, the only one this zuisd takes. The bot's default if absent. */
+            /** @description `queue`, `steer` or `now`. The bot's default if absent. */
             mode?: string | null;
             text: string;
         };

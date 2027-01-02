@@ -227,6 +227,10 @@ impl Core {
             queue.cancel_all(bot, CancelReason::BotRemoved).await?;
             return Ok(false);
         };
+        // The message of a Send now is typed by its own send.
+        if gate.sends_now() {
+            return Ok(true);
+        }
         // Only a delivery makes a message `sending`, and it holds the bot until
         // the message has left: this one was lost on the way.
         for lost in queue.list(bot).await?.iter().filter(|m| m.sending) {
@@ -263,6 +267,7 @@ impl Core {
         if seen.reason != StatusReason::Ready {
             return Ok(true);
         }
+        gate.memory().steered = false;
         // Before the next message goes into the new conversation (@ref CORE-14).
         let owed = gate.memory().owed.clone();
         if let Some(sent) = owed {
@@ -291,20 +296,20 @@ impl Core {
 
     /// Types a message that is `sending`, and stores what became of it. The
     /// caller holds the bot.
-    async fn type_queued(
+    pub(super) async fn type_queued(
         &self,
         queue: &Arc<dyn SendQueue>,
         gate: &Gate,
         binding: Binding,
         ready: &crate::provider::Ready,
         message: Queued,
-    ) -> Result<(), CoreError> {
+    ) -> Result<Typed, CoreError> {
         let from = message.from_bot.as_deref().map(BotName::new).transpose()?;
         let typed = self
             .provider(&binding)?
             .type_in(&binding, ready, &message.text, from.as_ref())
             .await;
-        match typed {
+        Ok(match typed {
             Ok(delivery) => {
                 gate.memory().delivered();
                 gate.memory().failed.remove(&message.id);
@@ -313,14 +318,26 @@ impl Core {
                     _ => Outcome::Uncertain,
                 };
                 let delivered = outcome == Outcome::Delivered;
-                // Stored before anything else is asked of the agent.
-                queue.finish(message.id, outcome).await?;
+                let typed = delivery.clone();
+                // It is typed: nothing that fails from here on makes an error
+                // of it, or the sender would send it again.
+                let bot = binding.bot.clone();
+                // Stored before anything else is asked of the agent. A row that
+                // stays `sending` is made uncertain by the worker.
+                if let Err(e) = queue.finish(message.id, outcome).await {
+                    (self.say)(&format!("the queue of {bot}: {}", e.message));
+                }
                 let binding = if delivered {
-                    self.ask_after(gate, binding, &message.text).await?
+                    let asked = self.ask_after(gate, binding.clone(), &message.text);
+                    asked.await.unwrap_or_else(|e| {
+                        (self.say)(&format!("the conversation of {bot}: {}", e.message));
+                        binding
+                    })
                 } else {
                     binding
                 };
-                self.touch(binding, crate::Timestamp::now_utc());
+                self.touch(binding.clone(), crate::Timestamp::now_utc());
+                Typed::Sent(Box::new((binding, typed)))
             }
             Err(e) if nothing_typed(&e) => {
                 let times = {
@@ -336,19 +353,20 @@ impl Core {
                     let failed = Outcome::Failed(e.code.as_str().to_owned());
                     queue.finish(message.id, failed).await?;
                 }
+                Typed::Not(e)
             }
             // It may have arrived: never typed again (@ref PRN-5).
-            Err(_) => {
+            Err(e) => {
                 gate.memory().delivered();
                 queue.finish(message.id, Outcome::Uncertain).await?;
+                Typed::Unclear(e)
             }
-        }
-        Ok(())
+        })
     }
 
     /// Asks the agent which conversation it is in, where the message made that
     /// a question. It gives way to a stop or a remove, and is then still owed.
-    async fn ask_after(
+    pub(super) async fn ask_after(
         &self,
         gate: &Gate,
         binding: Binding,
@@ -403,20 +421,25 @@ impl Core {
             WhileWorking::Queue => Mode::Queue,
             WhileWorking::Steer => Mode::Steer,
         });
-        match self
-            .type_now(
-                context,
-                queue,
-                &gate,
-                Outgoing {
-                    bot: &bot,
-                    text,
-                    from_bot,
-                    mode,
-                },
-            )
-            .await?
-        {
+        // A Send now goes into the queue first, whatever the bot does.
+        let first = if mode == Mode::Now {
+            Now::Wait
+        } else {
+            let message = Outgoing {
+                bot: &bot,
+                text,
+                from_bot,
+                mode,
+            };
+            self.type_now(context, queue, &gate, message).await?
+        };
+        let first = match first {
+            Now::Wait if mode == Mode::Steer => {
+                self.steer(context, &gate, &bot, text, from_bot).await?
+            }
+            first => first,
+        };
+        match first {
             Now::Typed(sent) => return Ok(*sent),
             Now::Wait => {}
             // Refused if the bot is stopped by it, and queued if that failed.
@@ -430,12 +453,6 @@ impl Core {
                 }
             }
         }
-        if mode == Mode::Steer
-            && let Some(sent) = self.steer(context, &gate, &bot, text, from_bot).await?
-        {
-            return Ok(sent);
-        }
-
         let starting = gate.is(Flag::Starting);
         // While a bot starts its agent is not there yet, and nothing is refused
         // for that.
@@ -468,19 +485,55 @@ impl Core {
         let (via, actor) = who(context);
         let message = NewMessage {
             bot: bot.clone(),
-            text: cleaned.text,
+            text: cleaned.text.clone(),
             via,
             actor,
             from_bot: from_bot.map(ToString::to_string),
-            mode: Mode::Queue,
+            // A steer that cannot be is an ordinary message.
+            mode: if mode == Mode::Now {
+                Mode::Now
+            } else {
+                Mode::Queue
+            },
         };
-        let added = {
+        let (added, now) = {
             let _intake = gate.intake.lock().await;
             // Read again: a stop may have come since.
             takes(&self.record(&bot)?)?;
-            queue.add(&message).await?
+            let added = queue.add(&message).await?;
+            // While a bot starts there is nothing to stop: the worker types it.
+            let now = if mode == Mode::Now && !starting {
+                Some(gate.send_now().await)
+            } else {
+                None
+            };
+            (added, now)
         };
         self.nudge_worker(&bot);
+        if let Some(mut now) = now {
+            let typed = self.run_now(queue, &gate, &bot, added.id, &mut now).await;
+            let why = match typed.unwrap_or_else(|e| {
+                // The message may still wait, and a sender told of an error
+                // would send it again: `left_waiting` looks.
+                (self.say)(&format!("a Send now to {bot}: {}", e.message));
+                Some(Typed::Not(e))
+            }) {
+                Some(Typed::Sent(sent)) => {
+                    let (binding, mut delivery) = *sent;
+                    delivery.removed_chars = cleaned.removed;
+                    let at = crate::Timestamp::now_utc();
+                    return Ok(self.sent(binding, at, delivery, Mode::Now));
+                }
+                Some(Typed::Unclear(e)) => return Err(e),
+                Some(Typed::Not(e)) => Some(e),
+                None => None,
+            };
+            // `now` is held to here: the worker takes nothing before it is
+            // known where the message is.
+            return self
+                .left_waiting(queue, &gate, &bot, added.id, why, cleaned)
+                .await;
+        }
         Ok(SendResult {
             bot,
             outcome: SendOutcome::Queued,
@@ -539,7 +592,10 @@ impl Core {
             self.registry.save(&binding)?;
         }
         let ready = match prepared {
-            Ok(ready) => ready,
+            Ok(ready) => {
+                gate.memory().steered = false;
+                ready
+            }
             Err(e) => {
                 if matches!(e.code, ErrorCode::BotWorking | ErrorCode::BotBlocked) {
                     gate.memory().busy(looked);
@@ -578,8 +634,9 @@ impl Core {
         Ok(Now::Typed(Box::new(sent)))
     }
 
-    /// Types a message into the turn under way, past what waits. `None` if it
-    /// cannot be: it then waits as a `queue` message (@ref CORE-14).
+    /// Types a message into the turn under way, past what waits.
+    /// [`Now::Wait`] if it cannot be: it then waits as a `queue` message
+    /// (@ref CORE-14).
     async fn steer(
         &self,
         context: &Context,
@@ -587,13 +644,13 @@ impl Core {
         bot: &BotName,
         text: &str,
         from_bot: Option<&BotName>,
-    ) -> Result<Option<SendResult>, CoreError> {
+    ) -> Result<Now, CoreError> {
         if gate.is(Flag::Starting) {
-            return Ok(None);
+            return Ok(Now::Wait);
         }
         // A look of the worker is short: it is waited for.
         let Some(_operation) = gate.operation(LOCK_WAIT).await else {
-            return Ok(None);
+            return Ok(Now::Wait);
         };
         let binding = self.record(bot)?;
         let provider = self.provider(&binding)?;
@@ -603,31 +660,45 @@ impl Core {
             || binding.can_steer != Some(true)
             || provider.asks_after(&binding, text)
         {
-            return Ok(None);
+            return Ok(Now::Wait);
         }
-        let Some(Ok(ready)) = gate.give_way(provider.prepare_steer(&binding)).await else {
-            return Ok(None);
+        let Some(prepared) = gate.give_way(provider.prepare_steer(&binding)).await else {
+            return Ok(Now::GaveWay);
+        };
+        let Ok(ready) = prepared else {
+            return Ok(Now::Wait);
         };
         if gate.is_leaving() {
-            return Ok(None);
+            return Ok(Now::GaveWay);
         }
         let delivery = match provider.type_in(&binding, &ready, text, from_bot).await {
             Ok(delivery) => delivery,
-            Err(e) if nothing_typed(&e) => return Ok(None),
+            Err(e) if nothing_typed(&e) => return Ok(Now::Wait),
             Err(e) => {
                 gate.memory().delivered();
+                gate.memory().steered = true;
                 self.record_send(context, bot, from_bot, text, Err(&e), Mode::Steer)
                     .await;
                 return Err(e);
             }
         };
         gate.memory().delivered();
+        gate.memory().steered = true;
         let at = crate::Timestamp::now_utc();
         let sent = self.sent(binding, at, delivery, Mode::Steer);
         self.record_send(context, bot, from_bot, text, Ok(&sent), Mode::Steer)
             .await;
-        Ok(Some(sent))
+        Ok(Now::Typed(Box::new(sent)))
     }
+}
+
+/// What became of a message that was `sending`.
+pub(super) enum Typed {
+    Sent(Box<(Binding, Delivery)>),
+    /// Nothing was typed.
+    Not(CoreError),
+    /// It may have arrived.
+    Unclear(CoreError),
 }
 
 /// A message as its sender gave it, with the mode it takes.

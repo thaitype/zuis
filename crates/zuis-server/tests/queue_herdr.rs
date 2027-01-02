@@ -409,6 +409,93 @@ async fn an_agent_that_exits_with_three_waiting() {
     );
 }
 
+/// The Escapes and Ctrl+Cs the stand-in was given. A paste begins with an
+/// Escape too, followed by `[`.
+fn keys_given(input: &str) -> (usize, usize) {
+    let bytes = input.as_bytes();
+    let escapes = bytes
+        .iter()
+        .enumerate()
+        .filter(|(at, byte)| **byte == 0x1b && bytes.get(at + 1) != Some(&b'['))
+        .count();
+    (escapes, input.matches('\u{3}').count())
+}
+
+/// A Send now into a turn, killed at `step`.
+async fn now(step: &str) -> Case {
+    let mut case = Case::new(step).await;
+    case.start().await;
+    case.send("/work").await.expect("work");
+    // Long enough for the engine to see the turn.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let body = json!({ "text": MARK, "mode": "now" });
+    let url = format!("{}/v1/bots/a/messages", case.url);
+    let answer = case.http.post(url).json(&body).send().await;
+    assert!(answer.is_err(), "zuisd answered");
+    case.restart().await;
+    case
+}
+
+/// A person presses a key, and what may then be typed is.
+async fn press(case: &Case, key: &str) {
+    case.post("/v1/bots/a/keys", &json!({ "keys": [key] }))
+        .await
+        .expect("keys");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a real Herdr"]
+async fn send_now_killed_after_the_message_is_added() {
+    let case = now("added").await;
+    // The turn goes on: nothing was pressed, and the message waits.
+    assert_eq!(
+        (
+            keys_given(&case.input()),
+            case.typed(),
+            case.waiting("a").await
+        ),
+        ((0, 0), 0, 1)
+    );
+    press(&case, "Escape").await;
+    press(&case, "C-c").await;
+    case.check(1, &["delivered"]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a real Herdr"]
+async fn send_now_killed_after_the_interrupt_key() {
+    let case = now("interrupted").await;
+    // The clean-up is gone with the process: the prompt stays, and nothing more
+    // is pressed or typed over it.
+    assert_eq!(
+        (
+            keys_given(&case.input()),
+            case.typed(),
+            case.waiting("a").await
+        ),
+        ((1, 0), 0, 1)
+    );
+    press(&case, "C-c").await;
+    case.check(1, &["delivered"]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a real Herdr"]
+async fn send_now_killed_after_the_clean_up() {
+    let case = now("cleared").await;
+    assert_eq!(keys_given(&case.input()), (1, 1));
+    case.check(1, &["delivered"]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a real Herdr"]
+async fn send_now_killed_with_the_message_sending() {
+    let case = now("taken").await;
+    assert_eq!(keys_given(&case.input()), (1, 1));
+    case.check(0, &["uncertain"]).await;
+}
+
 const SENDERS: usize = 5;
 const EACH: usize = 40;
 

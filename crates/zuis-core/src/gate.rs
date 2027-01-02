@@ -2,6 +2,7 @@
 //! has to know of the one before it (@ref CORE-14).
 
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -31,6 +32,9 @@ pub(crate) struct Memory {
     gap: Gap,
     /// When zuis last typed Ctrl+C, whoever asked for it.
     ctrl_c: Option<Instant>,
+    /// Zuis typed a steer and has not seen the bot ready since: the line may
+    /// run on after an interrupt.
+    pub steered: bool,
     /// Since when the agent has been seen gone.
     pub gone_since: Option<Instant>,
     /// For each message, how often it was typed at a ready bot in vain.
@@ -86,6 +90,7 @@ impl Memory {
         self.failed.clear();
         self.owed = None;
         self.seen = None;
+        self.steered = false;
     }
 }
 
@@ -105,6 +110,37 @@ pub(crate) struct Gate {
     starting: AtomicBool,
     memory: Mutex<Memory>,
     pub nudge: Notify,
+    /// One Send now at a time, in the order their messages were stored. It is
+    /// fair, so the first to ask is the first to have it.
+    turn: Arc<tokio::sync::Mutex<()>>,
+    /// The Sends now under way: while there is one the worker takes nothing.
+    nows: AtomicUsize,
+}
+
+type Place = Pin<Box<dyn Future<Output = OwnedMutexGuard<()>> + Send>>;
+
+/// A Send now: it stands in the row of them, and counts as under way, until
+/// this is dropped.
+pub(crate) struct SendNow {
+    gate: Arc<Gate>,
+    waits: Option<Place>,
+    turn: Option<OwnedMutexGuard<()>>,
+}
+
+impl SendNow {
+    /// Until the Sends now before this one are done.
+    pub async fn come(&mut self) {
+        if let Some(waits) = self.waits.as_mut() {
+            self.turn = Some(waits.await);
+            self.waits = None;
+        }
+    }
+}
+
+impl Drop for SendNow {
+    fn drop(&mut self) {
+        self.gate.nows.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// One operation at a time per bot.
@@ -153,6 +189,28 @@ impl Gate {
         gate.memory().gap = Gap::Since(began);
         gate.memory().ctrl_c = Some(began);
         gate
+    }
+
+    /// Takes the next place in the row of Sends now. Called in the same step
+    /// as the message is added, so that both have one order.
+    pub async fn send_now(self: &Arc<Self>) -> SendNow {
+        self.nows.fetch_add(1, Ordering::SeqCst);
+        let mut now = SendNow {
+            gate: self.clone(),
+            waits: Some(Box::pin(self.turn.clone().lock_owned())),
+            turn: None,
+        };
+        // One poll is what takes the place.
+        tokio::select! {
+            biased;
+            () = now.come() => {}
+            () = std::future::ready(()) => {}
+        }
+        now
+    }
+
+    pub fn sends_now(&self) -> bool {
+        self.nows.load(Ordering::SeqCst) > 0
     }
 
     pub fn memory(&self) -> MutexGuard<'_, Memory> {
@@ -236,5 +294,28 @@ impl Gate {
 
     pub fn is(&self, flag: Flag) -> bool {
         self.flag(flag).load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Also when the later one asks first.
+    #[tokio::test(start_paused = true)]
+    async fn sends_now_have_the_turn_in_the_order_they_took_their_places() {
+        let gate = Arc::new(Gate::default());
+        let first = gate.send_now().await;
+        let mut second = gate.send_now().await;
+        let mut third = gate.send_now().await;
+        let wait = Duration::from_secs(1);
+        drop(first);
+        let early = tokio::time::timeout(wait, third.come()).await;
+        assert!(early.is_err());
+        second.come().await;
+        drop(second);
+        third.come().await;
+        drop(third);
+        assert!(!gate.sends_now());
     }
 }

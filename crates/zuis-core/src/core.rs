@@ -2,6 +2,7 @@
 //! limits, and nothing about where an agent runs (@ref CORE-1).
 
 mod interrupt;
+mod now;
 mod queued;
 
 use std::collections::{HashMap, HashSet};
@@ -142,12 +143,6 @@ impl Core {
                 from_bot,
                 mode,
             } => {
-                if mode == Some(Mode::Now) {
-                    return Err(CoreError::new(
-                        ErrorCode::InvalidRequest,
-                        "this zuisd takes the modes queue and steer",
-                    ));
-                }
                 self.send(context, bot, &text, from_bot.as_ref(), mode)
                     .await
             }

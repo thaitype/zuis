@@ -3781,8 +3781,12 @@ async fn a_steer_over_http_says_its_mode_and_the_audit_row_names_it() {
         (&json!("delivered"), &json!("steer"))
     );
     assert_eq!(s.logs("").await["entries"][0]["mode"], "steer");
-    let (status, body) = send("now").await;
+    let (status, body) = send("later").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    s.engine.script().screen = None;
+    s.engine.set(vec![agent(StateHint::Idle)]);
+    let (_, body) = send("now").await;
+    assert_eq!(body["mode"], "now", "{body}");
 
     let audit = s.client.audit_log(Some(3)).await.expect("audit");
     let actions: Vec<&str> = audit.items.iter().map(|e| e.action.as_str()).collect();
@@ -3791,8 +3795,8 @@ async fn a_steer_over_http_says_its_mode_and_the_audit_row_names_it() {
         actions,
         [
             format!("{send} (now)"),
-            format!("{send} (steer)"),
-            send.to_owned()
+            send.to_owned(),
+            format!("{send} (steer)")
         ]
     );
 }

@@ -174,6 +174,13 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **Grok cannot be interrupted while text stands in its input box,** since its `Ctrl+C` would take
   the text and leave the turn running: send or clear the text first. Text typed in the instant
   between zuis's look and its key is lost.
+- **A steered line can outlive a Send now, or be lost to it.** It may still run afterwards, be cut
+  off, or never be acted on. It stays `delivered` in `zuis logs`. A plain interrupt can cut off a
+  line that had joined the turn early.
+- **Send now stops only a line that zuis steered.** A line someone typed into the turn in the
+  terminal is not stopped, and the message waits first in line.
+- **Send now can leave the turn stopped and the message still waiting,** for example when the bot
+  is not ready 10 seconds after the key. The message is typed once it is ready.
 - **An interrupt of Claude Code can clear what you typed.** When the input box was empty before the
   key, what is in it once the turn has ended counts as the prompt the key brought back, and is
   cleared, also text typed in the terminal in between.

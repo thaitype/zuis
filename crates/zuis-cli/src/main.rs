@@ -78,6 +78,8 @@ pub enum Action {
         name: String,
         /// The message, or `-` to read it from standard input.
         text: String,
+        #[command(flatten)]
+        how: How,
     },
     /// Print the send log: the messages sent to bots, the newest last.
     Logs {
@@ -139,6 +141,33 @@ pub enum Action {
     /// Machine clients of zuisd, such as scripts and this command.
     #[command(subcommand)]
     Client(ClientAction),
+}
+
+/// How a message reaches a bot that works. With none, as the bot was started.
+#[derive(clap::Args)]
+#[group(multiple = false)]
+pub struct How {
+    /// Wait until the bot is ready.
+    #[arg(long)]
+    queue: bool,
+    /// Type it into the turn under way, where the bot can take that.
+    #[arg(long)]
+    steer: bool,
+    /// Stop the turn under way and type it.
+    #[arg(long)]
+    now: bool,
+}
+
+impl How {
+    pub fn mode(&self) -> Option<&'static str> {
+        [
+            (self.queue, "queue"),
+            (self.steer, "steer"),
+            (self.now, "now"),
+        ]
+        .into_iter()
+        .find_map(|(set, mode)| set.then_some(mode))
+    }
 }
 
 #[derive(Subcommand)]

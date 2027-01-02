@@ -584,7 +584,7 @@ pub struct SendMessage {
     /// the bots there are. It tags the message and is kept in the send log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_bot: Option<String>,
-    /// `queue`, the only one this zuisd takes. The bot's default if absent.
+    /// `queue`, `steer` or `now`. The bot's default if absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
 }

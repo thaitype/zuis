@@ -15,12 +15,34 @@ use crate::gate::{CTRL_C_APART, Gate};
 use crate::key::Key;
 use crate::name::BotName;
 use crate::provider::{Composer, Turn};
+use crate::queue::SendQueue;
 
-const CTRL_C: Key = Key::Ctrl('c');
+pub(super) const CTRL_C: Key = Key::Ctrl('c');
 /// How long a plain interrupt looks for the turn to end before it answers.
 const SETTLE: Duration = Duration::from_secs(3);
 /// Between two looks that must both say that the turn has ended.
-const LOOK_GAP: Duration = Duration::from_millis(300);
+pub(super) const LOOK_GAP: Duration = Duration::from_millis(300);
+
+/// What follows an interrupt key.
+pub(super) struct AfterKey<'a> {
+    pub gate: &'a Arc<Gate>,
+    pub binding: &'a Binding,
+    pub clear: Option<Key>,
+    /// The box was empty before the key.
+    pub may_clear: bool,
+    /// How long a turn may go on before this gives up.
+    pub patience: Duration,
+    pub again: Option<Again<'a>>,
+}
+
+/// A second interrupt key, for a line steered into the turn.
+pub(super) struct Again<'a> {
+    pub key: Key,
+    /// How long after the first key a bot still working has a line that runs.
+    pub after: Duration,
+    pub queue: &'a Arc<dyn SendQueue>,
+    pub id: i64,
+}
 
 impl Core {
     pub(super) async fn interrupt(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
@@ -59,10 +81,9 @@ impl Core {
                      pressed. Clear or send the text in the terminal, then interrupt again.",
                 );
             }
-            Turn::Working if keys.needs_empty_box && glance.composer == Composer::Unreadable => {
-                return keeps(ErrorCode::BotBlocked, unread);
-            }
-            Turn::Unsettled if keys.needs_empty_box && glance.composer == Composer::Unreadable => {
+            Turn::Working | Turn::Unsettled
+                if keys.needs_empty_box && glance.composer == Composer::Unreadable =>
+            {
                 return keeps(ErrorCode::BotNotReady, unread);
             }
             Turn::Working => {}
@@ -89,76 +110,132 @@ impl Core {
         provider
             .press(&binding, &glance.session, keys.interrupt)
             .await?;
-        // Text that was in the box before the key is somebody's draft, and a box
-        // that could not be read may hold one: neither is cleared (@ref PRN-10).
-        if let Some(clear) = keys.clear
-            && glance.composer == Composer::Empty
-        {
-            self.clear_what_came_back(&gate, &binding, clear).await;
-        }
+        let after = AfterKey {
+            gate: &gate,
+            binding: &binding,
+            clear: keys.clear,
+            may_clear: glance.composer == Composer::Empty,
+            patience: SETTLE,
+            again: None,
+        };
+        self.after_key(after).await;
         Ok(CommandOutput::KeysSent)
     }
 
-    /// After zuis's own interrupt key: once the turn is seen to have ended, what
-    /// the key brought back into the box is cleared. It is best done and fails
-    /// nothing; a stop or a remove ends it.
-    async fn clear_what_came_back(&self, gate: &Arc<Gate>, binding: &Binding, clear: Key) {
+    /// After zuis's own interrupt key: once the turn is seen to have ended,
+    /// what the key brought back into the box is cleared (@ref CORE-15). It is
+    /// best done and fails nothing; a stop or a remove ends it. `true` once the
+    /// bot is ready with an empty box.
+    pub(super) async fn after_key(&self, mut after: AfterKey<'_>) -> bool {
+        let AfterKey { gate, binding, .. } = after;
         let Ok(provider) = self.provider(binding) else {
-            return;
+            return false;
         };
+        // Text that was in the box before the key is somebody's draft, and a box
+        // that could not be read may hold one: neither is cleared (@ref PRN-10).
+        let clear = after.clear.filter(|_| after.may_clear);
         // A look that fails, or cannot tell, is taken again: the text would
         // stay in the box and hold up all that waits.
-        let mut until = Instant::now() + SETTLE;
+        let began = Instant::now();
+        let mut until = began + after.patience;
         let mut ended = false;
+        let mut cleared = false;
         loop {
             if gate.give_way(sleep(LOOK_GAP)).await.is_none() {
-                return;
+                return false;
             }
             let Some(looked) = gate.give_way(provider.glance(binding)).await else {
-                return;
+                return false;
             };
-            match looked.as_ref().map(|glance| &glance.turn) {
+            // Whether a line that runs on is still to be looked for.
+            let early = after
+                .again
+                .as_ref()
+                .is_some_and(|again| began.elapsed() < again.after);
+            match looked {
                 // A question came up, or the agent is gone: no key.
-                Ok(Turn::Blocked(_) | Turn::NotRunning) => return,
-                Ok(Turn::Ready) if ended => {
-                    if looked.is_ok_and(|glance| glance.composer != Composer::Text) {
-                        return;
+                Ok(glance) if matches!(glance.turn, Turn::Blocked(_) | Turn::NotRunning) => {
+                    return false;
+                }
+                Ok(glance) if glance.turn == Turn::Ready && ended && !early => {
+                    if glance.composer != Composer::Text {
+                        return true;
                     }
+                    let Some(clear) = clear.filter(|_| !cleared) else {
+                        return false;
+                    };
                     let wait = gate.memory().ctrl_c_wait(CTRL_C_APART);
                     if let Some(wait) = wait {
                         until += wait;
                         if gate.give_way(sleep(wait)).await.is_none() {
-                            return;
+                            return false;
                         }
                     }
                     // One fresh read right before the key.
                     let Some(fresh) = gate.give_way(provider.glance(binding)).await else {
-                        return;
+                        return false;
                     };
                     match fresh {
                         Ok(glance) if glance.turn == Turn::Ready => {
-                            if glance.composer == Composer::Text {
-                                self.press_clear(gate, binding, &glance.session, clear)
-                                    .await;
+                            if glance.composer != Composer::Text {
+                                return true;
                             }
-                            return;
+                            self.press_clear(gate, binding, &glance.session, clear)
+                                .await;
+                            cleared = true;
                         }
                         Ok(glance)
                             if matches!(glance.turn, Turn::Blocked(_) | Turn::NotRunning) =>
                         {
-                            return;
+                            return false;
                         }
-                        _ => ended = false,
+                        _ => {}
+                    }
+                    ended = false;
+                }
+                Ok(glance) if glance.turn == Turn::Ready => ended = true,
+                Ok(glance) => {
+                    ended = false;
+                    // The line that was steered into the turn runs on its own.
+                    if !early
+                        && glance.seen_working
+                        && glance.composer == Composer::Empty
+                        && let Some(again) = after.again.take()
+                        && self
+                            .press_again(gate, binding, &glance.session, again)
+                            .await
+                    {
+                        until = Instant::now() + after.patience;
                     }
                 }
-                Ok(Turn::Ready) => ended = true,
-                _ => ended = false,
+                Err(_) => ended = false,
             }
             // The turn goes on, as when a line that waited starts to run.
             if !ended && Instant::now() >= until {
-                return;
+                return false;
             }
         }
+    }
+
+    /// The second key of a Send now, while its message still waits first. Grok's
+    /// goes sooner than [`CTRL_C_APART`], at a turn seen working (@ref GROK-3).
+    async fn press_again(
+        &self,
+        gate: &Gate,
+        binding: &Binding,
+        session: &str,
+        again: Again<'_>,
+    ) -> bool {
+        if !self.is_next(again.queue, &binding.bot, again.id).await {
+            return false;
+        }
+        let Ok(provider) = self.provider(binding) else {
+            return false;
+        };
+        if again.key == CTRL_C {
+            gate.memory().typed_ctrl_c();
+        }
+        provider.press(binding, session, again.key).await.is_ok()
     }
 
     async fn press_clear(&self, gate: &Gate, binding: &Binding, session: &str, clear: Key) {

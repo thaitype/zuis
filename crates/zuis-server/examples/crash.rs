@@ -13,7 +13,7 @@ use zuis_core::terminal::{
     BotLabel, EngineError, EngineInfo, EngineKind, Found, SessionRef, SessionSpec, TerminalEngine,
 };
 use zuis_core::{
-    Added, BotName, CancelReason, CoreError, Input, NewMessage, Outcome, PaneSize, Queued,
+    Added, BotName, CancelReason, CoreError, Input, Key, NewMessage, Outcome, PaneSize, Queued,
     ScreenRequest, ScreenText, SendQueue,
 };
 use zuis_server::daemon::{Dirs, Options, Wrap, prepare_wrapped};
@@ -76,7 +76,14 @@ impl TerminalEngine for Engine {
     }
 
     async fn send_keys(&self, session: &SessionRef, keys: &[Input]) -> Result<(), EngineError> {
-        self.0.send_keys(session, keys).await
+        let sent = self.0.send_keys(session, keys).await;
+        if keys.contains(&Input::Key(Key::Escape)) {
+            die_at("interrupted");
+        }
+        if keys.contains(&Input::Key(Key::Ctrl('c'))) {
+            die_at("cleared");
+        }
+        sent
     }
 
     async fn resize(&self, session: &SessionRef, size: PaneSize) -> Result<(), EngineError> {
