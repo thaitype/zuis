@@ -28,3 +28,11 @@ export function errorText(error: unknown): string {
   if (error instanceof ApiError) return TEXT[error.code] ?? error.message
   return 'zuisd cannot be reached.'
 }
+
+/**
+ * For a stop of the turn: zuisd's own words, which say why no key was pressed
+ * and what to do, where the words of the code alone would say less.
+ */
+export function interruptErrorText(error: unknown): string {
+  return error instanceof ApiError ? error.message : errorText(error)
+}

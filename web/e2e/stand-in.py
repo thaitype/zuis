@@ -144,9 +144,20 @@ with open(here + "/input", "ab", buffering=0) as log:
             answer("done")
         elif message == "hold":
             # Works until it is stopped with Escape, so that what is sent waits as long as it takes.
-            draw("❯ hold", "", "✳ Working… (3s · esc to interrupt)", RULE, PROMPT, RULE, "  esc to interrupt")
-            if select.select([0], [], [], 120)[0]:
-                log.write(os.read(0, 65536))
+            # What is typed into the turn is taken, and the turn goes on.
+            working = ("❯ hold", "", "✳ Working… (3s · esc to interrupt)", RULE, PROMPT, RULE, "  esc to interrupt")
+            draw(*working)
+            steered = b""
+            while select.select([0], [], [], 120)[0]:
+                data = os.read(0, 65536)
+                log.write(data)
+                if not data or (data.startswith(b"\x1b") and not data.startswith(b"\x1b[20")):
+                    break
+                steered += data
+                if steered.endswith(b"\r") and steered.count(b"\x1b[200~") <= steered.count(b"\x1b[201~"):
+                    save("user", PASTE.sub(b"", steered[:-1]).decode(errors="replace"))
+                    steered = b""
+                    draw(*working)
             answer("held")
         elif message == "later":
             idle("● waiting")

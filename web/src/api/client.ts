@@ -97,8 +97,9 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
     /** `undefined` for a 204; else what the runtime left behind (a docker volume). */
     remove: (name: string): Promise<BotRemoved | undefined> =>
       unwrap<BotRemoved | undefined>(client.DELETE('/v1/bots/{name}', { params: { ...at(name), query: { force: true } } })),
-    send: (name: string, text: string) =>
-      unwrap<SendResult>(client.POST('/v1/bots/{name}/messages', { params: at(name), body: { text } })),
+    /** Without a mode, the bot's default (@ref CORE-14). */
+    send: (name: string, text: string, mode?: 'queue' | 'steer' | 'now') =>
+      unwrap<SendResult>(client.POST('/v1/bots/{name}/messages', { params: at(name), body: { text, mode } })),
     interrupt: (name: string) => unwrap<void>(client.POST('/v1/bots/{name}/interrupt', { params: at(name), body: undefined })),
     /** What waits for a bot (@ref SERVER-11). */
     queue: (name: string) => unwrap<BotQueue>(client.GET('/v1/bots/{name}/queue', { params: at(name) })),

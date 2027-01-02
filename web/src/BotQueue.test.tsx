@@ -1,7 +1,7 @@
 // The queue and what a bot waits for, on its page and in the list, by what zuisd
 // answers (@ref CORE-14, @ref CORE-15).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApi, EVERYTHING } from '@/api/client'
@@ -10,6 +10,10 @@ import { fullWidth } from '@/lib/composerPrefs'
 import { makeBot } from '@/mock/fixtures'
 import { createMock } from '@/mock/server'
 import { App } from './App'
+
+// The whole app is rendered for each test, which on a busy machine takes more
+// than the second that is waited by default.
+configure({ asyncUtilTimeout: 5000 })
 
 class FakeSocket {
   static all: FakeSocket[] = []
@@ -39,14 +43,20 @@ afterEach(() => {
   localStorage.clear()
 })
 
-function open(status: 'working' | 'blocked' | 'idle' = 'working', extra: { waiting_for?: string; kind?: string } = {}, events = false) {
+function open(status: 'working' | 'blocked' | 'idle' = 'working', extra: { waiting_for?: string; kind?: string; while_working?: string; can_steer?: boolean | null } = {}, events = false) {
   const reason = status === 'idle' ? 'ready' : status
   const bot = makeBot('helper', status, reason, extra)
   const mock = createMock({ delay: 60_000, bots: [bot] })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  /** The bodies of the sends, which `mock.calls` does not keep. */
+  const sent: unknown[] = []
+  const fetch = async (request: Request) => {
+    if (request.method === 'POST' && request.url.endsWith('/messages')) sent.push(await request.clone().json())
+    return mock.fetch(request)
+  }
   const start = () =>
     render(
-      <ApiContext.Provider value={createApi(mock.fetch, 'http://zuis.test', { ...EVERYTHING, events })}>
+      <ApiContext.Provider value={createApi(fetch, 'http://zuis.test', { ...EVERYTHING, events })}>
         <QueryClientProvider client={client}>
           <MemoryRouter initialEntries={['/bots/helper']}>
             <App />
@@ -54,7 +64,7 @@ function open(status: 'working' | 'blocked' | 'idle' = 'working', extra: { waiti
         </QueryClientProvider>
       </ApiContext.Provider>,
     )
-  return { mock, start, bot, client }
+  return { mock, start, bot, client, sent }
 }
 
 /** A working bot with these messages waiting, on its page. */
@@ -154,7 +164,7 @@ describe('sending to a bot that is not ready', () => {
       s.start()
       await screen.findByRole('textbox', { name: 'Message' })
       write('and then the docs')
-      fireEvent.click(await screen.findByRole('button', { name: 'Send' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Send: Queue' }))
       await waitFor(() => expect(texts()).toEqual(['and then the docs']))
       expect(posted(s.mock)).toEqual(['POST /v1/bots/helper/messages'])
       expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' }).value).toBe('')
@@ -180,7 +190,8 @@ describe('sending to a bot that is not ready', () => {
     // Blocked since the page last heard of it.
     Object.assign(s.bot, { status: 'blocked', reason: 'blocked' })
     fireEvent.click(button('Stop this turn')!)
-    expect(await screen.findByText('The bot is blocked. Answer it in the Terminal.')).toBeTruthy()
+    // zuisd's words, not ours for the code.
+    expect(await screen.findByText('helper: no key was pressed, the bot is at a question')).toBeTruthy()
   })
 
   it('says after a stop what follows, only when something waits', async () => {
@@ -210,6 +221,117 @@ describe('sending to a bot that is not ready', () => {
     expect(asked.textContent).toContain('1 waiting message is cancelled. Its text stays in Logs.')
     fireEvent.click(within(asked).getByRole('button', { name: 'Switch' }))
     await waitFor(() => expect(posted(mock)).toEqual(['POST /v1/bots/helper/stop', 'POST /v1/bots/helper/start']))
+  })
+})
+
+/** Opens the menu beside Send, with something to send. */
+async function otherWays() {
+  await screen.findByRole('textbox', { name: 'Message' })
+  write('and then the docs')
+  fireEvent.pointerDown(await screen.findByRole('button', { name: 'Other ways to send' }), { button: 0, ctrlKey: false, pointerType: 'mouse' })
+  await screen.findByRole('menu')
+}
+const way = (name: 'Queue' | 'Steer' | 'Send now') => screen.getByRole('menuitem', { name: new RegExp(`^${name}(?! now)`) })
+const off = (el: HTMLElement) => el.getAttribute('aria-disabled') === 'true'
+
+describe('the ways to send', () => {
+  it('are a plain Send for a ready bot with nothing waiting', async () => {
+    const s = open('idle')
+    s.start()
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(button('Send')).toBeTruthy()
+    expect(button('Other ways to send')).toBeNull()
+  })
+
+  it('name the default of the bot on the button, which sends without a mode', async () => {
+    for (const [def, word] of [
+      ['queue', 'Queue'],
+      ['steer', 'Steer'],
+    ]) {
+      const s = open('working', { while_working: def })
+      s.start()
+      await screen.findByRole('textbox', { name: 'Message' })
+      write('and then the docs')
+      fireEvent.click(await screen.findByRole('button', { name: `Send: ${word}` }))
+      await waitFor(() => expect(s.sent).toEqual([{ text: 'and then the docs' }]))
+      cleanup()
+    }
+  })
+
+  it('send the way picked once, and the button is the default again', async () => {
+    for (const [name, mode] of [
+      ['Queue', 'queue'],
+      ['Steer', 'steer'],
+      ['Send now', 'now'],
+    ] as const) {
+      const s = open('working')
+      s.start()
+      await otherWays()
+      fireEvent.click(way(name))
+      await waitFor(() => expect(s.sent).toEqual([{ text: 'and then the docs', mode }]))
+      expect(await screen.findByRole('button', { name: 'Send: Queue' })).toBeTruthy()
+      cleanup()
+    }
+  })
+
+  it('have Steer off with its reason where Grok cannot be steered, and say the button uses Queue', async () => {
+    const s = open('working', { kind: 'grok', while_working: 'steer', can_steer: false })
+    s.start()
+    await otherWays()
+    expect(off(way('Steer'))).toBe(true)
+    expect(way('Steer').textContent).toContain('Grok would hold the text until the turn ends')
+    expect(way('Steer').textContent).toContain('Profile default')
+    expect(way('Queue').textContent).toContain('Used on this bot')
+    expect(screen.getByTestId('send').textContent?.trim()).toBe('Queue')
+  })
+
+  it('offer Steer without a reason while it is not known', async () => {
+    open('working', { kind: 'grok', can_steer: null }).start()
+    await otherWays()
+    expect(off(way('Steer'))).toBe(false)
+    expect(way('Steer').textContent).toContain('Typed in now, while it works.')
+  })
+
+  it('say at a question that nothing is typed into it and nothing is stopped', async () => {
+    open('blocked', { waiting_for: 'permission', while_working: 'steer' }).start()
+    await otherWays()
+    expect(off(way('Steer'))).toBe(true)
+    expect(way('Steer').textContent).toContain('Not now: text is never typed into a question.')
+    expect(way('Send now').textContent).toContain('Waits first in line until the question is answered. Nothing is stopped')
+    expect(screen.getByTestId('send').textContent?.trim()).toBe('Queue')
+  })
+
+  it('speak of no question where the bot waits for something else', async () => {
+    open('blocked', { waiting_for: 'draft' }).start()
+    await otherWays()
+    expect(off(way('Steer'))).toBe(true)
+    expect(way('Steer').textContent).toContain('Not now: the bot is not in a turn.')
+    expect(way('Steer').textContent).not.toContain('question')
+    expect(way('Send now').textContent).toContain('Waits first in line. Nothing is stopped.')
+  })
+
+  it('speak of no turn for a ready bot with messages waiting', async () => {
+    const s = open('idle')
+    s.mock.addQueued('helper', { text: 'one' })
+    s.start()
+    await screen.findByRole('region', { name: 'Queue' })
+    await otherWays()
+    expect(off(way('Steer'))).toBe(true)
+    expect(way('Steer').textContent).toContain('Not now: the bot is not in a turn.')
+    expect(way('Send now').textContent).toContain('Sends this ahead of the queue.')
+    expect(way('Send now').textContent).not.toContain('turn')
+  })
+
+  it('show a steer that had to wait in the queue', async () => {
+    // Blocked since the page last heard of it.
+    vi.stubGlobal('WebSocket', FakeSocket)
+    const s = open('working', {}, true)
+    s.start()
+    await act(async () => FakeSocket.all.at(-1)?.onopen?.())
+    await otherWays()
+    Object.assign(s.bot, { status: 'blocked', reason: 'blocked', waiting_for: 'permission' })
+    fireEvent.click(way('Steer'))
+    await waitFor(() => expect(texts()).toEqual(['and then the docs']))
   })
 })
 

@@ -1,6 +1,8 @@
 import { ArrowUp, History, MoreVertical, Square } from 'lucide-react'
 import { useLayoutEffect, useState, type RefObject, useRef } from 'react'
 import { Modal } from '@/components/Modal'
+import { SplitSend } from '@/components/queue/SplitSend'
+import type { Mode, Ways } from '@/components/queue/ways'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { enterToSend, fullWidth, isImeKey, isSendChord } from '@/lib/composerPrefs'
@@ -15,16 +17,20 @@ export function Composer({
   onInterrupt,
   interrupting = false,
   queued = false,
+  ways = null,
 }: {
   name: string
   sending: boolean
-  onSend: (text: string) => Promise<unknown>
+  /** No mode: the bot's default. */
+  onSend: (text: string, mode?: Mode) => Promise<unknown>
   /** Set while a turn runs that may be stopped: a button beside Send then ends it. */
   onInterrupt?: () => void
   /** A stop of the turn was asked for and is not answered yet. */
   interrupting?: boolean
   /** Messages wait in the queue, so one of them follows a stopped turn. */
   queued?: boolean
+  /** Set when a message would not be typed at once: Send then has its ways. */
+  ways?: Ways | null
 }) {
   const [text, setText] = useState(() => loadDraft(name))
   const [index, setIndex] = useState<number | null>(null)
@@ -40,10 +46,10 @@ export function Composer({
     saveDraft(name, next)
   }
 
-  async function send() {
+  async function send(mode?: Mode) {
     if (!canSend) return
     try {
-      await onSend(text)
+      await (mode ? onSend(text, mode) : onSend(text))
     } catch {
       return // the text stays; the error is shown by the page
     }
@@ -120,9 +126,13 @@ export function Composer({
               <Square className="h-3.5 w-3.5 fill-current" />
             </Button>
           )}
-          <Button size="icon" aria-label="Send" className="rounded-full" disabled={!canSend} onClick={() => void send()}>
-            <ArrowUp className="h-4 w-4" />
-          </Button>
+          {ways ? (
+            <SplitSend ways={ways} disabled={!canSend} onSend={(mode) => void send(mode)} />
+          ) : (
+            <Button size="icon" data-testid="send" aria-label="Send" className="rounded-full" disabled={!canSend} onClick={() => void send()}>
+              <ArrowUp className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </div>
       {history && (

@@ -50,16 +50,23 @@ const countReads = () =>
   })()`)
 const reads = () => page.js('window.reads')
 const transcriptHas = (text) => screenHas(text, '[data-testid=transcript]')
-const sendDisabled = () => page.js(`document.querySelector('[aria-label=Send]')?.disabled`)
+const sendDisabled = () => page.js(`document.querySelector('[data-testid=send]')?.disabled`)
 
 /** Sends from the composer and checks the agent got exactly `want`. */
 async function send(text, want = text) {
   const before = stack.read('input').length
+  // The page may hear of an emptied queue a little late. Until it does, the
+  // button is the split one, and a click aimed at it can miss the plain one.
+  await until(() => page.js(`!document.querySelector('[aria-label="Other ways to send"]')`), 'the plain Send button')
   await page.click('textarea[aria-label=Message]')
   await page.type(text)
-  await page.click('[aria-label=Send]')
+  await page.click('[data-testid=send]')
   const got = () => stack.read('input').slice(before).replace(/\x1b\[20[01]~/g, '').replaceAll('\r', '\n')
-  await until(() => got() === `${want}\n`, `the agent to get the message (${got().length} of ${want.length + 1} characters)`)
+  await until(() => got() === `${want}\n`, `the agent to get the message (${got().length} of ${want.length + 1} characters)`).catch(async (e) => {
+    // Whether the click missed, or zuisd took the message and did not type it.
+    console.log(await page.js(`(async () => JSON.stringify({ box: document.querySelector('textarea[aria-label=Message]')?.value, log: (await (await fetch('/v1/logs?before=latest&limit=3')).json()).entries.map((x) => [x.text, x.state]) }))()`))
+    throw e
+  })
   await until(() => page.js(`document.querySelector('textarea[aria-label=Message]')?.value !== ${JSON.stringify(text)}`), 'the box to clear')
 }
 
@@ -450,7 +457,7 @@ try {
   await page.type('no')
   await see('Waits for your permission')
   const atForm = stack.read('input')
-  await page.click('[aria-label=Send]')
+  await page.click('[data-testid=send]')
   await until(() => page.js(`!!document.querySelector('[aria-label=Queue] [title="no"]')`), 'the message in the queue')
   await sleep(1000)
   assert.equal(stack.read('input'), atForm, 'nothing is typed at a permission form')
@@ -495,7 +502,7 @@ try {
   await page.lessMotion(false)
   await page.click('textarea[aria-label=Message]')
   await page.type('too soon')
-  await page.click('[aria-label=Send]')
+  await page.click('[data-testid=send]')
   await until(() => page.js(`!!document.querySelector('[aria-label=Queue] [title="too soon"]')`), 'the message in the queue')
   await page.click('[aria-label="Stop this turn"]')
   await until(() => stack.read('input').includes('too soon'), 'the waiting message, after the stop')
@@ -507,7 +514,7 @@ try {
     for (const text of texts) {
       await page.click('textarea[aria-label=Message]')
       await page.type(text)
-      await page.click('[aria-label=Send]')
+      await page.click('[data-testid=send]')
       await until(() => page.js(`document.querySelector('textarea[aria-label=Message]').value === ''`), 'the box to clear')
     }
   }
@@ -597,6 +604,55 @@ try {
   await page.click('[aria-label="Stop this turn"]')
   await isStatus('idle', 40_000)
   assert.ok(!sinceQueue().includes('never'), 'nothing deleted is typed')
+
+  await begin('steer into a turn, from beside Send, past a message that waits')
+  /** Sends `text` the way of the menu beside Send: 2 is Steer, 3 is Send now. */
+  const other = async (item, text) => {
+    await page.click('textarea[aria-label=Message]')
+    await page.type(text)
+    await page.click('[aria-label="Other ways to send"]')
+    await page.click(`[role=menuitem]:nth-child(${item})`)
+    await until(() => page.js(`document.querySelector('textarea[aria-label=Message]').value === ''`), 'the box to clear')
+  }
+  let mark = stack.read('input').length
+  const typedSince = () => stack.read('input').slice(mark)
+  const times = (text) => typedSince().split(text).length - 1
+  await send('hold')
+  await isStatus('working')
+  await queueUp('waits its turn')
+  await isWaiting(['waits its turn'])
+  await other(2, 'steered in')
+  await until(() => times('steered in') === 1, 'the steered one, typed at once')
+  await sleep(1000)
+  assert.equal(await status(), 'working', 'the turn goes on')
+  assert.equal(times('waits its turn'), 0, 'what waits is not typed')
+  await isWaiting(['waits its turn'])
+
+  await begin('send now: the turn is ended, this one is typed first, then the one that waits')
+  await other(3, 'goes at once')
+  await until(() => times('waits its turn') === 1, 'the waiting one, after the other', 60_000)
+  assert.ok(typedSince().indexOf('goes at once') < typedSince().indexOf('waits its turn'), 'Send now goes first')
+  await isStatus('idle', 40_000)
+  await until(() => page.js(`!document.querySelector('[aria-label=Queue]')`), 'the queue to be gone')
+  assert.deepEqual(['steered in', 'goes at once', 'waits its turn'].map(times), [1, 1, 1], 'each once')
+
+  await begin('send now at a permission form: nothing is typed, and it is first in the queue')
+  await send('ask permission')
+  await isStatus('blocked')
+  await screenHas('Do you want to proceed?')
+  await queueUp('came before')
+  await isWaiting(['came before'])
+  mark = stack.read('input').length
+  await other(3, 'jumps the line')
+  await isWaiting(['jumps the line', 'came before'])
+  await sleep(1500)
+  assert.equal(typedSince(), '', 'nothing is typed and no key pressed at a permission form')
+  await page.click('[aria-label="Send Enter key"]')
+  await until(() => times('came before') === 1, 'both, after the answer', 60_000)
+  assert.ok(typedSince().indexOf('jumps the line') < typedSince().indexOf('came before'), 'in the order of the queue')
+  assert.equal(times('jumps the line'), 1, 'once')
+  await isStatus('idle', 40_000)
+  await until(() => page.js(`!document.querySelector('[aria-label=Queue]')`), 'the queue to be gone')
 
   await begin('8-10: stop, continue the same conversation')
   await stop()
@@ -796,7 +852,7 @@ try {
   const say = async (text) => {
     await page.click('textarea[aria-label=Message]')
     await page.type(text)
-    await page.click('[aria-label=Send]')
+    await page.click('[data-testid=send]')
     // zuisd answers a `/new` only once it knows the new conversation.
     await until(() => page.js(`document.querySelector('textarea[aria-label=Message]')?.value !== ${JSON.stringify(text)}`), 'the box to clear')
   }

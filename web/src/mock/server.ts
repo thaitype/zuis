@@ -265,17 +265,38 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
         return cancelled ? { ...bot, cancelled } : bot
       }
       case 'POST messages': {
-        const { text, mode = 'queue' } = body as { text: string; mode?: string }
+        const { text, mode: asked_for } = body as { text: string; mode?: string }
         if (!running) throw new Refused(409, 'bot_not_running')
-        const sent = { bot: name, at: new Date().toISOString(), mode, bytes: text.length, removed_chars: 0 }
+        let mode = asked_for ?? bot.while_working ?? 'queue'
+        const sent = () => ({ bot: name, at: new Date().toISOString(), mode, bytes: text.length, removed_chars: 0 })
+        // Into the turn that runs, ahead of what waits.
+        if (mode === 'steer' && bot.status === 'working' && bot.can_steer !== false) {
+          record(name, text, 'delivered')
+          history(name).push({ role: 'human', timestamp: new Date().toISOString(), text, tools: [] })
+          return { ...sent(), outcome: 'delivered' }
+        }
+        // Send now ends the turn; at a card or an unknown state it presses no key.
+        if (mode === 'now' && (bot.status === 'working' || bot.status === 'idle')) {
+          type(bot, text)
+          return { ...sent(), outcome: 'delivered' }
+        }
+        // What cannot be steered waits like any other, and the answer says so.
+        if (mode === 'steer') mode = 'queue'
         if (bot.status === 'idle' && !held(name).length) {
           type(bot, text)
-          return { ...sent, outcome: 'delivered' }
+          return { ...sent(), outcome: 'delivered' }
         }
         // A busy or blocked bot is no refusal: the message waits.
         const message = add(bot, { text, mode })
+        // Send now waits at the head, behind earlier ones of its kind.
+        if (mode === 'now') {
+          const list = held(name).filter((m) => m !== message)
+          const at = list.findIndex((m) => m.state === 'waiting' && m.mode !== 'now')
+          list.splice(at < 0 ? list.length : at, 0, message)
+          keep(bot, list)
+        }
         const place = asked(held(name)).find((m) => m.id === message.id)!.position
-        const answer = { ...sent, outcome: 'queued', queue_id: message.id, position: place, reason: bot.reason, waiting_for: bot.waiting_for }
+        const answer = { ...sent(), outcome: 'queued', queue_id: message.id, position: place, reason: bot.reason, waiting_for: bot.waiting_for }
         if (bot.status === 'idle') deliver(bot)
         return answer
       }
@@ -290,7 +311,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
       case 'POST interrupt': {
         if (!running) throw new Refused(409, 'bot_not_running')
         // No key is pressed into a question.
-        if (bot.status === 'blocked') throw new Refused(409, 'bot_blocked')
+        if (bot.status === 'blocked') throw new Refused(409, 'bot_blocked', `${name}: no key was pressed, the bot is at a question`)
         if (bot.status === 'unknown') throw new Refused(409, 'bot_not_ready')
         if (bot.status === 'working') set(bot, 'idle', 'ready')
         return undefined
@@ -444,7 +465,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
       const place = runtimes.find((r) => r.name === runtime)
       if (!place?.available) throw new Refused(503, 'runtime_unavailable', place?.reason ?? 'Docker does not answer')
       const make = runtime === 'docker' ? fixtures.makeDockerBot : fixtures.makeBot
-      const bot = make(wanted, 'created', 'created', { profile, kind: from.kind, created_at: new Date().toISOString() })
+      const bot = make(wanted, 'created', 'created', { profile, kind: from.kind, while_working: from.while_working, created_at: new Date().toISOString() })
       byName.set(wanted, bot)
       return bot
     }

@@ -2,7 +2,7 @@ import { ArrowLeft, Info, Keyboard, PanelRight, ScrollText } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import { Link, useNavigate, useParams } from 'react-router'
-import { errorText } from '@/api/errors'
+import { errorText, interruptErrorText } from '@/api/errors'
 import { agentLabel } from '@/lib/labels'
 import { useApi } from '@/api/context'
 import { useAction, useSessions, useStart } from '@/api/hooks'
@@ -14,6 +14,7 @@ import { BotDetailsModal } from '@/components/BotDetailsModal'
 import { Composer } from '@/components/Composer'
 import { BotQueue } from '@/components/queue/BotQueue'
 import { StopBotConfirm, SwitchSessionConfirm } from '@/components/queue/Stops'
+import { waysOf, type Mode } from '@/components/queue/ways'
 import { NotReady } from '@/components/queue/NotReady'
 import { KeyBar } from '@/components/KeyBar'
 import { SessionPickerModal } from '@/components/SessionPickerModal'
@@ -87,7 +88,7 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
     if (left?.volume) showRemoved({ bot: name, volume: left.volume.name, kept: left.volume.kept })
     navigate('/bots')
   })
-  const send = useAction((api, text: string) => api.send(name, text))
+  const send = useAction((api, message: { text: string; mode?: Mode }) => api.send(name, message.text, message.mode))
   const keys = useAction((api, key: string) => api.keys(name, [key], bot.epoch))
   const interrupt = useAction((api) => api.interrupt(name))
 
@@ -273,8 +274,9 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
             <Composer
               name={name}
               sending={send.isPending}
-              onSend={(text) => send.mutateAsync(text, failed)}
-              onInterrupt={status === 'working' ? () => interrupt.mutate(undefined, failed) : undefined}
+              onSend={(text, mode) => send.mutateAsync({ text, mode }, failed)}
+              ways={waysOf(bot)}
+              onInterrupt={status === 'working' ? () => interrupt.mutate(undefined, { onError: (e) => setError(interruptErrorText(e)) }) : undefined}
               interrupting={interrupt.isPending}
               queued={!!bot.waiting}
             />
