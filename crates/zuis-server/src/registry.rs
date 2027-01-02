@@ -42,8 +42,8 @@ pub enum RegistryError {
 const SAVE: &str = "\
 INSERT INTO bots (name, profile, home, provider, kind, engine, label, expect_process,
   agent_session, config_dir, config_dir_explicit, lifecycle, epoch, created_at, last_active_at,
-  runtime, box, while_working, agent_seen)
-VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  runtime, box, while_working, agent_seen, can_steer)
+VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (name) DO UPDATE SET
   profile = excluded.profile, home = excluded.home, provider = excluded.provider,
   kind = excluded.kind,
@@ -52,7 +52,8 @@ ON CONFLICT (name) DO UPDATE SET
   config_dir = excluded.config_dir, config_dir_explicit = excluded.config_dir_explicit,
   lifecycle = excluded.lifecycle, epoch = excluded.epoch, created_at = excluded.created_at,
   last_active_at = excluded.last_active_at, runtime = excluded.runtime, box = excluded.box,
-  while_working = excluded.while_working, agent_seen = excluded.agent_seen";
+  while_working = excluded.while_working, agent_seen = excluded.agent_seen,
+  can_steer = excluded.can_steer";
 
 fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
     let AgentBinding::Terminal(t) = &binding.agent else {
@@ -94,7 +95,8 @@ fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
         .bind(binding.runtime.as_str())
         .bind(binding.boxed.clone())
         .bind(binding.while_working.as_str())
-        .bind(i64::from(binding.agent_seen)))
+        .bind(i64::from(binding.agent_seen))
+        .bind(binding.can_steer.map(i64::from)))
 }
 
 fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
@@ -133,6 +135,10 @@ fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
         while_working: WhileWorking::parse(text("while_working")?)
             .ok_or("an unknown while_working")?,
         agent_seen: row.int("agent_seen").map_err(|e| e.to_string())? != 0,
+        can_steer: row
+            .opt_int("can_steer")
+            .map_err(|e| e.to_string())?
+            .map(|v| v != 0),
         lifecycle: match text("lifecycle")? {
             "created" => Lifecycle::Created,
             "started" => Lifecycle::Started,

@@ -42,6 +42,8 @@ pub struct Started {
     /// The binding to store from now on.
     pub agent: AgentBinding,
     pub end: StartEnd,
+    /// See `Binding::can_steer`.
+    pub can_steer: Option<bool>,
 }
 
 /// Where `prepare` found that a message may be typed.
@@ -83,6 +85,17 @@ pub trait AgentProvider: Send + Sync {
     /// Looks whether a message may be typed now: two looks say ready, and one
     /// pane has the expected process. An error says why not.
     async fn prepare(&self, binding: &Binding) -> Result<Ready, CoreError>;
+    /// Where a message may be typed into the turn under way: one look that
+    /// reads the screen whatever the engine's hint says. An error means nothing
+    /// may be typed.
+    async fn prepare_steer(&self, binding: &Binding) -> Result<Ready, CoreError> {
+        let _ = binding;
+        Err(CoreError::new(
+            ErrorCode::BotNotReady,
+            "this agent takes no text while it works",
+        ))
+    }
+
     /// Types a message at what `prepare` found. `from_bot` is the bot the
     /// message is from, which tags it (@ref CORE-4). `engine_unavailable` and
     /// `bot_missing` say that nothing was typed.

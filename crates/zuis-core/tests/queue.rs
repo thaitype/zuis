@@ -13,8 +13,8 @@ use tokio::time::{Instant, sleep};
 use zuis_core::terminal::{EngineError, Found, StateHint, TerminalAgent, builtin_profiles};
 use zuis_core::{
     Added, BotName, BotRegistry, CancelReason, Command, CommandOutput, Core, CoreError, ErrorCode,
-    Lifecycle, NewMessage, Outcome, Queued, SendOutcome, SendQueue, SendResult, StartMode,
-    StatusReason,
+    Lifecycle, Mode, NewMessage, Outcome, Queued, SendOutcome, SendQueue, SendResult, StartMode,
+    StatusReason, WhileWorking,
 };
 use zuis_grok::Grok;
 
@@ -875,4 +875,182 @@ async fn a_count_that_cannot_be_read_does_not_undo_a_start() {
         assert_eq!(bot.waiting, 0);
         assert_eq!(q.said.lock().expect("said").len(), 1, "{:?}", q.said);
     }
+}
+
+const BUSY: &str = include_str!("../../zuis-claude/tests/screens/working.ansi");
+
+/// `send` with a mode named, or none.
+async fn send_as(q: &Queue, text: &str, mode: Option<Mode>) -> Result<SendResult, CoreError> {
+    let command = Command::SendMessage {
+        bot: name("a"),
+        text: text.into(),
+        from_bot: None,
+        mode,
+    };
+    match run(&q.core, command).await? {
+        CommandOutput::Sent(sent) => Ok(sent),
+        other => panic!("not a send: {other:?}"),
+    }
+}
+
+/// Claude Code in a turn that takes text, with one message waiting for its end.
+async fn in_a_turn() -> Queue {
+    let q = setup("claude").await;
+    q.w.engine.script().screen = Some(BUSY.into());
+    q.w.engine.set(vec![working()]);
+    let waits = send_as(&q, "waits", None).await.expect("queued");
+    assert_eq!(waits.outcome, SendOutcome::Queued);
+    assert_eq!(waits.mode, Mode::Queue);
+    q
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steer_is_typed_into_the_turn_past_what_waits() {
+    let q = in_a_turn().await;
+    let steered = send_as(&q, "look here", Some(Mode::Steer));
+    let steered = steered.await.expect("steered");
+    assert_eq!(steered.outcome, SendOutcome::Delivered);
+    assert_eq!(steered.mode, Mode::Steer);
+    assert_eq!(q.typed(), ["look here"]);
+    let rows = q.log.rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].mode, rows[0].text.as_str()),
+        (Mode::Steer, "look here")
+    );
+    // A delivery: the message that waits is not typed on its heels.
+    q.w.engine.script().screen = None;
+    q.w.engine.set(vec![idle()]);
+    sleep(Duration::from_millis(900)).await;
+    assert_eq!(q.typed(), ["look here"]);
+    q.until_typed("waits", 1).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bot_started_to_steer_steers_a_send_with_no_mode() {
+    let q = in_a_turn().await;
+    let mut record = q.w.record("a");
+    record.while_working = WhileWorking::Steer;
+    q.w.registry.save(&record).expect("save");
+    let sent = send_as(&q, "by default", None).await.expect("sent");
+    assert_eq!(sent.mode, Mode::Steer);
+    // A mode that is named wins.
+    let sent = send_as(&q, "named", Some(Mode::Queue)).await.expect("sent");
+    assert_eq!(
+        (sent.outcome, sent.mode),
+        (SendOutcome::Queued, Mode::Queue)
+    );
+    assert_eq!(q.typed(), ["by default"]);
+}
+
+// A card shows before the engine's hint says so: the screen decides.
+#[tokio::test(start_paused = true)]
+async fn a_steer_types_nothing_at_a_screen_that_takes_no_text() {
+    let screens = [
+        include_str!("../../zuis-claude/tests/screens/permission.ansi"),
+        include_str!("../../zuis-claude/tests/screens/trust.ansi"),
+        include_str!("../../zuis-claude/tests/screens/sign-in.ansi"),
+        include_str!("../../zuis-claude/tests/screens/rewind-list.ansi"),
+        include_str!("../../zuis-claude/tests/screens/draft.ansi"),
+        // It has the box, so only the words under it say.
+        include_str!("../../zuis-claude/tests/screens/signed-out.ansi"),
+        // No box to read, and no screen the kind knows.
+        "something new\n  press a key\n",
+    ];
+    for screen in screens {
+        let q = in_a_turn().await;
+        q.w.engine.script().screen = Some(screen.into());
+        let sent = send_as(&q, "steered", Some(Mode::Steer)).await;
+        let sent = sent.expect("queued");
+        assert_eq!(
+            (sent.outcome, sent.mode),
+            (SendOutcome::Queued, Mode::Queue),
+            "{screen}"
+        );
+        assert!(q.typed().is_empty(), "{screen}");
+        let calls = q.w.engine.calls();
+        assert!(!calls.iter().any(|c| c.starts_with("keys")), "{calls:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kind_that_cannot_steer_is_not_steered() {
+    for can_steer in [Some(false), None] {
+        let q = in_a_turn().await;
+        let mut record = q.w.record("a");
+        record.can_steer = can_steer;
+        q.w.registry.save(&record).expect("save");
+        let sent = send_as(&q, "steered", Some(Mode::Steer)).await;
+        assert_eq!(sent.expect("queued").mode, Mode::Queue, "{can_steer:?}");
+        assert!(q.typed().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steer_to_a_ready_bot_keeps_the_order_and_the_gap() {
+    let q = setup("claude").await;
+    let first = send_as(&q, "first", Some(Mode::Steer)).await.expect("sent");
+    assert_eq!(
+        (first.outcome, first.mode),
+        (SendOutcome::Delivered, Mode::Steer)
+    );
+    // Inside the gap it waits, as any message.
+    let second = send_as(&q, "second", Some(Mode::Steer))
+        .await
+        .expect("sent");
+    assert_eq!(
+        (second.outcome, second.mode),
+        (SendOutcome::Queued, Mode::Queue)
+    );
+    sleep(secs(10)).await;
+    assert_eq!(q.typed(), ["first", "second"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_steer_that_may_have_arrived_is_uncertain_and_not_queued() {
+    let q = in_a_turn().await;
+    q.w.engine.script().submit_error = Some(EngineError::Lost);
+    let sent = send_as(&q, "steered", Some(Mode::Steer))
+        .await
+        .expect("sent");
+    assert_eq!(
+        (sent.outcome, sent.mode),
+        (SendOutcome::Uncertain, Mode::Steer)
+    );
+    assert_eq!(q.queue.rows().len(), 1, "only the one that waited");
+}
+
+#[tokio::test(start_paused = true)]
+async fn grok_steers_only_with_its_option_and_not_into_a_new_conversation() {
+    let q = setup("grok").await;
+    assert_eq!(q.w.record("a").can_steer, Some(false));
+    let mut record = q.w.record("a");
+    record.can_steer = Some(true);
+    q.w.registry.save(&record).expect("save");
+    q.w.engine.script().screen = Some(GROK_WORKING.into());
+    q.w.engine.set(vec![grok(StateHint::Idle)]);
+    let sent = send_as(&q, "steered", Some(Mode::Steer))
+        .await
+        .expect("sent");
+    assert_eq!(sent.mode, Mode::Steer);
+    let sent = send_as(&q, "/new", Some(Mode::Steer)).await.expect("sent");
+    assert_eq!(
+        (sent.outcome, sent.mode),
+        (SendOutcome::Queued, Mode::Queue)
+    );
+    assert_eq!(q.typed(), ["steered"]);
+}
+
+// A person may type while Grok works, and the spinner stays.
+#[tokio::test(start_paused = true)]
+async fn a_steer_does_not_join_what_a_person_is_typing() {
+    let q = setup("grok").await;
+    let mut record = q.w.record("a");
+    record.can_steer = Some(true);
+    q.w.registry.save(&record).expect("save");
+    q.w.engine.script().screen = Some(GROK_WORKING.replace("\n❯\n", "\n❯ held\n"));
+    q.w.engine.set(vec![grok(StateHint::Idle)]);
+    let sent = send_as(&q, "steered", Some(Mode::Steer)).await;
+    assert_eq!(sent.expect("queued").mode, Mode::Queue);
+    assert!(q.typed().is_empty());
 }

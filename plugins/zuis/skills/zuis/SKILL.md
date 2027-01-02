@@ -1,6 +1,6 @@
 ---
 name: zuis
-description: Work as a bot of zuis with the `zuis` command — look at other bots (ls, peek, logs), send a message to a bot and answer one that starts with <sender>NAME</sender>, understand why a send was refused (queued, bot_not_running, bot_blocked, uncertain), and, only when the person asked, create, start, stop or remove bots, press keys in one, or change profiles. Use whenever a task mentions zuis, another bot, `zuis …`, a <sender> tag, or before you touch a file under the zuis home.
+description: Work as a bot of zuis with the `zuis` command — look at other bots (ls, peek, logs), send a message to a bot and answer one that starts with <sender>NAME</sender>, understand what queued or uncertain means and why a send was refused (bot_not_started, bot_not_running), and, only when the person asked, create, start, stop or remove bots, press keys in one, or change profiles. Use whenever a task mentions zuis, another bot, `zuis …`, a <sender> tag, or before you touch a file under the zuis home.
 ---
 
 # zuis

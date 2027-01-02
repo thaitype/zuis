@@ -205,6 +205,8 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         missing: view.missing.map(|m| m.as_str().to_owned()),
         waiting_for: view.waiting_for.map(|w| w.as_str().to_owned()),
         waiting: view.waiting,
+        while_working: Some(binding.while_working.as_str().to_owned()),
+        can_steer: binding.can_steer,
         epoch: binding.epoch,
         created_at: time(binding.created_at)?,
         last_active_at: view.last_active_at.map(time).transpose()?,
@@ -733,6 +735,9 @@ async fn send(
 ) -> Answer<SendResult> {
     super::audit::note_size(body.text.len());
     let mode = body.mode.as_deref().map(mode).transpose()?;
+    if let Some(mode) = mode {
+        super::audit::note_mode(mode);
+    }
     let command = Command::SendMessage {
         bot,
         text: body.text,
@@ -740,7 +745,10 @@ async fn send(
         mode,
     };
     match app.execute(command).await? {
-        CommandOutput::Sent(sent) => send_result(sent).map(Json),
+        CommandOutput::Sent(sent) => {
+            super::audit::note_mode(sent.mode);
+            send_result(sent).map(Json)
+        }
         other => Err(unexpected(other)),
     }
 }

@@ -217,6 +217,21 @@ pub trait AgentKind: Send + Sync {
     fn holds_draft(&self, _screen: &Screen) -> bool {
         false
     }
+    /// Whether the input box is on the screen, so that what it holds is known.
+    /// Without it nothing is steered.
+    fn has_composer(&self, _screen: &Screen) -> bool {
+        false
+    }
+    /// The file of the config directory that says whether the program takes
+    /// text while it works.
+    fn steer_file(&self) -> Option<&'static str> {
+        None
+    }
+    /// Whether text typed while it works joins the turn (@ref CORE-14). `file`
+    /// is the content of [`AgentKind::steer_file`], empty if there is none.
+    fn steers(&self, _file: &str) -> bool {
+        false
+    }
     /// Typed to ask the agent to exit.
     fn exit_text(&self) -> Option<&'static str> {
         None

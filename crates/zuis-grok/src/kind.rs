@@ -127,6 +127,24 @@ impl AgentKind for Grok {
         screen::holds_draft(&screen.text())
     }
 
+    fn has_composer(&self, screen: &Screen) -> bool {
+        screen::has_composer(&screen.text())
+    }
+
+    fn steer_file(&self) -> Option<&'static str> {
+        Some("config.toml")
+    }
+
+    // Without the option Grok holds the text where zuis cannot see it (@ref GROK-3).
+    fn steers(&self, file: &str) -> bool {
+        let Ok(config) = file.parse::<toml::Table>() else {
+            return false;
+        };
+        let ui = config.get("ui").and_then(|ui| ui.as_table());
+        let follow_up = ui.and_then(|ui| ui.get("follow_up_behavior"));
+        follow_up.and_then(|value| value.as_str()) == Some("steer")
+    }
+
     fn exit_text(&self) -> Option<&'static str> {
         Some("/quit")
     }

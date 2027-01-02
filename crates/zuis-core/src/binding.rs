@@ -44,6 +44,9 @@ pub struct Binding {
     /// What a send without a mode does while the bot is busy: as its profile
     /// said at the last start (@ref CORE-14).
     pub while_working: crate::profile::WhileWorking,
+    /// Whether text typed while it works joins the turn, as read at the last
+    /// start; `None` while that is not known.
+    pub can_steer: Option<bool>,
     /// Whether the agent was seen running in this run.
     pub agent_seen: bool,
     /// Goes up by one on every successful start.

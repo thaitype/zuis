@@ -164,6 +164,13 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
   so that it does not land in the turn the first one began.
 - **A stop of a container can outlast the 90 seconds `zuis` waits** when each call to its runner
   runs out. `zuis` then gives up without knowing whether the bot stopped: look with `zuis ls`.
+- **A steered message can change the turn it joins.** Claude Code may move a long shell command
+  to the background to read it, and go on without its result.
+- **A question that appears in the instant of a steer gets its Enter.** zuis reads the screen right
+  before it types into a turn, and cannot close the moment between the two.
+- **A message that cannot be steered waits as any other,** and the answer says the mode `queue`.
+  Grok takes text while it works only with `follow_up_behavior = "steer"` in its `config.toml`,
+  read at the start of the bot. `/new` and `/clear` are never steered into a Grok turn.
 
 ## Auto trust
 

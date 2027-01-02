@@ -90,6 +90,7 @@ fn binding() -> Binding {
         boxed: None,
         lifecycle: Lifecycle::Started,
         while_working: Default::default(),
+        can_steer: None,
         agent_seen: false,
         epoch: 1,
         created_at: Timestamp::from_unix_timestamp(1_800_000_000).unwrap(),

@@ -3749,3 +3749,50 @@ async fn a_message_that_has_its_row_in_the_page_is_not_listed_as_waiting() {
     assert_eq!(queued[0]["queue_id"], ids[1]);
     assert_eq!(queued[0]["position"], 2);
 }
+
+#[tokio::test]
+async fn a_steer_over_http_says_its_mode_and_the_audit_row_names_it() {
+    let s = serve_queued().await;
+    s.busy().await;
+    let bot = s.client.bot("a").await.expect("bot");
+    assert_eq!(bot.while_working.as_deref(), Some("queue"));
+    assert_eq!(bot.can_steer, Some(true));
+    let listed = s.client.bots(None, None, None).await.expect("list");
+    assert_eq!(listed.items[0].can_steer, Some(true));
+
+    let json = [("content-type", "application/json")];
+    let send = async |mode: &str| {
+        let body = json!({"text": "hello", "mode": mode}).to_string();
+        let path = "/v1/bots/a/messages";
+        let (status, body, _) = s.raw(Method::POST, path, &json, &body).await;
+        (status, body)
+    };
+    // No composer on the screen: it waits, and was not a steer.
+    let (_, body) = send("steer").await;
+    assert_eq!(
+        (&body["outcome"], &body["mode"]),
+        (&json!("queued"), &json!("queue"))
+    );
+    s.engine.script().screen =
+        Some(include_str!("../../zuis-claude/tests/screens/working.ansi").into());
+    let (_, body) = send("steer").await;
+    assert_eq!(
+        (&body["outcome"], &body["mode"]),
+        (&json!("delivered"), &json!("steer"))
+    );
+    assert_eq!(s.logs("").await["entries"][0]["mode"], "steer");
+    let (status, body) = send("now").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let audit = s.client.audit_log(Some(3)).await.expect("audit");
+    let actions: Vec<&str> = audit.items.iter().map(|e| e.action.as_str()).collect();
+    let send = "POST /v1/bots/{name}/messages";
+    assert_eq!(
+        actions,
+        [
+            format!("{send} (now)"),
+            format!("{send} (steer)"),
+            send.to_owned()
+        ]
+    );
+}

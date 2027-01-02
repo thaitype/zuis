@@ -153,6 +153,15 @@ impl AgentKind for ClaudeCode {
         screen::holds_draft(screen)
     }
 
+    fn has_composer(&self, screen: &Screen) -> bool {
+        screen::has_box(screen)
+    }
+
+    // @ref CLAUDE-4.
+    fn steers(&self, _file: &str) -> bool {
+        true
+    }
+
     fn exit_text(&self) -> Option<&'static str> {
         Some("/exit")
     }

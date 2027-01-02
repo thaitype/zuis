@@ -47,6 +47,7 @@ fn binding(bot: &str) -> Binding {
         boxed: Some("c0ffee".into()),
         lifecycle: Lifecycle::Started,
         while_working: Default::default(),
+        can_steer: None,
         agent_seen: false,
         epoch: 3,
         created_at: Timestamp::from_unix_timestamp(1_800_000_000).expect("time"),
@@ -161,7 +162,9 @@ async fn t12_every_field_comes_back_after_a_reopen() {
     // One bot in each place: a box, and the local default.
     bare.runtime = zuis_core::RuntimeName::local();
     bare.boxed = None;
+    bare.can_steer = Some(false);
     let mut full = binding("a");
+    full.can_steer = Some(true);
     {
         let store = open(tmp.path()).await;
         assert!(BotRegistry::list(&store).is_empty());

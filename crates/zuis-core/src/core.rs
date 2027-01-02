@@ -141,13 +141,14 @@ impl Core {
                 from_bot,
                 mode,
             } => {
-                if matches!(mode, Some(Mode::Steer | Mode::Now)) {
+                if mode == Some(Mode::Now) {
                     return Err(CoreError::new(
                         ErrorCode::InvalidRequest,
-                        "this zuisd takes only the mode queue",
+                        "this zuisd takes the modes queue and steer",
                     ));
                 }
-                self.send(context, bot, &text, from_bot.as_ref()).await
+                self.send(context, bot, &text, from_bot.as_ref(), mode)
+                    .await
             }
             Command::SendKeys { bot, keys, epoch } => self.send_keys(bot, &keys, epoch).await,
             Command::Interrupt { bot } => self.interrupt(bot).await,
@@ -401,6 +402,7 @@ impl Core {
             boxed: made.boxed,
             lifecycle: Lifecycle::Created,
             while_working: profile.while_working,
+            can_steer: None,
             agent_seen: false,
             epoch: 0,
             created_at: crate::Timestamp::now_utc(),
@@ -540,7 +542,8 @@ impl Core {
                 Ok(_) => return result,
                 Err(e) => Err(e),
             };
-            self.record_send(context, &bot, from_bot, text, sent).await;
+            self.record_send(context, &bot, from_bot, text, sent, Mode::Queue)
+                .await;
         }
         result
     }
@@ -562,6 +565,7 @@ impl Core {
         let started = provider.start(&binding, profile, mode).await?;
         binding.agent = started.agent;
         binding.while_working = profile.while_working;
+        binding.can_steer = started.can_steer;
         binding.agent_seen = matches!(started.end, StartEnd::Running(_));
         self.gate(bot).memory().new_run();
         binding.lifecycle = Lifecycle::Started;
@@ -717,16 +721,17 @@ impl Core {
         bot: BotName,
         text: &str,
         from_bot: Option<&BotName>,
+        mode: Option<Mode>,
     ) -> Result<CommandOutput, CoreError> {
         if let Some(queue) = &self.queue {
-            let sent = self.send_or_queue(context, queue, bot, text, from_bot);
+            let sent = self.send_or_queue(context, queue, bot, text, from_bot, mode);
             return sent.await.map(CommandOutput::Sent);
         }
         self.started(&bot)?;
         self.check_size(text)?;
         // From here the message is in the send log, whatever becomes of it.
         let sent = self.send_gated(&bot, text, from_bot).await;
-        self.record_send(context, &bot, from_bot, text, sent.as_ref())
+        self.record_send(context, &bot, from_bot, text, sent.as_ref(), Mode::Queue)
             .await;
         sent.map(CommandOutput::Sent)
     }
@@ -752,6 +757,7 @@ impl Core {
         from_bot: Option<&BotName>,
         text: &str,
         sent: Result<&SendResult, &CoreError>,
+        mode: Mode,
     ) {
         let Some(log) = &self.send_log else {
             return;
@@ -770,7 +776,7 @@ impl Core {
             text: crate::terminal::clean_text(text).text,
             state,
             error,
-            mode: Mode::Queue,
+            mode,
         })
         .await;
     }
@@ -815,11 +821,17 @@ impl Core {
             SendOutcome::Delivered => self.asked(binding, Some(text)).await?,
             _ => binding,
         };
-        Ok(self.sent(binding, at, delivery))
+        Ok(self.sent(binding, at, delivery, Mode::Queue))
     }
 
     /// Notes the delivery, and says what became of it.
-    fn sent(&self, binding: Binding, at: crate::Timestamp, delivery: Delivery) -> SendResult {
+    fn sent(
+        &self,
+        binding: Binding,
+        at: crate::Timestamp,
+        delivery: Delivery,
+        mode: Mode,
+    ) -> SendResult {
         self.touch(binding.clone(), at);
         SendResult {
             bot: binding.bot.clone(),
@@ -828,7 +840,7 @@ impl Core {
             removed_chars: delivery.removed_chars,
             at,
             detail: delivery.detail,
-            mode: Mode::Queue,
+            mode,
             queued: None,
         }
     }

@@ -109,6 +109,10 @@ pub(crate) fn read(screen: &Screen) -> Option<Observed> {
     }
 }
 
+pub(crate) fn has_box(screen: &Screen) -> bool {
+    input_box(screen.rows()).is_some()
+}
+
 pub(crate) fn holds_draft(screen: &Screen) -> bool {
     input_box(screen.rows()).is_some_and(|input| input.draft())
 }

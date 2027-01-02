@@ -140,6 +140,16 @@ impl crate::runner::RunnerSends for App {
             Err(e) => return failed(e.into()),
         };
         let mode = match request.mode.as_deref().map(routes::mode) {
+            // A container asks for no other mode yet.
+            Some(Ok(mode)) if mode != zuis_core::Mode::Queue => {
+                return failed(
+                    CoreError::new(
+                        ErrorCode::InvalidRequest,
+                        "from a container the mode is queue",
+                    )
+                    .into(),
+                );
+            }
             Some(Ok(mode)) => Some(mode),
             Some(Err(e)) => return failed(e.into()),
             None => None,

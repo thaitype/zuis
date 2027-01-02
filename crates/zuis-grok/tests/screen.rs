@@ -106,3 +106,19 @@ fn the_words_of_a_screen_above_the_composer_are_conversation() {
         assert_eq!(reason(&format!("{words}\n{READY}")), Some(Ready), "{words}");
     }
 }
+
+// @ref GROK-3
+#[test]
+fn only_its_own_option_makes_grok_take_text_while_it_works() {
+    let grok = Grok::new();
+    assert!(grok.steers("[ui]\nfollow_up_behavior = \"steer\"\n"));
+    for other in [
+        "",
+        "[ui]\n",
+        "[ui]\nfollow_up_behavior = \"queue\"\n",
+        "follow_up_behavior = \"steer\"\n",
+        "[ui\n",
+    ] {
+        assert!(!grok.steers(other), "{other:?}");
+    }
+}

@@ -19,6 +19,8 @@ use crate::auth::{VIA_LOCAL, VIA_NONE, unix_now};
 pub(super) struct Note {
     /// Bytes of the message or keys.
     size: Option<i64>,
+    /// The mode of a send, if it is not `queue`.
+    mode: Option<&'static str>,
     /// Who made a request that has no caller yet: the client name of a token
     /// request.
     actor: Option<String>,
@@ -37,6 +39,11 @@ fn note(change: impl FnOnce(&mut Note)) {
 /// The size of the message or keys of this request.
 pub(super) fn note_size(bytes: usize) {
     note(|n| n.size = i64::try_from(bytes).ok());
+}
+
+/// The mode a send asked for, and then the one it took.
+pub(super) fn note_mode(mode: zuis_core::Mode) {
+    note(|n| n.mode = (mode != zuis_core::Mode::Queue).then(|| mode.as_str()));
 }
 
 /// The way a request that makes a session came in by.
@@ -101,11 +108,14 @@ pub(super) async fn audit(State(app): State<Arc<App>>, request: Request, next: N
         } else {
             format!("failed:{}", response.status().as_u16())
         };
+        let mode = note
+            .mode
+            .map_or_else(String::new, |mode| format!(" ({mode})"));
         Audit {
             at: unix_now(),
             via,
             actor,
-            action: format!("{method} {matched}"),
+            action: format!("{method} {matched}{mode}"),
             target: target(&path),
             size: note.size,
             outcome,

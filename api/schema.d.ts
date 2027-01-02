@@ -719,6 +719,8 @@ export interface components {
              *     agent that has sessions.
              */
             agent_session?: string | null;
+            /** @description Whether a message can be typed into a turn; null while not known. */
+            can_steer?: boolean | null;
             /** @description In the answer to a start or a stop that cancelled waiting messages. */
             cancelled?: number | null;
             /** @description RFC 3339. */
@@ -769,6 +771,11 @@ export interface components {
              *     `permission`, `picker`, `draft` or `other`. `null` for any other bot.
              */
             waiting_for: string | null;
+            /**
+             * @description What a send without a mode does while the bot is busy: `queue` or
+             *     `steer`, as it was started with.
+             */
+            while_working?: string | null;
         };
         BotList: {
             items: components["schemas"]["BotInfo"][];

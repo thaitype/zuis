@@ -2102,6 +2102,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "toml",
  "uuid",
  "zuis-botfiles",
  "zuis-core",

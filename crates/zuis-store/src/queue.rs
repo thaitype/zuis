@@ -179,8 +179,6 @@ pub async fn add(db: &dyn Db, message: &NewMessage) -> Result<Added, DbError> {
     })
 }
 
-/// The messages of a bot: the one being typed first, whatever its place, then
-/// the waiting ones, the next one first.
 /// The ids of `list` and whether each is being typed, without reading a text.
 pub async fn places(db: &dyn Db, bot: &str) -> Result<Vec<(i64, bool)>, DbError> {
     let stmt = Stmt::new(
@@ -193,6 +191,8 @@ pub async fn places(db: &dyn Db, bot: &str) -> Result<Vec<(i64, bool)>, DbError>
         .collect()
 }
 
+/// The messages of a bot: the one being typed first, whatever its place, then
+/// the waiting ones, the next one first.
 pub async fn list(db: &dyn Db, bot: &str) -> Result<Vec<Queued>, DbError> {
     let sql = format!(
         "SELECT {COLUMNS} FROM send_queue WHERE bot = ? \

@@ -89,6 +89,10 @@ pub(crate) fn read(screen: &str) -> Observed {
     }
 }
 
+pub(crate) fn has_composer(screen: &str) -> bool {
+    composer(&rows(screen)).is_some()
+}
+
 pub(crate) fn holds_draft(screen: &str) -> bool {
     composer(&rows(screen)).is_some_and(|composer| !composer.empty)
 }

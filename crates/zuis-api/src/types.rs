@@ -442,6 +442,13 @@ pub struct BotInfo {
     /// How many messages wait in the queue.
     #[serde(default)]
     pub waiting: usize,
+    /// What a send without a mode does while the bot is busy: `queue` or
+    /// `steer`, as it was started with.
+    #[serde(default)]
+    pub while_working: Option<String>,
+    /// Whether a message can be typed into a turn; null while not known.
+    #[serde(default)]
+    pub can_steer: Option<bool>,
     pub epoch: u32,
     /// RFC 3339.
     pub created_at: String,

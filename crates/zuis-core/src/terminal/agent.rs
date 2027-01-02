@@ -21,7 +21,7 @@ use crate::Timestamp;
 use crate::binding::{AgentBinding, Binding, Lifecycle};
 use crate::command::{PaneSize, ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
-use crate::files::BotFiles;
+use crate::files::{BotFiles, MAX_READ};
 use crate::key::Input;
 use crate::name::BotName;
 use crate::profile::Profile;
@@ -86,6 +86,23 @@ pub struct TerminalAgent {
     /// Where the token of a runner is made, for a runtime that has one.
     tokens: Option<Arc<dyn RunnerTokens>>,
     settings: Option<Arc<dyn SettingsStore>>,
+}
+
+/// `None` if the file that says it cannot be read.
+async fn can_steer(
+    kind: &dyn AgentKind,
+    files: &dyn BotFiles,
+    config_dir: Option<&Path>,
+) -> Option<bool> {
+    let Some(name) = kind.steer_file() else {
+        return Some(kind.steers(""));
+    };
+    let path = config_dir?.join(name);
+    match files.read(&path, 0, MAX_READ).await {
+        Ok(bytes) => Some(kind.steers(&String::from_utf8_lossy(&bytes))),
+        Err(e) if e.is_not_found() => Some(kind.steers("")),
+        Err(_) => None,
+    }
 }
 
 /// The conversations' directory the last start used.
@@ -578,6 +595,8 @@ impl AgentProvider for TerminalAgent {
         });
         let dir = config.as_ref().map(|(_, c)| PathBuf::from(&c.path));
         let files = self.files(binding, dir.as_deref()).await?;
+        // The program reads its option at its start, so this holds for the run.
+        let can_steer = can_steer(&**kind, &*files, dir.as_deref()).await;
         let home = self.real_home(binding, &*files).await;
         let at = Where {
             config_dir: dir.as_deref(),
@@ -746,6 +765,7 @@ impl AgentProvider for TerminalAgent {
                 ..terminal
             }),
             end,
+            can_steer,
         })
     }
 
@@ -1027,6 +1047,43 @@ impl AgentProvider for TerminalAgent {
             }
             StatusReason::Working => return refuse(ErrorCode::BotWorking, "still working"),
             _ => return refuse(ErrorCode::BotNotReady, "not ready for a message"),
+        }
+        Ok(Ready {
+            session: found.session.0,
+        })
+    }
+
+    async fn prepare_steer(&self, binding: &Binding) -> Result<Ready, CoreError> {
+        let (terminal, engine) = self.terminal(binding).await?;
+        let found = self.pane(&engine, &terminal.label).await?;
+        let refuse = || {
+            Err(CoreError::new(
+                ErrorCode::BotNotReady,
+                format!("{}: not at a turn that takes text", binding.bot),
+            ))
+        };
+        let Some(kind) = self.kind_of(binding) else {
+            return refuse();
+        };
+        let expected = kind.engine_agent();
+        if !runs(&found, &terminal.expect_process)
+            || expected.is_none()
+            || found.agent.as_deref() != expected
+            // A question the engine saw, which the screen may not show yet.
+            || found.hint == StateHint::Blocked
+        {
+            return refuse();
+        }
+        // The hint of a card comes late, and Enter at a card answers it.
+        let screen = state::visible(&engine, &found.session)
+            .await
+            .map_err(engine_error)?;
+        let working = match kind.screen_reason(&screen) {
+            Some(seen) => seen.reason == StatusReason::Working,
+            None => found.hint == StateHint::Working,
+        };
+        if !working || !kind.has_composer(&screen) || kind.holds_draft(&screen) {
+            return refuse();
         }
         Ok(Ready {
             session: found.session.0,

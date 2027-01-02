@@ -12,6 +12,7 @@ use crate::command::{Caller, CommandOutput, Context, QueueStamp, QueueView};
 use crate::error::{CoreError, ErrorCode};
 use crate::gate::{Flag, Gate};
 use crate::name::BotName;
+use crate::profile::WhileWorking;
 use crate::queue::{CancelReason, Mode, NewMessage, Outcome, Queued, SendQueue, Waiting};
 use crate::status::{Delivery, Observed, SendOutcome, SendResult, StatusReason};
 
@@ -380,6 +381,7 @@ impl Core {
         bot: BotName,
         text: &str,
         from_bot: Option<&BotName>,
+        asked: Option<Mode>,
     ) -> Result<SendResult, CoreError> {
         let gate = self.gate(&bot);
         let binding = self.record(&bot)?;
@@ -397,8 +399,22 @@ impl Core {
         takes(&binding)?;
         self.check_size(text)?;
         self.provider(&binding)?.check_message(text)?;
+        let mode = asked.unwrap_or(match binding.while_working {
+            WhileWorking::Queue => Mode::Queue,
+            WhileWorking::Steer => Mode::Steer,
+        });
         match self
-            .type_now(context, queue, &gate, &bot, text, from_bot)
+            .type_now(
+                context,
+                queue,
+                &gate,
+                Outgoing {
+                    bot: &bot,
+                    text,
+                    from_bot,
+                    mode,
+                },
+            )
             .await?
         {
             Now::Typed(sent) => return Ok(*sent),
@@ -408,11 +424,16 @@ impl Core {
                 gate.left().await;
                 let still = self.record(&bot).and_then(|binding| takes(&binding));
                 if let Err(error) = still {
-                    self.record_send(context, &bot, from_bot, text, Err(&error))
+                    self.record_send(context, &bot, from_bot, text, Err(&error), mode)
                         .await;
                     return Err(error);
                 }
             }
+        }
+        if mode == Mode::Steer
+            && let Some(sent) = self.steer(context, &gate, &bot, text, from_bot).await?
+        {
+            return Ok(sent);
         }
 
         let starting = gate.is(Flag::Starting);
@@ -439,7 +460,7 @@ impl Core {
         };
         if let Some((code, why)) = refused {
             let error = CoreError::new(code, format!("{bot}: {why}"));
-            self.record_send(context, &bot, from_bot, text, Err(&error))
+            self.record_send(context, &bot, from_bot, text, Err(&error), mode)
                 .await;
             return Err(error);
         }
@@ -482,10 +503,14 @@ impl Core {
         context: &Context,
         queue: &Arc<dyn SendQueue>,
         gate: &Arc<Gate>,
-        bot: &BotName,
-        text: &str,
-        from_bot: Option<&BotName>,
+        message: Outgoing<'_>,
     ) -> Result<Now, CoreError> {
+        let Outgoing {
+            bot,
+            text,
+            from_bot,
+            mode,
+        } = message;
         if gate.is(Flag::Starting) {
             return Ok(Now::Wait);
         }
@@ -530,7 +555,7 @@ impl Core {
             Err(e) if nothing_typed(&e) => return Ok(Now::Wait),
             Err(e) => {
                 gate.memory().delivered();
-                self.record_send(context, bot, from_bot, text, Err(&e))
+                self.record_send(context, bot, from_bot, text, Err(&e), mode)
                     .await;
                 return Err(e);
             }
@@ -547,11 +572,70 @@ impl Core {
             }
             _ => binding,
         };
-        let sent = self.sent(binding, at, delivery);
-        self.record_send(context, bot, from_bot, text, Ok(&sent))
+        let sent = self.sent(binding, at, delivery, mode);
+        self.record_send(context, bot, from_bot, text, Ok(&sent), mode)
             .await;
         Ok(Now::Typed(Box::new(sent)))
     }
+
+    /// Types a message into the turn under way, past what waits. `None` if it
+    /// cannot be: it then waits as a `queue` message (@ref CORE-14).
+    async fn steer(
+        &self,
+        context: &Context,
+        gate: &Arc<Gate>,
+        bot: &BotName,
+        text: &str,
+        from_bot: Option<&BotName>,
+    ) -> Result<Option<SendResult>, CoreError> {
+        if gate.is(Flag::Starting) {
+            return Ok(None);
+        }
+        // A look of the worker is short: it is waited for.
+        let Some(_operation) = gate.operation(LOCK_WAIT).await else {
+            return Ok(None);
+        };
+        let binding = self.record(bot)?;
+        let provider = self.provider(&binding)?;
+        // A message after which the agent has to be asked for its conversation
+        // cannot go into a turn.
+        if binding.lifecycle != Lifecycle::Started
+            || binding.can_steer != Some(true)
+            || provider.asks_after(&binding, text)
+        {
+            return Ok(None);
+        }
+        let Some(Ok(ready)) = gate.give_way(provider.prepare_steer(&binding)).await else {
+            return Ok(None);
+        };
+        if gate.is_leaving() {
+            return Ok(None);
+        }
+        let delivery = match provider.type_in(&binding, &ready, text, from_bot).await {
+            Ok(delivery) => delivery,
+            Err(e) if nothing_typed(&e) => return Ok(None),
+            Err(e) => {
+                gate.memory().delivered();
+                self.record_send(context, bot, from_bot, text, Err(&e), Mode::Steer)
+                    .await;
+                return Err(e);
+            }
+        };
+        gate.memory().delivered();
+        let at = crate::Timestamp::now_utc();
+        let sent = self.sent(binding, at, delivery, Mode::Steer);
+        self.record_send(context, bot, from_bot, text, Ok(&sent), Mode::Steer)
+            .await;
+        Ok(Some(sent))
+    }
+}
+
+/// A message as its sender gave it, with the mode it takes.
+struct Outgoing<'a> {
+    bot: &'a BotName,
+    text: &'a str,
+    from_bot: Option<&'a BotName>,
+    mode: Mode,
 }
 
 /// What became of a send that was to be typed at once.
