@@ -1,0 +1,18 @@
+[0m[38;2;168;168;168m● [0m[1mBash[0m(touch made.txt)
+  [0m[38;2;168;168;168m⎿  Waiting…[0m
+
+[0m[38;2;177;185;249m────────────────────────────────────────[0m
+[0m[38;2;177;185;249m [0m[1m[38;2;177;185;249mBash command[0m
+[0m[1m[38;2;177;185;249m [0m[38;2;168;168;168mCreate empty file made.txt in working directory[0m
+
+[0m[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[0m
+ touch made.txt
+[0m[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[0m
+
+ Do you want to proceed?
+ [0m[38;2;177;185;249m❯ [0m[38;2;168;168;168m1. [0m[38;2;177;185;249mYes[0m
+   [0m[38;2;168;168;168m2. [0mYes, and always allow access to [0m[1m/work/demo [0mfrom this project
+   [0m[38;2;168;168;168m3. [0mYes, and switch to auto mode [0m[38;2;168;168;168m· auto mode handles these prompts for you[0m
+   [0m[38;2;168;168;168m4. [0mNo
+
+ [0m[38;2;168;168;168mtab to amend · ctrl+x r to report unwanted prompt · esc to cancel[0m

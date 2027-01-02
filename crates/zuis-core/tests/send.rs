@@ -10,8 +10,8 @@ use zuis_core::terminal::Found;
 use zuis_core::terminal::{EngineError, StateHint, builtin_profiles};
 use zuis_core::{
     AgentProvider, Binding, BotName, Command, CommandOutput, Core, CoreError, Delivery, ErrorCode,
-    Input, Key, NewAgent, PaneSize, Profile, ScreenRequest, ScreenText, SendOutcome, StartMode,
-    Started, StatusReason,
+    Input, Key, NewAgent, Observed, PaneSize, Profile, Ready, ScreenRequest, ScreenText,
+    SendOutcome, StartMode, Started, StatusReason,
 };
 
 /// A provider with no terminal, no label and no process.
@@ -41,9 +41,15 @@ impl AgentProvider for PlainProvider {
     async fn stop(&self, _binding: &Binding) -> Result<Option<String>, CoreError> {
         Ok(None)
     }
-    async fn send(
+    async fn prepare(&self, _binding: &Binding) -> Result<Ready, CoreError> {
+        Ok(Ready {
+            session: "plain".into(),
+        })
+    }
+    async fn type_in(
         &self,
         _binding: &Binding,
+        _ready: &Ready,
         text: &str,
         _from_bot: Option<&BotName>,
     ) -> Result<Delivery, CoreError> {
@@ -54,8 +60,8 @@ impl AgentProvider for PlainProvider {
             detail: Some("plain".into()),
         })
     }
-    async fn reason(&self, _binding: &Binding) -> StatusReason {
-        StatusReason::Ready
+    async fn observe(&self, _binding: &Binding) -> Observed {
+        StatusReason::Ready.into()
     }
     async fn peek(
         &self,
@@ -100,7 +106,8 @@ async fn t2_look_before_writing() {
     w.started("a").await;
     w.engine.set(vec![agent(StateHint::Idle)]);
     w.send("a", "hi").await.expect("send");
-    assert_eq!(w.engine.calls(), ["find", "submit"]);
+    // Two looks, each with one read of the screen.
+    assert_eq!(w.engine.calls(), ["find", "peek", "find", "peek", "submit"]);
 }
 
 #[tokio::test]

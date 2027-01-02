@@ -16,8 +16,11 @@ use zuis_core::{
     Availability, BotFiles, BotName, BotRef, CoreError, ErrorCode, Leftover, Missing, NewBot,
     NoFiles, RunnerToken, Runtime, RuntimeStatus, StartContext,
 };
+use zuis_core::{TrustFile, TrustFormat};
 use zuis_docker::{DockerConfig, DockerRuntime, RunnerLink};
-use zuis_runner_proto::calls::{PrepareReq, ProvisionReq, ProvisionRes};
+use zuis_runner_proto::calls::{
+    PrepareReq, PrepareRes, ProvisionReq, ProvisionRes, TrustFileFormat, TrustReq,
+};
 
 const ME: u32 = 1000;
 
@@ -87,10 +90,10 @@ impl RunnerLink for FakeLink {
         self.provisioned.lock().unwrap().push(req);
         Ok(ProvisionRes { home })
     }
-    async fn prepare(&self, _bot: &BotName, req: PrepareReq) -> Result<(), CoreError> {
+    async fn prepare(&self, _bot: &BotName, req: PrepareReq) -> Result<PrepareRes, CoreError> {
         self.calls.lock().unwrap().push("prepare".into());
         self.prepared.lock().unwrap().push(req);
-        Ok(())
+        Ok(PrepareRes::default())
     }
     fn engine(&self, _bot: &BotName) -> Arc<dyn TerminalEngine> {
         Arc::new(RecordingEngine(self.calls.clone()))
@@ -1244,4 +1247,39 @@ async fn an_image_whose_named_user_is_root_cannot_start() {
     let w = world_with_user("toor", Some("toor:x:0:0::/:/bin/sh\n")).await;
     // The probe already refused it.
     assert!(matches!(w.rt.availability(), Availability::Unavailable(why) if why.contains("root")));
+}
+
+// @ref SERVER-11, Auto trust: the runner writes it, in the volume.
+#[tokio::test]
+async fn the_runner_is_asked_to_record_the_trust_of_a_start_that_wants_it() {
+    let w = world().await;
+    let boxed = create(&w).await;
+    let (b, l) = (bot(), label());
+    let home = PathBuf::from("/home/zuis/.zuis/node/bots/alice");
+    let r = BotRef {
+        bot: &b,
+        label: &l,
+        engine: EngineKind("herdr"),
+        home: &home,
+        config_dir: None,
+        boxed: Some(&boxed),
+    };
+    for wanted in [None, Some("/home/zuis/.claude.json")] {
+        let ctx = StartContext {
+            trust: wanted.map(|path| TrustFile {
+                path: path.into(),
+                format: TrustFormat::Claude,
+            }),
+            ..ctx()
+        };
+        w.rt.start(&r, &ctx).await.unwrap();
+        let sent = w.link.prepared.lock().unwrap().last().unwrap().clone();
+        assert_eq!(
+            sent.trust,
+            wanted.map(|file| TrustReq {
+                file: file.into(),
+                format: TrustFileFormat::Claude,
+            })
+        );
+    }
 }

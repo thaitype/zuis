@@ -2,7 +2,7 @@
 
 ## What a bot is
 
-(In a Docker bot only `zuis send` works: the other commands below are for a `local` bot or a person's
+(In a Docker bot only `zuis send` and `zuis interrupt` work: the other commands below are for a `local` bot or a person's
 shell. See section 1 of SKILL.md.)
 
 A record in `zuisd` (name, profile, home folder), and, while it runs, an agent in a pane. The home
@@ -18,9 +18,9 @@ is a git repository that `zuisd` made for the bot, with the instruction file of 
 | --- | --- | --- |
 | `created` | never started | the person starts it |
 | `idle` (`ready`) | the agent waits for a message | `zuis send` |
-| `working` | it is in a turn | wait; `zuis send` is `bot_working` |
+| `working` | it is in a turn | nothing; `zuis send` says `queued` and the message waits |
 | `blocked` | it waits at a question | the person answers; `zuis peek` shows the question |
-| `unknown` | zuis cannot tell what the screen says | `zuis peek`; sends are refused (`bot_not_ready`) |
+| `unknown` | zuis cannot tell what the screen says | `zuis peek`; a message sent to it waits (`queued`) |
 | `stopped` | no agent runs (reason `not_running` when the agent exited by itself) | the person decides to start it |
 | `stopped`, reason `gone` | a Docker bot whose container or volume was removed outside zuis | `zuis start` is `runtime_gone`; tell the person; `zuis rm NAME` clears it |
 

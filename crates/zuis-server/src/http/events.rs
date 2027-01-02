@@ -69,6 +69,15 @@ async fn terminal_sample(app: &App, bot: &BotName) -> Option<u64> {
     }
 }
 
+/// Which messages are in the queue; the agent is not asked for this.
+async fn queue_sample(app: &App, bot: &BotName) -> Option<u64> {
+    let command = Command::StampQueue { bot: bot.clone() };
+    match app.execute(command).await {
+        Ok(CommandOutput::QueueStamp(stamp)) => Some(hashed(stamp.places)),
+        _ => None,
+    }
+}
+
 /// Which conversation the bot is in, and the size and time of change of its file.
 async fn transcript_sample(app: &App, bot: &BotName) -> Option<u64> {
     let command = Command::StampTranscript { bot: bot.clone() };
@@ -115,6 +124,7 @@ async fn watch(app: Arc<App>, bot: BotName, headers: HeaderMap, mut socket: WebS
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut terminal = Watched::default();
     let mut transcript = Watched::default();
+    let mut queue = Watched::default();
     while !*closing.borrow() {
         tokio::select! {
             _ = tick.tick() => {
@@ -126,6 +136,7 @@ async fn watch(app: Arc<App>, bot: BotName, headers: HeaderMap, mut socket: WebS
                 let samples = [
                     (EventChannel::Terminal, terminal.changed(terminal_sample(&app, &bot).await)),
                     (EventChannel::Transcript, transcript.changed(transcript_sample(&app, &bot).await)),
+                    (EventChannel::Queue, queue.changed(queue_sample(&app, &bot).await)),
                 ];
                 for (channel, changed) in samples {
                     if !changed {

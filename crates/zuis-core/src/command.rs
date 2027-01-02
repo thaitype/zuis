@@ -6,9 +6,10 @@ use crate::binding::Binding;
 use crate::error::CoreError;
 use crate::key::Input;
 use crate::name::{BotName, ProfileName};
-use crate::profile::{ProfileInfo, ProfileSpec};
+use crate::profile::{ProfileEdit, ProfileInfo, ProfileSpec};
 use crate::provider::StartMode;
-use crate::status::{SendResult, StatusReason};
+use crate::registry::Settings;
+use crate::status::{SendResult, StatusReason, WaitingFor};
 use crate::teams::Teams;
 use crate::transcript::{SessionSummary, Transcript, TranscriptStamp, Window};
 
@@ -43,6 +44,28 @@ pub enum Command {
         text: String,
         /// The bot the message is from (@ref SERVER-6).
         from_bot: Option<BotName>,
+        /// The bot's default if absent (@ref CORE-14).
+        mode: Option<crate::Mode>,
+    },
+    /// The messages that wait, and the one being typed (@ref CORE-14).
+    ListQueue {
+        bot: BotName,
+    },
+    /// Which messages are in the queue and no more: nothing is asked of the
+    /// agent.
+    StampQueue {
+        bot: BotName,
+    },
+    /// One waiting message, or every one without an id.
+    DeleteQueued {
+        bot: BotName,
+        id: Option<i64>,
+    },
+    /// Before another waiting message, or to the end.
+    MoveQueued {
+        bot: BotName,
+        id: i64,
+        before: Option<i64>,
     },
     SendKeys {
         bot: BotName,
@@ -89,7 +112,16 @@ pub enum Command {
     CreateProfile {
         profile: ProfileName,
         spec: ProfileSpec,
+        /// Take the command of this profile, of any source, in place of one in `spec`.
+        copy_command_from: Option<ProfileName>,
     },
+    /// Write a stored profile anew.
+    UpdateProfile {
+        profile: ProfileName,
+        edit: ProfileEdit,
+    },
+    GetSettings,
+    PutSettings(Settings),
     RemoveProfile {
         profile: ProfileName,
     },
@@ -135,6 +167,8 @@ pub struct ScreenText {
 pub struct BotView {
     pub binding: Binding,
     pub reason: StatusReason,
+    /// Set for a blocked or unknown bot whose agent runs (@ref CORE-15).
+    pub waiting_for: Option<crate::WaitingFor>,
     /// The newest of what zuis did with the bot and what its agent last saved.
     pub last_active_at: Option<crate::Timestamp>,
     /// Where the bot runs.
@@ -143,6 +177,10 @@ pub struct BotView {
     pub volume: Option<String>,
     /// What a gone bot is missing; `None` for a bot that is not gone.
     pub missing: Option<crate::Missing>,
+    /// How many messages wait in the queue.
+    pub waiting: usize,
+    /// How many waiting messages the start or stop that this answers cancelled.
+    pub cancelled: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,6 +201,12 @@ pub enum CommandOutput {
     Runtimes(Vec<crate::RuntimeFacts>),
     ProfileCreated(ProfileInfo),
     ProfileRemoved,
+    /// The profile as it is now, and the bots that use it.
+    ProfileUpdated {
+        profile: ProfileInfo,
+        bots: Vec<BotName>,
+    },
+    Settings(Settings),
     Stopped {
         bot: BotView,
         detail: Option<String>,
@@ -172,6 +216,10 @@ pub enum CommandOutput {
         left: Option<crate::Removal>,
     },
     Sent(SendResult),
+    Queue(QueueView),
+    /// Which messages are in the queue, and whether each is being typed.
+    QueueStamp(QueueStamp),
+    QueueChanged,
     KeysSent,
     Resized,
     Transcript(Transcript),
@@ -185,6 +233,26 @@ pub enum CommandOutput {
         epoch: u32,
         at: crate::Timestamp,
     },
+}
+
+/// The queue of a bot as it can be told without asking the agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueStamp {
+    /// The ids, in the order of the queue, and whether each is being typed.
+    pub places: Vec<(i64, bool)>,
+    /// What the bot's worker saw last; `None` before its first look in a run.
+    pub reason: Option<StatusReason>,
+    pub waiting_for: Option<WaitingFor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueView {
+    pub bot: BotName,
+    /// The one being typed first, then the waiting ones, the next one first.
+    pub messages: Vec<crate::Queued>,
+    /// What the bot is, and so what the messages wait for.
+    pub reason: StatusReason,
+    pub waiting_for: Option<crate::WaitingFor>,
 }
 
 /// Who runs a command (@ref SERVER-5).

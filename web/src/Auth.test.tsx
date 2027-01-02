@@ -182,7 +182,8 @@ describe('signing in', () => {
 
   it('sets the first password in Settings, with no current password, for a browser signed in by the provider', async () => {
     const { mock } = open({ oidc: true, signedIn: true }, '/settings')
-    expect(await screen.findByRole('heading', { name: 'Set a password' })).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Set a password…' }))
+    expect(screen.getByRole('dialog', { name: 'Set a password' })).toBeTruthy()
     expect(screen.queryByLabelText('Current password')).toBeNull()
     await type('New password', 'a first password, long enough')
     await type('New password again', 'a first password, long enough')
@@ -190,34 +191,22 @@ describe('signing in', () => {
     expect(await screen.findByRole('status')).toBeTruthy()
     expect(mock.calls).toContain('POST /v1/auth/password')
     // Now there is one: the change form asks for the current one.
-    expect(await screen.findByLabelText('Current password')).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Change the password' })).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change password…' }))
+    expect(screen.getByLabelText('Current password')).toBeTruthy()
   })
 
   it('wants the current password to change one, and says when it is wrong', async () => {
     open({ password: PASSWORD, oidc: true, signedIn: true }, '/settings')
-    expect(await screen.findByRole('heading', { name: 'Change the password' })).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change password…' }))
     await type('New password', 'another password, long enough')
     await type('New password again', 'another password, long enough')
-    expect((screen.getByRole('button', { name: 'Change the password' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Change password' }) as HTMLButtonElement).disabled).toBe(true)
     await type('Current password', 'not the one at all')
-    fireEvent.click(screen.getByRole('button', { name: 'Change the password' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/current password is wrong/)
     await type('Current password', PASSWORD)
-    fireEvent.click(screen.getByRole('button', { name: 'Change the password' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
     expect((await screen.findByRole('status')).textContent).toMatch(/changed/)
-  })
-
-  it('shows the way to Settings only for a session of a browser', async () => {
-    open({ password: PASSWORD, signedIn: true })
-    fireEvent.keyDown(await screen.findByRole('button', { name: /Account menu/ }), { key: 'Enter' })
-    expect(await screen.findByRole('menuitem', { name: 'Password' })).toBeTruthy()
-    cleanup()
-    open(undefined, '/bots')
-    await screen.findAllByText('docs-bot')
-    fireEvent.keyDown(screen.getByRole('button', { name: /Account menu/ }), { key: 'Enter' })
-    await screen.findByRole('menuitem', { name: 'Logs' })
-    expect(screen.queryByRole('menuitem', { name: 'Password' })).toBeNull()
   })
 
   it('keeps the session in memory only', () => {

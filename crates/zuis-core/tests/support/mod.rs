@@ -19,9 +19,9 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, BotView, Caller, Command, CommandOutput, Context,
-    Core, CoreError, ErrorCode, HomeMaker, Input, Key, Lifecycle, PaneSize, Profile, ProfileInfo,
-    ProfileName, ProfileSet, ProfileSpec, ProfileStore, ScreenRequest, ScreenText, SendLog,
-    SendRecord,
+    Core, CoreError, ErrorCode, HomeMaker, Input, Key, Lifecycle, PaneSize, Profile, ProfileEdit,
+    ProfileInfo, ProfileName, ProfileSet, ProfileSpec, ProfileStore, ScreenRequest, ScreenText,
+    SendLog, SendRecord,
 };
 
 pub fn agent(hint: StateHint) -> Found {
@@ -47,6 +47,8 @@ pub fn stale_idle() -> Found {
 pub struct Script {
     /// What the screen shows; `screen` when not set.
     pub screen: Option<String>,
+    /// What the next reads show, before `screen` does.
+    pub screens: VecDeque<String>,
     pub calls: Vec<String>,
     /// Answers of `find`; the last one stays.
     pub finds: VecDeque<Vec<Found>>,
@@ -59,11 +61,23 @@ pub struct Script {
     pub keys_error: Option<EngineError>,
     pub close_error: Option<EngineError>,
     pub submit_delay: Duration,
+    /// How long a read of the screen takes.
+    pub peek_delay: Duration,
+    /// How long it takes to find a bot's pane.
+    pub find_delay: Duration,
     pub slow_label: Option<String>,
     /// What `find` answers once text was submitted.
     pub after_submit: Option<Vec<Found>>,
     pub specs: Vec<SessionSpec>,
     pub submitted: Vec<String>,
+    /// Every key sent, and when.
+    pub pressed: Vec<(tokio::time::Instant, Input)>,
+    /// The screen and the answer of `find` that each next key brings.
+    pub after_keys: VecDeque<(String, Vec<Found>)>,
+    /// Which of the next reads of the screen fail, in order.
+    pub peek_fails: VecDeque<bool>,
+    /// `peek_fails` as the next key leaves it.
+    pub fails_after_key: Vec<bool>,
     pub running: usize,
     pub most_running: usize,
 }
@@ -124,6 +138,8 @@ impl TerminalEngine for FakeEngine {
     }
 
     async fn find(&self, label: &BotLabel) -> Result<Vec<Found>, EngineError> {
+        let delay = self.script().find_delay;
+        tokio::time::sleep(delay).await;
         let mut script = self.script();
         script.calls.push("find".into());
         if script.gone {
@@ -181,9 +197,18 @@ impl TerminalEngine for FakeEngine {
         script.submit_error.clone().map_or(Ok(()), Err)
     }
 
-    async fn send_keys(&self, _session: &SessionRef, _keys: &[Input]) -> Result<(), EngineError> {
+    async fn send_keys(&self, _session: &SessionRef, keys: &[Input]) -> Result<(), EngineError> {
         let mut script = self.script();
         script.calls.push("keys".into());
+        let now = tokio::time::Instant::now();
+        script.pressed.extend(keys.iter().map(|k| (now, k.clone())));
+        if let Some((screen, found)) = script.after_keys.pop_front() {
+            script.screen = Some(screen);
+            script.finds = VecDeque::from([found]);
+        }
+        if !script.fails_after_key.is_empty() {
+            script.peek_fails = std::mem::take(&mut script.fails_after_key).into();
+        }
         script.keys_error.clone().map_or(Ok(()), Err)
     }
 
@@ -198,13 +223,16 @@ impl TerminalEngine for FakeEngine {
         _session: &SessionRef,
         request: &ScreenRequest,
     ) -> Result<ScreenText, EngineError> {
-        self.script().calls.push("peek".into());
+        let delay = self.script().peek_delay;
+        tokio::time::sleep(delay).await;
+        let mut script = self.script();
+        script.calls.push("peek".into());
+        if script.peek_fails.pop_front() == Some(true) {
+            return Err(EngineError::Timeout);
+        }
+        let next = script.screens.pop_front().or_else(|| script.screen.clone());
         Ok(ScreenText {
-            text: self
-                .script()
-                .screen
-                .clone()
-                .unwrap_or_else(|| "screen".into()),
+            text: next.unwrap_or_else(|| "screen".into()),
             size: request.size.then_some(PaneSize { cols: 80, rows: 24 }),
         })
     }
@@ -304,6 +332,11 @@ impl ProfileStore for MemoryProfiles {
         let mut stored = self.stored.lock().expect("profiles");
         stored.insert(name.clone(), profile);
         Ok(self.fixed.list().remove(0))
+    }
+
+    /// Edits are tested against the real store.
+    fn update(&self, _: &ProfileName, _: ProfileEdit) -> Result<ProfileInfo, CoreError> {
+        Err(CoreError::new(ErrorCode::Unsupported, "no edit here"))
     }
 
     fn remove(&self, name: &ProfileName) -> Result<(), CoreError> {
@@ -871,6 +904,7 @@ impl World {
             bot: name(bot),
             text: text.into(),
             from_bot: None,
+            mode: None,
         })
         .await
     }

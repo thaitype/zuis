@@ -24,7 +24,7 @@ use zuis_runner_proto::calls::{
     TranscriptReq,
 };
 use zuis_runner_proto::convert::path_text;
-use zuis_runner_proto::decode_data;
+use zuis_runner_proto::{Code, decode_data};
 
 use super::hub::{CallError, RunnerHub};
 
@@ -34,6 +34,24 @@ fn engine_error(error: CallError) -> EngineError {
         CallError::Timeout => EngineError::Timeout,
         CallError::Lost => EngineError::Lost,
         CallError::Remote(body) => body.into_engine_error(),
+    }
+}
+
+/// What the engine certainly did not take is told apart, since the queue types
+/// that again. A runner that took the request and answered with something else
+/// may have typed it.
+fn submit_error(error: CallError) -> EngineError {
+    match error {
+        CallError::Remote(body) => match body.code {
+            Code::EngineUnavailable
+            | Code::EngineNoServer
+            | Code::EngineNotFound
+            | Code::EngineRejected
+            | Code::EngineTimeout
+            | Code::EngineLost => body.into_engine_error(),
+            _ => EngineError::Lost,
+        },
+        other => engine_error(other),
     }
 }
 
@@ -150,7 +168,7 @@ impl TerminalEngine for RemoteEngine {
             )
             .await
             .map(|Empty {}| ())
-            .map_err(engine_error)
+            .map_err(submit_error)
     }
 
     async fn send_keys(&self, session: &SessionRef, keys: &[Input]) -> Result<(), EngineError> {
@@ -425,5 +443,24 @@ impl SessionStore for RemoteSessions {
 
     fn hook_log(&self) -> Option<&dyn zuis_core::terminal::HookLog> {
         self.local.as_ref()?.hook_log()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zuis_runner_proto::ErrorBody;
+
+    /// Only an error the engine itself gave says that nothing was typed.
+    #[test]
+    fn an_answer_to_a_submit_that_is_not_the_engines_is_lost() {
+        let of = |code| submit_error(CallError::Remote(ErrorBody::new(code, "why")));
+        assert!(matches!(of(Code::Internal), EngineError::Lost));
+        assert!(matches!(of(Code::FilesNotFound), EngineError::Lost));
+        assert!(matches!(of(Code::EngineNotFound), EngineError::NotFound));
+        assert!(matches!(
+            of(Code::EngineUnavailable),
+            EngineError::Unavailable(_)
+        ));
     }
 }

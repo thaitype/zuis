@@ -2,8 +2,10 @@
 //! and the runner's inside a container. Written once for both.
 
 mod home;
+mod trust;
 
 pub use home::{instructions, make_home};
+pub use trust::record_trust;
 
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
 use std::io;

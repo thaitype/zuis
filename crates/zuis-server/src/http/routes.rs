@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
 use axum::body::Bytes;
@@ -12,9 +13,9 @@ use time::format_description::well_known::Rfc3339;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use zuis_api::*;
 use zuis_core::{
-    AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Input, Key,
-    PaneSize, ProfileName, ProfileSpec, RuntimeName, ScreenRequest, SessionId, StartMode,
-    Timestamp,
+    AgentBinding, BotName, BotView, Command, CommandOutput, CoreError, ErrorCode, Input, Key, Mode,
+    PaneSize, ProfileEdit, ProfileName, ProfileSpec, RuntimeName, ScreenRequest, SessionId,
+    StartMode, Timestamp,
 };
 
 use super::App;
@@ -31,6 +32,25 @@ type Answer<T> = Result<Json<T>, Failure>;
 /// A JSON body, with failures in the same shape as every other error.
 pub(super) struct Body<T>(pub(super) T);
 
+/// A [`Body`] that may be left out altogether.
+pub(super) struct Optional<T>(pub(super) T);
+
+impl<T: DeserializeOwned + Default, S: Send + Sync> FromRequest<S> for Optional<T> {
+    type Rejection = Failure;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Failure> {
+        let bytes = Bytes::from_request(request, state)
+            .await
+            .map_err(|e| Failure::invalid(e.body_text()))?;
+        if bytes.is_empty() {
+            return Ok(Self(T::default()));
+        }
+        serde_json::from_slice(&bytes)
+            .map(Self)
+            .map_err(|e| Failure::invalid(format!("invalid body: {}", without_values(&e))))
+    }
+}
+
 impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
     type Rejection = Failure;
 
@@ -44,8 +64,19 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
         })?;
         serde_json::from_slice(&bytes)
             .map(Body)
-            .map_err(|e| Failure::invalid(format!("invalid body: {e}")))
+            .map_err(|e| Failure::invalid(format!("invalid body: {}", without_values(&e))))
     }
+}
+
+/// Why a body was refused, without what it held: serde quotes a value of the
+/// wrong type, and that can be a command or a password.
+fn without_values(error: &serde_json::Error) -> String {
+    let said = error.to_string();
+    if said.starts_with("invalid type") || said.starts_with("invalid value") {
+        let (line, column) = (error.line(), error.column());
+        return format!("a value of the wrong type at line {line} column {column}");
+    }
+    said
 }
 
 /// Query parameters, with the same error shape.
@@ -127,6 +158,20 @@ impl<S: Send + Sync> FromRequestParts<S> for Name {
     }
 }
 
+/// A bot and the id of a message in its queue.
+struct QueuedPath(BotName, i64);
+
+impl<S: Send + Sync> FromRequestParts<S> for QueuedPath {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Failure> {
+        let Path((name, id)) = Path::<(String, i64)>::from_request_parts(parts, state)
+            .await
+            .map_err(|e| Failure::invalid(e.body_text()))?;
+        Ok(QueuedPath(bot_name(name)?, id))
+    }
+}
+
 struct ProfilePath(ProfileName);
 
 impl<S: Send + Sync> FromRequestParts<S> for ProfilePath {
@@ -177,11 +222,17 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         run_as: run_as_info(&view.runtime.run_as),
         volume: view.volume,
         missing: view.missing.map(|m| m.as_str().to_owned()),
+        waiting_for: view.waiting_for.map(|w| w.as_str().to_owned()),
+        waiting: view.waiting,
+        while_working: Some(binding.while_working.as_str().to_owned()),
+        can_steer: binding.can_steer,
         epoch: binding.epoch,
         created_at: time(binding.created_at)?,
         last_active_at: view.last_active_at.map(time).transpose()?,
+        started_at: binding.started_at.map(time).transpose()?,
         machine: machine(),
         agent_session,
+        cancelled: (view.cancelled > 0).then_some(view.cancelled),
         detail,
         sent: None,
         not_sent: None,
@@ -292,6 +343,8 @@ fn profile_info(p: zuis_core::ProfileInfo) -> ProfileInfo {
         kind: p.kind.0,
         description: p.description,
         model: p.model,
+        permission_mode: p.permission_mode,
+        while_working: WhileWorking::from_wire(p.while_working.as_str()),
         source,
     }
 }
@@ -302,18 +355,82 @@ async fn create_profile(
     State(app): Shared,
     Body(body): Body<CreateProfile>,
 ) -> Result<(StatusCode, Json<ProfileInfo>), Failure> {
+    let copy_command_from = body.copy_command_from.map(ProfileName::new).transpose()?;
+    if body.command.is_some() == copy_command_from.is_some() {
+        return Err(Failure::invalid(
+            "give command or copy_command_from, one of them".to_owned(),
+        ));
+    }
     let command = Command::CreateProfile {
+        copy_command_from,
         profile: ProfileName::new(body.name)?,
         spec: ProfileSpec {
             kind: body.kind,
-            command: body.command,
+            command: body.command.unwrap_or_default(),
             description: body.description,
             model: body.model,
             permission_mode: body.permission_mode,
+            while_working: body.while_working,
         },
     };
     match app.execute(command).await? {
         CommandOutput::ProfileCreated(made) => Ok((StatusCode::CREATED, Json(profile_info(made)))),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(put, path = "/v1/profiles/{name}", params(("name" = String, Path)),
+    request_body = UpdateProfile, responses(
+    (status = 200, body = UpdatedProfile), (status = "default", body = ErrorEnvelope)))]
+async fn update_profile(
+    State(app): Shared,
+    ProfilePath(profile): ProfilePath,
+    Body(body): Body<UpdateProfile>,
+) -> Answer<UpdatedProfile> {
+    if body.name.is_some_and(|name| name != profile.to_string()) {
+        return Err(Failure::invalid(
+            "a profile keeps its name, since its bots depend on it".to_owned(),
+        ));
+    }
+    let edit = ProfileEdit {
+        kind: body.kind,
+        command: body.command,
+        description: body.description,
+        model: body.model,
+        permission_mode: body.permission_mode,
+        while_working: body.while_working,
+    };
+    match app
+        .execute(Command::UpdateProfile { profile, edit })
+        .await?
+    {
+        CommandOutput::ProfileUpdated { profile, bots } => Ok(Json(UpdatedProfile {
+            profile: profile_info(profile),
+            bots: bots.iter().map(ToString::to_string).collect(),
+        })),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(get, path = "/v1/settings", responses(
+    (status = 200, body = Settings), (status = "default", body = ErrorEnvelope)))]
+async fn get_settings(State(app): Shared) -> Answer<Settings> {
+    match app.execute(Command::GetSettings).await? {
+        CommandOutput::Settings(now) => Ok(Json(Settings {
+            auto_trust: now.auto_trust,
+        })),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(put, path = "/v1/settings", request_body = Settings, responses(
+    (status = 200, body = Settings), (status = "default", body = ErrorEnvelope)))]
+async fn put_settings(State(app): Shared, Body(body): Body<Settings>) -> Answer<Settings> {
+    let settings = zuis_core::Settings {
+        auto_trust: body.auto_trust,
+    };
+    match app.execute(Command::PutSettings(settings)).await? {
+        CommandOutput::Settings(_) => Ok(Json(body)),
         other => Err(unexpected(other)),
     }
 }
@@ -415,7 +532,157 @@ fn from_bot(name: Option<String>) -> Result<Option<BotName>, Failure> {
 #[utoipa::path(get, path = "/v1/logs", params(LogsQuery), responses(
     (status = 200, body = LogPage), (status = "default", body = ErrorEnvelope)))]
 async fn logs(State(app): Shared, Params(query): Params<LogsQuery>) -> Answer<LogPage> {
-    Ok(Json(app.logs.read(&query).await?))
+    // The waiting ones first: a message that leaves the queue between the two
+    // reads is then in the page, and not in neither.
+    let waiting = waiting(&app, &query).await?;
+    let mut page = app.logs.read(&query).await?;
+    page.queued = without_rows(waiting, &page.entries);
+    Ok(Json(page))
+}
+
+/// Without the messages that have their row in the page by now.
+fn without_rows(mut waiting: Vec<QueuedEntry>, entries: &[LogEntry]) -> Vec<QueuedEntry> {
+    let told: HashSet<i64> = entries.iter().filter_map(|e| e.queue_id).collect();
+    waiting.retain(|message| !told.contains(&message.queue_id));
+    waiting
+}
+
+/// The waiting messages of a page of the log, each with its place and what its
+/// bot's worker saw last. No agent is asked: the log answers when one hangs.
+async fn waiting(app: &App, query: &LogsQuery) -> Result<Vec<QueuedEntry>, Failure> {
+    let rows = app.logs.waiting(query).await?;
+    let mut bots = BTreeMap::new();
+    for row in &rows {
+        if bots.contains_key(&row.bot) {
+            continue;
+        }
+        let command = Command::StampQueue {
+            bot: BotName::new(row.bot.as_str())?,
+        };
+        // A bot that is being removed has no queue to tell about.
+        if let Ok(CommandOutput::QueueStamp(stamp)) = app.execute(command).await {
+            bots.insert(row.bot.clone(), stamp);
+        }
+    }
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let stamp = bots.get(&row.bot);
+            let position = stamp.and_then(|stamp| {
+                let waiting = stamp.places.iter().filter(|(_, sending)| !sending);
+                let place = waiting.map(|(id, _)| *id).position(|id| id == row.id);
+                place.and_then(|index| i64::try_from(index + 1).ok())
+            });
+            QueuedEntry {
+                queue_id: row.id,
+                position,
+                reason: stamp
+                    .and_then(|stamp| stamp.reason)
+                    .map(|r| zuis_api::StatusReason::from_wire(r.as_str())),
+                waiting_for: stamp
+                    .and_then(|stamp| stamp.waiting_for)
+                    .map(|w| w.as_str().to_owned()),
+                bot: row.bot,
+                via: row.via,
+                actor: row.actor,
+                from_bot: row.from_bot,
+                text: row.text,
+                mode: row.mode.as_str().to_owned(),
+                queued_at: row.queued_at,
+            }
+        })
+        .collect())
+}
+
+fn queue_of(view: zuis_core::QueueView) -> Queue {
+    let mut next = 0;
+    let messages = view
+        .messages
+        .into_iter()
+        .map(|message| {
+            let position = (!message.sending).then(|| {
+                next += 1;
+                next
+            });
+            QueueMessage {
+                id: message.id,
+                text: message.text,
+                via: message.via,
+                actor: message.actor,
+                from_bot: message.from_bot,
+                mode: message.mode.as_str().to_owned(),
+                state: if message.sending {
+                    "sending".to_owned()
+                } else {
+                    "waiting".to_owned()
+                },
+                queued_at: message.queued_at,
+                position,
+            }
+        })
+        .collect();
+    Queue {
+        bot: view.bot.to_string(),
+        messages,
+        reason: zuis_api::StatusReason::from_wire(view.reason.as_str()),
+        waiting_for: view.waiting_for.map(|w| w.as_str().to_owned()),
+    }
+}
+
+#[utoipa::path(get, path = "/v1/bots/{name}/queue", params(("name" = String, Path)), responses(
+    (status = 200, body = Queue), (status = "default", body = ErrorEnvelope)))]
+async fn queue(State(app): Shared, Name(bot): Name) -> Answer<Queue> {
+    match app.execute(Command::ListQueue { bot }).await? {
+        CommandOutput::Queue(queue) => Ok(Json(queue_of(queue))),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(delete, path = "/v1/bots/{name}/queue", params(("name" = String, Path)),
+    responses((status = 204), (status = "default", body = ErrorEnvelope)))]
+async fn clear_queue(State(app): Shared, Name(bot): Name) -> Result<StatusCode, Failure> {
+    delete(&app, bot, None).await
+}
+
+#[utoipa::path(delete, path = "/v1/bots/{name}/queue/{id}",
+    params(("name" = String, Path), ("id" = i64, Path)),
+    responses((status = 204), (status = "default", body = ErrorEnvelope)))]
+async fn delete_queued(
+    State(app): Shared,
+    QueuedPath(bot, id): QueuedPath,
+) -> Result<StatusCode, Failure> {
+    delete(&app, bot, Some(id)).await
+}
+
+async fn delete(app: &App, bot: BotName, id: Option<i64>) -> Result<StatusCode, Failure> {
+    match app.execute(Command::DeleteQueued { bot, id }).await? {
+        CommandOutput::QueueChanged => Ok(StatusCode::NO_CONTENT),
+        other => Err(unexpected(other)),
+    }
+}
+
+#[utoipa::path(post, path = "/v1/bots/{name}/queue/{id}/move",
+    params(("name" = String, Path), ("id" = i64, Path)), request_body = QueueMove,
+    responses((status = 200, body = Queue), (status = "default", body = ErrorEnvelope)))]
+async fn move_queued(
+    State(app): Shared,
+    QueuedPath(bot, id): QueuedPath,
+    Body(body): Body<QueueMove>,
+) -> Answer<Queue> {
+    let command = Command::MoveQueued {
+        bot,
+        id,
+        before: body.before,
+    };
+    match app.execute(command).await? {
+        CommandOutput::Queue(queue) => Ok(Json(queue_of(queue))),
+        other => Err(unexpected(other)),
+    }
+}
+
+pub(super) fn mode(word: &str) -> Result<Mode, CoreError> {
+    Mode::parse(word)
+        .ok_or_else(|| CoreError::new(ErrorCode::InvalidRequest, "mode is queue, steer or now"))
 }
 
 pub(super) fn send_result(sent: zuis_core::SendResult) -> Result<SendResult, Failure> {
@@ -426,6 +693,18 @@ pub(super) fn send_result(sent: zuis_core::SendResult) -> Result<SendResult, Fai
         removed_chars: sent.removed_chars,
         at: time(sent.at)?,
         detail: sent.detail,
+        mode: Some(sent.mode.as_str().to_owned()),
+        queue_id: sent.queued.as_ref().map(|q| q.id),
+        position: sent.queued.as_ref().map(|q| q.position),
+        reason: sent
+            .queued
+            .as_ref()
+            .map(|q| zuis_api::StatusReason::from_wire(q.reason.as_str())),
+        waiting_for: sent
+            .queued
+            .as_ref()
+            .and_then(|q| q.waiting_for)
+            .map(|w| w.as_str().to_owned()),
     })
 }
 
@@ -475,13 +754,21 @@ async fn send(
     Body(body): Body<SendMessage>,
 ) -> Answer<SendResult> {
     super::audit::note_size(body.text.len());
+    let mode = body.mode.as_deref().map(mode).transpose()?;
+    if let Some(mode) = mode {
+        super::audit::note_mode(mode);
+    }
     let command = Command::SendMessage {
         bot,
         text: body.text,
         from_bot: from_bot(body.from_bot)?,
+        mode,
     };
     match app.execute(command).await? {
-        CommandOutput::Sent(sent) => send_result(sent).map(Json),
+        CommandOutput::Sent(sent) => {
+            super::audit::note_mode(sent.mode);
+            send_result(sent).map(Json)
+        }
         other => Err(unexpected(other)),
     }
 }
@@ -524,9 +811,17 @@ async fn keys(
 
 /// Ends the turn under way with the key of the bot's kind of agent. A ready
 /// agent is given nothing.
-#[utoipa::path(post, path = "/v1/bots/{name}/interrupt", params(("name" = String, Path)), responses(
+#[utoipa::path(post, path = "/v1/bots/{name}/interrupt", params(("name" = String, Path)),
+    request_body = Option<Interrupt>, responses(
     (status = 204), (status = "default", body = ErrorEnvelope)))]
-async fn interrupt(State(app): Shared, Name(bot): Name) -> Result<StatusCode, Failure> {
+async fn interrupt(
+    State(app): Shared,
+    Name(bot): Name,
+    Optional(body): Optional<Interrupt>,
+) -> Result<StatusCode, Failure> {
+    if let Some(asker) = from_bot(body.from_bot)? {
+        super::audit::note_from(asker.as_str());
+    }
     match app.execute(Command::Interrupt { bot }).await? {
         CommandOutput::KeysSent => Ok(StatusCode::NO_CONTENT),
         other => Err(unexpected(other)),
@@ -737,6 +1032,10 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
 #[openapi(
     info(title = "zuisd", description = "Run and talk to agent bots."),
     paths(
+        queue,
+        clear_queue,
+        delete_queued,
+        move_queued,
         health,
         health_engines,
         super::token::status,
@@ -760,6 +1059,9 @@ async fn put_teams(State(app): Shared, Body(body): Body<ReplaceTeams>) -> Answer
         profiles,
         create_profile,
         remove_profile,
+        update_profile,
+        get_settings,
+        put_settings,
         list,
         get_bot,
         create,
@@ -826,13 +1128,26 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/bots/{name}/sessions", routing::get(sessions))
         .route("/v1/runtimes", routing::get(runtimes))
         .route("/v1/profiles", routing::get(profiles).post(create_profile))
-        .route("/v1/profiles/{name}", routing::delete(remove_profile))
+        .route(
+            "/v1/profiles/{name}",
+            routing::delete(remove_profile).put(update_profile),
+        )
+        .route("/v1/settings", routing::get(get_settings).put(put_settings))
         .route("/v1/bots", routing::get(list).post(create))
         .route("/v1/bots/{name}", routing::get(get_bot).delete(remove))
         .route("/v1/bots/{name}/start", routing::post(start))
         .route("/v1/bots/{name}/stop", routing::post(stop))
         .route("/v1/bots/{name}/messages", routing::post(send))
         .route("/v1/logs", routing::get(logs))
+        .route(
+            "/v1/bots/{name}/queue",
+            routing::get(queue).delete(clear_queue),
+        )
+        .route("/v1/bots/{name}/queue/{id}", routing::delete(delete_queued))
+        .route(
+            "/v1/bots/{name}/queue/{id}/move",
+            routing::post(move_queued),
+        )
         .route("/v1/bots/{name}/keys", routing::post(keys))
         .route("/v1/bots/{name}/interrupt", routing::post(interrupt))
         .route("/v1/bots/{name}/resize", routing::post(resize))

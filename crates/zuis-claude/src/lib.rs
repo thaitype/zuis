@@ -4,6 +4,7 @@ mod files;
 mod hook;
 mod index;
 mod kind;
+mod screen;
 mod sessions;
 mod transcript;
 

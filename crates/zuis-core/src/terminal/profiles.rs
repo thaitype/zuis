@@ -4,7 +4,7 @@ use super::agent::ZUIS_BOT;
 use super::cmdline::is_env_key;
 use super::kind::KindTable;
 use crate::name::ProfileName;
-use crate::profile::{KindName, Profile, ProfileSet, ProfileSource, ProfileSpec};
+use crate::profile::{KindName, Profile, ProfileSet, ProfileSource, ProfileSpec, WhileWorking};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("profile {profile}: {reason}")]
@@ -122,16 +122,24 @@ pub fn resolve_profile(
         _ => {}
     }
 
+    let while_working = match &spec.while_working {
+        None => WhileWorking::default(),
+        Some(word) => WhileWorking::parse(word)
+            .ok_or_else(|| fail(format!("while_working is queue or steer, not {word:?}")))?,
+    };
+
     Ok(Profile {
         name: name.clone(),
         permission_mode: spec
             .permission_mode
             .or_else(|| rules.default_permission_mode.map(str::to_owned)),
         kind: KindName(spec.kind),
+        command: spec.command,
         env,
         argv,
         description: spec.description,
         model: spec.model,
+        while_working,
         // Whoever keeps the profile says where it is from.
         source: ProfileSource::Config,
     })

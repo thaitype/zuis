@@ -1,6 +1,7 @@
 import type { components } from '../../../api/schema'
 
 export type LogEntry = components['schemas']['LogEntry']
+export type QueuedEntry = components['schemas']['QueuedEntry']
 export type SenderKind = 'person' | 'program' | 'bot'
 
 /** What the page asks the server for; the same names as the query of `GET /v1/logs`. */
@@ -52,17 +53,55 @@ export const isFiltering = (f: LogFilters): boolean =>
 export const filterCount = (f: LogFilters): number =>
   [f.sender.length > 0 && !isBotOnly(f), f.bot, f.from_bot, f.state].filter(Boolean).length
 
-export function senderKind(e: LogEntry): SenderKind {
+/** What says who sent a message: a row of the send log, or one that waits. */
+export type Sender = Pick<LogEntry, 'via' | 'actor' | 'from_bot'>
+
+export function senderKind(e: Sender): SenderKind {
   if (e.from_bot) return 'bot'
   return e.via === 'client-local' || e.via === 'client-oidc' ? 'program' : 'person'
 }
 
 /** Who the row says sent it. */
-export function senderName(e: LogEntry): string {
+export function senderName(e: Sender): string {
   if (e.from_bot) return e.from_bot
   if (e.via === 'web-password') return 'Browser'
   if (e.via === 'none') return 'No auth'
   return e.actor ?? 'Unknown'
+}
+
+const WAITS = new Map([
+  ['permission', 'waits for your permission'],
+  ['trust', 'waits for trust'],
+  ['sign_in', 'waits for sign-in'],
+  ['picker', 'waits for a menu to close'],
+  ['draft', 'waits for an empty input box'],
+])
+
+/** What a waiting message waits for, as far as its bot was last seen. */
+export const waitsWords = (e: Pick<QueuedEntry, 'reason' | 'waiting_for'>): string =>
+  WAITS.get(e.waiting_for ?? '') ?? (e.reason === 'working' ? 'waits for the turn to end' : 'waits until the bot is ready')
+
+/** A waiting message as a row: its time is when it was queued, and it has no id of the log. */
+export const asRow = (e: QueuedEntry): LogEntry => ({ ...e, id: -e.queue_id, ts: e.queued_at, state: 'queued', error: null })
+
+/** The waiting messages that have no row yet: an answer may be older than the rows held. */
+export function stillWaiting(queued: QueuedEntry[], rows: LogEntry[]): QueuedEntry[] {
+  const told = new Set(rows.map((r) => r.queue_id))
+  return queued.filter((e) => !told.has(e.queue_id))
+}
+
+/**
+ * How it was sent, where that is not the usual, and how long it waited before it
+ * was typed, from one minute on.
+ */
+export function howSent(e: LogEntry): string[] {
+  const out = e.mode === 'steer' || e.mode === 'now' ? [e.mode] : []
+  if (e.queued_at && (e.state === 'delivered' || e.state === 'uncertain')) {
+    const minutes = Math.floor((Date.parse(e.ts) - Date.parse(e.queued_at)) / 60_000)
+    if (minutes >= 60) out.push(`waited ${Math.floor(minutes / 60)} h`)
+    else if (minutes >= 1) out.push(`waited ${minutes} min`)
+  }
+  return out
 }
 
 /** Rows are newest first. New ones come in at the front; none is held twice. */

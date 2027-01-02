@@ -1,11 +1,17 @@
 import { ChevronDown, ChevronRight, Copy, Cpu, User } from 'lucide-react'
-import { useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { BotMark } from '@/components/BotMark'
-import { senderKind, senderName, type LogEntry } from '@/lib/logs'
+import { howSent, senderKind, senderName, type LogEntry, type Sender } from '@/lib/logs'
 import { cn } from '@/lib/utils'
 
-const UNCERTAIN = 'zuis typed the text, but could not confirm that the bot got it.'
+const UNCERTAIN = 'zuis could not confirm that the bot got this. It may have it, so it is not sent again. Look in the chat first.'
+
+/** Why a cancelled one was never typed. A removed bot says it beside the word. */
+const CANCELLED: Record<string, string> = {
+  bot_stopped: 'The bot stopped before this was sent.',
+  deleted: 'Deleted from the queue. The bot did not get it.',
+}
 
 // 24 hours, so that it is five characters wide in any language.
 const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -23,7 +29,7 @@ const full = (iso: string) =>
   })
 
 /** The mark of a sender: a circle for a person or a bot, a rounded square with a chip for a program. */
-export function Face({ entry, bot }: { entry?: LogEntry; bot?: string }) {
+export function Face({ entry, bot }: { entry?: Sender; bot?: string }) {
   const kind = entry ? senderKind(entry) : 'bot'
   const base = 'inline-flex h-5 w-5 flex-none items-center justify-center text-[10px] font-bold'
   if (kind === 'program') {
@@ -45,22 +51,33 @@ export function Face({ entry, bot }: { entry?: LogEntry; bot?: string }) {
   )
 }
 
-function StateWord({ entry }: { entry: LogEntry }) {
-  if (entry.state === 'failed') {
-    return (
-      <span className="text-xs font-medium whitespace-nowrap text-status-blocked">
-        failed{entry.error ? <> · <code className="text-[11.5px]">{entry.error}</code></> : null}
-      </span>
-    )
+function StateWord({ entry, waits }: { entry: LogEntry; waits?: string }) {
+  const how = howSent(entry)
+  const word = (className: string, parts: ReactNode[], title?: string) => (
+    <span title={title} className={cn('text-xs font-medium whitespace-nowrap', className)}>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && ' · '}
+          {part}
+        </Fragment>
+      ))}
+    </span>
+  )
+  switch (entry.state) {
+    case 'failed':
+      return word('text-status-blocked', ['failed', ...(entry.error ? [<code className="text-[11.5px]">{entry.error}</code>] : []), ...how])
+    case 'uncertain':
+      return word('text-status-working', ['uncertain', ...how], UNCERTAIN)
+    case 'queued':
+      return word('text-accent-ink', ['queued', ...how, ...(waits ? [waits] : [])])
+    case 'cancelled':
+      return word('text-muted-fg', ['cancelled', ...how, ...(entry.error === 'bot_removed' ? ['the bot was removed'] : [])])
+    case 'delivered':
+      return how.length ? word('text-muted-fg', how) : null
+    default:
+      // A state of a newer zuisd is said as it is.
+      return word('text-muted-fg', [entry.state, ...how])
   }
-  if (entry.state === 'uncertain') {
-    return (
-      <span title={UNCERTAIN} className="text-xs font-medium whitespace-nowrap text-status-working">
-        uncertain
-      </span>
-    )
-  }
-  return null
 }
 
 /** One message: two lines, and the whole of it with its details when it is opened. */
@@ -68,11 +85,14 @@ export function LogRow({
   entry,
   open,
   fresh,
+  waits,
   onToggle,
 }: {
   entry: LogEntry
   open: boolean
   fresh: boolean
+  /** For one that waits: what for. */
+  waits?: string
   onToggle: () => void
 }) {
   const [copied, setCopied] = useState(false)
@@ -118,7 +138,7 @@ export function LogRow({
         <b className="font-medium">{entry.bot}</b>
       </span>
       <span className="col-start-1 row-start-2 md:col-start-3 md:row-start-1 md:justify-self-end">
-        <StateWord entry={entry} />
+        <StateWord entry={entry} waits={waits} />
       </span>
       <div
         data-testid="log-text"
@@ -138,6 +158,7 @@ export function LogRow({
             {full(entry.ts)} · {kind === 'bot' ? `from bot ${entry.from_bot}` : <code>{entry.via}</code>} · {entry.state}
             {entry.error ? <> (<code>{entry.error}</code>)</> : null}
           </span>
+          {entry.state === 'cancelled' && CANCELLED[entry.error ?? ''] && <span>{CANCELLED[entry.error ?? '']}</span>}
           <button
             type="button"
             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs hover:bg-raised"
@@ -149,12 +170,14 @@ export function LogRow({
           >
             <Copy className="h-3.5 w-3.5" aria-hidden="true" /> {copied ? 'Copied' : 'Copy text'}
           </button>
-          <Link
-            to={`/bots/${encodeURIComponent(entry.bot)}`}
-            className="inline-flex h-8 items-center rounded-md border border-border px-2.5 text-xs hover:bg-raised"
-          >
-            Open {entry.bot}
-          </Link>
+          {entry.error !== 'bot_removed' && (
+            <Link
+              to={`/bots/${encodeURIComponent(entry.bot)}`}
+              className="inline-flex h-8 items-center rounded-md border border-border px-2.5 text-xs hover:bg-raised"
+            >
+              Open {entry.bot}
+            </Link>
+          )}
           {entry.state === 'uncertain' && <span className="text-status-working">{UNCERTAIN}</span>}
         </div>
       )}

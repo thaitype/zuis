@@ -1,31 +1,39 @@
 //! The layer every kind of bot shares. It knows bots, profiles, locks and
 //! limits, and nothing about where an agent runs (@ref CORE-1).
 
+mod interrupt;
+mod now;
+mod queued;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
-
-use tokio::sync::OwnedMutexGuard;
 
 use crate::binding::{Binding, Lifecycle};
 use crate::command::{
-    BotView, Caller, Command, CommandOutput, Context, PaneSize, ScreenRequest, ScreenText,
+    BotView, Command, CommandOutput, Context, PaneSize, ScreenRequest, ScreenText,
 };
 use crate::error::{CoreError, ErrorCode};
+use crate::gate::{Flag, Gate, Operation};
 use crate::key::{Input, Key};
 use crate::name::{BotName, ProfileName};
-use crate::profile::ProfileSpec;
+use crate::profile::{ProfileEdit, ProfileSpec};
 use crate::provider::{AgentProvider, StartEnd, StartMode, unsupported};
-use crate::registry::{BotRegistry, ProfileStore};
+use crate::queue::{CancelReason, Mode, SendQueue};
+use crate::registry::{BotRegistry, ProfileStore, SettingsStore};
 use crate::runtime::{NewBot, RuntimeFacts, RuntimeName, RuntimeSet};
 use crate::sendlog::{LogState, SendLog, SendRecord};
-use crate::status::{SendOutcome, SendResult, StatusReason};
+use crate::status::{Delivery, Observed, SendOutcome, SendResult, StatusReason};
 
 pub const DEFAULT_MAX_MESSAGE: usize = 32 * 1024;
 /// Engines drop much larger requests without an answer.
 pub const MAX_MESSAGE_CAP: usize = 512 * 1024;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
+/// For a start, a stop and a remove, which wait for a delivery in hand. To a
+/// stop or a remove a delivery gives way before it types, so what is left is one
+/// call that types: 5 seconds through a runner, 10 on a local socket.
+const DELIVERY_WAIT: Duration = Duration::from_secs(15);
 const PAGE: usize = 50;
 const MAX_KEYS: usize = 64;
 /// The most characters of literal text in one request.
@@ -34,7 +42,7 @@ const PANE_COLS: std::ops::RangeInclusive<u16> = 40..=300;
 const PANE_ROWS: std::ops::RangeInclusive<u16> = 10..=100;
 const MAX_LINES: u16 = 1000;
 
-type Locks = Mutex<HashMap<BotName, Arc<tokio::sync::Mutex<()>>>>;
+type Gates = Mutex<HashMap<BotName, Arc<Gate>>>;
 
 pub struct Core {
     registry: Arc<dyn BotRegistry>,
@@ -43,10 +51,17 @@ pub struct Core {
     /// Read while a bot is made from a profile, written while one is removed:
     /// a bot not yet recorded would otherwise not count as using it.
     profile_use: tokio::sync::RwLock<()>,
+    settings: Option<Arc<dyn SettingsStore>>,
     providers: Vec<Arc<dyn AgentProvider>>,
     max_message: usize,
     send_log: Option<Arc<dyn SendLog>>,
-    locks: Locks,
+    queue: Option<Arc<dyn SendQueue>>,
+    /// Itself, for the workers of the queue; set by `start_queue`.
+    me: OnceLock<Weak<Core>>,
+    say: Box<dyn Fn(&str) + Send + Sync>,
+    gates: Gates,
+    /// When this core was made.
+    began: tokio::time::Instant,
     /// The bots a start is under way for.
     starting: std::sync::Mutex<HashSet<BotName>>,
 }
@@ -63,10 +78,15 @@ impl Core {
             runtimes,
             profiles,
             profile_use: tokio::sync::RwLock::new(()),
+            settings: None,
             providers,
             max_message: DEFAULT_MAX_MESSAGE,
             send_log: None,
-            locks: Locks::default(),
+            queue: None,
+            me: OnceLock::new(),
+            say: Box::new(|_| {}),
+            gates: Gates::default(),
+            began: tokio::time::Instant::now(),
             starting: std::sync::Mutex::default(),
         }
     }
@@ -74,6 +94,12 @@ impl Core {
     /// Sets the message limit in bytes, up to [`MAX_MESSAGE_CAP`].
     pub fn with_max_message(mut self, bytes: usize) -> Self {
         self.max_message = bytes.min(MAX_MESSAGE_CAP);
+        self
+    }
+
+    /// Keeps the settings. Without this there are none to read or write.
+    pub fn with_settings(mut self, settings: Arc<dyn SettingsStore>) -> Self {
+        self.settings = Some(settings);
         self
     }
 
@@ -107,11 +133,19 @@ impl Core {
             }
             Command::StopBot { bot } => self.stop(bot).await,
             Command::RemoveBot { bot, force } => self.remove(bot, force).await,
+            Command::ListQueue { bot } => self.list_queue(bot).await,
+            Command::StampQueue { bot } => self.stamp_queue(bot).await,
+            Command::DeleteQueued { bot, id } => self.delete_queued(bot, id).await,
+            Command::MoveQueued { bot, id, before } => self.move_queued(bot, id, before).await,
             Command::SendMessage {
                 bot,
                 text,
                 from_bot,
-            } => self.send(context, bot, &text, from_bot.as_ref()).await,
+                mode,
+            } => {
+                self.send(context, bot, &text, from_bot.as_ref(), mode)
+                    .await
+            }
             Command::SendKeys { bot, keys, epoch } => self.send_keys(bot, &keys, epoch).await,
             Command::Interrupt { bot } => self.interrupt(bot).await,
             Command::ResizeBot { bot, size } => self.resize(bot, size).await,
@@ -148,7 +182,17 @@ impl Core {
             }
             Command::ListProfiles => Ok(CommandOutput::Profiles(self.profiles.list())),
             Command::ListRuntimes => Ok(CommandOutput::Runtimes(self.runtimes.facts())),
-            Command::CreateProfile { profile, spec } => self.create_profile(&profile, spec),
+            Command::CreateProfile {
+                profile,
+                spec,
+                copy_command_from,
+            } => self.create_profile(&profile, spec, copy_command_from.as_ref()),
+            Command::UpdateProfile { profile, edit } => self.update_profile(&profile, edit).await,
+            Command::GetSettings => Ok(CommandOutput::Settings(self.settings_store()?.settings())),
+            Command::PutSettings(settings) => {
+                self.settings_store()?.set_settings(settings).await?;
+                Ok(CommandOutput::Settings(settings))
+            }
             Command::RemoveProfile { profile } => self.remove_profile(&profile).await,
         }
     }
@@ -177,20 +221,16 @@ impl Core {
             .ok_or_else(|| unsupported(binding.agent.provider()))
     }
 
-    fn bot_lock(&self, bot: &BotName) -> Arc<tokio::sync::Mutex<()>> {
-        self.locks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(bot.clone())
-            .or_default()
-            .clone()
+    /// One operation at a time per bot; different bots run side by side.
+    async fn lock(&self, bot: &BotName) -> Result<Operation, CoreError> {
+        self.lock_for(bot, LOCK_WAIT).await
     }
 
-    /// One operation at a time per bot; different bots run side by side.
-    async fn lock(&self, bot: &BotName) -> Result<OwnedMutexGuard<()>, CoreError> {
-        tokio::time::timeout(LOCK_WAIT, self.bot_lock(bot).lock_owned())
+    async fn lock_for(&self, bot: &BotName, wait: Duration) -> Result<Operation, CoreError> {
+        self.gate(bot)
+            .operation(wait)
             .await
-            .map_err(|_| CoreError::new(ErrorCode::BotBusy, format!("{bot} is busy")))
+            .ok_or_else(|| CoreError::new(ErrorCode::BotBusy, format!("{bot} is busy")))
     }
 
     /// Keeps the record up with the agent. The caller holds the bot's lock.
@@ -219,7 +259,7 @@ impl Core {
     /// The same for a read, which must not wait: while something else works on
     /// the bot, the answer is followed but not stored.
     async fn followed(&self, mut binding: Binding) -> Result<Binding, CoreError> {
-        match self.try_lock(&binding.bot) {
+        match self.gate(&binding.bot).read() {
             // Read again: it may have changed before the lock was taken.
             Some(_guard) => self.refresh(self.record(&binding.bot)?).await,
             None => {
@@ -231,10 +271,6 @@ impl Core {
                 Ok(binding)
             }
         }
-    }
-
-    fn try_lock(&self, bot: &BotName) -> Option<OwnedMutexGuard<()>> {
-        self.bot_lock(bot).try_lock_owned().ok()
     }
 
     /// What a gone bot is missing: asked only when its reason is `gone`.
@@ -258,7 +294,7 @@ impl Core {
     }
 
     async fn view(&self, binding: Binding) -> Result<BotView, CoreError> {
-        let reason = match binding.lifecycle {
+        let seen: Observed = match binding.lifecycle {
             // A bot whose container or volume was removed outside zuis is `gone`, started or not.
             Lifecycle::Created | Lifecycle::Stopped
                 if self
@@ -267,11 +303,11 @@ impl Core {
                     .await
                     .is_some() =>
             {
-                StatusReason::Gone
+                StatusReason::Gone.into()
             }
-            Lifecycle::Created => StatusReason::Created,
-            Lifecycle::Stopped => StatusReason::Stopped,
-            Lifecycle::Started => self.provider(&binding)?.reason(&binding).await,
+            Lifecycle::Created => StatusReason::Created.into(),
+            Lifecycle::Stopped => StatusReason::Stopped.into(),
+            Lifecycle::Started => self.provider(&binding)?.observe(&binding).await,
         };
         let written = match self.provider(&binding) {
             Ok(provider) => provider.last_write(&binding).await,
@@ -279,13 +315,17 @@ impl Core {
         };
         // `None` sorts below every time.
         let last_active_at = binding.last_active_at.max(written);
+        let waiting = self.waiting_count(&binding.bot).await?;
         Ok(BotView {
             runtime: self.facts(&binding.runtime),
             volume: self.kept_name(&binding),
-            missing: self.missing(&binding, reason).await,
+            missing: self.missing(&binding, seen.reason).await,
             binding,
-            reason,
+            reason: seen.reason,
+            waiting_for: seen.waiting_for,
             last_active_at,
+            waiting,
+            cancelled: 0,
         })
     }
 
@@ -357,6 +397,10 @@ impl Core {
             runtime: runtime_name,
             boxed: made.boxed,
             lifecycle: Lifecycle::Created,
+            while_working: profile.while_working,
+            can_steer: None,
+            agent_seen: false,
+            started_at: None,
             epoch: 0,
             created_at: crate::Timestamp::now_utc(),
             last_active_at: None,
@@ -374,10 +418,51 @@ impl Core {
     fn create_profile(
         &self,
         name: &ProfileName,
-        spec: ProfileSpec,
+        mut spec: ProfileSpec,
+        copy_command_from: Option<&ProfileName>,
     ) -> Result<CommandOutput, CoreError> {
+        if let Some(from) = copy_command_from {
+            let source = self.profiles.get(from).ok_or_else(|| {
+                CoreError::new(ErrorCode::ProfileNotFound, format!("no profile {from}"))
+            })?;
+            if source.kind.0 != spec.kind {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "profile {from} is of kind {}, so its command does not fit",
+                        source.kind.0
+                    ),
+                ));
+            }
+            spec.command = source.command;
+        }
         let info = self.profiles.create(name, spec)?;
         Ok(CommandOutput::ProfileCreated(info))
+    }
+
+    async fn update_profile(
+        &self,
+        name: &ProfileName,
+        edit: ProfileEdit,
+    ) -> Result<CommandOutput, CoreError> {
+        // No bot is made meanwhile, so the answer names all that use it.
+        let _editing = self.profile_use.write().await;
+        let profile = self.profiles.update(name, edit)?;
+        let mut bots: Vec<BotName> = self
+            .registry
+            .list()
+            .into_iter()
+            .filter(|binding| binding.profile == *name)
+            .map(|binding| binding.bot)
+            .collect();
+        bots.sort();
+        Ok(CommandOutput::ProfileUpdated { profile, bots })
+    }
+
+    fn settings_store(&self) -> Result<&dyn SettingsStore, CoreError> {
+        self.settings
+            .as_deref()
+            .ok_or_else(|| CoreError::new(ErrorCode::Unsupported, "this node keeps no settings"))
     }
 
     async fn remove_profile(&self, name: &ProfileName) -> Result<CommandOutput, CoreError> {
@@ -397,12 +482,13 @@ impl Core {
     ) -> Result<CommandOutput, CoreError> {
         // Not queued behind the first: it would start again if that one failed.
         let _starting = Starting::claim(&self.starting, &bot)?;
-        let _guard = self.lock(&bot).await?;
+        let gate = self.gate(&bot);
+        let _guard = self.lock_for(&bot, DELIVERY_WAIT).await?;
         // Before the start empties what the last run reported.
-        let binding = self.refresh(self.record(&bot)?).await?;
+        let mut binding = self.refresh(self.record(&bot)?).await?;
         let provider = self.provider(&binding)?;
         if binding.lifecycle == Lifecycle::Started {
-            match provider.reason(&binding).await {
+            match provider.observe(&binding).await.reason {
                 // An engine that is gone took its agents with it, and the
                 // start may bring it back. The provider looks again then.
                 StatusReason::NotRunning | StatusReason::Missing | StatusReason::Unavailable => {}
@@ -421,17 +507,41 @@ impl Core {
         if let Some(text) = message {
             self.check_size(text)?;
         }
+        // What an earlier run left waiting goes first, and from then on a
+        // message is taken, to wait for the agent.
+        let (cancelled, _starts) = {
+            let _intake = gate.intake.lock().await;
+            let cancelled = self.cancel_waiting(&bot, CancelReason::BotStopped).await?;
+            binding.started_at = Some(crate::Timestamp::now_utc());
+            (cancelled, gate.raise(Flag::Starting))
+        };
         // From here a message is in the send log, whatever becomes of it.
-        let result = self
+        let mut result = self
             .start_running(&bot, binding, &profile, mode, message, from_bot)
             .await;
+        match &mut result {
+            Ok(CommandOutput::Bot(view) | CommandOutput::StartedWithMessage { bot: view, .. }) => {
+                view.cancelled = cancelled;
+            }
+            // The agent may still come up: what waits stays.
+            Err(e) if e.code == ErrorCode::StartTimeout => {}
+            Err(_) => {
+                let _intake = gate.intake.lock().await;
+                // A failure here leaves rows that the worker cancels.
+                let _ = self.cancel_waiting(&bot, CancelReason::BotStopped).await;
+            }
+            Ok(_) => {}
+        }
+        drop(_starts);
+        self.nudge_worker(&bot);
         if let Some(text) = message {
             let sent = match &result {
                 Ok(CommandOutput::StartedWithMessage { message, .. }) => message.as_ref(),
                 Ok(_) => return result,
                 Err(e) => Err(e),
             };
-            self.record_send(context, &bot, from_bot, text, sent).await;
+            self.record_send(context, &bot, from_bot, text, sent, Mode::Queue)
+                .await;
         }
         result
     }
@@ -452,21 +562,29 @@ impl Core {
         }
         let started = provider.start(&binding, profile, mode).await?;
         binding.agent = started.agent;
+        binding.while_working = profile.while_working;
+        binding.can_steer = started.can_steer;
+        binding.agent_seen = matches!(started.end, StartEnd::Running(_));
+        self.gate(bot).memory().new_run();
         binding.lifecycle = Lifecycle::Started;
         match started.end {
-            StartEnd::Running(reason) => {
+            StartEnd::Running(seen) => {
                 binding.epoch += 1;
                 binding.last_active_at = Some(crate::Timestamp::now_utc());
                 self.registry.save(&binding)?;
                 let Some(text) = message else {
                     let last_active_at = binding.last_active_at;
+                    let waiting = self.waiting_after_start(&binding.bot).await;
                     return Ok(CommandOutput::Bot(BotView {
                         runtime: self.facts(&binding.runtime),
                         volume: self.kept_name(&binding),
-                        missing: self.missing(&binding, reason).await,
+                        missing: self.missing(&binding, seen.reason).await,
                         binding,
-                        reason,
+                        reason: seen.reason,
+                        waiting_for: seen.waiting_for,
                         last_active_at,
+                        waiting,
+                        cancelled: 0,
                     }));
                 };
                 // Still under the bot's lock, and through the gate of `send`,
@@ -476,13 +594,17 @@ impl Core {
                     binding.last_active_at = Some(sent.at);
                 }
                 let last_active_at = binding.last_active_at;
+                let waiting = self.waiting_after_start(&binding.bot).await;
                 let bot = BotView {
                     runtime: self.facts(&binding.runtime),
                     volume: self.kept_name(&binding),
-                    missing: self.missing(&binding, reason).await,
+                    missing: self.missing(&binding, seen.reason).await,
                     binding,
-                    reason,
+                    reason: seen.reason,
+                    waiting_for: seen.waiting_for,
                     last_active_at,
+                    waiting,
+                    cancelled: 0,
                 };
                 Ok(CommandOutput::StartedWithMessage { bot, message })
             }
@@ -503,19 +625,32 @@ impl Core {
     }
 
     async fn stop(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
-        let _guard = self.lock(&bot).await?;
+        let gate = self.gate(&bot);
+        // A delivery gives way, or ends first.
+        let _leaving = gate.leave();
+        // The delivery in hand ends first.
+        let _guard = self.lock_for(&bot, DELIVERY_WAIT).await?;
         let mut binding = self.refresh(self.record(&bot)?).await?;
         if binding.lifecycle == Lifecycle::Started {
             binding = self.asked(binding, None).await?;
         }
+        // No message is taken from here to the new lifecycle.
+        let _closing = {
+            let _intake = gate.intake.lock().await;
+            gate.raise(Flag::Closed)
+        };
         // Also for a bot that is stopped or was never started: a failed start
         // or close can leave its pane behind.
         let detail = self.close(&binding).await?;
+        // The stop found the conversation itself.
+        gate.memory().owed = None;
+        let cancelled = self.cancel_waiting(&bot, CancelReason::BotStopped).await?;
         if binding.lifecycle != Lifecycle::Created {
             binding.lifecycle = Lifecycle::Stopped;
             self.registry.save(&binding)?;
         }
-        let bot = self.view(binding).await?;
+        let mut bot = self.view(binding).await?;
+        bot.cancelled = cancelled;
         Ok(CommandOutput::Stopped { bot, detail })
     }
 
@@ -533,10 +668,13 @@ impl Core {
     }
 
     async fn remove(&self, bot: BotName, force: bool) -> Result<CommandOutput, CoreError> {
-        let _guard = self.lock(&bot).await?;
+        let gate = self.gate(&bot);
+        // A delivery gives way, or ends first.
+        let _leaving = gate.leave();
+        let _guard = self.lock_for(&bot, DELIVERY_WAIT).await?;
         let binding = self.record(&bot)?;
         if binding.lifecycle != Lifecycle::Stopped {
-            match self.provider(&binding)?.reason(&binding).await {
+            match self.provider(&binding)?.observe(&binding).await.reason {
                 StatusReason::NotRunning | StatusReason::Missing | StatusReason::Gone => {}
                 StatusReason::Ambiguous => return Err(ambiguous(&bot)),
                 // Removing now could leave an agent nobody knows about.
@@ -548,24 +686,18 @@ impl Core {
                 _ => {}
             }
         }
+        let _closing = {
+            let _intake = gate.intake.lock().await;
+            gate.raise(Flag::Closed)
+        };
         if let Some(detail) = self.close(&binding).await? {
             return Err(CoreError::new(ErrorCode::EngineFailed, detail));
         }
+        // Before the record: a bot of the same name must not get them.
+        self.cancel_waiting(&bot, CancelReason::BotRemoved).await?;
         self.registry.remove(&bot)?;
         let note = self.provider(&binding)?.forget(&binding).await;
         Ok(CommandOutput::Removed { left: note })
-    }
-
-    async fn interrupt(&self, bot: BotName) -> Result<CommandOutput, CoreError> {
-        self.started(&bot)?;
-        let _guard = self.lock(&bot).await?;
-        let binding = self.started(&bot)?;
-        let control = self
-            .provider(&binding)?
-            .control()
-            .ok_or_else(|| unsupported("an interrupt"))?;
-        control.interrupt(&binding).await?;
-        Ok(CommandOutput::KeysSent)
     }
 
     // The order of the checks: @ref CORE-4.
@@ -575,12 +707,17 @@ impl Core {
         bot: BotName,
         text: &str,
         from_bot: Option<&BotName>,
+        mode: Option<Mode>,
     ) -> Result<CommandOutput, CoreError> {
+        if let Some(queue) = &self.queue {
+            let sent = self.send_or_queue(context, queue, bot, text, from_bot, mode);
+            return sent.await.map(CommandOutput::Sent);
+        }
         self.started(&bot)?;
         self.check_size(text)?;
         // From here the message is in the send log, whatever becomes of it.
         let sent = self.send_gated(&bot, text, from_bot).await;
-        self.record_send(context, &bot, from_bot, text, sent.as_ref())
+        self.record_send(context, &bot, from_bot, text, sent.as_ref(), Mode::Queue)
             .await;
         sent.map(CommandOutput::Sent)
     }
@@ -606,15 +743,12 @@ impl Core {
         from_bot: Option<&BotName>,
         text: &str,
         sent: Result<&SendResult, &CoreError>,
+        mode: Mode,
     ) {
         let Some(log) = &self.send_log else {
             return;
         };
-        let (via, actor) = match &context.caller {
-            // Nobody proved anything: auth is off (@ref SERVER-5).
-            Caller::Local => ("none".to_owned(), None),
-            Caller::Client { via, actor } => (via.clone(), actor.clone()),
-        };
+        let (via, actor) = queued::who(context);
         let (state, error) = match sent {
             Ok(sent) if sent.outcome == SendOutcome::Delivered => (LogState::Delivered, None),
             Ok(_) => (LogState::Uncertain, None),
@@ -628,6 +762,7 @@ impl Core {
             text: crate::terminal::clean_text(text).text,
             state,
             error,
+            mode,
         })
         .await;
     }
@@ -656,20 +791,44 @@ impl Core {
             .provider(binding)?
             .send(binding, text, from_bot)
             .await?;
+        self.gate(&binding.bot).memory().delivered();
+        self.delivered(binding.clone(), text, delivery).await
+    }
+
+    /// What follows a message that was typed, or may have been.
+    async fn delivered(
+        &self,
+        binding: Binding,
+        text: &str,
+        delivery: Delivery,
+    ) -> Result<SendResult, CoreError> {
         let at = crate::Timestamp::now_utc();
         let binding = match delivery.outcome {
-            SendOutcome::Delivered => self.asked(binding.clone(), Some(text)).await?,
-            _ => binding.clone(),
+            SendOutcome::Delivered => self.asked(binding, Some(text)).await?,
+            _ => binding,
         };
+        Ok(self.sent(binding, at, delivery, Mode::Queue))
+    }
+
+    /// Notes the delivery, and says what became of it.
+    fn sent(
+        &self,
+        binding: Binding,
+        at: crate::Timestamp,
+        delivery: Delivery,
+        mode: Mode,
+    ) -> SendResult {
         self.touch(binding.clone(), at);
-        Ok(SendResult {
+        SendResult {
             bot: binding.bot.clone(),
             outcome: delivery.outcome,
             bytes: delivery.bytes,
             removed_chars: delivery.removed_chars,
             at,
             detail: delivery.detail,
-        })
+            mode,
+            queued: None,
+        }
     }
 
     // @ref CORE-5.
@@ -724,6 +883,10 @@ impl Core {
             .provider(&binding)?
             .control()
             .ok_or_else(|| unsupported("keys"))?;
+        // Zuis's own Ctrl+C keeps its distance from a person's (@ref CLAUDE-4).
+        if keys.contains(&Input::Key(Key::Ctrl('c'))) {
+            self.gate(&bot).memory().typed_ctrl_c();
+        }
         control.send_keys(&binding, keys, binding.epoch).await?;
         self.touch(binding, crate::Timestamp::now_utc());
         Ok(CommandOutput::KeysSent)
@@ -744,7 +907,12 @@ impl Core {
                 ),
             ));
         }
-        let _guard = self.lock(&bot).await?;
+        // It types nothing, so a send that meets it is not turned away.
+        let gate = self.gate(&bot);
+        let _guard = gate
+            .quiet(LOCK_WAIT)
+            .await
+            .ok_or_else(|| CoreError::new(ErrorCode::BotBusy, format!("{bot} is busy")))?;
         let binding = self.record(&bot)?;
         if binding.lifecycle != Lifecycle::Started {
             return Err(CoreError::new(

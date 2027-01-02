@@ -79,6 +79,11 @@ impl App {
         self
     }
 
+    /// Before the first request: see [`Core::start_queue`].
+    pub async fn start_queue(&self) -> Result<(), CoreError> {
+        self.core.start_queue().await
+    }
+
     /// Runs a command in a task of its own, so a client that goes away cannot
     /// cut it off half done. A start would otherwise lose its new session id.
     async fn execute(&self, command: Command) -> Result<CommandOutput, CoreError> {
@@ -112,8 +117,25 @@ impl App {
     }
 }
 
-/// The `bot.send` of a runner is the send of the API, from the bot that has
-/// the runner: the same command, with the same answers, as `status` and body.
+const VIA_RUNNER: &str = "runner";
+
+fn from_runner(bot: &zuis_core::BotName) -> Caller {
+    Caller::Client {
+        via: VIA_RUNNER.into(),
+        actor: Some(bot.to_string()),
+    }
+}
+
+fn failed(failure: error::Failure) -> zuis_runner_proto::calls::SendRes {
+    let (status, error) = failure.into_parts();
+    zuis_runner_proto::calls::SendRes {
+        status: status.as_u16(),
+        body: serde_json::to_value(zuis_api::ErrorEnvelope { error }).unwrap_or_default(),
+    }
+}
+
+/// What a runner asks for is what the API does, asked by the bot that has the
+/// runner: the same commands, with the same answers, as `status` and body.
 #[async_trait::async_trait]
 impl crate::runner::RunnerSends for App {
     async fn send(
@@ -122,27 +144,21 @@ impl crate::runner::RunnerSends for App {
         request: zuis_runner_proto::calls::SendReq,
     ) -> zuis_runner_proto::calls::SendRes {
         use axum::http::StatusCode;
-        use zuis_api::ErrorEnvelope;
-        let failed = |failure: error::Failure| {
-            let (status, error) = failure.into_parts();
-            zuis_runner_proto::calls::SendRes {
-                status: status.as_u16(),
-                body: serde_json::to_value(ErrorEnvelope { error }).unwrap_or_default(),
-            }
-        };
         let to = match zuis_core::BotName::new(request.to) {
             Ok(to) => to,
+            Err(e) => return failed(e.into()),
+        };
+        let mode = match request.mode.as_deref().map(routes::mode).transpose() {
+            Ok(mode) => mode,
             Err(e) => return failed(e.into()),
         };
         let command = Command::SendMessage {
             bot: to,
             text: request.text,
             from_bot: Some(from.clone()),
+            mode,
         };
-        let caller = Caller::Client {
-            via: "runner".into(),
-            actor: Some(from.to_string()),
-        };
+        let caller = from_runner(from);
         match CALLER.scope(caller, self.execute(command)).await {
             Ok(CommandOutput::Sent(sent)) => match routes::send_result(sent) {
                 Ok(result) => zuis_runner_proto::calls::SendRes {
@@ -158,5 +174,50 @@ impl crate::runner::RunnerSends for App {
             )),
             Err(e) => failed(e.into()),
         }
+    }
+
+    async fn interrupt(
+        &self,
+        from: &zuis_core::BotName,
+        request: zuis_runner_proto::calls::InterruptReq,
+    ) -> zuis_runner_proto::calls::SendRes {
+        use axum::http::StatusCode;
+        let to = request.to;
+        let res = match zuis_core::BotName::new(to.clone()) {
+            Err(e) => failed(e.into()),
+            Ok(bot) => {
+                let caller = from_runner(from);
+                let command = Command::Interrupt { bot };
+                match CALLER.scope(caller, self.execute(command)).await {
+                    Ok(CommandOutput::KeysSent) => zuis_runner_proto::calls::SendRes {
+                        status: StatusCode::NO_CONTENT.as_u16(),
+                        body: serde_json::Value::Null,
+                    },
+                    Ok(_) => failed(error::Failure::new(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal",
+                        "the interrupt gave an unexpected result",
+                    )),
+                    Err(e) => failed(e.into()),
+                }
+            }
+        };
+        // No handler of the API was reached, so the row is written here.
+        let outcome = match res.status {
+            204 => "ok".to_owned(),
+            status => format!("failed:{status}"),
+        };
+        self.auth
+            .audit(&zuis_store::auth::Audit {
+                at: crate::auth::unix_now(),
+                via: VIA_RUNNER.to_owned(),
+                actor: Some(from.to_string()),
+                action: format!("POST /v1/bots/{{name}}/interrupt (from {from})"),
+                target: Some(to),
+                size: None,
+                outcome,
+            })
+            .await;
+        res
     }
 }

@@ -6,11 +6,11 @@ use crate::TranscriptStamp;
 use crate::binding::{AgentBinding, Binding};
 use crate::command::{PaneSize, ScreenRequest, ScreenText};
 use crate::error::{CoreError, ErrorCode};
-use crate::key::Input;
+use crate::key::{Input, Key};
 use crate::name::{BotName, SessionId};
 use crate::profile::Profile;
 use crate::runtime::RuntimeName;
-use crate::status::{Delivery, StatusReason};
+use crate::status::{Delivery, Observed};
 use crate::transcript::{SessionSummary, Transcript, Window};
 
 /// What a provider sets up for a new bot.
@@ -32,7 +32,7 @@ pub enum StartMode {
 
 #[derive(Debug, Clone)]
 pub enum StartEnd {
-    Running(StatusReason),
+    Running(Observed),
     /// Not ready in time, with the last screen. The agent may still come up.
     TimedOut(String),
 }
@@ -42,6 +42,59 @@ pub struct Started {
     /// The binding to store from now on.
     pub agent: AgentBinding,
     pub end: StartEnd,
+    /// See `Binding::can_steer`.
+    pub can_steer: Option<bool>,
+}
+
+/// What the terminal of a bot shows, read for a key that is to be pressed into
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Glance {
+    pub session: String,
+    pub turn: Turn,
+    pub composer: Composer,
+    /// The screen itself shows work, not only the engine's hint.
+    pub seen_working: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Turn {
+    /// A turn is under way.
+    Working,
+    /// No turn, and no question.
+    Ready,
+    /// A question, a picker, or a draft with no turn under way; said in words.
+    Blocked(String),
+    NotRunning,
+    /// It cannot be told, so no key goes.
+    Unsettled,
+}
+
+/// The input box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Composer {
+    Empty,
+    /// Text that somebody typed, or that came back; a suggestion is none.
+    Text,
+    Unreadable,
+}
+
+/// The keys of a kind for a turn under way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnKeys {
+    /// Ends the turn.
+    pub interrupt: Key,
+    /// With text in the box `interrupt` only empties it, so it goes to none
+    /// but a box read empty.
+    pub needs_empty_box: bool,
+    /// Empties the input box, where the interrupt can fill it.
+    pub clear: Option<Key>,
+}
+
+/// Where `prepare` found that a message may be typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ready {
+    pub session: String,
 }
 
 #[async_trait]
@@ -70,14 +123,74 @@ pub trait AgentProvider: Send + Sync {
     fn check_message(&self, _text: &str) -> Result<(), CoreError> {
         Ok(())
     }
-    /// `from_bot` is the bot the message is from, which tags it (@ref CORE-4).
+    /// Whether `ask_session` has something to ask after this message.
+    fn asks_after(&self, _binding: &Binding, _sent: &str) -> bool {
+        false
+    }
+    /// Looks whether a message may be typed now: two looks say ready, and one
+    /// pane has the expected process. An error says why not.
+    async fn prepare(&self, binding: &Binding) -> Result<Ready, CoreError>;
+    /// Where a message may be typed into the turn under way: one look that
+    /// reads the screen whatever the engine's hint says. An error means nothing
+    /// may be typed.
+    async fn prepare_steer(&self, binding: &Binding) -> Result<Ready, CoreError> {
+        let glance = self.glance(binding).await?;
+        if glance.turn != Turn::Working || glance.composer != Composer::Empty {
+            return Err(CoreError::new(
+                ErrorCode::BotNotReady,
+                format!("{}: not at a turn that takes text", binding.bot),
+            ));
+        }
+        Ok(Ready {
+            session: glance.session,
+        })
+    }
+
+    /// One look at the bot's terminal that reads the screen whatever the
+    /// engine's hint says.
+    async fn glance(&self, _binding: &Binding) -> Result<Glance, CoreError> {
+        Err(CoreError::new(
+            ErrorCode::Unsupported,
+            "this agent has no screen to read",
+        ))
+    }
+
+    fn turn_keys(&self, _binding: &Binding) -> Result<TurnKeys, CoreError> {
+        Err(CoreError::new(
+            ErrorCode::Unsupported,
+            "this agent has no turn to interrupt",
+        ))
+    }
+
+    /// Presses one key at what `glance` found.
+    async fn press(&self, _binding: &Binding, _session: &str, _key: Key) -> Result<(), CoreError> {
+        Err(CoreError::new(
+            ErrorCode::Unsupported,
+            "this agent takes no keys",
+        ))
+    }
+
+    /// Types a message at what `prepare` found. `from_bot` is the bot the
+    /// message is from, which tags it (@ref CORE-4). `engine_unavailable` and
+    /// `bot_missing` say that nothing was typed.
+    async fn type_in(
+        &self,
+        binding: &Binding,
+        ready: &Ready,
+        text: &str,
+        from_bot: Option<&BotName>,
+    ) -> Result<Delivery, CoreError>;
     async fn send(
         &self,
         binding: &Binding,
         text: &str,
         from_bot: Option<&BotName>,
-    ) -> Result<Delivery, CoreError>;
-    async fn reason(&self, binding: &Binding) -> StatusReason;
+    ) -> Result<Delivery, CoreError> {
+        let ready = self.prepare(binding).await?;
+        self.type_in(binding, &ready, text, from_bot).await
+    }
+    /// One look at a started bot.
+    async fn observe(&self, binding: &Binding) -> Observed;
     /// Whether the place the bot ran in was removed outside zuis (@ref CORE-11). Asked also for a
     /// bot that is created or stopped, since its start would be refused.
     async fn runtime_gone(&self, _binding: &Binding) -> Option<crate::Missing> {
@@ -144,9 +257,6 @@ pub trait TerminalControl: Send + Sync {
         keys: &[Input],
         epoch: u32,
     ) -> Result<(), CoreError>;
-    /// Ends the turn under way, with the key of the bot's kind. Nothing is typed
-    /// at an agent that is ready. The core holds the bot's lock.
-    async fn interrupt(&self, binding: &Binding) -> Result<(), CoreError>;
     /// The size of what the agent draws on. The core holds the bot's lock.
     async fn resize(&self, binding: &Binding, size: PaneSize) -> Result<(), CoreError>;
 }

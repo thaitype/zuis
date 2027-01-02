@@ -342,6 +342,147 @@ async fn t12_an_unfinished_request_does_not_hold_it_open() {
 }
 
 #[tokio::test]
+async fn the_address_is_written_as_the_machine_reaches_it() {
+    // A port of zuisd's choice, and the addresses that take any local one.
+    for (listen, host) in [
+        ("127.0.0.1:0", "127.0.0.1"),
+        ("0.0.0.0:0", "127.0.0.1"),
+        ("[::]:0", "[::1]"),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let dirs =
+            Dirs::from_env(|name| (name == "HOME").then(|| dir.path().into())).expect("dirs");
+        // What an earlier start left is written over.
+        let file = dirs.state.join("url");
+        fs::create_dir_all(&dirs.state).expect("dir");
+        fs::set_permissions(&dirs.state, fs::Permissions::from_mode(0o700)).expect("mode");
+        fs::write(&file, "http://127.0.0.1:1\n").expect("stale");
+        let options = Options {
+            listen: listen.parse().expect("address"),
+            herdr_socket: Some("/nonexistent/herdr.sock".into()),
+            ..Options::default()
+        };
+        let daemon = prepare(&options, &dirs).await.expect(listen);
+        let port = daemon.address.port();
+        let written = fs::read_to_string(&file).expect("url file");
+        assert_eq!(written, format!("http://{host}:{port}\n"), "{listen}");
+        let mode = fs::metadata(&file).expect("metadata").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[tokio::test]
+async fn the_address_is_written_with_auth_off_too() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut child = zuisd_with(
+        &dir,
+        &["--listen", "127.0.0.1:0"],
+        &[("ZUIS_AUTH", "false")],
+    );
+    let url = started(&mut child).expect("started");
+    let state = dir.path().join(".zuis/node/state");
+    assert_eq!(
+        fs::read_to_string(state.join("url")).expect("url file"),
+        format!("{url}\n")
+    );
+    stop(child);
+}
+
+/// The command of a profile can hold an account's path or a secret: nothing
+/// zuisd answers, records or prints has it (@ref SERVER-11).
+#[tokio::test]
+async fn a_profile_command_never_leaves_zuisd() {
+    const SECRET: &str = "zz-secret";
+    let dir = tempfile::tempdir().expect("dir");
+    let config = dir.path().join(".zuis/node/config");
+    fs::create_dir_all(&config).expect("dir");
+    fs::write(
+        config.join("config.toml"),
+        "[profiles.cfg]\nkind = \"claude-code\"\ncommand = \"TOKEN=zz-secret claude\"\n",
+    )
+    .expect("config");
+    let mut child = zuisd(&dir, &["--listen", "127.0.0.1:0"]);
+    let url = started(&mut child).expect("started");
+    let token = bearer(&url, &dir).await;
+    let http = zuis_api::tls::builder().no_proxy().build().expect("http");
+    let mut answers = String::new();
+    // The one that is sent, the status wanted, and the body.
+    for (method, path, wanted, body) in [
+        ("GET", "/v1/profiles", 200, ""),
+        ("GET", "/v1/settings", 200, ""),
+        (
+            "POST",
+            "/v1/profiles",
+            201,
+            r#"{"name":"copy","kind":"claude-code","copy_command_from":"cfg"}"#,
+        ),
+        ("PUT", "/v1/profiles/copy", 200, "{}"),
+        (
+            "PUT",
+            "/v1/profiles/copy",
+            200,
+            r#"{"command":"TOKEN=zz-secret claude"}"#,
+        ),
+        (
+            "PUT",
+            "/v1/profiles/copy",
+            400,
+            r#"{"kind":"grok","command":"TOKEN=zz-secret claude"}"#,
+        ),
+        (
+            "PUT",
+            "/v1/profiles/copy",
+            400,
+            r#"{"command":"TOKEN=zz-secret claude --settings x"}"#,
+        ),
+        (
+            "PUT",
+            "/v1/profiles/copy",
+            400,
+            r#"{"command":"TOKEN=zz-secret 'claude"}"#,
+        ),
+        (
+            "PUT",
+            "/v1/profiles/copy",
+            400,
+            r#""TOKEN=zz-secret claude""#,
+        ),
+        (
+            "PUT",
+            "/v1/profiles/cfg",
+            409,
+            r#"{"command":"TOKEN=zz-secret claude"}"#,
+        ),
+        (
+            "POST",
+            "/v1/profiles",
+            409,
+            r#"{"name":"copy","kind":"claude-code","command":"TOKEN=zz-secret claude"}"#,
+        ),
+        ("POST", "/v1/profiles", 400, r#""TOKEN=zz-secret claude""#),
+        ("GET", "/v1/auth/log", 200, ""),
+    ] {
+        let method = method.parse::<reqwest::Method>().expect("method");
+        let answer = http
+            .request(method.clone(), format!("{url}{path}"))
+            .bearer_auth(&token)
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .expect("answer");
+        let status = answer.status().as_u16();
+        let text = answer.text().await.expect("body");
+        assert_eq!(status, wanted, "{method} {path} {body}: {text}");
+        answers.push_str(&text);
+    }
+    assert!(answers.contains("PUT /v1/profiles/{name}"), "the audit log");
+    assert!(!answers.contains(SECRET), "{answers}");
+    let said = stopped(child);
+    assert!(!said.contains(SECRET), "{said}");
+}
+
+#[tokio::test]
 async fn t21_a_web_dir_without_a_page_is_refused() {
     let dir = tempfile::tempdir().expect("dir");
     let dirs = Dirs::from_env(|name| (name == "HOME").then(|| dir.path().into())).expect("dirs");
@@ -944,8 +1085,9 @@ fn as_0_5(dir: &tempfile::TempDir) {
         let name = name.to_string_lossy().into_owned();
         match name.as_str() {
             "client" => fs::rename(new.join(&name), config.join(&name)).expect("move"),
-            // Made by zuisd, not by 0.5: the sessions and the socket of runners.
-            "sessions" | "runner" => {}
+            // Made by zuisd, not by 0.5: the sessions, the socket of runners and
+            // its address.
+            "sessions" | "runner" | "url" => {}
             _ => fs::rename(new.join(&name), state.join(&name)).expect("move"),
         }
     }

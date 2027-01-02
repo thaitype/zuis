@@ -165,7 +165,13 @@ async fn run(rig: &mut Rig, args: &[&str], env: &[(&str, &str)]) -> (Ran, Option
     // What the node sees, if anything, before the command ends.
     tokio::select! {
         frame = next(&mut rig.ws) => {
-            let reply = frame.ok::<BotSend>(&delivered()).to_text();
+            let reply = if frame.kind == Kind::BotInterrupt {
+                let done = SendRes { status: 204, body: serde_json::Value::Null };
+                frame.ok::<BotInterrupt>(&done)
+            } else {
+                frame.ok::<BotSend>(&delivered())
+            };
+            let reply = reply.to_text();
             rig.ws.send(Message::Text(reply.into())).await.unwrap();
             (ran.await.unwrap(), Some(frame))
         }
@@ -212,6 +218,7 @@ async fn every_other_command_is_refused_and_nothing_reaches_the_node() {
         &["peek", "bot-b"],
         &["keys", "bot-b", "Enter"],
         &["logs"],
+        &["queue", "bot-b"],
         &["profiles"],
         &["client", "ls"],
         &["auth", "status"],
@@ -222,7 +229,7 @@ async fn every_other_command_is_refused_and_nothing_reaches_the_node() {
         assert_eq!(ran.code, 1, "{args:?}");
         assert!(
             ran.err
-                .contains("this zuis can only send from a bot in a container"),
+                .contains("this zuis can only send and interrupt from a bot in a container"),
             "{args:?}: {}",
             ran.err
         );
@@ -340,4 +347,33 @@ async fn the_request_carries_the_text_only_and_no_credential() {
         serde_json::from_str::<serde_json::Value>(&body).unwrap(),
         json!({"text": "hello there"})
     );
+}
+
+#[tokio::test]
+async fn a_mode_goes_with_the_text() {
+    let mut rig = rig().await;
+    for mode in ["queue", "steer", "now"] {
+        let flag = format!("--{mode}");
+        let (ran, frame) = run(&mut rig, &["send", "bot-b", "hi", &flag], &[]).await;
+        let frame = frame.expect("the node got a send");
+        assert_eq!(
+            frame.body,
+            json!({"to": "bot-b", "text": "hi", "mode": mode})
+        );
+        assert_eq!(ran.code, 0, "{}", ran.err);
+    }
+}
+
+#[tokio::test]
+async fn an_interrupt_over_unix_names_only_its_target() {
+    let mut rig = rig().await;
+    let env = [("ZUIS_BOT", "someone-else")];
+    let (ran, frame) = run(&mut rig, &["interrupt", "bot-b"], &env).await;
+    let frame = frame.expect("the node got an interrupt");
+    assert_eq!(
+        (frame.kind, frame.bot.as_str()),
+        (Kind::BotInterrupt, "bot-a")
+    );
+    assert_eq!(frame.body, json!({"to": "bot-b"}));
+    assert_eq!((ran.code, ran.out.as_str()), (0, ""), "{}", ran.err);
 }

@@ -3,6 +3,7 @@
 //!
 //! Exit codes: @ref CLI-1.
 
+mod address;
 mod output;
 mod prompt;
 mod run;
@@ -17,14 +18,10 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "zuis", version)]
 pub struct Args {
-    /// Address of zuisd.
-    #[arg(
-        long,
-        global = true,
-        env = "ZUIS_URL",
-        default_value = "http://127.0.0.1:7420"
-    )]
-    pub url: String,
+    /// Address of zuisd. Without it: the one zuisd wrote in its home
+    /// (ZUIS_HOME), else http://127.0.0.1:7420.
+    #[arg(long, global = true, env = "ZUIS_URL")]
+    pub url: Option<String>,
     /// Print what zuisd answers, as JSON.
     #[arg(long, global = true)]
     pub json: bool,
@@ -60,6 +57,9 @@ pub enum Action {
     },
     /// Stop the agent of a bot.
     Stop { name: String },
+    /// End the turn under way, with the key of the bot's agent. The agent
+    /// stays, and what waits for the bot is still typed.
+    Interrupt { name: String },
     /// Forget a bot. Its home is kept.
     Rm {
         name: String,
@@ -78,6 +78,8 @@ pub enum Action {
         name: String,
         /// The message, or `-` to read it from standard input.
         text: String,
+        #[command(flatten)]
+        how: How,
     },
     /// Print the send log: the messages sent to bots, the newest last.
     Logs {
@@ -96,6 +98,14 @@ pub enum Action {
         /// Then keep printing new messages, until stopped.
         #[arg(long)]
         follow: bool,
+    },
+    /// The messages that wait for a bot until it is ready.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+    Queue {
+        #[arg(required = true)]
+        name: Option<String>,
+        #[command(subcommand)]
+        action: Option<QueueAction>,
     },
     /// Show the screen of a bot.
     Peek {
@@ -131,6 +141,52 @@ pub enum Action {
     /// Machine clients of zuisd, such as scripts and this command.
     #[command(subcommand)]
     Client(ClientAction),
+}
+
+/// How a message reaches a bot that works. With none, as the bot was started.
+#[derive(clap::Args)]
+#[group(multiple = false)]
+pub struct How {
+    /// Wait until the bot is ready.
+    #[arg(long)]
+    queue: bool,
+    /// Type it into the turn under way, where the bot can take that.
+    #[arg(long)]
+    steer: bool,
+    /// Stop the turn under way and type it.
+    #[arg(long)]
+    now: bool,
+}
+
+impl How {
+    pub fn mode(&self) -> Option<&'static str> {
+        [
+            (self.queue, "queue"),
+            (self.steer, "steer"),
+            (self.now, "now"),
+        ]
+        .into_iter()
+        .find_map(|(set, mode)| set.then_some(mode))
+    }
+}
+
+#[derive(Subcommand)]
+pub enum QueueAction {
+    /// Delete a waiting message, or with --all every one.
+    Rm {
+        name: String,
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        id: Option<i64>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// Move a waiting message before another, or without --before to the end.
+    Move {
+        name: String,
+        id: i64,
+        #[arg(long, value_name = "ID")]
+        before: Option<i64>,
+    },
 }
 
 #[derive(Subcommand)]

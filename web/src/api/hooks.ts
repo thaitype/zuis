@@ -7,6 +7,7 @@ import { useApi } from './context'
 export const LIST_POLL_MS = 5_000
 export const SCREEN_POLL_MS = 2_000
 export const TRANSCRIPT_POLL_MS = 2_000
+export const QUEUE_POLL_MS = 2_000
 export const HEALTH_POLL_MS = 10_000
 
 export function useBots() {
@@ -22,6 +23,11 @@ export function useHealth() {
 export function useProfiles() {
   const api = useApi()
   return useQuery({ queryKey: ['profiles'], queryFn: api.profiles })
+}
+
+export function useSettings() {
+  const api = useApi()
+  return useQuery({ queryKey: ['settings'], queryFn: api.settings })
 }
 
 /**
@@ -47,6 +53,12 @@ export function useSessions(name: string, enabled: boolean) {
 // A bot whose changes are pushed (`live`) is not polled, unless the last read failed.
 const poll = (live: boolean, ms: number) => (query: { state: { status: string } }) =>
   live && query.state.status !== 'error' ? false : ms
+
+/** What waits for a bot; read again when zuisd says it changed. */
+export function useQueue(name: string, live: boolean) {
+  const api = useApi()
+  return useQuery({ queryKey: ['queue', name], queryFn: () => api.queue(name), refetchInterval: poll(live, QUEUE_POLL_MS) })
+}
 
 /** What the pane shows now. */
 export function useScreen(name: string, live: boolean) {
@@ -114,6 +126,20 @@ export function useAction<V, R>(run: (api: Api, value: V) => Promise<R>) {
   const api = useApi()
   const client = useQueryClient()
   return useMutation({ mutationFn: (value: V) => run(api, value), onSettled: () => client.invalidateQueries() })
+}
+
+/**
+ * As `useAction`, for a value that holds a command: it is kept nowhere once
+ * what asked for it has closed.
+ */
+export function useSecretAction<V, R>(run: (api: Api, value: V) => Promise<R>) {
+  const api = useApi()
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (value: V) => run(api, value),
+    gcTime: 0,
+    onSettled: () => client.invalidateQueries(),
+  })
 }
 
 /**

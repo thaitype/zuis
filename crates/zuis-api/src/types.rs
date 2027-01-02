@@ -115,6 +115,7 @@ open_enum! {
     SendOutcome: "`delivered` means written to the agent, not read by it. After\n`uncertain`, or a value you do not know, look before sending again." {
         Delivered => "delivered",
         Uncertain => "uncertain",
+        Queued => "queued",
         Unknown => "unknown",
     }
 }
@@ -305,6 +306,9 @@ pub struct ProfileInfo {
     pub kind: String,
     pub description: Option<String>,
     pub model: Option<String>,
+    /// The mode in effect; null when the kind has none.
+    pub permission_mode: Option<String>,
+    pub while_working: WhileWorking,
     pub source: ProfileSource,
 }
 
@@ -317,6 +321,14 @@ open_enum! {
     }
 }
 
+open_enum! {
+    /// What a send to a busy bot of the profile does when it names no mode.
+    WhileWorking: "What a send to a busy bot does when it names no mode." {
+        Queue => "queue",
+        Steer => "steer",
+    }
+}
+
 /// A profile as `config.toml` has it. The command goes in and is never sent
 /// back.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
@@ -324,13 +336,59 @@ open_enum! {
 pub struct CreateProfile {
     pub name: String,
     pub kind: String,
-    pub command: String,
+    /// Left out only with `copy_command_from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// A profile of any source and the same kind, whose command this one takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_command_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// `queue` or `steer`; left out, it is `queue`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub while_working: Option<String>,
+}
+
+/// A stored profile as it is to be (`PUT`). An optional field that is left out
+/// is emptied. Without `command` the profile keeps its command.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateProfile {
+    /// The name and the kind cannot change. When named, they must be the profile's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub while_working: Option<String>,
+}
+
+/// The profile as it is now, and the bots that use it. The change holds from
+/// their next start.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdatedProfile {
+    pub profile: ProfileInfo,
+    pub bots: Vec<String>,
+}
+
+/// The settings of zuisd.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    /// zuis records the trust of each bot's home before a start.
+    pub auto_trust: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -377,9 +435,28 @@ pub struct BotInfo {
     pub status: BotStatus,
     /// The detail behind `status`.
     pub reason: StatusReason,
+    /// What a bot that is `blocked` or `unknown` waits for: `trust`, `sign_in`,
+    /// `permission`, `picker`, `draft` or `other`. `null` for any other bot.
+    #[schema(required)]
+    pub waiting_for: Option<String>,
+    /// How many messages wait in the queue.
+    #[serde(default)]
+    pub waiting: usize,
+    /// What a send without a mode does while the bot is busy: `queue` or
+    /// `steer`, as it was started with.
+    #[serde(default)]
+    pub while_working: Option<String>,
+    /// Whether a message can be typed into a turn; null while not known.
+    #[serde(default)]
+    pub can_steer: Option<bool>,
     pub epoch: u32,
     /// RFC 3339.
     pub created_at: String,
+    /// RFC 3339: when the last start began, after the messages that the run
+    /// before left waiting were cancelled. `null` if there was none.
+    #[serde(default)]
+    #[schema(required)]
+    pub started_at: Option<String>,
     /// RFC 3339: the newest of the last start, message or keys through zuisd and
     /// the agent's last write to its conversation. `null` if there was none.
     #[schema(required)]
@@ -390,6 +467,9 @@ pub struct BotInfo {
     /// agent that has sessions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session: Option<String>,
+    /// In the answer to a start or a stop that cancelled waiting messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled: Option<usize>,
     /// Set when stopping left something behind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -492,6 +572,15 @@ pub struct StartBot {
     pub from_bot: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Interrupt {
+    /// The bot that asks: a bot name, which is not checked against the bots
+    /// there are. It is named in the audit log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_bot: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendMessage {
@@ -500,6 +589,9 @@ pub struct SendMessage {
     /// the bots there are. It tags the message and is kept in the send log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_bot: Option<String>,
+    /// `queue`, `steer` or `now`. The bot's default if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// One row of the send log.
@@ -516,10 +608,40 @@ pub struct LogEntry {
     pub bot: String,
     /// The text after cleaning, without the sender tag.
     pub text: String,
-    /// `delivered`, `uncertain` or `failed`.
+    /// `delivered`, `uncertain`, `failed` or `cancelled`.
     pub state: String,
-    /// The error code of a failed message.
+    /// The error code of a failed message, or why one was cancelled:
+    /// `deleted`, `bot_stopped` or `bot_removed`.
     pub error: Option<String>,
+    /// How it was sent: `queue`, `steer` or `now`. Null for a row of an older
+    /// zuisd.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Its id in the queue and when it was queued; null for a message that was
+    /// typed at once.
+    #[serde(default)]
+    pub queue_id: Option<i64>,
+    #[serde(default)]
+    pub queued_at: Option<String>,
+}
+
+/// A message that waits in the queue of its bot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct QueuedEntry {
+    /// The row that tells its fate has the same one.
+    pub queue_id: i64,
+    pub bot: String,
+    pub via: String,
+    pub actor: Option<String>,
+    pub from_bot: Option<String>,
+    pub text: String,
+    pub mode: String,
+    pub queued_at: String,
+    /// 1 is next. Null if it left the queue while the answer was made.
+    pub position: Option<i64>,
+    /// What the bot was, and what it waited for.
+    pub reason: Option<StatusReason>,
+    pub waiting_for: Option<String>,
 }
 
 /// What `GET /v1/logs` takes (@ref SERVER-6).
@@ -569,6 +691,45 @@ pub struct LogPage {
     pub has_more: bool,
     /// What to pass as `after` for what comes after the last entry.
     pub next: String,
+    /// The waiting messages that the filters match, the oldest first, at most
+    /// `limit`. `state=queued` gives these alone.
+    #[serde(default)]
+    pub queued: Vec<QueuedEntry>,
+}
+
+/// `GET /v1/bots/{name}/queue`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Queue {
+    pub bot: String,
+    /// The one being typed first, then the waiting ones, the next one first.
+    pub messages: Vec<QueueMessage>,
+    /// What the bot is, and so what the messages wait for.
+    pub reason: StatusReason,
+    pub waiting_for: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct QueueMessage {
+    pub id: i64,
+    pub text: String,
+    pub via: String,
+    pub actor: Option<String>,
+    pub from_bot: Option<String>,
+    pub mode: String,
+    /// `waiting` or `sending`.
+    pub state: String,
+    pub queued_at: String,
+    /// 1 is next; null for the one being typed.
+    pub position: Option<i64>,
+}
+
+/// The body of a move.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QueueMove {
+    /// The waiting message it is to go before; null for the end.
+    #[serde(default)]
+    pub before: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -580,6 +741,19 @@ pub struct SendResult {
     pub removed_chars: usize,
     pub at: String,
     pub detail: Option<String>,
+    /// The mode the message took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// These are set when the outcome is `queued`: the message's id in the
+    /// queue, its place (1 is next), and what the bot was and waited for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<StatusReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_for: Option<String>,
 }
 
 /// One key by name, or a text.
@@ -757,6 +931,8 @@ pub struct Screen {
 pub enum EventChannel {
     Terminal,
     Transcript,
+    /// The queue of the bot changed.
+    Queue,
 }
 
 /// One message of `GET /v1/bots/{name}/events`.

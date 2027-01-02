@@ -1,11 +1,14 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use zuis_core::terminal::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, Launch, LaunchInput, ProfileRules,
-    RefusedKey, SessionStore, quote,
+    RefusedKey, Screen, SessionStore, StateHint, quote,
 };
-use zuis_core::{CoreError, Key, guide};
+use zuis_core::{CoreError, Key, Observed, guide};
+use zuis_core::{TrustFile, TrustFormat};
 
+use crate::screen;
 use crate::sessions::Sessions;
 
 /// Set for every start, over what a profile says. One Left key opens the agent
@@ -84,6 +87,16 @@ impl AgentKind for ClaudeCode {
         }
     }
 
+    /// By the rule of the config directory: unset, the user's settings file is beside the
+    /// default folder, not in it (@ref CLAUDE-3).
+    fn trust_file(&self, config_dir: &Path, explicit: bool, user_home: &Path) -> Option<TrustFile> {
+        let dir = if explicit { config_dir } else { user_home };
+        Some(TrustFile {
+            path: dir.join(".claude.json"),
+            format: TrustFormat::Claude,
+        })
+    }
+
     fn builtin_profile(&self) -> Option<BuiltinProfile> {
         Some(BuiltinProfile {
             name: "claude",
@@ -125,6 +138,33 @@ impl AgentKind for ClaudeCode {
             env,
             session: session.map(|(_, id)| id.to_owned()),
         })
+    }
+
+    // Herdr says idle at the sign-in screens and at the Rewind screens.
+    fn reads_screen(&self, hint: StateHint) -> bool {
+        matches!(hint, StateHint::Idle | StateHint::Blocked)
+    }
+
+    fn screen_reason(&self, screen: &Screen) -> Option<Observed> {
+        screen::read(screen)
+    }
+
+    fn holds_draft(&self, screen: &Screen) -> bool {
+        screen::holds_draft(screen)
+    }
+
+    // @ref CLAUDE-4.
+    fn clear_key(&self) -> Option<Key> {
+        Some(Key::Ctrl('c'))
+    }
+
+    fn has_composer(&self, screen: &Screen) -> bool {
+        screen::has_box(screen)
+    }
+
+    // @ref CLAUDE-4.
+    fn steers(&self, _file: &str) -> bool {
+        true
     }
 
     fn exit_text(&self) -> Option<&'static str> {

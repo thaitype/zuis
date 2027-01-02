@@ -13,8 +13,10 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::{Message, protocol::CloseFrame};
-use zuis_runner_proto::calls::{BotHello, BotSend, HelloReq, SendReq, SendRes};
-use zuis_runner_proto::{ErrorBody, Frame, PROTOCOL_VERSION, paths};
+use zuis_runner_proto::calls::{
+    BotHello, BotInterrupt, BotSend, HelloReq, InterruptReq, SendReq, SendRes,
+};
+use zuis_runner_proto::{Call, ErrorBody, Frame, PROTOCOL_VERSION, paths};
 
 use crate::dispatcher::Dispatcher;
 
@@ -71,7 +73,7 @@ struct Live {
     pending: Pending,
 }
 
-/// What the runner asks of the node on its own (`bot.send`).
+/// What the runner asks of the node on its own (`bot.send`, `bot.interrupt`).
 #[derive(Default)]
 pub struct Outbox {
     live: Mutex<Option<Live>>,
@@ -95,6 +97,25 @@ impl Outbox {
         request: SendReq,
         wait: Duration,
     ) -> Result<SendRes, SendError> {
+        self.ask::<BotSend>(bot, &request, wait).await
+    }
+
+    /// The same for an interrupt the bot asks for.
+    pub async fn interrupt(
+        &self,
+        bot: &str,
+        request: InterruptReq,
+        wait: Duration,
+    ) -> Result<SendRes, SendError> {
+        self.ask::<BotInterrupt>(bot, &request, wait).await
+    }
+
+    async fn ask<C: Call<Response = SendRes>>(
+        &self,
+        bot: &str,
+        request: &C::Request,
+        wait: Duration,
+    ) -> Result<SendRes, SendError> {
         let (out, pending) = match &*self.live() {
             Some(live) => (live.out.clone(), live.pending.clone()),
             None => return Err(SendError::NotConnected),
@@ -105,7 +126,7 @@ impl Outbox {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id, tx);
-        let frame = Frame::request::<BotSend>(bot, id, &request);
+        let frame = Frame::request::<C>(bot, id, request);
         if out.send(frame.to_text()).await.is_err() {
             pending
                 .lock()
@@ -119,7 +140,7 @@ impl Outbox {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&id);
         match answer {
-            Ok(Ok(frame)) => match frame.answer::<BotSend>() {
+            Ok(Ok(frame)) => match frame.answer::<C>() {
                 Ok(Ok(response)) => Ok(response),
                 Ok(Err(error)) => Err(SendError::Node(error)),
                 Err(_) => Err(SendError::Lost),

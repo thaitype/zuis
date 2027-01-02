@@ -6,6 +6,7 @@ use std::time::Duration;
 use reqwest::{Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
 
+use crate::Interrupt;
 use crate::types::*;
 
 /// A start waits up to 30 s for the agent and a stop up to 20 s.
@@ -456,12 +457,46 @@ impl Client {
 
     /// A send that says which bot it is from (@ref SERVER-6).
     pub fn send_from(&self, name: &str, text: &str, from_bot: Option<&str>) -> Call<SendResult> {
+        self.send_as(name, text, from_bot, None)
+    }
+
+    /// A send in a mode: `queue`, `steer` or `now`, and the bot's default with
+    /// none (@ref CORE-14).
+    pub fn send_as(
+        &self,
+        name: &str,
+        text: &str,
+        from_bot: Option<&str>,
+        mode: Option<&str>,
+    ) -> Call<SendResult> {
         let request = self.request(Method::POST, &["v1", "bots", name, "messages"]);
         let message = SendMessage {
             text: text.into(),
             from_bot: from_bot.map(str::to_owned),
+            mode: mode.map(str::to_owned),
         };
         Call::new(request.map(|r| r.json(&message)))
+    }
+
+    /// `GET /v1/bots/{name}/queue`: what waits, in order.
+    pub fn queue(&self, name: &str) -> Call<Queue> {
+        Call::new(self.request(Method::GET, &["v1", "bots", name, "queue"]))
+    }
+
+    /// `DELETE /v1/bots/{name}/queue[/{id}]`: one waiting message, or every one.
+    pub async fn delete_queued(&self, name: &str, id: Option<i64>) -> Result<(), ClientError> {
+        let id = id.map(|id| id.to_string());
+        let mut path = vec!["v1", "bots", name, "queue"];
+        path.extend(id.as_deref());
+        let request = self.request(Method::DELETE, &path)?;
+        Self::answer(request).await.map(drop)
+    }
+
+    /// `POST /v1/bots/{name}/queue/{id}/move`.
+    pub fn move_queued(&self, name: &str, id: i64, before: Option<i64>) -> Call<Queue> {
+        let id = id.to_string();
+        let request = self.request(Method::POST, &["v1", "bots", name, "queue", &id, "move"]);
+        Call::new(request.map(|r| r.json(&QueueMove { before })))
     }
 
     /// `GET /v1/logs`: a page of the send log.
@@ -478,6 +513,15 @@ impl Client {
     pub async fn keys(&self, name: &str, keys: &SendKeys) -> Result<(), ClientError> {
         let request = self.request(Method::POST, &["v1", "bots", name, "keys"])?;
         Self::answer(request.json(keys)).await.map(drop)
+    }
+
+    /// Ends the turn under way; `from_bot` is the bot that asks.
+    pub async fn interrupt(&self, name: &str, from_bot: Option<&str>) -> Result<(), ClientError> {
+        let body = Interrupt {
+            from_bot: from_bot.map(str::to_owned),
+        };
+        let request = self.request(Method::POST, &["v1", "bots", name, "interrupt"])?;
+        Self::answer(request.json(&body)).await.map(drop)
     }
 
     pub fn screen(&self, name: &str, lines: u16) -> Call<Screen> {

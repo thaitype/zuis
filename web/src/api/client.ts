@@ -1,7 +1,7 @@
 import createClient from 'openapi-fetch'
 import type { paths } from '../../../api/schema'
 import type { ErrorEnvelope, KeyItem, TeamsDoc, Transcript } from './types'
-import type { AuthSession, AuthStatus, BotInfo, BotRemoved, Health, LogPage, LogsQuery, NewProfile, RuntimeInfo, Screen, SendResult, StartBot } from './types'
+import type { AuthSession, AuthStatus, BotQueue, EditedProfile, NodeSettings, ProfileEdit, BotInfo, BotRemoved, Health, LogPage, LogsQuery, NewProfile, RuntimeInfo, Screen, SendResult, StartBot } from './types'
 
 export class ApiError extends Error {
   readonly code: string
@@ -97,9 +97,18 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
     /** `undefined` for a 204; else what the runtime left behind (a docker volume). */
     remove: (name: string): Promise<BotRemoved | undefined> =>
       unwrap<BotRemoved | undefined>(client.DELETE('/v1/bots/{name}', { params: { ...at(name), query: { force: true } } })),
-    send: (name: string, text: string) =>
-      unwrap<SendResult>(client.POST('/v1/bots/{name}/messages', { params: at(name), body: { text } })),
+    /** Without a mode, the bot's default (@ref CORE-14). */
+    send: (name: string, text: string, mode?: 'queue' | 'steer' | 'now') =>
+      unwrap<SendResult>(client.POST('/v1/bots/{name}/messages', { params: at(name), body: { text, mode } })),
     interrupt: (name: string) => unwrap<void>(client.POST('/v1/bots/{name}/interrupt', { params: at(name), body: undefined })),
+    /** What waits for a bot (@ref SERVER-11). */
+    queue: (name: string) => unwrap<BotQueue>(client.GET('/v1/bots/{name}/queue', { params: at(name) })),
+    deleteQueued: (name: string, id: number) =>
+      unwrap<void>(client.DELETE('/v1/bots/{name}/queue/{id}', { params: { path: { name, id } } })),
+    clearQueue: (name: string) => unwrap<void>(client.DELETE('/v1/bots/{name}/queue', { params: at(name) })),
+    /** `before` is the message it goes before, or null for the end. */
+    moveQueued: (name: string, id: number, before: number | null) =>
+      unwrap<BotQueue>(client.POST('/v1/bots/{name}/queue/{id}/move', { params: { path: { name, id } }, body: { before } })),
     resize: (name: string, size: { cols: number; rows: number }) =>
       unwrap<void>(client.POST('/v1/bots/{name}/resize', { params: at(name), body: size })),
     keys: (name: string, keys: KeyItem[], epoch: number) =>
@@ -116,6 +125,10 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
     profiles: async () => (await unwrap(client.GET('/v1/profiles'))).items,
 
     addProfile: (profile: NewProfile) => unwrap(client.POST('/v1/profiles', { body: profile })),
+    editProfile: (name: string, edit: ProfileEdit) =>
+      unwrap<EditedProfile>(client.PUT('/v1/profiles/{name}', { params: at(name), body: edit })),
+    settings: () => unwrap<NodeSettings>(client.GET('/v1/settings')),
+    putSettings: (settings: NodeSettings) => unwrap<NodeSettings>(client.PUT('/v1/settings', { body: settings })),
     removeProfile: (name: string) => unwrap<void>(client.DELETE('/v1/profiles/{name}', { params: at(name) })),
     async transcript(name: string, limit: number, offset: number): Promise<Transcript> {
       const window = await unwrap(

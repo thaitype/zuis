@@ -9,19 +9,21 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use async_trait::async_trait;
 use time::format_description::well_known::Rfc3339;
 use zuis_core::terminal::{
     BotLabel, ConfigDir, EngineKind, KindTable, TerminalBinding, resolve_profile,
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRegistry, CoreError, ErrorCode, KindName, Lifecycle,
-    Profile, ProfileInfo, ProfileName, ProfileSet, ProfileSource, ProfileSpec, ProfileStore,
-    RuntimeName, Team, Teams, Timestamp,
+    Profile, ProfileEdit, ProfileInfo, ProfileName, ProfileSet, ProfileSource, ProfileSpec,
+    ProfileStore, RuntimeName, Settings, SettingsStore, Team, Teams, Timestamp, WhileWorking,
 };
 use zuis_store::{Db, DbError, Row, SqliteDb, Stmt};
 
 const FILE: &str = "zuis.db";
 const LOCK: &str = "zuisd.lock";
+const AUTO_TRUST: &str = "auto_trust";
 
 #[derive(Debug, thiserror::Error)]
 pub enum RegistryError {
@@ -40,8 +42,8 @@ pub enum RegistryError {
 const SAVE: &str = "\
 INSERT INTO bots (name, profile, home, provider, kind, engine, label, expect_process,
   agent_session, config_dir, config_dir_explicit, lifecycle, epoch, created_at, last_active_at,
-  runtime, box)
-VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  runtime, box, while_working, agent_seen, can_steer, started_at)
+VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (name) DO UPDATE SET
   profile = excluded.profile, home = excluded.home, provider = excluded.provider,
   kind = excluded.kind,
@@ -49,7 +51,9 @@ ON CONFLICT (name) DO UPDATE SET
   expect_process = excluded.expect_process, agent_session = excluded.agent_session,
   config_dir = excluded.config_dir, config_dir_explicit = excluded.config_dir_explicit,
   lifecycle = excluded.lifecycle, epoch = excluded.epoch, created_at = excluded.created_at,
-  last_active_at = excluded.last_active_at, runtime = excluded.runtime, box = excluded.box";
+  last_active_at = excluded.last_active_at, runtime = excluded.runtime, box = excluded.box,
+  while_working = excluded.while_working, agent_seen = excluded.agent_seen,
+  can_steer = excluded.can_steer, started_at = excluded.started_at";
 
 fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
     let AgentBinding::Terminal(t) = &binding.agent else {
@@ -73,6 +77,11 @@ fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
         .map(|at| at.format(&Rfc3339))
         .transpose()
         .map_err(|e| e.to_string())?;
+    let started_at = binding
+        .started_at
+        .map(|at| at.format(&Rfc3339))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     Ok(Stmt::new(SAVE)
         .bind(binding.bot.to_string())
         .bind(binding.profile.to_string())
@@ -89,7 +98,11 @@ fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
         .bind(created_at)
         .bind(last_active_at)
         .bind(binding.runtime.as_str())
-        .bind(binding.boxed.clone()))
+        .bind(binding.boxed.clone())
+        .bind(binding.while_working.as_str())
+        .bind(i64::from(binding.agent_seen))
+        .bind(binding.can_steer.map(i64::from))
+        .bind(started_at))
 }
 
 fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
@@ -125,6 +138,13 @@ fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
         }),
         runtime: RuntimeName::new(text("runtime")?),
         boxed: optional("box")?,
+        while_working: WhileWorking::parse(text("while_working")?)
+            .ok_or("an unknown while_working")?,
+        agent_seen: row.int("agent_seen").map_err(|e| e.to_string())? != 0,
+        can_steer: row
+            .opt_int("can_steer")
+            .map_err(|e| e.to_string())?
+            .map(|v| v != 0),
         lifecycle: match text("lifecycle")? {
             "created" => Lifecycle::Created,
             "started" => Lifecycle::Started,
@@ -134,6 +154,10 @@ fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
         epoch: u32::try_from(epoch).map_err(|e| e.to_string())?,
         created_at: Timestamp::parse(text("created_at")?, &Rfc3339).map_err(|e| e.to_string())?,
         last_active_at: optional("last_active_at")?
+            .map(|at| Timestamp::parse(&at, &Rfc3339))
+            .transpose()
+            .map_err(|e| e.to_string())?,
+        started_at: optional("started_at")?
             .map(|at| Timestamp::parse(&at, &Rfc3339))
             .transpose()
             .map_err(|e| e.to_string())?,
@@ -181,6 +205,9 @@ pub struct SqliteRegistry {
     teams: Mutex<Teams>,
     base: ProfileBase,
     stored: Mutex<BTreeMap<ProfileName, Profile>>,
+    settings: Mutex<Settings>,
+    /// One write of the settings at a time, so the copy above stays what is on disk.
+    writing_settings: tokio::sync::Mutex<()>,
     /// Held for as long as the registry lives: two daemons would not see each
     /// other's writes.
     _lock: File,
@@ -268,7 +295,13 @@ impl SqliteRegistry {
             let profile = base.check(&name, spec).map_err(|e| invalid(e.message))?;
             stored.insert(name, profile);
         }
+        let written = zuis_store::settings::read(&*db).await.map_err(failed)?;
+        let settings = Settings {
+            auto_trust: written.get(AUTO_TRUST).is_some_and(|v| v == "true"),
+        };
         Ok(Self {
+            settings: Mutex::new(settings),
+            writing_settings: tokio::sync::Mutex::new(()),
             db,
             bots: Mutex::new(bots),
             teams: Mutex::new(teams),
@@ -321,6 +354,7 @@ fn profile_row(row: &Row) -> Result<(ProfileName, ProfileSpec), String> {
         description: optional("description")?,
         model: optional("model")?,
         permission_mode: optional("permission_mode")?,
+        while_working: optional("while_working")?,
     };
     let name = ProfileName::new(text("name")?).map_err(|e| e.message)?;
     Ok((name, spec))
@@ -388,6 +422,8 @@ fn info(profile: &Profile) -> ProfileInfo {
         kind: profile.kind.clone(),
         description: profile.description.clone(),
         model: profile.model.clone(),
+        permission_mode: profile.permission_mode.clone(),
+        while_working: profile.while_working,
         source: profile.source,
     }
 }
@@ -453,6 +489,23 @@ impl BotRegistry for SqliteRegistry {
     }
 }
 
+#[async_trait]
+impl SettingsStore for SqliteRegistry {
+    fn settings(&self) -> Settings {
+        *self.settings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn set_settings(&self, settings: Settings) -> Result<(), CoreError> {
+        let _writing = self.writing_settings.lock().await;
+        let auto_trust = if settings.auto_trust { "true" } else { "false" };
+        zuis_store::settings::write(&*self.db, &[(AUTO_TRUST, auto_trust)])
+            .await
+            .map_err(|e| unwritten(e.to_string()))?;
+        *self.settings.lock().unwrap_or_else(PoisonError::into_inner) = settings;
+        Ok(())
+    }
+}
+
 impl ProfileStore for SqliteRegistry {
     fn get(&self, name: &ProfileName) -> Option<Profile> {
         let fixed = self.base.fixed.get(name).cloned();
@@ -483,16 +536,64 @@ impl ProfileStore for SqliteRegistry {
         }
         let profile = self.base.check(name, spec.clone())?;
         let insert = Stmt::new(
-            "INSERT INTO profiles (name, kind, command, description, model, permission_mode) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO profiles \
+             (name, kind, command, description, model, permission_mode, while_working) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(name.to_string())
         .bind(spec.kind)
         .bind(spec.command)
         .bind(spec.description)
         .bind(spec.model)
-        .bind(spec.permission_mode);
+        .bind(spec.permission_mode)
+        .bind(profile.while_working.as_str());
         self.write(insert)?;
+        let made = info(&profile);
+        stored.insert(name.clone(), profile);
+        Ok(made)
+    }
+
+    fn update(&self, name: &ProfileName, edit: ProfileEdit) -> Result<ProfileInfo, CoreError> {
+        let mut stored = self.stored();
+        let refused = |code, why: &str| CoreError::new(code, format!("profile {name} {why}"));
+        if self.base.fixed.get(name).is_some() {
+            return Err(refused(
+                ErrorCode::ProfileReadOnly,
+                "is built in or in config.toml",
+            ));
+        }
+        let Some(old) = stored.get(name) else {
+            return Err(refused(
+                ErrorCode::ProfileNotFound,
+                "is not a stored profile",
+            ));
+        };
+        if edit.kind.as_ref().is_some_and(|kind| *kind != old.kind.0) {
+            return Err(refused(
+                ErrorCode::InvalidRequest,
+                "keeps its kind, since its bots depend on it",
+            ));
+        }
+        let spec = ProfileSpec {
+            kind: old.kind.0.clone(),
+            command: edit.command.unwrap_or_else(|| old.command.clone()),
+            description: edit.description,
+            model: edit.model,
+            permission_mode: edit.permission_mode,
+            while_working: edit.while_working,
+        };
+        let profile = self.base.check(name, spec.clone())?;
+        let update = Stmt::new(
+            "UPDATE profiles SET command = ?, description = ?, model = ?, permission_mode = ?, \
+             while_working = ? WHERE name = ?",
+        )
+        .bind(spec.command)
+        .bind(spec.description)
+        .bind(spec.model)
+        .bind(spec.permission_mode)
+        .bind(profile.while_working.as_str())
+        .bind(name.to_string());
+        self.write(update)?;
         let made = info(&profile);
         stored.insert(name.clone(), profile);
         Ok(made)

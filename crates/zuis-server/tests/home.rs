@@ -70,6 +70,13 @@ fn a_home_that_has_files_is_refused_by_both() {
     std::fs::write(home.join("mine.txt"), "keep").unwrap();
     let error = zuis_botfiles::make_home(&home, "bot", "CLAUDE.md").unwrap_err();
     assert_eq!(error.code, ErrorCode::HomeNotEmpty);
+    // It names the folder and the ways out (@ref SERVER-11).
+    let said = format!(
+        "{} exists and is not empty. It may be the home of a removed bot: use another name, \
+         give --home, or move the folder away.",
+        home.display()
+    );
+    assert_eq!(error.message, said);
     assert_eq!(std::fs::read(home.join("mine.txt")).unwrap(), b"keep");
     assert!(!home.join(".git").exists());
     // A file where the home should be.

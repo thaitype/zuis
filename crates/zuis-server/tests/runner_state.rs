@@ -101,6 +101,12 @@ async fn a_folder_that_cannot_be_tightened_leaves_zuisd_running_without_the_sock
         .await
         .expect("zuisd starts");
     assert_eq!(mode(&dirs.state), 0o755, "left as it was");
+    // The address file of the run before is not written again in such a folder.
+    let url = std::fs::read_to_string(dirs.state.join("url")).unwrap();
+    assert!(
+        !url.ends_with(&format!(":{}\n", daemon.address.port())),
+        "{url}"
+    );
     assert!(!zuis_runner_proto::paths::node_folder(&dirs.state).exists());
     let why = daemon.runner_hub().runner_unavailable().expect("a reason");
     assert!(why.contains(&dirs.state.display().to_string()), "{why}");

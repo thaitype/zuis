@@ -86,8 +86,8 @@ explained_by: [PRN-15]
       ],
       "guarantees": [
         {
-          "id": "send-socket.send-only",
-          "claim": "The socket answers a send and nothing else: any other request, a recipient with a slash included, is 403 refused."
+          "id": "send-socket.only-these-requests",
+          "claim": "The socket answers a send and an interrupt, and nothing else: any other request is 403 refused."
         },
         {
           "id": "send-socket.cli-refuses",
@@ -106,7 +106,12 @@ explained_by: [PRN-15]
           "claim": "The socket is for the runner's user only."
         }
       ],
-      "limits": []
+      "limits": [
+        {
+          "id": "send-socket.any-bots-turn",
+          "text": "A bot in a container can stop, or join, the turn of any bot, a local one too."
+        }
+      ]
     },
     {
       "id": "node-socket",

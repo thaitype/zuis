@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,12 +12,12 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use zuis_claude::ClaudeCode;
 use zuis_core::terminal::{Host, KindTable, TerminalAgent, TerminalEngine};
-use zuis_core::{BotRegistry, Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP, RuntimeSet};
+use zuis_core::{BotRegistry, Core, DEFAULT_MAX_MESSAGE, MAX_MESSAGE_CAP, RuntimeSet, SendQueue};
 use zuis_grok::Grok;
 use zuis_herdr::{ENGINE, HerdrConfig, HerdrEngine};
 
 use crate::auth::config::{AuthConfig, ConfigError, OidcConfig, PublicUrl, SecretSource};
-use crate::auth::files::read_secret_file;
+use crate::auth::files::{FileError, read_secret_file, write_url_file};
 use crate::auth::oidc::Oidc;
 use crate::auth::oidc::idp::{FILE as JWKS_FILE, Idp, Pacing, Settings as IdpSettings, keep_fresh};
 use crate::auth::{Auth, start_local};
@@ -26,6 +27,7 @@ use crate::http::{App, HostRule, Ui, router};
 use crate::local::LocalRuntime;
 use crate::logs::Logs;
 use crate::migrate::{MoveError, Moves, move_files};
+use crate::queue::Queue;
 use crate::registry::{ProfileBase, RegistryError, SqliteRegistry};
 
 /// Longer than the longest command, a start.
@@ -166,22 +168,24 @@ impl Dirs {
 }
 
 /// `ZUIS_URL` and `ZUIS_HOME` for the bots (@ref CORE-8): where this zuisd answers,
-/// as the machine itself reaches it, and its home. An address that takes any
-/// local one is reached by the loopback of its kind.
+/// and its home.
 pub fn bot_env(address: SocketAddr, home: &Path) -> Vec<(String, String)> {
+    vec![
+        ("ZUIS_URL".to_owned(), machine_url(address)),
+        ("ZUIS_HOME".to_owned(), home.display().to_string()),
+    ]
+}
+
+/// Where this zuisd answers, as the machine itself reaches it. An address that
+/// takes any local one is reached by the loopback of its kind.
+fn machine_url(address: SocketAddr) -> String {
     let host = match address.ip() {
         std::net::IpAddr::V4(ip) if ip.is_unspecified() => "127.0.0.1".to_owned(),
         std::net::IpAddr::V6(ip) if ip.is_unspecified() => "[::1]".to_owned(),
         std::net::IpAddr::V4(ip) => ip.to_string(),
         std::net::IpAddr::V6(ip) => format!("[{ip}]"),
     };
-    vec![
-        (
-            "ZUIS_URL".to_owned(),
-            format!("http://{host}:{}", address.port()),
-        ),
-        ("ZUIS_HOME".to_owned(), home.display().to_string()),
-    ]
+    format!("http://{host}:{}", address.port())
 }
 
 /// The kinds of agent this zuisd knows.
@@ -191,6 +195,8 @@ fn kinds() -> KindTable {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
+    #[error("cannot read the queue: {0}")]
+    Queue(String),
     #[error("HOME is not set to an absolute path")]
     NoHome,
     #[error("{name}: {reason}")]
@@ -201,6 +207,8 @@ pub enum StartError {
     Auth(#[from] ConfigError),
     #[error("invalid Herdr session name {0:?}")]
     Session(String),
+    #[error(transparent)]
+    AddressFile(#[from] FileError),
     #[error("no index.html in --web-dir {0:?}")]
     WebDir(PathBuf),
     #[error("--max-message must be 1 to {MAX_MESSAGE_CAP}")]
@@ -330,9 +338,35 @@ pub async fn prepare(options: &Options, dirs: &Dirs) -> Result<Daemon, StartErro
     prepare_as(options, dirs, rustix::process::geteuid().as_raw()).await
 }
 
+/// For tests: what the core gets in place of the engine and the queue.
+#[doc(hidden)]
+pub struct Wrap {
+    pub engine: fn(Arc<dyn TerminalEngine>) -> Arc<dyn TerminalEngine>,
+    pub queue: fn(Arc<dyn SendQueue>) -> Arc<dyn SendQueue>,
+}
+
+impl Default for Wrap {
+    fn default() -> Self {
+        Self {
+            engine: |engine| engine,
+            queue: |queue| queue,
+        }
+    }
+}
+
 /// [`prepare`] for a zuisd that runs as `owner`: the user whose folders it may
 /// make private.
 pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Daemon, StartError> {
+    prepare_wrapped(options, dirs, owner, Wrap::default()).await
+}
+
+#[doc(hidden)]
+pub async fn prepare_wrapped(
+    options: &Options,
+    dirs: &Dirs,
+    owner: u32,
+    wrap: Wrap,
+) -> Result<Daemon, StartError> {
     if !(1..=MAX_MESSAGE_CAP).contains(&options.max_message) {
         return Err(StartError::MaxMessage);
     }
@@ -442,10 +476,23 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
         };
     let tokens = Arc::new(registry.runner_tokens());
     let address = listener.local_addr().map_err(listen)?;
+    // With auth off too: `zuis` needs only `ZUIS_HOME` (@ref SERVER-11).
+    // A folder that could not be made private above stays as it is, and zuisd
+    // starts without the file.
+    if std::fs::metadata(&dirs.state).is_ok_and(|m| m.permissions().mode() & 0o077 == 0) {
+        for note in write_url_file(&dirs.state, &machine_url(address))? {
+            eprintln!("zuisd: {note}");
+        }
+    } else {
+        eprintln!(
+            "zuisd: {} is open to others, so the address of zuisd is not written in it",
+            dirs.state.display()
+        );
+    }
 
     let logs = Arc::new(Logs::new(registry.db(), options.logs_warn_size));
     let local_runtime = LocalRuntime::new(
-        vec![engine.clone()],
+        vec![(wrap.engine)(engine.clone())],
         Arc::new(homes),
         dirs.state.join("sessions"),
     );
@@ -466,6 +513,8 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
     for facts in runtimes.facts() {
         eprintln!("zuisd: {}", runtime_line(&facts));
     }
+    let settings = registry.clone();
+    let queue_db = registry.db();
     let core = Core::new(
         registry.clone(),
         runtimes.clone(),
@@ -477,11 +526,15 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
                     env: dirs.config_dirs.clone(),
                 })
                 .with_defaults(bot_env(address, &dirs.home))
+                .with_settings(settings.clone())
                 .with_runner_tokens(tokens.clone()),
         )],
     )
     .with_max_message(options.max_message)
-    .with_send_log(logs.clone());
+    .with_send_log(logs.clone())
+    .with_settings(settings)
+    .with_queue((wrap.queue)(Arc::new(Queue::new(queue_db))))
+    .with_say(|line| eprintln!("zuisd: {line}"));
     let public = options.auth.public_url.as_ref();
     let hosts = if options.auth.enabled {
         HostRule::any()
@@ -494,6 +547,10 @@ pub async fn prepare_as(options: &Options, dirs: &Dirs, owner: u32) -> Result<Da
             .with_ui(ui),
     );
     hub.set_sender(app.clone());
+    // Before any request: what was being typed when zuisd ended is uncertain.
+    app.start_queue()
+        .await
+        .map_err(|e| StartError::Queue(e.message))?;
     Ok(Daemon {
         address,
         drain: DRAIN,

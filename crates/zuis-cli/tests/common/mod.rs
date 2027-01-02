@@ -17,16 +17,21 @@ pub async fn zuis(url: &str, args: &[&str], input: &str) -> Ran {
 
 /// With these variables, and no others.
 pub async fn zuis_env(url: &str, args: &[&str], input: &str, env: &[(&str, &str)]) -> Ran {
+    let mut all = vec!["--url", url];
+    all.extend_from_slice(args);
+    zuis_bare(&all, input, env).await
+}
+
+/// With exactly these arguments, so that no address is given.
+pub async fn zuis_bare(args: &[&str], input: &str, env: &[(&str, &str)]) -> Ran {
     let env: Vec<(String, String)> = env
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
-    let url = url.to_owned();
     let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
     let input = input.to_owned();
     tokio::task::spawn_blocking(move || {
         let mut child = Command::new(env!("CARGO_BIN_EXE_zuis"))
-            .args(["--url", &url])
             .args(args)
             .env_clear()
             .envs(env)

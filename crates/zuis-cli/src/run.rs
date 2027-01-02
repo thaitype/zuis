@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
 
@@ -9,10 +10,11 @@ use zuis_api::{
 };
 use zuis_api::{LogPage, LogsQuery};
 
+use crate::address::{self, Unknown};
 use crate::output::{self, clean, print, print_open, warn, word};
 use crate::prompt::Passwords;
 use crate::token::{self, Failed, Identity, Problem};
-use crate::{Action, Args, AuthAction, ClientAction};
+use crate::{Action, Args, AuthAction, ClientAction, QueueAction};
 
 pub(crate) const OK: u8 = 0;
 pub(crate) const REFUSED: u8 = 1;
@@ -44,9 +46,9 @@ fn hint(code: &str, name: &str) -> Option<String> {
         "bot_not_started" | "no_session" => format!("zuis start {name}"),
         "bot_not_running" | "bot_missing" => format!("zuis start {name} --continue"),
         "bot_blocked" | "bot_not_ready" | "start_timeout" => format!("zuis peek {name}"),
-        "bot_working" => "wait for the bot to finish, then try again".into(),
         "client_in_use" => "make or enable another client first: zuis client add <name>".into(),
         "client_not_found" => "zuis client ls".into(),
+        "queue_item_gone" => format!("zuis queue {name}"),
         _ => return None,
     })
 }
@@ -162,6 +164,9 @@ fn say_bot(bot: BotInfo) {
         word(bot.status.as_str()),
         bot.epoch
     ));
+    if let Some(count) = bot.cancelled {
+        print(&format!("cancelled {count} waiting messages"));
+    }
     if let Some(detail) = bot.detail {
         warn(&format!("warning: {}", clean(&detail)));
     }
@@ -217,14 +222,28 @@ async fn send(
     name: &str,
     text: &str,
     from_bot: Option<&str>,
+    mode: Option<&str>,
     json: bool,
 ) -> Result<u8, ClientError> {
-    let body = client.send_from(name, text, from_bot).body().await?;
+    let body = client.send_as(name, text, from_bot, mode).body().await?;
     let sent = Call::<SendResult>::parse(&body)?;
     if json {
         print(&body);
     }
     Ok(say_sent(name, &sent, json))
+}
+
+/// Where a queued message stands, and what its sender has to know.
+fn queued(name: &str, sent: &SendResult) -> String {
+    let place = sent
+        .position
+        .map_or_else(String::new, |p| format!("place {p}, "));
+    let waits = match (&sent.waiting_for, &sent.reason) {
+        (Some(waiting_for), _) => format!("waiting for {}", word(waiting_for)),
+        (None, Some(reason)) => format!("while {} is {}", word(name), word(reason.as_str())),
+        (None, None) => "waiting".to_owned(),
+    };
+    format!("{place}{waits}. If the bot stops first, the message is cancelled; see zuis logs.")
 }
 
 /// What became of a message, and the exit code that says so.
@@ -246,6 +265,12 @@ pub(crate) fn say_sent(name: &str, sent: &SendResult, json: bool) -> u8 {
         }
     }
     if sent.outcome == SendOutcome::Delivered {
+        return OK;
+    }
+    if sent.outcome == SendOutcome::Queued {
+        if !json {
+            print(&queued(name, sent));
+        }
         return OK;
     }
     warn(&format!(
@@ -300,22 +325,52 @@ fn from_bot(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     env("ZUIS_BOT").filter(|name| !name.is_empty())
 }
 
-/// Entries of one page, as lines: a table, or one JSON object each as zuisd
-/// sent it. Says whether the reader is still there.
-fn show_page(body: &str, page: &LogPage, json: bool, header: bool) -> Result<bool, ClientError> {
-    if page.entries.is_empty() && !(header && !json) {
+/// Entries of one page, then the waiting messages not printed before, as lines:
+/// a table, or one JSON object each. Says whether the reader is still there.
+fn show_page(
+    body: &str,
+    page: &LogPage,
+    json: bool,
+    header: bool,
+    seen: &mut HashSet<i64>,
+) -> Result<bool, ClientError> {
+    let new: Vec<i64> = page
+        .queued
+        .iter()
+        .map(|message| message.queue_id)
+        .filter(|id| seen.insert(*id))
+        .collect();
+    if page.entries.is_empty() && new.is_empty() && !(header && !json) {
         return Ok(true);
     }
     if json {
         let whole: Value = Call::parse(body)?;
-        for entry in whole["entries"].as_array().into_iter().flatten() {
-            if !print_open(&entry.to_string()) {
+        let rows = whole["entries"].as_array().into_iter().flatten().cloned();
+        // A waiting message has no row yet, and so no id.
+        let waiting = whole["queued"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["queue_id"].as_i64().is_some_and(|id| new.contains(&id)))
+            .cloned()
+            .map(|mut message| {
+                message["id"] = Value::Null;
+                message["state"] = "queued".into();
+                message
+            });
+        for line in rows.chain(waiting) {
+            if !print_open(&line.to_string()) {
                 return Ok(false);
             }
         }
         return Ok(true);
     }
-    let text = output::logs(&page.entries, header);
+    let waiting: Vec<_> = page
+        .queued
+        .iter()
+        .filter(|message| new.contains(&message.queue_id))
+        .collect();
+    let text = output::logs(&page.entries, &waiting, header);
     Ok(text.is_empty() || print_open(&text))
 }
 
@@ -362,6 +417,48 @@ async fn fetch(
 
 const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// The messages that wait for a bot: list them, delete, move.
+async fn queue(
+    client: &Client,
+    name: Option<String>,
+    action: Option<QueueAction>,
+    json: bool,
+) -> Result<(), ClientError> {
+    match action {
+        None => {
+            let name = name.unwrap_or_default();
+            show(client.queue(&name), json, |queue| {
+                print(&output::queue(&queue));
+            })
+            .await
+        }
+        Some(QueueAction::Rm { name, id, all: _ }) => client.delete_queued(&name, id).await,
+        Some(QueueAction::Move { name, id, before }) => {
+            let call = client.move_queued(&name, id, before);
+            show(call, json, |queue| print(&output::queue(&queue))).await
+        }
+    }
+}
+
+/// A zuisd of 0.7 has no queue, and answers that there is no such page.
+fn needs_0_8(error: ClientError) -> ClientError {
+    match error {
+        ClientError::Api {
+            status: 404,
+            mut error,
+            body,
+        } if error.code == "not_found" => {
+            error.message = "zuisd 0.8 or newer is needed for the queue".into();
+            ClientError::Api {
+                status: 404,
+                error,
+                body,
+            }
+        }
+        other => other,
+    }
+}
+
 /// The newest rows, and with `follow` what comes after them, by `next`.
 async fn logs(
     client: &Client,
@@ -382,7 +479,8 @@ async fn logs(
     let body = fetch(client, &query, renew).await?;
     let mut page = Call::<LogPage>::parse(&body)?;
     let mut header = true;
-    if !show_page(&body, &page, json, header)? || !follow {
+    let mut seen = HashSet::new();
+    if !show_page(&body, &page, json, header, &mut seen)? || !follow {
         return Ok(());
     }
     header = false;
@@ -411,7 +509,7 @@ async fn logs(
             Err(e) => return Err(e),
         };
         page = Call::<LogPage>::parse(&body)?;
-        if !show_page(&body, &page, json, header)? {
+        if !show_page(&body, &page, json, header, &mut seen)? {
             return Ok(());
         }
     }
@@ -469,6 +567,9 @@ async fn perform(
             return Ok(start(client, &name, &how, json).await?);
         }
         Action::Stop { name } => show(client.stop(&name), json, say_bot).await?,
+        Action::Interrupt { name } => {
+            client.interrupt(&name, bot.as_deref()).await?;
+        }
         Action::Rm { name, force } => {
             let left = client.remove(&name, force).await?;
             if json {
@@ -484,9 +585,9 @@ async fn perform(
             }
         }
         Action::Ls { search } => list(client, search.as_deref(), json).await?,
-        Action::Send { name, text } => {
+        Action::Send { name, text, how } => {
             let text = message(text)?;
-            return Ok(send(client, &name, &text, bot.as_deref(), json).await?);
+            return Ok(send(client, &name, &text, bot.as_deref(), how.mode(), json).await?);
         }
         Action::Logs {
             bot,
@@ -503,6 +604,9 @@ async fn perform(
                 ..LogsQuery::default()
             };
             logs(client, query, follow, json, renew).await?;
+        }
+        Action::Queue { name, action } => {
+            queue(client, name, action, json).await.map_err(needs_0_8)?;
         }
         Action::Peek { name, lines } => {
             show(client.screen(&name, lines), json, |screen| {
@@ -653,6 +757,7 @@ fn target(command: &Action) -> (String, bool) {
     match command {
         Action::Send { name, .. }
         | Action::Keys { name, .. }
+        | Action::Interrupt { name }
         | Action::Start {
             name,
             message: Some(_),
@@ -663,6 +768,13 @@ fn target(command: &Action) -> (String, bool) {
         | Action::Stop { name }
         | Action::Rm { name, .. }
         | Action::Peek { name, .. } => (name.clone(), false),
+        Action::Queue { name, action } => {
+            let named = match action {
+                Some(QueueAction::Rm { name, .. } | QueueAction::Move { name, .. }) => Some(name),
+                None => name.as_ref(),
+            };
+            (named.cloned().unwrap_or_default(), false)
+        }
         Action::Client(
             ClientAction::Disable { name }
             | ClientAction::Enable { name }
@@ -706,9 +818,34 @@ fn guide(topic: Option<&str>) -> u8 {
 
 pub async fn run(args: Args) -> u8 {
     let Args { url, json, command } = args;
+    // Before the address is looked for: the guide reads nothing.
     if let Action::Guide { topic } = &command {
         return guide(topic.as_deref());
     }
+    let env = |name: &str| std::env::var(name).ok();
+    let found = match address::find(url, &env) {
+        Ok(found) => found,
+        Err(Unknown::Usage(message)) => {
+            warn(&format!("error: {}", clean(&message)));
+            return USAGE;
+        }
+        Err(Unknown::Broken(message)) => {
+            warn(&format!("error: {}", clean(&message)));
+            return UNREACHABLE;
+        }
+    };
+    let code = talk(found.url, json, command).await;
+    if let (UNREACHABLE, Some(file)) = (code, found.file) {
+        warn(&format!(
+            "hint: that address is from {}: {}",
+            clean(&file.display().to_string()),
+            address::WAY_OUT
+        ));
+    }
+    code
+}
+
+async fn talk(url: String, json: bool, command: Action) -> u8 {
     if url.starts_with("unix:") {
         return crate::unix::run(&url, json, command).await;
     }

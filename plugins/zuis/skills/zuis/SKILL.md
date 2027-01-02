@@ -1,6 +1,6 @@
 ---
 name: zuis
-description: Work as a bot of zuis with the `zuis` command — look at other bots (ls, peek, logs), send a message to a bot and answer one that starts with <sender>NAME</sender>, understand why a send was refused (bot_working, bot_blocked, bot_not_ready, uncertain), and, only when the person asked, create, start, stop or remove bots, press keys in one, or change profiles. Use whenever a task mentions zuis, another bot, `zuis …`, a <sender> tag, or before you touch a file under the zuis home.
+description: Work as a bot of zuis with the `zuis` command — look at other bots (ls, peek, logs), send a message to a bot and answer one that starts with <sender>NAME</sender>, understand what queued or uncertain means and why a send was refused (bot_not_started, bot_not_running), and, only when the person asked, create, start, stop or remove bots, press keys in one, or change profiles. Use whenever a task mentions zuis, another bot, `zuis …`, a <sender> tag, or before you touch a file under the zuis home.
 ---
 
 # zuis
@@ -37,11 +37,11 @@ $ zuis ls
   its bots. `zuis` reads both. Do not set or change them.
 - With `ZUIS_BOT` empty you are not in a bot: a person's shell, a script, a cron job. Then a send
   has no `<sender>` tag.
-- **In a Docker bot, `zuis` can only send.** `ZUIS_URL` there is `unix:/run/zuis/runner.sock`, the
-  socket of the runner, and every command but `zuis send` exits 1 with "this zuis can only send
-  from a bot in a container". So there, do not run `zuis ls`, `peek`, `logs`, `keys`, `start`,
-  `stop`, `create`, `rm` or any other: use `zuis send NAME "…"` and nothing else. You cannot look at
-  another bot's screen or the send log; if a send needs a look (`uncertain`, `bot_blocked`), tell
+- **In a Docker bot, `zuis` can only send and interrupt.** `ZUIS_URL` there is
+  `unix:/run/zuis/runner.sock`, the socket of the runner, and every command but `zuis send` and
+  `zuis interrupt` exits 1 with "this zuis can only send and interrupt from a bot in a container".
+  So there, do not run `zuis ls`, `peek`, `logs`, `keys`, `start`, `stop`, `create`, `rm` or any
+  other. You cannot look at another bot's screen or the send log; if a send needs a look (`uncertain`, `bot_blocked`), tell
   the person. The rest of this skill that names other commands is for a bot that runs `local`, or
   for a shell outside a container.
 - `zuis ls` fails with exit 3 and "not reached": `zuisd` is not running or not on that address.
@@ -109,11 +109,9 @@ you do.
 
 | Code | Meaning | Do |
 | --- | --- | --- |
-| `bot_working` | the bot is in a turn | wait some seconds and send once more; after a few tries tell the person. Never a tight loop |
-| `bot_blocked` | it waits at a question (trust, permission) | `zuis peek NAME`, then tell the person: the answer is theirs (section 5) |
-| `bot_not_ready` | it is starting, or its screen is not known yet | wait a little, `zuis peek NAME` |
+| `queued` (not a refusal, exit 0) | the bot is busy; the message waits and is typed when it is ready | do not send it again; `zuis queue NAME` shows what waits |
+| `queued` at a question (trust, permission) | the bot takes nothing until the person answers | `zuis peek NAME`, then tell the person: the answer is theirs (section 5) |
 | `bot_not_started`, `bot_not_running` | no agent runs | the person decides to start it (section 5) |
-| `bot_busy` | another send to it is in progress | send again after a moment |
 | `message_too_large` | over 32 KiB | send less: a file path instead of the file |
 | `too_many_attempts` | `zuisd` makes this client wait, after a wrong secret or because of a cap the person set; the message says for how long | wait that long and try once more; with more of them, tell the person |
 
@@ -128,6 +126,7 @@ More in [references/messaging.md](references/messaging.md).
 | `zuis start NAME --continue` | resumes the conversation of the last start (`no_session` if there is none) | yes |
 | `zuis start NAME --session ID` | resumes that conversation of the bot's home | yes |
 | `zuis stop NAME` | ends the agent; the record, the home and the conversation stay | yes |
+| `zuis interrupt NAME` | ends the turn under way; the agent stays, and what waits is still typed | yes, in another bot |
 | `zuis rm NAME [--force]` | forgets the bot; its home stays (for a `docker` bot its volume, which the answer names); `--force` stops it first | yes |
 | `zuis keys NAME KEY…` | presses keys: `Enter`, `Down`, `C-c`, `y` … | yes, in another bot |
 

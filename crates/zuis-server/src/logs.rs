@@ -15,7 +15,7 @@ use zuis_store::logs::{self as store, Direction, LogQuery, NewLog, Sender};
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 1000;
 /// What a reader of this zuisd knows. A row of any other state is skipped.
-const STATES: [&str; 4] = ["delivered", "uncertain", "failed", "queued"];
+const STATES: [&str; 4] = ["delivered", "uncertain", "failed", "cancelled"];
 
 pub struct Logs {
     db: Arc<SqliteDb>,
@@ -69,6 +69,9 @@ impl Logs {
                 text: row.text,
                 state: row.state,
                 error: row.error,
+                mode: row.mode,
+                queue_id: row.queue_id,
+                queued_at: row.queued_at,
             })
             .collect();
         Ok(LogPage {
@@ -76,7 +79,18 @@ impl Logs {
             entries,
             has_more: page.has_more,
             next: page.next.to_string(),
+            queued: Vec::new(),
         })
+    }
+
+    /// The waiting messages a query matches; what they wait for is not in the
+    /// database.
+    pub async fn waiting(
+        &self,
+        params: &LogsQuery,
+    ) -> Result<Vec<zuis_store::queue::Queued>, CoreError> {
+        let query = parse(params)?;
+        store::waiting(&*self.db, &query).await.map_err(internal)
     }
 
     /// A state this zuisd does not know is skipped, and said once.
@@ -126,6 +140,7 @@ impl SendLog for Logs {
             text: record.text,
             state: record.state.as_str().to_owned(),
             error: record.error,
+            mode: Some(record.mode.as_str().to_owned()),
         };
         if let Err(e) = store::insert(&*self.db, &row).await {
             (self.say)(&format!("cannot write the send log: {e}"));

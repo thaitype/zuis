@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+mod guard;
+
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -85,6 +87,23 @@ if os.path.exists(here + "/dialog"):
 if session:
     tell("resume" if value("--resume") else "startup")
 typed = b""
+# After `/work` the screen is that of Claude Code in a turn. Escape ends it and
+# brings the prompt back into the box, and Ctrl+C empties the box.
+box = None
+def paint(above, text, below):
+    rule = "\u2500" * 100
+    rows = [above, rule, "\u276f\u00a0" + text, rule, below]
+    os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(rows)).encode())
+def work(data):
+    global box
+    if box == "working" and data == b"\x1b":
+        box = "/work"
+    elif box == "/work" and data == b"\x03":
+        box = ""
+    if box == "working":
+        paint("\u273b Cooking\u2026", "", "  esc to interrupt")
+    elif box is not None:
+        paint("", box, "  ? for shortcuts")
 with open(here + "/input", "ab", buffering=0) as log:
     while b"/exit\r" not in seen:
         data = os.read(0, 65536)
@@ -98,6 +117,9 @@ with open(here + "/input", "ab", buffering=0) as log:
             line = re.sub("\x1b\\[[0-9;]*[~A-Za-z]", "", line.decode(errors="replace"))
             if line != "/exit":
                 heard(line.strip())
+            if line.endswith("/work"):
+                box = "working"
+        work(data)
 "#;
 
 /// A program that calls itself `grok`: the screens of its minimal mode, the
@@ -199,20 +221,6 @@ while True:
             ready("\u276f " + line, "heard: " + line)
 "#;
 
-fn find_herdr() -> PathBuf {
-    if let Some(path) = std::env::var_os("HERDR_BIN") {
-        let path = PathBuf::from(path);
-        assert!(path.is_file(), "HERDR_BIN is not a file");
-        return path;
-    }
-    std::env::var_os("PATH")
-        .iter()
-        .flat_map(std::env::split_paths)
-        .map(|dir| dir.join("herdr"))
-        .find(|p| p.is_file())
-        .expect("herdr is needed for this test: put it on PATH or set HERDR_BIN")
-}
-
 pub struct Herdr {
     dir: tempfile::TempDir,
     pub program: PathBuf,
@@ -223,7 +231,8 @@ pub struct Herdr {
 
 impl Herdr {
     pub fn new() -> Self {
-        let program = find_herdr();
+        let program = guard::find_herdr()
+            .expect("herdr is needed for this test: put it on PATH or set HERDR_BIN");
         // Under /tmp: a socket path may only be about 100 bytes long.
         let dir = tempfile::Builder::new()
             .prefix("zt.")
@@ -235,6 +244,7 @@ impl Herdr {
             .expect("clock")
             .subsec_nanos();
         let session = format!("zuis-try-{nanos:08x}");
+        guard::own(&base, &session, "h", "c");
 
         let mut env: Vec<(OsString, OsString)> = [
             ("PATH", "/usr/local/bin:/usr/bin:/bin"),
@@ -273,6 +283,11 @@ impl Herdr {
 
     pub fn base(&self) -> &Path {
         self.dir.path()
+    }
+
+    /// Notes a `zuisd` of this session, to be stopped if the run is killed.
+    pub fn owns(&self, daemon: &std::process::Child) {
+        guard::child(self.base(), daemon.id());
     }
 
     /// Writes the stand-in agent and returns its path. It notes its arguments
@@ -321,8 +336,8 @@ impl Herdr {
 
 impl Drop for Herdr {
     fn drop(&mut self) {
-        // Ends the server the test started, and with it its panes. No panic
-        // here: a test that already failed would abort.
-        let _ = self.command(&["server", "stop"]).output();
+        // Ends the server the test started, and with it its panes. The test's
+        // own `zuisd` is declared after this, so it is gone already.
+        guard::release(self.base());
     }
 }

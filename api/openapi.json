@@ -840,6 +840,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Interrupt"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": ""
@@ -929,6 +945,170 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SendResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bots/{name}/queue": {
+      "get": {
+        "tags": [],
+        "operationId": "queue",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Queue"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "operationId": "clear_queue",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bots/{name}/queue/{id}": {
+      "delete": {
+        "tags": [],
+        "operationId": "delete_queued",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bots/{name}/queue/{id}/move": {
+      "post": {
+        "tags": [],
+        "operationId": "move_queued",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueueMove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Queue"
                 }
               }
             }
@@ -1484,6 +1664,52 @@
       }
     },
     "/v1/profiles/{name}": {
+      "put": {
+        "tags": [],
+        "operationId": "update_profile",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatedProfile"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [],
         "operationId": "remove_profile",
@@ -1525,6 +1751,70 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RuntimeList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/settings": {
+      "get": {
+        "tags": [],
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "operationId": "put_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
                 }
               }
             }
@@ -1824,8 +2114,10 @@
           "missing",
           "status",
           "reason",
+          "waiting_for",
           "epoch",
           "created_at",
+          "started_at",
           "last_active_at",
           "machine"
         ],
@@ -1839,6 +2131,21 @@
               "null"
             ],
             "description": "The conversation that continue would resume. Absent until a start of an\nagent that has sessions."
+          },
+          "can_steer": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether a message can be typed into a turn; null while not known."
+          },
+          "cancelled": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "In the answer to a start or a stop that cancelled waiting messages.",
+            "minimum": 0
           },
           "created_at": {
             "type": "string",
@@ -1929,6 +2236,13 @@
               }
             ]
           },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339: when the last start began, after the messages that the run\nbefore left waiting were cancelled. `null` if there was none."
+          },
           "status": {
             "$ref": "#/components/schemas/BotStatus"
           },
@@ -1938,6 +2252,25 @@
               "null"
             ],
             "description": "What the runtime keeps after a remove (the name of a docker volume), or\n`null` when it keeps nothing."
+          },
+          "waiting": {
+            "type": "integer",
+            "description": "How many messages wait in the queue.",
+            "minimum": 0
+          },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a bot that is `blocked` or `unknown` waits for: `trust`, `sign_in`,\n`permission`, `picker`, `draft` or `other`. `null` for any other bot."
+          },
+          "while_working": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a send without a mode does while the bot is busy: `queue` or\n`steer`, as it was started with."
           }
         }
       },
@@ -2107,12 +2440,22 @@
         "description": "A profile as `config.toml` has it. The command goes in and is never sent\nback.",
         "required": [
           "name",
-          "kind",
-          "command"
+          "kind"
         ],
         "properties": {
           "command": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Left out only with `copy_command_from`."
+          },
+          "copy_command_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A profile of any source and the same kind, whose command this one takes."
           },
           "description": {
             "type": [
@@ -2137,6 +2480,13 @@
               "string",
               "null"
             ]
+          },
+          "while_working": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`queue` or `steer`; left out, it is `queue`."
           }
         },
         "additionalProperties": false
@@ -2190,7 +2540,8 @@
         "description": "What changed for the bot whose events are being listened to.",
         "enum": [
           "terminal",
-          "transcript"
+          "transcript",
+          "queue"
         ]
       },
       "Health": {
@@ -2211,6 +2562,19 @@
             "type": "string"
           }
         }
+      },
+      "Interrupt": {
+        "type": "object",
+        "properties": {
+          "from_bot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bot that asks: a bot name, which is not checked against the bots\nthere are. It is named in the audit log."
+          }
+        },
+        "additionalProperties": false
       },
       "KeyItem": {
         "oneOf": [
@@ -2262,7 +2626,7 @@
               "string",
               "null"
             ],
-            "description": "The error code of a failed message."
+            "description": "The error code of a failed message, or why one was cancelled:\n`deleted`, `bot_stopped` or `bot_removed`."
           },
           "from_bot": {
             "type": [
@@ -2274,9 +2638,30 @@
             "type": "integer",
             "format": "int64"
           },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it was sent: `queue`, `steer` or `now`. Null for a row of an older\nzuisd."
+          },
+          "queue_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its id in the queue and when it was queued; null for a message that was\ntyped at once."
+          },
+          "queued_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "state": {
             "type": "string",
-            "description": "`delivered`, `uncertain` or `failed`."
+            "description": "`delivered`, `uncertain`, `failed` or `cancelled`."
           },
           "text": {
             "type": "string",
@@ -2320,6 +2705,13 @@
           "next": {
             "type": "string",
             "description": "What to pass as `after` for what comes after the last entry."
+          },
+          "queued": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueuedEntry"
+            },
+            "description": "The waiting messages that the filters match, the oldest first, at most\n`limit`. `state=queued` gives these alone."
           }
         }
       },
@@ -2380,6 +2772,7 @@
         "required": [
           "name",
           "kind",
+          "while_working",
           "source"
         ],
         "properties": {
@@ -2401,8 +2794,18 @@
           "name": {
             "type": "string"
           },
+          "permission_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The mode in effect; null when the kind has none."
+          },
           "source": {
             "$ref": "#/components/schemas/ProfileSource"
+          },
+          "while_working": {
+            "$ref": "#/components/schemas/WhileWorking"
           }
         }
       },
@@ -2428,6 +2831,176 @@
           "config",
           "stored"
         ]
+      },
+      "Queue": {
+        "type": "object",
+        "description": "`GET /v1/bots/{name}/queue`.",
+        "required": [
+          "bot",
+          "messages",
+          "reason"
+        ],
+        "properties": {
+          "bot": {
+            "type": "string"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueueMessage"
+            },
+            "description": "The one being typed first, then the waiting ones, the next one first."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/StatusReason",
+            "description": "What the bot is, and so what the messages wait for."
+          },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "QueueMessage": {
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "via",
+          "mode",
+          "state",
+          "queued_at"
+        ],
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from_bot": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1 is next; null for the one being typed."
+          },
+          "queued_at": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "`waiting` or `sending`."
+          },
+          "text": {
+            "type": "string"
+          },
+          "via": {
+            "type": "string"
+          }
+        }
+      },
+      "QueueMove": {
+        "type": "object",
+        "description": "The body of a move.",
+        "properties": {
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The waiting message it is to go before; null for the end."
+          }
+        },
+        "additionalProperties": false
+      },
+      "QueuedEntry": {
+        "type": "object",
+        "description": "A message that waits in the queue of its bot.",
+        "required": [
+          "queue_id",
+          "bot",
+          "via",
+          "text",
+          "mode",
+          "queued_at"
+        ],
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bot": {
+            "type": "string"
+          },
+          "from_bot": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": "string"
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1 is next. Null if it left the queue while the answer was made."
+          },
+          "queue_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The row that tells its fate has the same one."
+          },
+          "queued_at": {
+            "type": "string"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StatusReason",
+                "description": "What the bot was, and what it waited for."
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "via": {
+            "type": "string"
+          },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "ReplaceTeam": {
         "type": "object",
@@ -2662,6 +3235,13 @@
             ],
             "description": "The bot the message is from: a bot name, which is not checked against\nthe bots there are. It tags the message and is kept in the send log."
           },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`queue`, `steer` or `now`. The bot's default if absent."
+          },
           "text": {
             "type": "string"
           }
@@ -2674,6 +3254,7 @@
         "enum": [
           "delivered",
           "uncertain",
+          "queued",
           "unknown"
         ]
       },
@@ -2704,12 +3285,50 @@
               "null"
             ]
           },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The mode the message took."
+          },
           "outcome": {
             "$ref": "#/components/schemas/SendOutcome"
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "queue_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "These are set when the outcome is `queued`: the message's id in the\nqueue, its place (1 is next), and what the bot was and waited for."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StatusReason"
+              }
+            ]
           },
           "removed_chars": {
             "type": "integer",
             "minimum": 0
+          },
+          "waiting_for": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -2753,6 +3372,20 @@
             "description": "The newest first."
           }
         }
+      },
+      "Settings": {
+        "type": "object",
+        "description": "The settings of zuisd.",
+        "required": [
+          "auto_trust"
+        ],
+        "properties": {
+          "auto_trust": {
+            "type": "boolean",
+            "description": "zuis records the trust of each bot's home before a start."
+          }
+        },
+        "additionalProperties": false
       },
       "SetupCode": {
         "type": "object",
@@ -3067,6 +3700,75 @@
           }
         }
       },
+      "UpdateProfile": {
+        "type": "object",
+        "description": "A stored profile as it is to be (`PUT`). An optional field that is left out\nis emptied. Without `command` the profile keeps its command.",
+        "properties": {
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name and the kind cannot change. When named, they must be the profile's."
+          },
+          "permission_mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "while_working": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdatedProfile": {
+        "type": "object",
+        "description": "The profile as it is now, and the bots that use it. The change holds from\ntheir next start.",
+        "required": [
+          "profile",
+          "bots"
+        ],
+        "properties": {
+          "bots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ProfileInfo"
+          }
+        }
+      },
       "Usage": {
         "type": "object",
         "properties": {
@@ -3120,6 +3822,14 @@
             "type": "string"
           }
         }
+      },
+      "WhileWorking": {
+        "type": "string",
+        "description": "What a send to a busy bot does when it names no mode.",
+        "enum": [
+          "queue",
+          "steer"
+        ]
       }
     }
   }

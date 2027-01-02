@@ -22,7 +22,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use zuis_core::BotName;
-use zuis_runner_proto::calls::{BotHello, BotSend, Empty, HelloReq, SendReq};
+use zuis_runner_proto::calls::{
+    BotHello, BotInterrupt, BotSend, Empty, HelloReq, InterruptReq, SendReq,
+};
 use zuis_runner_proto::{Code, ErrorBody, Frame, Kind, MAX_FRAME, PROTOCOL_VERSION, Wanted, paths};
 
 use super::hub::{RunnerHub, lock};
@@ -381,23 +383,26 @@ fn hello_of(frame: &Frame, bot: &BotName) -> Result<HelloReq, Box<(ErrorBody, St
     Ok(hello)
 }
 
-/// What a runner asks of the node: only `bot.send`, only for its own bot.
+/// What a runner asks of the node: `bot.send` and `bot.interrupt`, only for its
+/// own bot.
 async fn request(hub: &RunnerHub, bot: &BotName, frame: &Frame) -> Frame {
     if frame.bot != bot.as_str() {
         return frame.fail(&ErrorBody::unknown_bot(&frame.bot));
     }
-    if frame.kind != Kind::BotSend {
-        return frame.fail(&ErrorBody::new(
-            Code::BadRequest,
-            format!("the node does not take {}", frame.kind),
-        ));
-    }
-    let request: SendReq = match frame.request_body() {
-        Ok(request) => request,
-        Err(e) => return frame.fail(&ErrorBody::new(Code::BadRequest, e.to_string())),
-    };
+    let refused =
+        |e: &dyn std::fmt::Display| frame.fail(&ErrorBody::new(Code::BadRequest, e.to_string()));
     let Some(sender) = hub.sender() else {
         return frame.fail(&ErrorBody::new(Code::Internal, "the node is starting"));
     };
-    frame.ok::<BotSend>(&sender.send(bot, request).await)
+    match frame.kind {
+        Kind::BotSend => match frame.request_body::<SendReq>() {
+            Ok(request) => frame.ok::<BotSend>(&sender.send(bot, request).await),
+            Err(e) => refused(&e),
+        },
+        Kind::BotInterrupt => match frame.request_body::<InterruptReq>() {
+            Ok(request) => frame.ok::<BotInterrupt>(&sender.interrupt(bot, request).await),
+            Err(e) => refused(&e),
+        },
+        _ => refused(&format!("the node does not take {}", frame.kind)),
+    }
 }

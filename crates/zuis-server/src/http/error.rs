@@ -33,7 +33,8 @@ pub fn status_of(code: ErrorCode) -> StatusCode {
         | C::BotNotReady
         | C::LogsReset
         | C::RuntimeGone
-        | C::BotWorking => StatusCode::CONFLICT,
+        | C::BotWorking
+        | C::QueueItemGone => StatusCode::CONFLICT,
         C::MessageTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         C::ProfileUnknown
         | C::ProfileUnknownKind

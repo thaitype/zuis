@@ -18,7 +18,8 @@ use zuis_core::terminal::{
 };
 use zuis_core::{
     AgentBinding, Binding, BotName, BotRef, BotRegistry, ErrorCode, KindName, Lifecycle, NewBot,
-    ProfileName, RunnerTokens, Runtime, ScreenRequest, StartContext, Timestamp,
+    ProfileName, RunnerTokens, Runtime, ScreenRequest, StartContext, Timestamp, TrustFile,
+    TrustFormat,
 };
 use zuis_docker::{DockerConfig, DockerRuntime};
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
@@ -88,6 +89,10 @@ fn binding() -> Binding {
         runtime: zuis_core::RuntimeName::new("docker"),
         boxed: None,
         lifecycle: Lifecycle::Started,
+        while_working: Default::default(),
+        can_steer: None,
+        agent_seen: false,
+        started_at: None,
         epoch: 1,
         created_at: Timestamp::from_unix_timestamp(1_800_000_000).unwrap(),
         last_active_at: None,
@@ -184,6 +189,14 @@ impl Node {
     }
 
     async fn start(&self, boxed: &str) -> Result<(), zuis_core::CoreError> {
+        self.start_trusting(boxed, None).await
+    }
+
+    async fn start_trusting(
+        &self,
+        boxed: &str,
+        trust: Option<TrustFile>,
+    ) -> Result<(), zuis_core::CoreError> {
         let (b, l) = (alice(), label());
         let home = PathBuf::from("/home/zuis/.zuis/node/bots/alice");
         let tokens = self.registry.runner_tokens();
@@ -191,6 +204,7 @@ impl Node {
         let ctx = StartContext {
             runner_token: Some(token),
             profile: Some(ProfileName::new("claude").unwrap()),
+            trust,
             ..StartContext::default()
         };
         self.rt
@@ -284,6 +298,45 @@ async fn the_real_runner_says_hello_and_the_seed_merges_without_touching_other_k
         "grep -rl REAL-NODE-TEST-VALUE /home/zuis 2>/dev/null; true",
     ]);
     assert!(grep.trim().is_empty(), "{grep}");
+}
+
+// @ref SERVER-11, Auto trust: the runner writes it in the volume, and where zuis hands in
+// no token it adds nothing else.
+#[tokio::test]
+async fn the_real_runner_records_the_trust_in_the_volume() {
+    if !on() {
+        return;
+    }
+    let _clean = Clean;
+    let dir = tempfile::tempdir().unwrap();
+    let state = state_dir(&dir);
+    let n = node(&state, &image("ZUIS_TEST_IMAGE"), Duration::from_secs(60)).await;
+    let boxed = n.provision().await;
+    let home = "/home/zuis/.zuis/node/bots/alice";
+    let claude = TrustFile {
+        path: "/home/zuis/.claude.json".into(),
+        format: TrustFormat::Claude,
+    };
+    n.start_trusting(&boxed, Some(claude)).await.expect("start");
+    let read = |file: &str| docker(&["exec", &boxed, "cat", file]).1;
+    let text = read("/home/zuis/.claude.json");
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("{text}"));
+    let expect = serde_json::json!({ "projects": { home: { "hasTrustDialogAccepted": true } } });
+    assert_eq!(json, expect);
+
+    let (b, l) = (alice(), label());
+    let path = PathBuf::from(home);
+    n.rt.stop(&n.bot_ref(&b, &l, &path, &boxed)).await.unwrap();
+    let grok = TrustFile {
+        path: "/home/zuis/.grok/trusted_folders.toml".into(),
+        format: TrustFormat::Grok,
+    };
+    n.start_trusting(&boxed, Some(grok)).await.expect("start");
+    let text = read("/home/zuis/.grok/trusted_folders.toml");
+    assert!(
+        text.starts_with(&format!("[folders.\"{home}\"]\n")) && text.contains("trusted = true"),
+        "{text}"
+    );
 }
 
 #[tokio::test]

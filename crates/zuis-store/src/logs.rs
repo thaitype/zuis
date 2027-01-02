@@ -1,7 +1,13 @@
 //! The send log (@ref SERVER-6): `logs` and its epoch. Storage only. Nothing here
-//! changes or removes a row of `logs`; the one writer is [`insert`].
+//! changes or removes a row of `logs`. Rows are added by [`insert`], and by the
+//! queue for a message that leaves it (`crate::queue`); what they write is
+//! said here.
 
-use crate::db::{Db, DbError, Row, Stmt};
+use crate::db::{Db, DbError, Row, Stmt, Value};
+use crate::queue::{COLUMNS, Queued, queued};
+
+/// What every new row is given.
+const WRITTEN: &str = "ts, via, actor, from_bot, bot, text, state, error";
 
 /// One row to add. `ts` is given by the caller: RFC 3339 in UTC with nine
 /// decimals, so that text order is time order.
@@ -15,6 +21,8 @@ pub struct NewLog {
     pub text: String,
     pub state: String,
     pub error: Option<String>,
+    /// How it was sent: set for every message of 0.8.
+    pub mode: Option<String>,
 }
 
 /// One row as stored.
@@ -29,6 +37,10 @@ pub struct LogRow {
     pub text: String,
     pub state: String,
     pub error: Option<String>,
+    /// These three are set for a message that waited in the queue.
+    pub mode: Option<String>,
+    pub queue_id: Option<i64>,
+    pub queued_at: Option<String>,
 }
 
 /// A kind of sender (@ref SERVER-6), told by `from_bot` and `via`.
@@ -77,10 +89,9 @@ pub struct LogPage {
 /// Adds a row. A single transaction on the single writer, so the order of
 /// `id` is the order in which rows become readable.
 pub async fn insert(db: &dyn Db, row: &NewLog) -> Result<(), DbError> {
-    let stmt = Stmt::new(
-        "INSERT INTO logs (ts, via, actor, from_bot, bot, text, state, error) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    )
+    let stmt = Stmt::new(format!(
+        "INSERT INTO logs ({WRITTEN}, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ))
     .bind(row.ts.as_str())
     .bind(row.via.as_str())
     .bind(row.actor.clone())
@@ -88,9 +99,32 @@ pub async fn insert(db: &dyn Db, row: &NewLog) -> Result<(), DbError> {
     .bind(row.bot.as_str())
     .bind(row.text.as_str())
     .bind(row.state.as_str())
-    .bind(row.error.clone());
+    .bind(row.error.clone())
+    .bind(row.mode.clone());
     db.batch(vec![stmt]).await?;
     Ok(())
+}
+
+/// The statement that adds a row for each message of `send_queue` that `filter`
+/// picks, oldest first. `filter` is a fixed text of the queue, `args` are its
+/// parameters.
+pub(crate) fn insert_from_queue(
+    ts: &str,
+    state: &str,
+    error: Option<&str>,
+    filter: &str,
+    args: Vec<Value>,
+) -> Stmt {
+    let mut stmt = Stmt::new(format!(
+        "INSERT INTO logs ({WRITTEN}, mode, queue_id, queued_at) \
+         SELECT ?, via, actor, from_bot, bot, text, ?, ?, mode, id, queued_at \
+         FROM send_queue WHERE {filter} ORDER BY id"
+    ))
+    .bind(ts)
+    .bind(state)
+    .bind(error);
+    stmt.args.extend(args);
+    stmt
 }
 
 /// The epoch: the random id of this log.
@@ -128,6 +162,9 @@ fn row_of(row: &Row) -> Result<LogRow, DbError> {
         text: row.text("text")?.to_owned(),
         state: row.text("state")?.to_owned(),
         error: row.opt_text("error")?.map(str::to_owned),
+        mode: row.opt_text("mode")?.map(str::to_owned),
+        queue_id: row.opt_int("queue_id")?,
+        queued_at: row.opt_text("queued_at")?.map(str::to_owned),
     })
 }
 
@@ -147,6 +184,59 @@ fn senders_clause(senders: &[Sender]) -> Option<String> {
     Some(format!("({})", parts.join(" OR ")))
 }
 
+/// The conditions of a query on the columns that the send log and the queue
+/// share. `time` is the column that `since` and `until` are about.
+fn filters(query: &LogQuery, time: &str) -> (Vec<String>, Vec<Value>) {
+    let mut clauses: Vec<String> = Vec::new();
+    let mut args: Vec<Value> = Vec::new();
+    let mut eq = |column: &str, value: &Option<String>| {
+        if let Some(value) = value {
+            clauses.push(format!("{column} = ?"));
+            args.push(value.as_str().into());
+        }
+    };
+    eq("bot", &query.bot);
+    eq("from_bot", &query.from_bot);
+    if let Some(clause) = senders_clause(&query.senders) {
+        clauses.push(clause);
+    }
+    if let Some(q) = &query.q {
+        clauses.push("instr(lower(text), lower(?)) > 0".into());
+        args.push(q.as_str().into());
+    }
+    if let Some(since) = &query.since {
+        clauses.push(format!("{time} >= ?"));
+        args.push(since.as_str().into());
+    }
+    if let Some(until) = &query.until {
+        clauses.push(format!("{time} < ?"));
+        args.push(until.as_str().into());
+    }
+    (clauses, args)
+}
+
+/// The waiting messages that the filters of `query` match, the oldest first, at
+/// most its limit. Where the page of the log is read from does not apply to
+/// them, and a state other than `queued` matches none.
+pub async fn waiting(db: &dyn Db, query: &LogQuery) -> Result<Vec<Queued>, DbError> {
+    if query
+        .state
+        .as_deref()
+        .is_some_and(|state| state != "queued")
+    {
+        return Ok(Vec::new());
+    }
+    let (mut clauses, args) = filters(query, "queued_at");
+    clauses.push("state = 'waiting'".into());
+    let mut stmt = Stmt::new(format!(
+        "SELECT {COLUMNS} FROM send_queue WHERE {} ORDER BY id LIMIT ?",
+        clauses.join(" AND ")
+    ));
+    stmt.args = args;
+    let rows = db.query(stmt.bind(i64::from(query.limit))).await?;
+    rows.iter().map(queued).collect()
+}
+
 /// One page. The filters are joined with AND. `q` matches ASCII letters in
 /// either case (`lower` and `instr` of SQLite fold ASCII only).
 pub async fn page(db: &dyn Db, query: &LogQuery) -> Result<LogPage, DbError> {
@@ -158,31 +248,10 @@ pub async fn page(db: &dyn Db, query: &LogQuery) -> Result<LogPage, DbError> {
         .first()
         .map_or(Ok(0), |r| r.int("id"))?;
 
-    let mut clauses: Vec<String> = Vec::new();
-    let mut args: Vec<crate::db::Value> = Vec::new();
-    let mut eq = |column: &str, value: &Option<String>| {
-        if let Some(value) = value {
-            clauses.push(format!("{column} = ?"));
-            args.push(value.as_str().into());
-        }
-    };
-    eq("bot", &query.bot);
-    eq("from_bot", &query.from_bot);
-    eq("state", &query.state);
-    if let Some(clause) = senders_clause(&query.senders) {
-        clauses.push(clause);
-    }
-    if let Some(q) = &query.q {
-        clauses.push("instr(lower(text), lower(?)) > 0".into());
-        args.push(q.as_str().into());
-    }
-    if let Some(since) = &query.since {
-        clauses.push("ts >= ?".into());
-        args.push(since.as_str().into());
-    }
-    if let Some(until) = &query.until {
-        clauses.push("ts < ?".into());
-        args.push(until.as_str().into());
+    let (mut clauses, mut args) = filters(query, "ts");
+    if let Some(state) = &query.state {
+        clauses.push("state = ?".into());
+        args.push(state.as_str().into());
     }
     let (order, ascending) = match query.direction {
         Direction::After(id) => {
@@ -204,7 +273,7 @@ pub async fn page(db: &dyn Db, query: &LogQuery) -> Result<LogPage, DbError> {
         format!("WHERE {}", clauses.join(" AND "))
     };
     let sql = format!(
-        "SELECT id, ts, via, actor, from_bot, bot, text, state, error FROM logs \
+        "SELECT id, {WRITTEN}, mode, queue_id, queued_at FROM logs \
          {filter} ORDER BY id {order} LIMIT ?"
     );
     let mut stmt = Stmt::new(sql);

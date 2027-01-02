@@ -43,10 +43,10 @@ async function menu(auth?: MockAuth) {
 const items = (list: HTMLElement) => within(list).getAllByRole('menuitem').map((i) => (i.getAttribute('aria-label') ? 'Theme' : i.textContent?.trim()))
 
 describe('the account menu', () => {
-  it('of a single sign-on session names the sub, and lists Logs, Profiles, Password, Theme, Sign out', async () => {
+  it('of a single sign-on session names the sub, and lists Logs, Settings, Theme, Sign out', async () => {
     const { button, list } = await menu({ password: PASSWORD, oidc: true, sub: 'user-7f3a9c2e-0b1d-4e55-9a31-5c0d2a7e8b64', signedIn: true })
     expect(list.querySelector('b')?.textContent).toBe('user-7f3a9c2e-0b1d-4e55-9a31-5c0d2a7e8b64')
-    expect(items(list)).toEqual(['Logs', 'Profiles', 'Password', 'Theme', 'Sign out'])
+    expect(items(list)).toEqual(['Logs', 'Settings', 'Theme', 'Sign out'])
     // The bar holds the name too, to be cut by its width.
     expect(button.textContent).toContain('user-7f3a9c2e')
     expect(list.textContent).not.toMatch(/Signed in/i)
@@ -54,16 +54,16 @@ describe('the account menu', () => {
 
   it('of a password session has no header and no name', async () => {
     const { button, list } = await menu({ password: PASSWORD, signedIn: true })
-    expect(items(list)).toEqual(['Logs', 'Profiles', 'Password', 'Theme', 'Sign out'])
+    expect(items(list)).toEqual(['Logs', 'Settings', 'Theme', 'Sign out'])
     // The first thing in the menu is Logs.
     expect(within(list).getAllByRole('menuitem')[0]).toBe(list.firstElementChild)
     expect(list.textContent).not.toMatch(/Signed in/i)
     expect(button.textContent).toBe('')
   })
 
-  it('with auth off has no header, no Password and no Sign out', async () => {
+  it('with auth off has no header and no Sign out, and still Settings', async () => {
     const { list } = await menu()
-    expect(items(list)).toEqual(['Logs', 'Profiles', 'Theme'])
+    expect(items(list)).toEqual(['Logs', 'Settings', 'Theme'])
     expect(list.textContent).not.toMatch(/Signed in|Auth is off/i)
   })
 
@@ -73,10 +73,10 @@ describe('the account menu', () => {
     expect(screen.getByRole('banner', { hidden: true }).textContent).not.toContain(pkg.version)
   })
 
-  it('takes to the logs and to the profiles', async () => {
+  it('takes to the logs and to the settings', async () => {
     const { list } = await menu()
     expect(within(list).getByRole('menuitem', { name: 'Logs' }).getAttribute('href')).toBe('/logs')
-    expect(within(list).getByRole('menuitem', { name: 'Profiles' }).getAttribute('href')).toBe('/profiles')
+    expect(within(list).getByRole('menuitem', { name: 'Settings' }).getAttribute('href')).toBe('/settings')
     cleanup()
   })
 

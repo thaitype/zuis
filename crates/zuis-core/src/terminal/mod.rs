@@ -5,6 +5,7 @@ mod cmdline;
 mod engine;
 mod kind;
 mod profiles;
+mod screen;
 mod state;
 mod text;
 mod typing;
@@ -20,6 +21,7 @@ pub use kind::{
     ProfileRules, RefusedKey, SessionQuery, SessionStore, Where, blocking, try_blocking,
 };
 pub use profiles::{ProfileError, builtin_profiles, resolve_profile};
+pub use screen::{Row, Screen};
 pub use text::{Cleaned, clean_text};
 
 /// The name of a terminal engine, such as `herdr`.

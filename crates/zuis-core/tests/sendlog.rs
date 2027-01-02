@@ -5,7 +5,7 @@ mod support;
 use support::*;
 use zuis_core::terminal::{EngineError, StateHint};
 use zuis_core::{
-    Caller, Command, CommandOutput, ErrorCode, LogState, SendRecord, StartMode, sender_text,
+    Caller, Command, CommandOutput, ErrorCode, LogState, Mode, SendRecord, StartMode, sender_text,
 };
 
 fn ready(w: &World) {
@@ -23,6 +23,7 @@ async fn send_from(
         bot: name(bot),
         text: text.into(),
         from_bot: from_bot.map(name),
+        mode: None,
     };
     w.run_as(caller, command).await
 }
@@ -78,6 +79,7 @@ async fn a_send_writes_one_row_with_who_what_and_how_it_went() {
         text: text.into(),
         state,
         error: None,
+        mode: Mode::Queue,
     };
     assert_eq!(
         log.rows(),

@@ -22,7 +22,7 @@ use zuis_core::{
     RunnerTokens, Timestamp,
 };
 use zuis_docker::RunnerLink;
-use zuis_runner_proto::calls::{PrepareReq, ProvisionReq, SendReq, SendRes};
+use zuis_runner_proto::calls::{InterruptReq, PrepareReq, ProvisionReq, SendReq, SendRes};
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
 use zuis_server::runner::{RunnerHub, RunnerListener, RunnerSends, Timing};
 
@@ -45,6 +45,17 @@ impl RunnerSends for Sends {
         SendRes {
             status: 200,
             body: serde_json::json!({"outcome": "sent"}),
+        }
+    }
+
+    async fn interrupt(&self, from: &BotName, request: InterruptReq) -> SendRes {
+        self.0
+            .lock()
+            .unwrap()
+            .push((from.to_string(), request.to, "interrupt".into()));
+        SendRes {
+            status: 204,
+            body: serde_json::Value::Null,
         }
     }
 }
@@ -123,6 +134,10 @@ async fn rig() -> Rig {
                 runtime: zuis_core::RuntimeName::new("docker"),
                 boxed: None,
                 lifecycle: Lifecycle::Started,
+                while_working: Default::default(),
+                can_steer: None,
+                agent_seen: false,
+                started_at: None,
                 epoch: 1,
                 created_at: Timestamp::from_unix_timestamp(1_800_000_000).unwrap(),
                 last_active_at: None,
@@ -225,6 +240,7 @@ async fn the_runner_makes_the_home_and_the_node_reads_it_through_the_runner() {
                         .display()
                         .to_string(),
                 ),
+                trust: None,
             },
         )
         .await

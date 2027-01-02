@@ -157,7 +157,7 @@ export function AddBotDialog({ onClose }: { onClose: () => void }) {
           </select>
           <span className="text-xs text-muted-fg">{profile?.description}</span>
         </label>
-        <Link to="/profiles" className="text-sm text-accent-ink underline" onClick={onClose}>
+        <Link to="/settings" className="text-sm text-accent-ink underline" onClick={onClose}>
           Add profile…
         </Link>
         <div role="radiogroup" aria-label="Runtime" className="flex flex-col gap-1 text-sm" onKeyDown={moveRuntime}>

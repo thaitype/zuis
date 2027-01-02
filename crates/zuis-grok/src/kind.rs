@@ -1,9 +1,11 @@
+use std::path::Path;
 use std::sync::Arc;
 use zuis_core::terminal::{
     AgentKind, BuiltinProfile, ConfigDirVar, Conversation, Launch, LaunchInput, ProfileRules,
-    SessionQuery, SessionStore,
+    Screen, SessionQuery, SessionStore, StateHint,
 };
-use zuis_core::{CoreError, Key, StatusReason, guide};
+use zuis_core::{CoreError, Key, Observed, guide};
+use zuis_core::{TrustFile, TrustFormat};
 
 use crate::screen;
 use crate::sessions::Sessions;
@@ -43,6 +45,13 @@ impl AgentKind for Grok {
         Some(ConfigDirVar {
             var: "GROK_HOME",
             default: ".grok",
+        })
+    }
+
+    fn trust_file(&self, config_dir: &Path, _: bool, _: &Path) -> Option<TrustFile> {
+        Some(TrustFile {
+            path: config_dir.join("trusted_folders.toml"),
+            format: TrustFormat::Grok,
         })
     }
 
@@ -106,12 +115,39 @@ impl AgentKind for Grok {
         })
     }
 
-    fn reads_screen(&self) -> bool {
+    fn reads_screen(&self, _hint: StateHint) -> bool {
         true
     }
 
-    fn screen_reason(&self, screen: &str) -> Option<StatusReason> {
-        Some(screen::reason(screen))
+    fn screen_reason(&self, screen: &Screen) -> Option<Observed> {
+        Some(screen::read(&screen.text()))
+    }
+
+    fn holds_draft(&self, screen: &Screen) -> bool {
+        screen::holds_draft(&screen.text())
+    }
+
+    // @ref GROK-3.
+    fn interrupt_clears_box(&self) -> bool {
+        true
+    }
+
+    fn has_composer(&self, screen: &Screen) -> bool {
+        screen::has_composer(&screen.text())
+    }
+
+    fn steer_file(&self) -> Option<&'static str> {
+        Some("config.toml")
+    }
+
+    // Without the option Grok holds the text where zuis cannot see it (@ref GROK-3).
+    fn steers(&self, file: &str) -> bool {
+        let Ok(config) = file.parse::<toml::Table>() else {
+            return false;
+        };
+        let ui = config.get("ui").and_then(|ui| ui.as_table());
+        let follow_up = ui.and_then(|ui| ui.get("follow_up_behavior"));
+        follow_up.and_then(|value| value.as_str()) == Some("steer")
     }
 
     fn exit_text(&self) -> Option<&'static str> {

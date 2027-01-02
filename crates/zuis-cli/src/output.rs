@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use zuis_api::{AuditRow, BotInfo, ClientInfo, LogEntry, ProfileInfo};
+use zuis_api::{AuditRow, BotInfo, ClientInfo, LogEntry, ProfileInfo, Queue, QueuedEntry};
 
 /// Newlines and tabs stay; anything else that could drive a terminal goes.
 pub fn clean(text: &str) -> String {
@@ -91,6 +91,7 @@ pub fn bots(bots: &[BotInfo]) -> String {
                 word(&b.name),
                 word(b.status.as_str()),
                 word(reason(b).unwrap_or("-")),
+                word(b.waiting_for.as_deref().unwrap_or("-")),
                 word(&b.profile),
                 word(&b.kind),
                 word(&b.runtime),
@@ -102,7 +103,8 @@ pub fn bots(bots: &[BotInfo]) -> String {
         .collect();
     table(
         &[
-            "NAME", "STATUS", "REASON", "PROFILE", "KIND", "RUNTIME", "SANDBOX", "USER", "HOME",
+            "NAME", "STATUS", "REASON", "WAITS", "PROFILE", "KIND", "RUNTIME", "SANDBOX", "USER",
+            "HOME",
         ],
         &rows,
     )
@@ -152,22 +154,31 @@ pub fn audit(rows: &[AuditRow]) -> String {
     )
 }
 
-/// `ID`, `AT`, `FROM`, `BOT`, `STATE` and `TEXT`, in the order given. The
-/// header is left out of what follows a first page.
-pub fn logs(entries: &[LogEntry], header: bool) -> String {
-    let rows: Vec<Vec<String>> = entries
-        .iter()
-        .map(|e| {
-            vec![
-                e.id.to_string(),
-                word(&e.ts),
-                sender(e),
-                word(&e.bot),
-                word(&e.state),
-                one_line(&e.text),
-            ]
-        })
-        .collect();
+/// `ID`, `AT`, `FROM`, `BOT`, `STATE` and `TEXT`, in the order given: the rows,
+/// then the waiting messages, which have no `ID` yet. The header is left out of
+/// what follows a first page.
+pub fn logs(entries: &[LogEntry], waiting: &[&QueuedEntry], header: bool) -> String {
+    let rows = entries.iter().map(|e| {
+        vec![
+            e.id.to_string(),
+            word(&e.ts),
+            sender(&e.via, e.actor.as_deref(), e.from_bot.as_deref()),
+            word(&e.bot),
+            word(&e.state),
+            one_line(&e.text),
+        ]
+    });
+    let waiting = waiting.iter().map(|m| {
+        vec![
+            "-".to_owned(),
+            word(&m.queued_at),
+            sender(&m.via, m.actor.as_deref(), m.from_bot.as_deref()),
+            word(&m.bot),
+            "queued".to_owned(),
+            one_line(&m.text),
+        ]
+    });
+    let rows: Vec<Vec<String>> = rows.chain(waiting).collect();
     let all = table(&["ID", "AT", "FROM", "BOT", "STATE", "TEXT"], &rows);
     if header {
         all
@@ -178,12 +189,38 @@ pub fn logs(entries: &[LogEntry], header: bool) -> String {
 }
 
 /// `bot:<name>` when the sender gave a bot, else `via/actor`, or `via`.
-fn sender(entry: &LogEntry) -> String {
-    match (&entry.from_bot, &entry.actor) {
+fn sender(via: &str, actor: Option<&str>, from_bot: Option<&str>) -> String {
+    match (from_bot, actor) {
         (Some(bot), _) => format!("bot:{}", word(bot)),
-        (None, Some(actor)) => format!("{}/{}", word(&entry.via), word(actor)),
-        (None, None) => word(&entry.via),
+        (None, Some(actor)) => format!("{}/{}", word(via), word(actor)),
+        (None, None) => word(via),
     }
+}
+
+/// What the bot is, then the messages that wait for it, the next one first.
+pub fn queue(queue: &Queue) -> String {
+    let what = queue.waiting_for.as_ref().map_or_else(
+        || word(queue.reason.as_str()),
+        |w| format!("waiting for {}", word(w)),
+    );
+    let rows: Vec<Vec<String>> = queue
+        .messages
+        .iter()
+        .map(|m| {
+            vec![
+                m.id.to_string(),
+                m.position.map_or_else(|| "-".to_owned(), |p| p.to_string()),
+                sender(&m.via, m.actor.as_deref(), m.from_bot.as_deref()),
+                word(&m.state),
+                one_line(&m.text),
+            ]
+        })
+        .collect();
+    let head = format!("{}: {what}\n", word(&queue.bot));
+    if rows.is_empty() {
+        return format!("{head}nothing waits\n");
+    }
+    head + &table(&["ID", "PLACE", "FROM", "STATE", "TEXT"], &rows)
 }
 
 /// Text on one line: each newline is a `⏎`, a tab is a space, and no control

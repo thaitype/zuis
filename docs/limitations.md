@@ -68,6 +68,8 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **A sandboxed bot can send text to a local bot, which is not sandboxed.** The text is typed into
   an agent that runs as you. The escape of the sender tag stops the text from naming a false
   sender, not the request it makes. Keep local agents asking before they act.
+- **A bot in a container can stop, or join, the turn of any bot,** a local one too: its `zuis` may
+  send with `--steer` or `--now`, and may interrupt. Who may do what is a later topic.
 - **zuis sets no CPU, memory or process limit on a container,** so a bot can load the machine.
 - **The agent can reach the network** the way any program in a default Docker container can. If
   `zuisd` listens on an address the container can reach, such as `0.0.0.0`, it can reach `zuisd`
@@ -150,6 +152,57 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
   may answer another bot in its own pane instead of with `zuis send`.
 - **`zuis` does not stop Grok from updating itself.** Grok's own setting applies.
 - **A narrow terminal** has not been tried with real Grok.
+
+## Waiting messages
+
+- **A message that waited is cancelled when its bot stops,** is removed, or its agent exits, and
+  its sender is not told. `zuis logs` shows it as `cancelled`.
+- **While an agent looks gone, a send is refused** (`bot_not_running` or `bot_missing`). zuis
+  ends the run only after two looks 5 seconds apart, and until then types and cancels nothing. It
+  is safe to send again.
+- **A message that may have arrived is not typed again.** It is `uncertain` in the send log, for
+  example after `zuisd` was ended while it typed.
+- **A second message right after a first one waits** until the bot was seen busy, or 2 seconds,
+  so that it does not land in the turn the first one began.
+- **A stop of a container can outlast the 90 seconds `zuis` waits** when each call to its runner
+  runs out. `zuis` then gives up without knowing whether the bot stopped: look with `zuis ls`.
+- **A steered message can change the turn it joins.** Claude Code may move a long shell command
+  to the background to read it, and go on without its result.
+- **A question that appears in the instant of a steer gets its Enter.** zuis reads the screen right
+  before it types into a turn, and cannot close the moment between the two.
+- **A message that cannot be steered waits as any other,** and the answer says the mode `queue`.
+  Grok takes text while it works only with `follow_up_behavior = "steer"` in its `config.toml`,
+  read at the start of the bot. `/new` and `/clear` are never steered into a Grok turn.
+- **Grok cannot be interrupted while text stands in its input box,** since its `Ctrl+C` would take
+  the text and leave the turn running: send or clear the text first. Text typed in the instant
+  between zuis's look and its key is lost.
+- **A steered line can outlive a Send now, or be lost to it.** It may still run afterwards, be cut
+  off, or never be acted on. It stays `delivered` in `zuis logs`. A plain interrupt can cut off a
+  line that had joined the turn early.
+- **Send now stops only a line that zuis steered.** A line someone typed into the turn in the
+  terminal is not stopped, and the message waits first in line.
+- **Send now can leave the turn stopped and the message still waiting,** for example when the bot
+  is not ready 10 seconds after the key. The message is typed once it is ready.
+- **An interrupt of Claude Code can clear what you typed.** When the input box was empty before the
+  key, what is in it once the turn has ended counts as the prompt the key brought back, and is
+  cleared, also text typed in the terminal in between.
+- **What an interrupt brought back can stay.** zuis looks for 3 seconds after the key. If the turn
+  goes on for longer, nothing is cleared, and what waits is not typed over that text: the queue
+  stands until you clear the box in the terminal.
+- **An interrupt does nothing to a bot whose state cannot be told** (`bot_not_ready`). Look with
+  `zuis peek`, and press the key with `zuis keys`.
+
+## Auto trust
+
+- **The file is replaced, not edited in place,** so another owner, an access control list and hard
+  links of it are not carried over. Its mode stays, and a symbolic link stays a link.
+- **Only one `zuisd` writes one after the other.** Two of them, or an agent that writes the same
+  file, are only guarded by a last read right before the replace. zuis then writes nothing, and
+  the bot asks.
+- **A profile command that sets `HOME`** is not followed: without `CLAUDE_CONFIG_DIR` the entry
+  goes to `~/.claude.json` of the user of `zuisd`.
+- **A Docker image built from an older zuis** ignores the setting, and no line says so: the bot
+  asks. Build the images again after an upgrade.
 
 ## Status and live view
 

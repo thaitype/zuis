@@ -14,19 +14,13 @@ export function isRunning(bot: BotInfo): boolean {
   return status !== 'created' && status !== 'stopped'
 }
 
-/** Why a message cannot be sent now; `null` when it can. */
-export function sendBlocker(bot: BotInfo): string | null {
-  switch (knownStatus(bot.status)) {
-    case 'idle':
-      return null
-    case 'blocked':
-      return 'Blocked: answer the question in the Terminal first.'
-    case 'working':
-      return 'Working: you can send when it is idle.'
-    case 'created':
-    case 'stopped':
-      return 'Start the bot to send messages.'
-    case 'unknown':
-      return 'zuis cannot tell whether the bot is ready.'
-  }
-}
+const WAITS = new Map([
+  ['trust', 'trust'],
+  ['sign_in', 'sign in'],
+  ['permission', 'permission'],
+  ['picker', 'menu open'],
+  ['draft', 'text in box'],
+])
+
+/** What a blocked bot waits for, in the word of its list row. */
+export const waitWord = (waitingFor: string | null | undefined): string => WAITS.get(waitingFor ?? '') ?? 'blocked'

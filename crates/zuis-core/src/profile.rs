@@ -16,6 +16,31 @@ pub enum ProfileSource {
     Stored,
 }
 
+/// What a send to a bot that is busy does when it names no mode (@ref CORE-14).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WhileWorking {
+    /// It waits, and goes when the bot is ready.
+    #[default]
+    Queue,
+    /// It goes into the turn that runs.
+    Steer,
+}
+
+impl WhileWorking {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queue => "queue",
+            Self::Steer => "steer",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Self> {
+        [Self::Queue, Self::Steer]
+            .into_iter()
+            .find(|mode| mode.as_str() == word)
+    }
+}
+
 /// A profile as a user writes it, before it is checked.
 #[derive(Debug, Clone, Default)]
 pub struct ProfileSpec {
@@ -24,6 +49,22 @@ pub struct ProfileSpec {
     pub description: Option<String>,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
+    /// `queue` or `steer`; left out, it is `queue`.
+    pub while_working: Option<String>,
+}
+
+/// What an edit writes over a stored profile. It replaces: an optional field
+/// that is left out is emptied. Only the command is kept when it is left out,
+/// since nothing shows it (@ref SERVER-11).
+#[derive(Debug, Clone, Default)]
+pub struct ProfileEdit {
+    /// The kind cannot change; when named, it must be the profile's.
+    pub kind: Option<String>,
+    pub command: Option<String>,
+    pub description: Option<String>,
+    pub model: Option<String>,
+    pub permission_mode: Option<String>,
+    pub while_working: Option<String>,
 }
 
 /// A checked profile. Made by [`crate::terminal::resolve_profile`].
@@ -31,6 +72,8 @@ pub struct ProfileSpec {
 pub struct Profile {
     pub name: ProfileName,
     pub kind: KindName,
+    /// As it was written, for a copy or an edit that keeps it. Never sent out.
+    pub command: String,
     /// Leading `KEY=VALUE` words of the command.
     pub env: Vec<(String, String)>,
     /// The rest of the command.
@@ -38,6 +81,7 @@ pub struct Profile {
     pub description: Option<String>,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
+    pub while_working: WhileWorking,
     pub source: ProfileSource,
 }
 
@@ -49,6 +93,10 @@ pub struct ProfileInfo {
     pub kind: KindName,
     pub description: Option<String>,
     pub model: Option<String>,
+    /// The mode in effect, the kind's own when the profile names none. An edit
+    /// replaces the profile, so a client has to be able to send it back.
+    pub permission_mode: Option<String>,
+    pub while_working: WhileWorking,
     pub source: ProfileSource,
 }
 
@@ -73,6 +121,8 @@ impl ProfileSet {
                 kind: p.kind.clone(),
                 description: p.description.clone(),
                 model: p.model.clone(),
+                permission_mode: p.permission_mode.clone(),
+                while_working: p.while_working,
                 source: p.source,
             })
             .collect()

@@ -120,12 +120,13 @@ async fn a_send_over_the_socket_reaches_the_node_as_the_bots_own() {
             "POST",
             "/v1/bots/gone/messages",
             "",
-            r#"{"text":"x"}"#,
+            r#"{"text":"x","mode":"now"}"#,
         )
         .await
     });
     let conn = rig.conn.as_mut().unwrap();
     let frame = conn.next().await;
+    assert_eq!(frame.body["mode"], "now", "the mode goes with the text");
     let body = json!({"error": {"code": "bot_not_found", "message": "no", "retry_safe": false}});
     conn.send(&frame.ok::<BotSend>(&SendRes {
         status: 404,
@@ -135,9 +136,9 @@ async fn a_send_over_the_socket_reaches_the_node_as_the_bots_own() {
     assert_eq!(client.await.unwrap(), (404, body));
 }
 
-// @proves send-socket.send-only
+// @proves send-socket.only-these-requests
 #[tokio::test]
-async fn anything_but_a_send_is_refused() {
+async fn anything_but_a_send_and_an_interrupt_is_refused() {
     let rig = rig(true).await;
     let cases = [
         ("GET", "/v1/bots/bot-b/messages"),
@@ -147,10 +148,27 @@ async fn anything_but_a_send_is_refused() {
         ("GET", "/v1/bots"),
         ("POST", "/v1/bots/bot-b/start"),
         ("POST", "/v1/bots/bot-b/stop"),
+        ("POST", "/v1/bots/bot-b/keys"),
+        ("POST", "/v1/bots/bot-b/ready"),
+        ("DELETE", "/v1/bots/bot-b"),
+        ("GET", "/v1/bots/bot-b/queue"),
+        ("DELETE", "/v1/bots/bot-b/queue"),
+        ("PATCH", "/v1/bots/bot-b/queue/1"),
+        ("GET", "/v1/bots/bot-b/interrupt"),
+        ("DELETE", "/v1/bots/bot-b/interrupt"),
+        ("POST", "/v1/bots//interrupt"),
+        ("POST", "/v1/bots/a/b/interrupt"),
+        ("POST", "/v1/bots/bot-b/interrupt/extra"),
+        ("POST", "/v1/bots/bot-binterrupt"),
         ("POST", "/v1/bots/bot-b/messages/extra"),
         ("POST", "/v1/bots//messages"),
         ("POST", "/v1/bots/a/b/messages"),
         ("GET", "/v1/logs"),
+        ("GET", "/v1/profiles"),
+        ("POST", "/v1/profiles"),
+        ("PUT", "/v1/profiles/claude"),
+        ("GET", "/v1/settings"),
+        ("PUT", "/v1/settings"),
         ("POST", "/v1/runner"),
         ("GET", "/"),
     ];
@@ -165,7 +183,14 @@ async fn anything_but_a_send_is_refused() {
 #[tokio::test]
 async fn a_bad_body_is_invalid_request_and_nothing_is_sent() {
     let mut rig = rig(true).await;
-    for body in ["", "not json", "[]", r#"{"nope":1}"#, r#"{"text":5}"#] {
+    for body in [
+        "",
+        "not json",
+        "[]",
+        r#"{"nope":1}"#,
+        r#"{"text":5}"#,
+        r#"{"text":"x","mode":5}"#,
+    ] {
         let (status, answer) = http(&rig.socket, "POST", "/v1/bots/bot-b/messages", "", body).await;
         assert_eq!(status, 400, "{body}");
         assert_eq!(answer["error"]["code"], "invalid_request");
@@ -222,4 +247,35 @@ async fn the_socket_is_for_the_runners_user_only_and_a_stale_file_is_replaced() 
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
     );
+}
+
+// Who asks is the connection's to say, for an interrupt too.
+// @proves send-socket.sender-from-connection
+#[tokio::test]
+async fn an_interrupt_over_the_socket_is_asked_by_the_bot_of_the_connection() {
+    let mut rig = rig(true).await;
+    let socket = rig.socket.clone();
+    let client = tokio::spawn(async move {
+        http(
+            &socket,
+            "POST",
+            "/v1/bots/bot-b/interrupt",
+            "",
+            &json!({"from_bot": "somebody-else"}).to_string(),
+        )
+        .await
+    });
+    let conn = rig.conn.as_mut().unwrap();
+    let frame = conn.next().await;
+    assert_eq!(
+        (frame.kind, frame.bot.as_str()),
+        (Kind::BotInterrupt, "bot-a")
+    );
+    assert_eq!(frame.body, json!({"to": "bot-b"}));
+    conn.send(&frame.ok::<BotInterrupt>(&SendRes {
+        status: 204,
+        body: Value::Null,
+    }))
+    .await;
+    assert_eq!(client.await.unwrap(), (204, Value::Null));
 }

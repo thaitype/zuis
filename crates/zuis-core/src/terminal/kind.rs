@@ -1,6 +1,7 @@
 //! One agent program in a terminal. Everything that is true of one program and
 //! not of the others is behind [`AgentKind`], which has a crate per program.
 
+use crate::runtime::TrustFile;
 use std::path::Path;
 
 use async_trait::async_trait;
@@ -11,8 +12,10 @@ use crate::error::CoreError;
 use crate::files::{BotFiles, FilesError};
 use crate::key::Key;
 use crate::profile::Profile;
-use crate::status::StatusReason;
+use crate::status::Observed;
 use crate::transcript::{SessionSummary, Transcript, Window};
+
+use super::{Screen, StateHint};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConfigDirVar {
@@ -181,6 +184,17 @@ pub trait AgentKind: Send + Sync {
     fn config_dir(&self) -> Option<ConfigDirVar> {
         None
     }
+    /// The file a start records the trust of the home in. `config_dir` is the one this start
+    /// uses, `explicit` whether the agent is given it, `user_home` the home of the user the
+    /// agent runs as.
+    fn trust_file(
+        &self,
+        _config_dir: &Path,
+        _explicit: bool,
+        _user_home: &Path,
+    ) -> Option<TrustFile> {
+        None
+    }
     fn profile_rules(&self) -> ProfileRules {
         ProfileRules::default()
     }
@@ -188,14 +202,35 @@ pub trait AgentKind: Send + Sync {
         None
     }
     fn launch(&self, input: &LaunchInput) -> Result<Launch, CoreError>;
-    /// Whether the engine's hint is not enough, so the screen is read too.
-    fn reads_screen(&self) -> bool {
+    /// Whether the engine's hint is not enough, so a look with this hint reads
+    /// the screen too (@ref CORE-15).
+    fn reads_screen(&self, _hint: StateHint) -> bool {
         false
     }
     /// What the screen says, asked only if [`AgentKind::reads_screen`]. `None`
     /// keeps the engine's hint.
-    fn screen_reason(&self, _screen: &str) -> Option<StatusReason> {
+    fn screen_reason(&self, _screen: &Screen) -> Option<Observed> {
         None
+    }
+    /// Whether the input box holds text, also while the agent works. Nothing is
+    /// typed then, since it would join that text.
+    fn holds_draft(&self, _screen: &Screen) -> bool {
+        false
+    }
+    /// Whether the input box is on the screen, so that what it holds is known.
+    /// Without it nothing is steered.
+    fn has_composer(&self, _screen: &Screen) -> bool {
+        false
+    }
+    /// The file of the config directory that says whether the program takes
+    /// text while it works.
+    fn steer_file(&self) -> Option<&'static str> {
+        None
+    }
+    /// Whether text typed while it works joins the turn (@ref CORE-14). `file`
+    /// is the content of [`AgentKind::steer_file`], empty if there is none.
+    fn steers(&self, _file: &str) -> bool {
+        false
     }
     /// Typed to ask the agent to exit.
     fn exit_text(&self) -> Option<&'static str> {
@@ -204,6 +239,16 @@ pub trait AgentKind: Send + Sync {
     /// The key that ends the turn under way and leaves the program running.
     fn interrupt_key(&self) -> Key {
         Key::Escape
+    }
+    /// Whether the interrupt key, with text in the input box, empties the box
+    /// and leaves the turn running. It then goes only to a box read empty.
+    fn interrupt_clears_box(&self) -> bool {
+        false
+    }
+    /// The key that empties the input box of what the interrupt key brought
+    /// back into it; `None` where nothing comes back.
+    fn clear_key(&self) -> Option<Key> {
+        None
     }
     fn refused_keys(&self) -> &'static [RefusedKey] {
         &[]

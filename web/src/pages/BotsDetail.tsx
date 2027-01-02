@@ -2,7 +2,8 @@ import { ArrowLeft, Info, Keyboard, PanelRight, ScrollText } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import { Link, useNavigate, useParams } from 'react-router'
-import { errorText } from '@/api/errors'
+import { errorText, interruptErrorText } from '@/api/errors'
+import { agentLabel } from '@/lib/labels'
 import { useApi } from '@/api/context'
 import { useAction, useSessions, useStart } from '@/api/hooks'
 import { useBotEvents } from '@/api/useBotEvents'
@@ -11,6 +12,10 @@ import type { BotInfo } from '@/api/types'
 import { Avatar } from '@/components/Avatar'
 import { BotDetailsModal } from '@/components/BotDetailsModal'
 import { Composer } from '@/components/Composer'
+import { BotQueue } from '@/components/queue/BotQueue'
+import { StopBotConfirm, SwitchSessionConfirm } from '@/components/queue/Stops'
+import { waysOf, type Mode } from '@/components/queue/ways'
+import { NotReady } from '@/components/queue/NotReady'
 import { KeyBar } from '@/components/KeyBar'
 import { SessionPickerModal } from '@/components/SessionPickerModal'
 import { SessionId, SessionList } from '@/components/Sessions'
@@ -22,7 +27,7 @@ import { Confirm } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Toast } from '@/components/ui/toast'
-import { isRunning, knownStatus, sendBlocker } from '@/lib/botState'
+import { isRunning, knownStatus } from '@/lib/botState'
 import { fullWidth } from '@/lib/composerPrefs'
 import { keyQueue } from '@/lib/captureKeys'
 import { forgetBot } from '@/lib/forget'
@@ -83,7 +88,7 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
     if (left?.volume) showRemoved({ bot: name, volume: left.volume.name, kept: left.volume.kept })
     navigate('/bots')
   })
-  const send = useAction((api, text: string) => api.send(name, text))
+  const send = useAction((api, message: { text: string; mode?: Mode }) => api.send(name, message.text, message.mode))
   const keys = useAction((api, key: string) => api.keys(name, [key], bot.epoch))
   const interrupt = useAction((api) => api.interrupt(name))
 
@@ -148,7 +153,7 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
           <DropdownMenuContent align="start">
             <DropdownMenuItem onSelect={() => setDialog('details')}>Details</DropdownMenuItem>
             <DropdownMenuItem disabled={!running} onSelect={() => setDialog('stop')}>
-              Stop
+              Stop bot
             </DropdownMenuItem>
             <DropdownMenuItem className="text-status-blocked" onSelect={() => setDialog('remove')}>
               Remove…
@@ -254,12 +259,26 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
                 )}
               </div>
             )}
+            {/* As wide as the composer, and in line with it. */}
+            <div className={cn('flex flex-col gap-2 empty:hidden', !wide && 'mx-auto w-full max-w-[820px]')}>
+              {bot.waiting_for && (
+                <NotReady
+                  waitingFor={bot.waiting_for}
+                  agent={agentLabel(bot.kind)}
+                  home={bot.home}
+                  onOpenTerminal={view === 'terminal' ? undefined : () => choose('terminal')}
+                />
+              )}
+              <BotQueue bot={bot} live={live} onError={setError} />
+            </div>
             <Composer
               name={name}
-              blocker={sendBlocker(bot)}
               sending={send.isPending}
-              onSend={(text) => send.mutateAsync(text, failed)}
-              onInterrupt={status === 'working' ? () => interrupt.mutate(undefined, failed) : undefined}
+              onSend={(text, mode) => send.mutateAsync({ text, mode }, failed)}
+              ways={waysOf(bot)}
+              onInterrupt={status === 'working' ? () => interrupt.mutate(undefined, { onError: (e) => setError(interruptErrorText(e)) }) : undefined}
+              interrupting={interrupt.isPending}
+              queued={!!bot.waiting}
             />
           </>
         ) : (
@@ -324,11 +343,10 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
           onClose={() => setDialog(null)}
         />
       )}
-      <Confirm
+      <StopBotConfirm
         open={dialog === 'stop'}
-        title={`Stop ${name}?`}
-        description={`This will stop ${name}. You can start it again at any time.`}
-        action="Stop"
+        name={name}
+        waiting={bot.waiting ?? 0}
         onConfirm={() => stop.mutate(undefined, failed)}
         onClose={() => setDialog(null)}
       />
@@ -341,11 +359,11 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
         onConfirm={() => remove.mutate(undefined, failed)}
         onClose={() => setDialog(null)}
       />
-      <Confirm
+      <SwitchSessionConfirm
         open={session !== null}
-        title="Switch session?"
-        description={`${name} is stopped and started again with "${session?.name}".`}
-        action="Switch"
+        name={name}
+        session={session?.name ?? ''}
+        waiting={bot.waiting ?? 0}
         onConfirm={() => {
           if (session) void switchTo(session)
         }}

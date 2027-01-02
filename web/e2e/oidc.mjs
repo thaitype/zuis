@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { openBrowser, sleep, until } from './browser.mjs'
 import { AUDIENCE, admin, browserClient, containerName, docker, freePort, hydraReady, loginPages, startHydra } from './hydra.mjs'
+import { onSignal } from './cleanup.mjs'
 import { build, createStack } from './stack.mjs'
 
 const CLIENT = 'zuis-web'
@@ -34,16 +35,19 @@ let stack
 let page
 let secretDir
 
-async function cleanup() {
-  await page?.close().catch(() => {})
-  await stack?.close().catch(() => {})
-  accepting?.close()
+// What is outside the stack and the browser, which clean up after themselves on a signal.
+function removeOwn() {
   if (secretDir) rmSync(secretDir, { recursive: true, force: true })
   // Only the container of this run, by its own name.
   if (started) docker('rm', '-f', name)
 }
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => cleanup().finally(() => process.exit(130)))
+onSignal(removeOwn)
+
+async function cleanup() {
+  await page?.close().catch(() => {})
+  await stack?.close().catch(() => {})
+  accepting?.close()
+  removeOwn()
 }
 
 build()
@@ -109,8 +113,9 @@ try {
 
   begin('Settings: set a password, with no current one and no setup code')
   await page.click('[aria-label^="Account menu"]')
-  await page.click('=Password')
-  await until(() => has('Set a password'), 'the Settings page')
+  await page.click('=Settings')
+  await until(() => has('Set a password…'), 'the Settings page')
+  await page.click('=Set a password…')
   assert.equal(await page.js(`!!document.querySelector('input[autocomplete=current-password]')`), false, 'no current password field')
   const password = 'an sso user password, long enough'
   await focus('input[autocomplete=new-password]', 0)
@@ -120,7 +125,7 @@ try {
   if (shots) await page.shot(`${shots}/oidc-0d-settings-set-password.png`)
   await page.click('button[type=submit]')
   await until(() => has('The password is set'), 'the answer')
-  await until(() => has('Change the password'), 'the change form, now that a password is there')
+  await until(() => has('Change password…'), 'the way to change it, now that a password is there')
   if (shots) await page.shot(`${shots}/oidc-0e-settings-password-set.png`)
 
   begin('sign out, and sign in with that password')
@@ -133,7 +138,7 @@ try {
   await page.type(password)
   await page.click('button[type=submit]')
   // The login comes back to the page that was open: Settings, which now has a password to change.
-  await until(() => has('Change the password'), 'the page that was open, signed in')
+  await until(() => has('Change password…'), 'the page that was open, signed in')
   const second = await page.js(`fetch('/v1/auth/session').then((r) => r.json())`)
   assert.deepEqual([second.via, second.password_set], ['web-password', true])
   const audit = await page.js(`fetch('/v1/auth/log?limit=50').then((r) => r.json())`)
@@ -184,7 +189,8 @@ try {
   if (shots) await page.shot(`${shots}/oidc-4-signed-in.png`)
 
   begin('one write through the UI: add a profile')
-  await page.goto(`${home}/profiles`)
+  await page.goto(`${home}/settings`)
+  await until(() => has('Add profile'), 'the Settings page')
   await page.click('=Add profile')
   await page.click('[role=dialog] input')
   await page.type('sso-profile')

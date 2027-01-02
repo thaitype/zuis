@@ -11,14 +11,14 @@ use serde_json::{Value, json};
 use support::{FakeEngine, agent, stale_idle};
 use zuis_api::{
     Client, ClientError, CreateBot, KeyItem, KeyText, ProfileSource, ResizePane, SendKeys,
-    SendOutcome, StartBot, StatusReason,
+    SendOutcome, StartBot, StatusReason, WhileWorking,
 };
 use zuis_claude::{ClaudeCode, slug};
 use zuis_core::terminal::{
     EngineKind, Host, KindTable, StateHint, TerminalAgent, builtin_profiles,
 };
 use zuis_core::{BotName, Core, ErrorCode};
-use zuis_runner_proto::calls::SendReq;
+use zuis_runner_proto::calls::{InterruptReq, SendReq};
 use zuis_server::auth::{Auth, start_local};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, Ui, router, status_of};
@@ -42,6 +42,17 @@ struct Server {
 
 async fn serve() -> Server {
     serve_ui(None).await
+}
+
+thread_local! {
+    /// Whether the next server of this test has a queue. The other tests send
+    /// one message after another and expect each to be typed at once.
+    static QUEUE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+async fn serve_queued() -> Server {
+    QUEUE.set(true);
+    serve().await
 }
 
 /// `files` are written to a directory that the UI is then served from.
@@ -125,18 +136,26 @@ async fn serve_full(
     let core = Core::new(
         registry.clone(),
         runtimes.clone(),
-        registry,
-        vec![Arc::new(TerminalAgent::new(runtimes, kinds).with_host(
-            Host {
-                user_home: dir.path().to_owned(),
-                env: vec![(
-                    "CLAUDE_CONFIG_DIR".into(),
-                    dir.path().join("config").to_str().expect("utf8").into(),
-                )],
-            },
-        ))],
+        registry.clone(),
+        vec![Arc::new(
+            TerminalAgent::new(runtimes, kinds)
+                .with_settings(registry.clone())
+                .with_host(Host {
+                    user_home: dir.path().to_owned(),
+                    env: vec![(
+                        "CLAUDE_CONFIG_DIR".into(),
+                        dir.path().join("config").to_str().expect("utf8").into(),
+                    )],
+                }),
+        )],
     )
-    .with_send_log(logs.clone());
+    .with_send_log(logs.clone())
+    .with_settings(registry.clone());
+    let core = if QUEUE.get() {
+        core.with_queue(Arc::new(zuis_server::queue::Queue::new(registry.db())))
+    } else {
+        core
+    };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -154,6 +173,8 @@ async fn serve_full(
         app = app.with_ui(Ui::Dir(ui));
     }
     let app = Arc::new(app);
+    // As zuisd does: without it no worker looks at a queue.
+    app.start_queue().await.expect("queue");
     let routes = router(Arc::clone(&app));
     tokio::spawn(async move { axum::serve(listener, routes).await });
     let url = format!("http://{address}");
@@ -370,6 +391,7 @@ async fn a_send_of_a_runner_to_a_name_that_is_not_one_is_refused() {
         let request = SendReq {
             to: to.into(),
             text: "hello".into(),
+            mode: None,
         };
         RunnerSends::send(&*s.app, &from, request)
     };
@@ -715,7 +737,7 @@ async fn t21_profiles_never_show_a_command() {
         body,
         json!({ "items": [
             { "name": "claude", "kind": "claude-code", "description": "Claude Code",
-              "model": null, "source": "builtin" },
+              "model": null, "permission_mode": "manual", "while_working": "queue", "source": "builtin" },
         ]})
     );
 }
@@ -839,6 +861,10 @@ async fn profiles_are_made_and_removed_over_http() {
             r#"{"name":"b","kind":"claude-code","command":"claude","extra":1}"#,
             (StatusCode::BAD_REQUEST, "invalid_request"),
         ),
+        (
+            r#"{"name":"b","kind":"claude-code","command":"claude","while_working":"now"}"#,
+            (StatusCode::BAD_REQUEST, "invalid_request"),
+        ),
     ] {
         let (status, code) = s.post("/v1/profiles", body).await;
         assert_eq!((status, code.as_str()), expected, "{body}");
@@ -853,6 +879,15 @@ async fn profiles_are_made_and_removed_over_http() {
     let list = s.client.profiles().await.expect("list");
     let mine = list.items.iter().find(|p| p.name == "mine").expect("mine");
     assert_eq!(mine.source, ProfileSource::Stored);
+    assert_eq!(mine.while_working, WhileWorking::Queue);
+    let steers =
+        r#"{"name":"two","kind":"claude-code","command":"claude","while_working":"steer"}"#;
+    let (status, _) = s.post("/v1/profiles", steers).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let list = s.client.profiles().await.expect("list");
+    let two = list.items.iter().find(|p| p.name == "two").expect("two");
+    assert_eq!(two.while_working, WhileWorking::Steer);
+    s.client.remove_profile("two").await.expect("removed");
 
     let bot = CreateBot {
         name: "a".into(),
@@ -880,6 +915,265 @@ async fn profiles_are_made_and_removed_over_http() {
     s.client.remove("a", false).await.expect("rm");
     s.client.remove_profile("mine").await.expect("removed");
     assert_eq!(s.client.profiles().await.expect("list").items.len(), 1);
+}
+
+impl Server {
+    /// A `PUT` of JSON: the status and the body.
+    async fn put(&self, path: &str, body: &str) -> (StatusCode, Value) {
+        let json = [("content-type", "application/json")];
+        let (status, body, _) = self.raw(Method::PUT, path, &json, body).await;
+        (status, body)
+    }
+
+    /// The row of a stored profile, as the database has it.
+    async fn stored_profile(&self, name: &str) -> zuis_store::Row {
+        let db = SqliteDb::open(&self.dir.path().join("state/zuis.db")).expect("db");
+        let row = Stmt::new("SELECT * FROM profiles WHERE name = ?").bind(name);
+        db.query(row).await.expect("query").remove(0)
+    }
+}
+
+#[tokio::test]
+async fn a_stored_profile_is_edited_and_keeps_its_command() {
+    let s = serve().await;
+    let full = r#"{"name":"mine","kind":"claude-code","command":"X=1 claude",
+        "description":"Work","model":"sonnet","permission_mode":"plan","while_working":"steer"}"#;
+    assert_eq!(s.post("/v1/profiles", full).await.0, StatusCode::CREATED);
+    for name in ["b", "a"] {
+        let bot = CreateBot {
+            name: name.into(),
+            profile: "mine".into(),
+            home: None,
+            runtime: None,
+        };
+        s.client.create(&bot).await.expect("a bot of it");
+    }
+    s.create("other").await;
+
+    // What is left out is emptied, but the command stays.
+    let (status, body) = s
+        .put(
+            "/v1/profiles/mine",
+            r#"{"name":"mine","kind":"claude-code","model":"opus"}"#,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "profile": { "name": "mine", "kind": "claude-code", "description": null,
+                "model": "opus", "permission_mode": "manual", "while_working": "queue", "source": "stored" },
+            "bots": ["a", "b"],
+        })
+    );
+    let row = s.stored_profile("mine").await;
+    assert_eq!(row.text("command").expect("command"), "X=1 claude");
+    assert_eq!(row.opt_text("description").expect("description"), None);
+    assert_eq!(
+        row.opt_text("permission_mode").expect("mode"),
+        None,
+        "left out"
+    );
+    assert_eq!(row.text("while_working").expect("mode"), "queue");
+
+    let (status, body) = s
+        .put(
+            "/v1/profiles/mine",
+            r#"{"command":"claude --two","while_working":"steer"}"#,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["profile"]["while_working"], "steer");
+    let row = s.stored_profile("mine").await;
+    assert_eq!(row.text("command").expect("command"), "claude --two");
+
+    // Refused, and nothing changes.
+    for (path, body, expected) in [
+        ("/v1/profiles/claude", "{}", (409, "profile_read_only")),
+        ("/v1/profiles/none", "{}", (404, "profile_not_found")),
+        (
+            "/v1/profiles/mine",
+            r#"{"name":"yours"}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            "/v1/profiles/mine",
+            r#"{"kind":"grok"}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            "/v1/profiles/mine",
+            r#"{"command":""}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            "/v1/profiles/mine",
+            r#"{"while_working":"now"}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            "/v1/profiles/mine",
+            r#"{"copy_command_from":"claude"}"#,
+            (400, "invalid_request"),
+        ),
+    ] {
+        let (status, answer) = s.put(path, body).await;
+        let code = answer["error"]["code"].as_str().unwrap_or("");
+        assert_eq!((status.as_u16(), code), expected, "{path} {body}");
+    }
+    let row = s.stored_profile("mine").await;
+    assert_eq!(row.text("command").expect("command"), "claude --two");
+    assert_eq!(row.text("while_working").expect("mode"), "steer");
+}
+
+/// An edit replaces the profile, so what a client reads has to hold all that it
+/// must send back.
+#[tokio::test]
+async fn an_edit_with_what_was_read_keeps_the_permission_mode() {
+    let s = serve().await;
+    let made =
+        r#"{"name":"mine","kind":"claude-code","command":"claude","permission_mode":"plan"}"#;
+    assert_eq!(s.post("/v1/profiles", made).await.0, StatusCode::CREATED);
+    let (_, list, _) = s.raw(Method::GET, "/v1/profiles", &[], "").await;
+    let items = list["items"].as_array().expect("items");
+    let mut read = items
+        .iter()
+        .find(|p| p["name"] == "mine")
+        .expect("mine")
+        .clone();
+    assert_eq!(read["permission_mode"], "plan");
+    read.as_object_mut().expect("object").remove("source");
+    read["model"] = json!("opus");
+    let (status, body) = s.put("/v1/profiles/mine", &read.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["profile"]["permission_mode"], "plan");
+    let row = s.stored_profile("mine").await;
+    let mode = row.opt_text("permission_mode").expect("mode");
+    assert_eq!(mode, Some("plan"));
+}
+
+#[tokio::test]
+async fn a_new_profile_takes_the_command_of_another() {
+    let s = serve().await;
+    let source = r#"{"name":"mine","kind":"claude-code","command":"X=~/w claude"}"#;
+    assert_eq!(s.post("/v1/profiles", source).await.0, StatusCode::CREATED);
+    for (name, from, command) in [
+        ("two", "mine", "X=~/w claude"),
+        ("three", "claude", "claude"),
+    ] {
+        let copy =
+            format!(r#"{{"name":"{name}","kind":"claude-code","copy_command_from":"{from}"}}"#);
+        let (status, code) = s.post("/v1/profiles", &copy).await;
+        assert_eq!(status, StatusCode::CREATED, "{code}");
+        let row = s.stored_profile(name).await;
+        assert_eq!(row.text("command").expect("command"), command, "as written");
+    }
+    for (body, expected) in [
+        (
+            r#"{"name":"b","kind":"claude-code","command":"claude","copy_command_from":"mine"}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            r#"{"name":"b","kind":"claude-code"}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            r#"{"name":"b","kind":"grok","copy_command_from":"mine"}"#,
+            (400, "invalid_request"),
+        ),
+        (
+            r#"{"name":"b","kind":"claude-code","copy_command_from":"none"}"#,
+            (404, "profile_not_found"),
+        ),
+    ] {
+        let (status, code) = s.post("/v1/profiles", body).await;
+        assert_eq!((status.as_u16(), code.as_str()), expected, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn settings_are_read_and_replaced_and_a_change_is_audited() {
+    let s = serve().await;
+    let read = || async { s.raw(Method::GET, "/v1/settings", &[], "").await.1 };
+    assert_eq!(
+        read().await,
+        json!({ "auto_trust": false }),
+        "off by default"
+    );
+    let (status, body) = s.put("/v1/settings", r#"{"auto_trust":true}"#).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "auto_trust": true }));
+    assert_eq!(read().await, json!({ "auto_trust": true }));
+    for body in [
+        "{}",
+        r#"{"auto_trust":false,"autotrust":false}"#,
+        r#"{"auto_trust":"no"}"#,
+    ] {
+        let (status, answer) = s.put("/v1/settings", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(answer["error"]["code"], "invalid_request", "{body}");
+    }
+    assert_eq!(read().await, json!({ "auto_trust": true }), "unchanged");
+    let (_, log, _) = s.raw(Method::GET, "/v1/auth/log", &[], "").await;
+    let rows = log["items"].as_array().expect("rows");
+    assert!(
+        rows.iter()
+            .any(|r| r["action"] == "PUT /v1/settings" && r["outcome"] == "ok"),
+        "{log}"
+    );
+}
+
+/// The trust entries zuis wrote in a `.claude.json`.
+fn trusted(file: &std::path::Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    let json: Value = serde_json::from_str(&text).expect("json");
+    let projects = json["projects"].as_object().expect("projects");
+    projects
+        .iter()
+        .filter(|(_, entry)| entry["hasTrustDialogAccepted"] == true)
+        .map(|(home, _)| home.clone())
+        .collect()
+}
+
+// @ref SERVER-11, Auto trust. Every folder here is the test's own: the
+// server's user home and its `CLAUDE_CONFIG_DIR` are in `s.dir`.
+#[tokio::test]
+async fn a_start_records_the_trust_of_the_home_only_with_auto_trust_on() {
+    let s = serve().await;
+    let file = s.dir.path().join("config/.claude.json");
+    s.create("off").await;
+    s.start("off").await;
+    assert!(!file.exists(), "off by default");
+
+    let on = r#"{"auto_trust":true}"#;
+    assert_eq!(s.put("/v1/settings", on).await.0, StatusCode::OK);
+    s.create("on").await;
+    s.start("on").await;
+    let home = s.client.bot("on").await.expect("bot").home;
+    let home = std::fs::canonicalize(home).expect("home");
+    assert_eq!(trusted(&file), [home.to_str().expect("utf8")]);
+
+    // A profile with a config directory of its own gets it there.
+    let own = r#"{"name":"own","kind":"claude-code","command":"CLAUDE_CONFIG_DIR=~/own claude"}"#;
+    assert_eq!(s.post("/v1/profiles", own).await.0, StatusCode::CREATED);
+    let bot = CreateBot {
+        name: "third".into(),
+        profile: "own".into(),
+        home: None,
+        runtime: None,
+    };
+    s.client.create(&bot).await.expect("create");
+    s.start("third").await;
+    assert_eq!(trusted(&s.dir.path().join("own/.claude.json")).len(), 1);
+    assert_eq!(trusted(&file).len(), 1, "not in the other one");
+
+    // A file that cannot be taken as it is stays, and the bot starts.
+    std::fs::write(&file, "not json").expect("write");
+    s.create("fourth").await;
+    s.start("fourth").await;
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), "not json");
 }
 
 /// The UI is served next to the API and takes none of its paths.
@@ -1205,6 +1499,9 @@ async fn t30_every_route_needs_a_credential_except_the_public_ones() {
         (Method::GET, "/v1/profiles"),
         (Method::POST, "/v1/profiles"),
         (Method::DELETE, "/v1/profiles/p"),
+        (Method::PUT, "/v1/profiles/p"),
+        (Method::GET, "/v1/settings"),
+        (Method::PUT, "/v1/settings"),
         (Method::GET, "/v1/bots"),
         (Method::POST, "/v1/bots"),
         (Method::GET, "/v1/bots/a"),
@@ -1214,6 +1511,10 @@ async fn t30_every_route_needs_a_credential_except_the_public_ones() {
         (Method::POST, "/v1/bots/a/messages"),
         (Method::POST, "/v1/bots/a/keys"),
         (Method::POST, "/v1/bots/a/interrupt"),
+        (Method::GET, "/v1/bots/a/queue"),
+        (Method::DELETE, "/v1/bots/a/queue"),
+        (Method::DELETE, "/v1/bots/a/queue/1"),
+        (Method::POST, "/v1/bots/a/queue/1/move"),
         (Method::POST, "/v1/bots/a/resize"),
         (Method::GET, "/v1/bots/a/events"),
         (Method::GET, "/v1/bots/a/screen"),
@@ -3089,19 +3390,20 @@ async fn a_row_of_a_state_this_zuisd_does_not_know_is_skipped_and_said_once() {
     s.db.batch(vec![
         row("sleeping", "x"),
         row("queued", "q"),
+        row("cancelled", "c"),
         row("sleeping", "y"),
     ])
     .await
     .expect("rows");
     s.say("a", "two", None).await;
     let page = s.logs("").await;
-    assert_eq!(texts(&page), ["one", "q", "two"]);
+    assert_eq!(texts(&page), ["one", "c", "two"]);
     // The skipped rows are passed: the cursor is at the end.
-    assert_eq!(page["next"], "5");
+    assert_eq!(page["next"], "6");
     s.logs("").await;
     s.logs("sender=program").await;
     let said = s.said.lock().expect("said").clone();
-    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said.len(), 2, "once for each state: {said:?}");
     assert!(said[0].contains("sleeping"), "{said:?}");
     // A reader at the end of a page of unknown rows only still moves on.
     let page = s.logs("after=1&limit=1").await;
@@ -3222,4 +3524,382 @@ async fn sends_from_many_bots_at_once_are_readable_in_the_order_of_their_ids() {
             (0..10).map(|i| format!("{bot}{i}")).collect::<Vec<_>>()
         );
     }
+}
+
+impl Server {
+    /// `a` is started and busy, so what is sent to it waits.
+    async fn busy(&self) {
+        self.ready("a").await;
+        self.engine.set(vec![agent(StateHint::Working)]);
+    }
+
+    /// A page of the log in which each waiting message says what it waits for.
+    async fn seen(&self) -> Value {
+        let seen = async {
+            loop {
+                let page = self.logs("").await;
+                let queued = page["queued"].as_array().expect("queued");
+                if queued.iter().all(|m| !m["reason"].is_null()) {
+                    break page;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let seen = tokio::time::timeout(Duration::from_secs(10), seen);
+        seen.await.expect("no look")
+    }
+
+    async fn queue(&self) -> Value {
+        let (status, body) = self.get("/v1/bots/a/queue").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+
+    /// The text and place of each message, in order.
+    async fn places(&self) -> Vec<(String, i64)> {
+        self.queue().await["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .map(|m| {
+                let text = m["text"].as_str().expect("text").to_owned();
+                (text, m["position"].as_i64().expect("place"))
+            })
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn the_queue_is_listed_moved_and_deleted() {
+    let s = serve_queued().await;
+    s.busy().await;
+    let mut ids = Vec::new();
+    for (text, from) in [("one", None), ("two", Some("b")), ("three", None)] {
+        let (status, body) = s.say("a", text, from).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["outcome"], "queued");
+        ids.push(body["queue_id"].as_i64().expect("queue id"));
+    }
+    let queue = s.queue().await;
+    assert_eq!(queue["bot"], "a");
+    assert_eq!(queue["reason"], "working");
+    assert_eq!(queue["messages"][1]["from_bot"], "b");
+    assert_eq!(queue["messages"][1]["mode"], "queue");
+    assert_eq!(queue["messages"][1]["state"], "waiting");
+    let bot = s.client.bot("a").await.expect("bot");
+    assert_eq!(bot.waiting, 3);
+    let listed = s.client.bots(None, None, None).await.expect("list");
+    assert_eq!(listed.items[0].waiting, 3);
+
+    // Waiting messages are in the log, without a row. What they wait for is
+    // there from the worker's first look on.
+    let page = s.seen().await;
+    assert_eq!(page["entries"], json!([]));
+    let queued = page["queued"].as_array().expect("queued");
+    assert_eq!(queued.len(), 3);
+    assert_eq!(queued[2]["queue_id"], ids[2]);
+    assert_eq!(queued[2]["position"], 3);
+    assert_eq!(queued[2]["reason"], "working");
+    for (query, count) in [
+        ("state=queued", 3),
+        ("state=delivered", 0),
+        ("bot=a", 3),
+        ("bot=b", 0),
+        ("from_bot=b", 1),
+        ("sender=bot", 1),
+        ("q=TW", 1),
+        ("limit=2", 2),
+        ("since=2000-01-01T00:00:00Z", 3),
+        ("until=2000-01-01T00:00:00Z", 0),
+    ] {
+        let page = s.logs(query).await;
+        let queued = page["queued"].as_array().expect("queued");
+        assert_eq!(queued.len(), count, "{query}");
+    }
+
+    let moved = s.client.move_queued("a", ids[2], Some(ids[0]));
+    let moved = moved.await.expect("move");
+    assert_eq!(moved.messages[0].text, "three");
+    s.client.move_queued("a", ids[2], None).await.expect("move");
+    let places = [("one", 1), ("two", 2), ("three", 3)];
+    let places = places.map(|(t, p)| (t.to_owned(), p));
+    assert_eq!(s.places().await, places);
+
+    s.client.delete_queued("a", Some(ids[1])).await.expect("rm");
+    assert_eq!(s.places().await.len(), 2);
+    let gone = s.client.delete_queued("a", Some(ids[1])).await;
+    assert_eq!(api_error(gone), (409, "queue_item_gone".into()));
+    let gone = s.client.move_queued("a", ids[0], Some(ids[1])).await;
+    assert_eq!(api_error(gone), (409, "queue_item_gone".into()));
+    let none = s.client.queue("ghost").await;
+    assert_eq!(api_error(none), (404, "bot_not_found".into()));
+
+    s.client.delete_queued("a", None).await.expect("all");
+    assert_eq!(s.places().await, []);
+    let page = s.logs("").await;
+    assert_eq!(page["queued"], json!([]));
+    let rows = page["entries"].as_array().expect("rows");
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        assert_eq!(row["state"], "cancelled");
+        assert_eq!(row["error"], "deleted");
+        assert_eq!(row["mode"], "queue");
+        assert!(ids.contains(&row["queue_id"].as_i64().expect("queue id")));
+        assert!(row["queued_at"].is_string());
+    }
+    assert!(s.engine.script().submitted.is_empty());
+}
+
+#[tokio::test]
+async fn a_message_typed_at_once_says_its_mode_in_the_log() {
+    let s = serve_queued().await;
+    s.ready("a").await;
+    let (_, body) = s.say("a", "hello", None).await;
+    assert_eq!(body["outcome"], "delivered", "{body}");
+    let row = s.logs("").await["entries"][0].clone();
+    assert_eq!(row["mode"], "queue");
+    assert_eq!(row["queue_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn events_tell_of_a_changed_queue() {
+    let s = serve_queued().await;
+    s.busy().await;
+    let mut socket = listen(&s, "a", Some(&s.url)).await.expect("socket");
+    assert_eq!(heard(&mut socket).await, None);
+    let told = Some(r#"{"channel":"queue"}"#);
+    let (_, body) = s.say("a", "one", None).await;
+    assert_eq!(heard(&mut socket).await.as_deref(), told);
+    assert_eq!(heard(&mut socket).await, None, "told once");
+    let id = body["queue_id"].as_i64();
+    s.client.delete_queued("a", id).await.expect("rm");
+    assert_eq!(heard(&mut socket).await.as_deref(), told);
+}
+
+#[tokio::test]
+async fn a_send_of_a_runner_takes_the_mode_and_says_queued() {
+    let s = serve_queued().await;
+    for name in ["alice", "bob"] {
+        s.create(name).await;
+        s.start(name).await;
+    }
+    s.engine.set(vec![agent(StateHint::Working)]);
+    let from = BotName::new("alice").expect("name");
+    let send = |mode: Option<&str>| {
+        let request = SendReq {
+            to: "bob".into(),
+            text: "hello".into(),
+            mode: mode.map(str::to_owned),
+        };
+        RunnerSends::send(&*s.app, &from, request)
+    };
+    let answer = send(Some("soon")).await;
+    assert_eq!(answer.status, 400, "{}", answer.body);
+    // Every mode, and without one the receiver's default (@ref SERVER-11).
+    for mode in [None, Some("queue"), Some("steer")] {
+        let answer = send(mode).await;
+        assert_eq!(answer.status, 200, "{mode:?}: {}", answer.body);
+        assert_eq!(answer.body["outcome"], "queued", "{mode:?}");
+    }
+    // Taken as asked, not read as the default.
+    let answer = send(Some("now")).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.body["mode"], "now", "{}", answer.body);
+}
+
+// The row names the bot of the connection.
+// @proves send-socket.sender-from-connection
+#[tokio::test]
+async fn an_interrupt_of_a_runner_is_asked_by_its_bot_and_audited() {
+    let s = serve_queued().await;
+    for name in ["alice", "bob"] {
+        s.create(name).await;
+        s.start(name).await;
+    }
+    s.engine.set(vec![agent(StateHint::Idle)]);
+    let from = BotName::new("alice").expect("name");
+    let interrupt = |to: &str| {
+        let request = InterruptReq { to: to.into() };
+        RunnerSends::interrupt(&*s.app, &from, request)
+    };
+    let answer = interrupt("bob").await;
+    assert_eq!(answer.status, 204, "{}", answer.body);
+    let answer = interrupt("nobody").await;
+    assert_eq!(answer.status, 404, "{}", answer.body);
+    assert_eq!(answer.body["error"]["code"], "bot_not_found");
+    let answer = interrupt("a/b").await;
+    assert_eq!(answer.status, 400, "{}", answer.body);
+
+    let (_, log, _) = s.raw(Method::GET, "/v1/auth/log", &[], "").await;
+    let rows: Vec<_> = log["items"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter(|row| row["via"] == "runner")
+        .map(|row| {
+            let of = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
+            (of("actor"), of("action"), of("target"), of("outcome"))
+        })
+        .collect();
+    let row = |target: &str, outcome: &str| {
+        (
+            "alice".to_owned(),
+            "POST /v1/bots/{name}/interrupt (from alice)".to_owned(),
+            target.to_owned(),
+            outcome.to_owned(),
+        )
+    };
+    // The newest first.
+    assert_eq!(
+        rows,
+        [
+            row("a/b", "failed:400"),
+            row("nobody", "failed:404"),
+            row("bob", "ok")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_log_answers_when_no_agent_does() {
+    let s = serve_queued().await;
+    for name in ["a", "b"] {
+        s.ready(name).await;
+    }
+    s.engine.set(vec![agent(StateHint::Working)]);
+    for name in ["a", "b"] {
+        let (_, body) = s.say(name, "later", None).await;
+        assert_eq!(body["outcome"], "queued", "{body}");
+    }
+    // Each worker has had its look.
+    let seen = s.seen().await;
+    assert_eq!(seen["queued"].as_array().expect("queued").len(), 2);
+
+    s.engine.script().find_delay = Duration::from_secs(3600);
+    let read = tokio::time::timeout(Duration::from_secs(2), s.logs(""));
+    let page = read.await.expect("the log waits for an agent");
+    let queued = page["queued"].as_array().expect("queued");
+    assert_eq!(queued.len(), 2);
+    for message in queued {
+        assert_eq!(message["reason"], "working");
+        assert_eq!(message["position"], 1);
+    }
+}
+
+#[tokio::test]
+async fn a_message_that_has_its_row_in_the_page_is_not_listed_as_waiting() {
+    let s = serve_queued().await;
+    s.busy().await;
+    let mut ids = Vec::new();
+    for text in ["one", "two"] {
+        let (_, body) = s.say("a", text, None).await;
+        ids.push(body["queue_id"].as_i64().expect("queue id"));
+    }
+    // As when it left the queue between the two reads.
+    let row = Stmt::new("INSERT INTO logs (ts, via, bot, text, state, queue_id) VALUES ('2026-12-25T10:00:00.000000000Z', 'none', 'a', 'one', 'delivered', ?)")
+        .bind(ids[0]);
+    s.db.batch(vec![row]).await.expect("row");
+    let page = s.logs("").await;
+    let queued = page["queued"].as_array().expect("queued");
+    assert_eq!(queued.len(), 1, "{page}");
+    assert_eq!(queued[0]["queue_id"], ids[1]);
+    assert_eq!(queued[0]["position"], 2);
+}
+
+#[tokio::test]
+async fn a_steer_over_http_says_its_mode_and_the_audit_row_names_it() {
+    let s = serve_queued().await;
+    s.busy().await;
+    let bot = s.client.bot("a").await.expect("bot");
+    assert_eq!(bot.while_working.as_deref(), Some("queue"));
+    assert_eq!(bot.can_steer, Some(true));
+    let listed = s.client.bots(None, None, None).await.expect("list");
+    assert_eq!(listed.items[0].can_steer, Some(true));
+
+    let json = [("content-type", "application/json")];
+    let send = async |mode: &str| {
+        let body = json!({"text": "hello", "mode": mode}).to_string();
+        let path = "/v1/bots/a/messages";
+        let (status, body, _) = s.raw(Method::POST, path, &json, &body).await;
+        (status, body)
+    };
+    // No composer on the screen: it waits, and was not a steer.
+    let (_, body) = send("steer").await;
+    assert_eq!(
+        (&body["outcome"], &body["mode"]),
+        (&json!("queued"), &json!("queue"))
+    );
+    s.engine.script().screen =
+        Some(include_str!("../../zuis-claude/tests/screens/working.ansi").into());
+    let (_, body) = send("steer").await;
+    assert_eq!(
+        (&body["outcome"], &body["mode"]),
+        (&json!("delivered"), &json!("steer"))
+    );
+    assert_eq!(s.logs("").await["entries"][0]["mode"], "steer");
+    let (status, body) = send("later").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    s.engine.script().screen = None;
+    s.engine.set(vec![agent(StateHint::Idle)]);
+    let (_, body) = send("now").await;
+    assert_eq!(body["mode"], "now", "{body}");
+
+    let audit = s.client.audit_log(Some(3)).await.expect("audit");
+    let actions: Vec<&str> = audit.items.iter().map(|e| e.action.as_str()).collect();
+    let send = "POST /v1/bots/{name}/messages";
+    assert_eq!(
+        actions,
+        [
+            format!("{send} (now)"),
+            send.to_owned(),
+            format!("{send} (steer)")
+        ]
+    );
+}
+
+// @ref SERVER-11
+#[tokio::test]
+async fn an_interrupt_may_name_the_bot_that_asks_and_the_audit_row_says_it() {
+    let s = serve_queued().await;
+    s.busy().await;
+    let path = "/v1/bots/a/interrupt";
+    // Without a body, as before.
+    let json = [("content-type", "application/json")];
+    let (status, body, _) = s.raw(Method::POST, path, &json, "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    s.client
+        .interrupt("a", Some("zed"))
+        .await
+        .expect("interrupt");
+    let bad = s.client.interrupt("a", Some("BAD")).await;
+    bad.expect_err("not a name");
+
+    let audit = s.client.audit_log(Some(3)).await.expect("audit");
+    let actions: Vec<&str> = audit.items.iter().map(|e| e.action.as_str()).collect();
+    let interrupt = "POST /v1/bots/{name}/interrupt";
+    assert_eq!(
+        actions,
+        [
+            interrupt.to_owned(),
+            format!("{interrupt} (from zed)"),
+            interrupt.to_owned()
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_bot_gives_the_time_its_last_start_began() {
+    let s = serve().await;
+    s.create("alice").await;
+    let started_at = async || {
+        let (status, bot, _) = s.raw(Method::GET, "/v1/bots/alice", &[], "").await;
+        assert_eq!(status, StatusCode::OK, "{bot}");
+        bot["started_at"].clone()
+    };
+    assert_eq!(started_at().await, Value::Null);
+    s.start("alice").await;
+    let first = started_at().await;
+    assert!(first.is_string(), "{first}");
+    // Asked again, the same.
+    assert_eq!(started_at().await, first);
 }

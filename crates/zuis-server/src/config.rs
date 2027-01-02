@@ -40,6 +40,7 @@ struct Entry {
     description: Option<String>,
     model: Option<String>,
     permission_mode: Option<String>,
+    while_working: Option<String>,
 }
 
 fn read(path: &Path) -> Result<Config, ConfigError> {
@@ -92,6 +93,7 @@ pub fn load_profiles(
             description: entry.description,
             model: entry.model,
             permission_mode: entry.permission_mode,
+            while_working: entry.while_working,
         };
         let mut profile =
             resolve_profile(&name, spec, kinds, user_home).map_err(|e| fail(e.to_string()))?;

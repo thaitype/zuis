@@ -156,6 +156,7 @@ async fn a_send_of_the_bot_goes_to_the_node_and_its_answer_comes_back() {
     let request = SendReq {
         to: "bot-b".into(),
         text: "hi".into(),
+        mode: None,
     };
     assert_eq!(
         outbox
@@ -204,6 +205,7 @@ async fn a_send_of_the_bot_goes_to_the_node_and_its_answer_comes_back() {
                     SendReq {
                         to: "b".into(),
                         text: "x".into(),
+                        mode: None,
                     },
                     Duration::from_secs(30),
                 )

@@ -19,10 +19,14 @@ export function makeBot(name: string, status: BotStatus, reason: StatusReason, e
     sandboxed: false,
     volume: null,
     missing: null,
+    waiting_for: null,
+    while_working: 'queue',
+    can_steer: true,
     run_as: { uid: 1000, same_user: true, user_namespace: 'none' },
     agent: { engine: 'herdr', label: `zuis-${name}` },
     epoch: status === 'created' ? 0 : 1,
     created_at: ago(86_400),
+    started_at: status === 'created' ? null : ago(3_600),
     last_active_at: status === 'created' ? null : ago(600),
     machine: 'this-machine',
     agent_session: status === 'created' ? null : `session-${name}-2`,
@@ -66,9 +70,9 @@ export const bots = (): BotInfo[] => [
 ]
 
 export const profiles = (): ProfileInfo[] => [
-  { name: 'claude', kind: 'claude-code', source: 'builtin', description: 'Waits at permission prompts.' },
-  { name: 'grok', kind: 'grok', source: 'builtin', description: 'Waits at permission prompts.' },
-  { name: 'claude-work', kind: 'claude-code', source: 'stored', description: 'Work account.', model: 'sonnet' },
+  { name: 'claude', kind: 'claude-code', permission_mode: 'manual', while_working: 'queue', source: 'builtin', description: 'Waits at permission prompts.' },
+  { name: 'grok', kind: 'grok', permission_mode: null, while_working: 'queue', source: 'builtin', description: 'Waits at permission prompts.' },
+  { name: 'claude-work', kind: 'claude-code', permission_mode: 'manual', while_working: 'queue', source: 'stored', description: 'Work account.', model: 'sonnet' },
 ]
 
 export const teams = (): TeamsDoc => ({

@@ -222,7 +222,7 @@ export function TranscriptView({
         {working && (
           <div role="status" aria-label="The bot is working" className="flex w-fit gap-1 rounded-2xl bg-raised px-3 py-2">
             {['-0.3s', '-0.15s', '0s'].map((delay) => (
-              <span key={delay} style={{ animationDelay: delay }} className="h-1.5 w-1.5 animate-bounce rounded-full bg-raised-fg" />
+              <span key={delay} style={{ animationDelay: delay }} className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-fg" />
             ))}
           </div>
         )}

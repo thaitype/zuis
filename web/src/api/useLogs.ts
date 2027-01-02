@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { addNewer, addOlder, filtersToParams, type LogEntry, type LogFilters } from '@/lib/logs'
+import { addNewer, addOlder, filtersToParams, type LogEntry, type LogFilters, type QueuedEntry } from '@/lib/logs'
 import { ApiError } from './client'
 import { useApi } from './context'
 import type { LogsQuery } from './types'
 
 export const LOGS_POLL_MS = 10_000
+const POLL_LIMIT = 1000
 /** How long a row that came in stays lit. */
 export const FRESH_MS = 2_400
 
@@ -14,6 +15,11 @@ export interface LogsState {
   rows: LogEntry[]
   /** Rows that came in while the reader was down the list, newest first. */
   pending: LogEntry[]
+  /**
+   * The waiting messages as the last read of the newest rows had them, and the
+   * most it could have held: zuisd gives no total.
+   */
+  queued: { entries: QueuedEntry[]; limit: number }
   /** Whether older rows are left on the server. */
   more: boolean
   older: 'idle' | 'loading' | 'error'
@@ -25,7 +31,7 @@ export interface LogsState {
   fresh: ReadonlySet<number>
 }
 
-const FIRST: LogsState = { phase: 'loading', rows: [], pending: [], more: false, older: 'idle', pollFailed: false, reset: false, fresh: new Set() }
+const FIRST: LogsState = { phase: 'loading', rows: [], pending: [], queued: { entries: [], limit: 0 }, more: false, older: 'idle', pollFailed: false, reset: false, fresh: new Set() }
 
 /**
  * The send log as the page reads it (@ref SERVER-6): the newest rows first, then a
@@ -59,7 +65,7 @@ export function useLogs(filters: LogFilters, limit: number) {
         if (run !== at.current.run) return
         at.current.epoch = page.epoch
         at.current.next = page.next
-        setState({ ...FIRST, phase: 'ready', rows: addOlder([], page.entries), more: page.has_more, reset })
+        setState({ ...FIRST, phase: 'ready', rows: addOlder([], page.entries), queued: { entries: page.queued ?? [], limit }, more: page.has_more, reset })
       } catch {
         if (run === at.current.run) setState({ ...FIRST, phase: 'error', reset })
       }
@@ -92,12 +98,13 @@ export function useLogs(filters: LogFilters, limit: number) {
     const run = now.run
     try {
       for (;;) {
-        const page = await api.logs({ ...base.current, after: now.next, epoch: now.epoch, limit: 1000 })
+        const page = await api.logs({ ...base.current, after: now.next, epoch: now.epoch, limit: POLL_LIMIT })
         if (run !== now.run) return
         // The rows are kept with the cursor that passes them: a later page that
         // fails must not take back what the cursor has left behind.
         now.next = page.next
-        setState((s) => ({ ...s, pollFailed: false, pending: addNewer(s.pending, page.entries) }))
+        // The waiting ones are replaced whole; a poll that fails leaves them.
+        setState((s) => ({ ...s, pollFailed: false, pending: addNewer(s.pending, page.entries), queued: { entries: page.queued ?? [], limit: POLL_LIMIT } }))
         if (!page.has_more) break
       }
     } catch (error) {

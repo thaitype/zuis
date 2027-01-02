@@ -112,7 +112,7 @@ pub fn identity(env: Env) -> Result<Identity, Problem> {
 
 /// `$ZUIS_HOME/node/state/client`, by default under `~/.zuis`. A relative
 /// `ZUIS_HOME` is exit 2.
-fn client_file(env: Env) -> Result<Option<PathBuf>, Problem> {
+pub(crate) fn client_file(env: Env) -> Result<Option<PathBuf>, Problem> {
     let home = match (variable(env, "ZUIS_HOME"), variable(env, "HOME")) {
         (Some(home), _) if home.starts_with('/') => PathBuf::from(home),
         (Some(home), _) => {

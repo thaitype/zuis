@@ -85,7 +85,8 @@ async fn a_new_database_gets_every_file_once_and_opens_again() {
             (2, "auth".to_owned()),
             (3, "logs".to_owned()),
             (4, "runtime".to_owned()),
-            (5, "runner_tokens".to_owned())
+            (5, "runner_tokens".to_owned()),
+            (6, "queue".to_owned())
         ]
     );
     assert_eq!(
@@ -117,6 +118,8 @@ async fn a_new_database_gets_every_file_once_and_opens_again() {
         "logs",
         "bots",
         "runner_tokens",
+        "send_queue",
+        "settings",
     ] {
         assert_eq!(count(&db, table).await, 0, "{table}");
     }
@@ -145,7 +148,7 @@ async fn a_0_4_database_upgrades_and_keeps_its_rows() {
             .unwrap(),
         5
     );
-    assert_eq!(count(&db, "schema_migrations").await, 5);
+    assert_eq!(count(&db, "schema_migrations").await, 6);
     // A bot of 0.4 runs where every bot ran: here.
     assert_eq!(bot.text("runtime").unwrap(), "local");
     assert!(bot.opt_text("box").unwrap().is_none());
@@ -297,6 +300,163 @@ async fn the_state_of_a_row_is_not_checked_by_the_table() {
         text: "hi".into(),
         state: "from-the-future".into(),
         error: None,
+        mode: None,
     };
     zuis_store::logs::insert(&db, &row).await.expect("no CHECK");
+}
+
+/// What 0.7 made: the first five files, with rows in the tables it had.
+async fn make_07(path: &Path) {
+    let db = SqliteDb::open(path).expect("open");
+    let files = [
+        ("init", INIT),
+        ("auth", include_str!("../schema/0002_auth.sql")),
+        ("logs", include_str!("../schema/0003_logs.sql")),
+        ("runtime", include_str!("../schema/0004_runtime.sql")),
+        (
+            "runner_tokens",
+            include_str!("../schema/0005_runner_tokens.sql"),
+        ),
+    ];
+    let files: Vec<_> = (1..)
+        .zip(files)
+        .map(|(version, (name, sql))| Migration { version, name, sql })
+        .collect();
+    assert_eq!(apply(&db, &files).await.expect("0.7"), vec![1, 2, 3, 4, 5]);
+    let bot = |name: &str, lifecycle: &str| {
+        Stmt::new(
+            "INSERT INTO bots (name, profile, home, provider, kind, engine, label, \
+             expect_process, lifecycle, epoch, created_at) \
+             VALUES (?, 'mine', '/h', 'terminal', 'claude-code', 'herdr', ?, 'claude', ?, 1, \
+             '2026-01-01T00:00:00Z')",
+        )
+        .bind(name)
+        .bind(name)
+        .bind(lifecycle)
+    };
+    db.batch(vec![
+        bot("ann", "started"),
+        bot("bea", "stopped"),
+        bot("cat", "created"),
+        Stmt::new(
+            "INSERT INTO profiles (name, kind, command) VALUES ('mine', 'claude-code', 'claude')",
+        ),
+        Stmt::new("INSERT INTO teams (id, name, position) VALUES ('t1', 'Core', 0)"),
+        Stmt::new("INSERT INTO team_members (bot, team, position) VALUES ('ann', 't1', 0)"),
+        Stmt::new(
+            "INSERT INTO logs (ts, via, actor, from_bot, bot, text, state, error) VALUES \
+             ('2026-01-01T00:00:00.000000000Z', 'none', NULL, NULL, 'ann', 'one', 'delivered', NULL), \
+             ('2026-01-01T00:00:01.000000000Z', 'client-local', 'ci', 'bea', 'ann', 'two', \
+              'failed', 'bot_working')",
+        ),
+    ])
+    .await
+    .expect("rows");
+}
+
+#[tokio::test]
+async fn a_0_7_database_upgrades_with_its_log_as_it_was() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("zuis.db");
+    make_07(&path).await;
+    let old_columns =
+        "SELECT id, ts, via, actor, from_bot, bot, text, state, error FROM logs ORDER BY id";
+    let before = SqliteDb::open(&path).expect("open");
+    let logs = rows(&before, old_columns).await;
+    assert_eq!(logs.len(), 2);
+    drop(before);
+    let db = open(&path).await.expect("upgrade");
+    assert_eq!(rows(&db, old_columns).await, logs);
+    let new = "SELECT count(*) AS n FROM logs \
+               WHERE mode IS NULL AND queue_id IS NULL AND queued_at IS NULL";
+    assert_eq!(rows(&db, new).await[0].int("n").unwrap(), 2);
+    let bots = rows(&db, "SELECT * FROM bots ORDER BY name").await;
+    let got: Vec<_> = bots
+        .iter()
+        .map(|b| {
+            (
+                b.text("name").unwrap(),
+                b.text("while_working").unwrap(),
+                b.opt_int("can_steer").unwrap(),
+                b.int("agent_seen").unwrap(),
+                b.opt_text("started_at").unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("ann", "queue", None, 1, None),
+            ("bea", "queue", None, 0, None),
+            ("cat", "queue", None, 0, None)
+        ]
+    );
+    let profile = &rows(&db, "SELECT * FROM profiles").await[0];
+    assert_eq!(profile.text("while_working").unwrap(), "queue");
+    assert_eq!(count(&db, "team_members").await, 1);
+    assert_eq!(count(&db, "send_queue").await, 0);
+    assert_eq!(count(&db, "settings").await, 0);
+}
+
+/// What the database holds of the audit log: the table, its indexes and its
+/// triggers, without what the upgrade is to change. A renamed table is stored
+/// with its name in quotes.
+async fn audit_schema(db: &SqliteDb) -> Vec<(String, String, String, String)> {
+    let of = "SELECT type, name, tbl_name, sql FROM sqlite_master \
+              WHERE tbl_name LIKE 'audit_log%' ORDER BY type, name";
+    let text = |row: &zuis_store::Row, column| {
+        let value = row.opt_text(column).expect("text");
+        value.unwrap_or_default().to_owned()
+    };
+    rows(db, of)
+        .await
+        .iter()
+        .map(|row| {
+            let sql = text(row, "sql").replace(", 'runner'", "").replace('"', "");
+            let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+            (
+                text(row, "type"),
+                text(row, "name"),
+                text(row, "tbl_name"),
+                sql,
+            )
+        })
+        .collect()
+}
+
+// The audit log is made again for its new CHECK: nothing of it is lost, and no
+// id is given twice.
+#[tokio::test]
+async fn a_0_7_audit_log_upgrades_with_its_rows_and_goes_on_numbering() {
+    let add = |via: &str| {
+        Stmt::new(
+            "INSERT INTO audit_log (at, via, actor, action, target, size, outcome) \
+             VALUES (7, ?, 'ci', 'POST /x', 'ann', 3, 'ok')",
+        )
+        .bind(via)
+    };
+    let all = "SELECT id, at, via, actor, action, target, size, outcome FROM audit_log ORDER BY id";
+    // Rows left, and none left: the highest id given was 3 in both.
+    for left in ["id < 3", "0"] {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("zuis.db");
+        make_07(&path).await;
+        let old = SqliteDb::open(&path).expect("open");
+        let delete = Stmt::new(format!("DELETE FROM audit_log WHERE NOT ({left})"));
+        old.batch(vec![add("none"), add("setup"), add("none"), delete])
+            .await
+            .expect("rows");
+        let before = rows(&old, all).await;
+        let was = audit_schema(&old).await;
+        drop(old);
+        let db = open(&path).await.expect("upgrade");
+        assert_eq!(rows(&db, all).await, before, "{left}");
+        // Only the CHECK differs, and nothing of the table that was made for
+        // the copy is left.
+        assert_eq!(audit_schema(&db).await, was, "{left}");
+        db.batch(vec![add("runner")]).await.expect("runner");
+        let newest = "SELECT max(id) AS n FROM audit_log";
+        assert_eq!(rows(&db, newest).await[0].int("n").unwrap(), 4, "{left}");
+        db.batch(vec![add("elsewhere")]).await.expect_err("unknown");
+    }
 }

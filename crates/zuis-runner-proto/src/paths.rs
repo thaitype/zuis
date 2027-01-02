@@ -19,7 +19,7 @@ pub const NODE_MOUNT: &str = "/run/zuis/node";
 /// home (@ref DOCKER-2).
 pub const RUNTIME_DIR: &str = "/run/zuis";
 
-/// The send-only socket of the runner inside a runtime, given to the bot's
+/// The socket of the runner inside a runtime, for a send and an interrupt, given to the bot's
 /// `zuis` in `ZUIS_URL` as `unix:/run/zuis/runner.sock`.
 pub const RUNNER_SOCKET: &str = "/run/zuis/runner.sock";
 

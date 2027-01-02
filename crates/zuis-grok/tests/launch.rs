@@ -8,11 +8,13 @@ fn profile(words: &[&str]) -> Profile {
     Profile {
         name: ProfileName::new("grok").unwrap(),
         kind: KindName("grok".into()),
+        command: String::new(),
         env: Vec::new(),
         argv: words.iter().map(|w| (*w).to_owned()).collect(),
         description: None,
         model: None,
         permission_mode: None,
+        while_working: Default::default(),
         source: ProfileSource::Config,
     }
 }
@@ -97,4 +99,16 @@ fn t6_a_quote_in_the_rules_of_the_profile_is_kept() {
     let argv = argv(&["grok", "--rules", "It's the \"code\": $HOME `x`"]);
     let (values, _) = rules(&argv);
     assert!(values[0].starts_with("It's the \"code\": $HOME `x` "));
+}
+
+#[test]
+fn trust_is_recorded_in_the_config_directory() {
+    use std::path::Path;
+    for explicit in [false, true] {
+        let file = Grok::new()
+            .trust_file(Path::new("/dir"), explicit, Path::new("/u"))
+            .expect("a file");
+        assert_eq!(file.path, Path::new("/dir/trusted_folders.toml"));
+        assert_eq!(file.format, zuis_core::TrustFormat::Grok);
+    }
 }

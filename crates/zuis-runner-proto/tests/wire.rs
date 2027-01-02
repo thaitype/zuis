@@ -258,9 +258,10 @@ fn every_kind_has_a_request_and_a_good_answer_that_round_trip() {
     let prepare = PrepareReq {
         config_dir: Some("/c".into()),
         seed_claude_onboarding: Some("/c/.claude.json".into()),
+        trust: None,
     };
     round::<BotPrepare>(&prepare);
-    answered::<BotPrepare>(&prepare, &Empty {});
+    answered::<BotPrepare>(&prepare, &PrepareRes::default());
     round::<BotStatus>(&Empty {});
     answered::<BotStatus>(
         &Empty {},
@@ -272,6 +273,7 @@ fn every_kind_has_a_request_and_a_good_answer_that_round_trip() {
     let send = SendReq {
         to: "bot-b".into(),
         text: "hello".into(),
+        mode: None,
     };
     round::<BotSend>(&send);
     answered::<BotSend>(
@@ -313,6 +315,7 @@ fn the_calls_cover_every_kind_exactly_once() {
         BotPrepare::KIND,
         BotStatus::KIND,
         BotSend::KIND,
+        BotInterrupt::KIND,
     ];
     assert_eq!(used.len(), Kind::ALL.len());
     for kind in Kind::ALL {

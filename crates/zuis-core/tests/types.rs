@@ -33,7 +33,7 @@ fn t6_control_characters_are_removed() {
 #[test]
 fn t17_unknown_values_decode_as_unknown() {
     let status: StatusReason = serde_json::from_str("\"sleeping\"").expect("status");
-    let outcome: SendOutcome = serde_json::from_str("\"queued\"").expect("outcome");
+    let outcome: SendOutcome = serde_json::from_str("\"held\"").expect("outcome");
     assert_eq!(status, StatusReason::Unknown);
     assert_eq!(outcome, SendOutcome::Unknown);
     let wire = serde_json::to_string(&StatusReason::NotRunning).expect("encode");

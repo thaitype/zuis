@@ -29,6 +29,8 @@ pub enum ErrorCode {
     Unsupported,
     TranscriptUnreadable,
     BotBusy,
+    /// The message is being typed, or has left the queue.
+    QueueItemGone,
     EngineFailed,
     EngineUnavailable,
     NoSession,
@@ -103,6 +105,7 @@ impl ErrorCode {
             Self::Unsupported => "unsupported",
             Self::TranscriptUnreadable => "transcript_unreadable",
             Self::BotBusy => "bot_busy",
+            Self::QueueItemGone => "queue_item_gone",
             Self::EngineFailed => "engine_failed",
             Self::EngineUnavailable => "engine_unavailable",
             Self::NoSession => "no_session",
@@ -144,6 +147,7 @@ impl ErrorCode {
                 | Self::BotNotRunning
                 | Self::BotBlocked
                 | Self::BotBusy
+                | Self::QueueItemGone
                 | Self::EngineFailed
                 | Self::EngineUnavailable
                 | Self::RuntimeUnavailable

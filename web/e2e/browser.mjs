@@ -1,8 +1,9 @@
 // Headless Chromium over the DevTools protocol, with real clicks and typing.
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { onSignal, ownChild } from './cleanup.mjs'
 
 export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms))
 
@@ -36,7 +37,18 @@ function findChromium() {
 }
 
 export async function openBrowser(profile) {
-  const proc = spawn(findChromium(), ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'])
+  // Chromium leaves an empty folder in its TMPDIR at every run. Inside the
+  // profile folder it goes when that does.
+  mkdirSync(profile, { recursive: true })
+  const proc = spawn(findChromium(), ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], {
+    env: { ...process.env, TMPDIR: profile },
+  })
+  // Before its profile folder goes, which is often inside a test's own folder.
+  const forget = onSignal(() => proc.kill('SIGKILL'))
+  proc.on('exit', forget)
+  // A killed run leaves the browser running: the next one stops it.
+  const folder = path.dirname(profile)
+  if (existsSync(path.join(folder, 'owner'))) ownChild(folder, proc.pid)
   let seen = ''
   const endpoint = await new Promise((ok, fail) => {
     proc.stderr.on('data', (d) => {
@@ -46,8 +58,17 @@ export async function openBrowser(profile) {
     })
     proc.on('exit', () => fail(new Error(`Chromium left: ${seen.slice(-500)}`)))
   })
-  const targets = await (await fetch(`http://127.0.0.1:${new URL(endpoint).port}/json`)).json()
-  const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl)
+  // The address is printed before the first tab is sure to be listed.
+  const list = `http://127.0.0.1:${new URL(endpoint).port}/json`
+  const tab = await until(
+    async () => (await (await fetch(list)).json()).find((t) => t.type === 'page')?.webSocketDebuggerUrl,
+    'Chromium to have a tab',
+    10_000,
+  ).catch((error) => {
+    proc.kill()
+    throw error
+  })
+  const ws = new WebSocket(tab)
   await new Promise((ok) => (ws.onopen = ok))
 
   let id = 0

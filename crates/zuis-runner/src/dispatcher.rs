@@ -14,6 +14,7 @@ use zuis_core::terminal::{
     BotLabel, KindTable, SessionRef, SessionSpec, SessionStore, TerminalEngine, Where,
 };
 use zuis_core::{BotFiles, Input};
+use zuis_core::{TrustFile, TrustFormat};
 use zuis_runner_proto::body::{WireFound, WireScreen, WireSession, WireTranscript, WireWhere};
 use zuis_runner_proto::calls::*;
 use zuis_runner_proto::{Call, Code, ErrorBody, Frame, Kind, encode_data};
@@ -130,10 +131,12 @@ impl Dispatcher {
             Kind::BotPrepare => answer::<BotPrepare, _>(frame, |r| self.prepare(r)).await,
             Kind::BotStatus => answer::<BotStatus, _>(frame, |_| self.status()).await,
             // What the runner itself sends, or what is not asked in 0.7.
-            Kind::BotHello | Kind::BotSend | Kind::TermChanged => frame.fail(&bad(format!(
-                "the runner does not take {} as a request",
-                frame.kind
-            ))),
+            Kind::BotHello | Kind::BotSend | Kind::BotInterrupt | Kind::TermChanged => {
+                frame.fail(&bad(format!(
+                    "the runner does not take {} as a request",
+                    frame.kind
+                )))
+            }
         }
     }
 
@@ -382,13 +385,19 @@ impl Dispatcher {
         tokio::task::spawn_blocking(move || zuis_botfiles::make_home(&at, &bot, &file))
             .await
             .map_err(|e| ErrorBody::new(Code::Internal, e.to_string()))?
-            .map_err(|e| {
-                let code = match e.code {
-                    zuis_core::ErrorCode::HomeNotEmpty => Code::FilesDenied,
-                    zuis_core::ErrorCode::InvalidRequest => Code::BadRequest,
-                    _ => Code::FilesIo,
-                };
-                ErrorBody::new(code, e.message)
+            .map_err(|e| match e.code {
+                // The node sends this only until a first start worked, into a volume that
+                // was new: what is there is left from a start that broke off.
+                zuis_core::ErrorCode::HomeNotEmpty => ErrorBody::new(
+                    Code::FilesDenied,
+                    format!(
+                        "{} exists and is not empty. An earlier first start of this bot may \
+                         have broken off: remove the bot and create it again.",
+                        home.display()
+                    ),
+                ),
+                zuis_core::ErrorCode::InvalidRequest => ErrorBody::new(Code::BadRequest, e.message),
+                _ => ErrorBody::new(Code::FilesIo, e.message),
             })?;
         Ok(ProvisionRes {
             home: home.to_string_lossy().into_owned(),
@@ -397,7 +406,7 @@ impl Dispatcher {
 
     /// Before the agent starts: lets the files reach its config directory, and
     /// seeds what asks to be seeded.
-    async fn prepare(&self, r: PrepareReq) -> Result<Empty, ErrorBody> {
+    async fn prepare(&self, r: PrepareReq) -> Result<PrepareRes, ErrorBody> {
         let config = r.config_dir.map(PathBuf::from);
         let roots = std::iter::once(self.setup.home.clone()).chain(config.clone());
         *self.files.lock().unwrap_or_else(PoisonError::into_inner) =
@@ -409,7 +418,27 @@ impl Dispatcher {
                 .map_err(|e| ErrorBody::new(Code::Internal, e.to_string()))?
                 .map_err(|e| ErrorBody::new(Code::FilesIo, e))?;
         }
-        Ok(Empty {})
+        let mut trust_problem = None;
+        if let Some(asked) = r.trust {
+            let file = asked.file.clone();
+            let trust = TrustFile {
+                path: PathBuf::from(asked.file),
+                format: match asked.format {
+                    TrustFileFormat::Claude => TrustFormat::Claude,
+                    TrustFileFormat::Grok => TrustFormat::Grok,
+                },
+            };
+            let home = self.setup.home.clone();
+            let written =
+                tokio::task::spawn_blocking(move || zuis_botfiles::record_trust(&trust, &home));
+            // The agent asks instead; the start goes on.
+            if let Err(why) = written.await.unwrap_or_else(|e| Err(e.to_string())) {
+                let line = format!("trust not recorded in {file}: {why}");
+                eprintln!("zuis-runner: {line}");
+                trust_problem = Some(line);
+            }
+        }
+        Ok(PrepareRes { trust_problem })
     }
 
     async fn status(&self) -> Result<StatusRes, ErrorBody> {

@@ -8,6 +8,7 @@ const TEXT: Record<string, string> = {
   bot_not_ready: 'The bot is not ready for a message.',
   bot_not_running: 'The bot is not running.',
   bot_busy: 'The bot is busy. Try again.',
+  queue_item_gone: 'That message is being typed, or has left the queue.',
   profile_exists: 'A profile with this name exists.',
   profile_read_only: 'This profile cannot be changed here.',
   profile_in_use: 'A bot still uses this profile.',
@@ -26,4 +27,12 @@ const TEXT: Record<string, string> = {
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) return TEXT[error.code] ?? error.message
   return 'zuisd cannot be reached.'
+}
+
+/**
+ * For a stop of the turn: zuisd's own words, which say why no key was pressed
+ * and what to do, where the words of the code alone would say less.
+ */
+export function interruptErrorText(error: unknown): string {
+  return error instanceof ApiError ? error.message : errorText(error)
 }
