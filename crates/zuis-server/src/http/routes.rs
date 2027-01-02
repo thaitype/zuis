@@ -229,6 +229,7 @@ fn bot_info(view: BotView, detail: Option<String>) -> Result<BotInfo, Failure> {
         epoch: binding.epoch,
         created_at: time(binding.created_at)?,
         last_active_at: view.last_active_at.map(time).transpose()?,
+        started_at: binding.started_at.map(time).transpose()?,
         machine: machine(),
         agent_session,
         cancelled: (view.cancelled > 0).then_some(view.cancelled),

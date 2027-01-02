@@ -37,6 +37,8 @@ struct MemoryQueue {
     take_fails: AtomicBool,
     /// While set, the next `finish` fails.
     finish_fails: AtomicBool,
+    /// When messages were last cancelled.
+    cancelled_at: Mutex<Option<zuis_core::Timestamp>>,
 }
 
 impl MemoryQueue {
@@ -197,6 +199,9 @@ impl SendQueue for MemoryQueue {
             .filter(|r| r.bot == *bot && !r.message.sending)
             .map(|r| r.message.id)
             .collect();
+        if !ids.is_empty() {
+            *self.cancelled_at.lock().expect("when") = Some(zuis_core::Timestamp::now_utc());
+        }
         for id in &ids {
             self.remove(*id, how);
         }
@@ -1651,4 +1656,33 @@ async fn a_typed_send_now_is_delivered_though_the_question_after_it_fails() {
     assert_eq!(sent.expect("delivered").outcome, SendOutcome::Delivered);
     sleep(secs(10)).await;
     assert_eq!(q.typed().iter().filter(|t| *t == "/new").count(), 1);
+}
+
+// What is cancelled after `started_at` is of this run, and the leftovers of the
+// run before are not.
+#[tokio::test(start_paused = true)]
+async fn the_time_of_a_start_is_after_what_it_cancels_of_the_run_before() {
+    let q = setup("claude").await;
+    let before = q.w.record("a").started_at.expect("set by the first start");
+    q.w.engine.set(vec![working()]);
+    q.send("a", "left").await.expect("queued");
+    let start = Command::StartBot {
+        bot: name("a"),
+        mode: StartMode::Fresh,
+        message: None,
+        from_bot: None,
+    };
+    // Nothing is found at the looks before the agent is started.
+    q.w.engine.play([vec![], vec![], vec![idle()]]);
+    run(&q.core, start).await.expect("start");
+    assert_eq!(q.queue.left(), ["left: bot_stopped"]);
+    let cancelled = q.queue.cancelled_at.lock().expect("when").expect("one");
+    let started = q.w.record("a").started_at.expect("started");
+    assert!(
+        started >= cancelled && started > before,
+        "{started:?} {cancelled:?}"
+    );
+    // A stop leaves it.
+    q.stop().await.expect("stop");
+    assert_eq!(q.w.record("a").started_at, Some(started));
 }

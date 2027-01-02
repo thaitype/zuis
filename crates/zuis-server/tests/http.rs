@@ -3886,3 +3886,20 @@ async fn an_interrupt_may_name_the_bot_that_asks_and_the_audit_row_says_it() {
         ]
     );
 }
+
+#[tokio::test]
+async fn a_bot_gives_the_time_its_last_start_began() {
+    let s = serve().await;
+    s.create("alice").await;
+    let started_at = async || {
+        let (status, bot, _) = s.raw(Method::GET, "/v1/bots/alice", &[], "").await;
+        assert_eq!(status, StatusCode::OK, "{bot}");
+        bot["started_at"].clone()
+    };
+    assert_eq!(started_at().await, Value::Null);
+    s.start("alice").await;
+    let first = started_at().await;
+    assert!(first.is_string(), "{first}");
+    // Asked again, the same.
+    assert_eq!(started_at().await, first);
+}

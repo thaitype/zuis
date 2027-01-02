@@ -400,6 +400,7 @@ impl Core {
             while_working: profile.while_working,
             can_steer: None,
             agent_seen: false,
+            started_at: None,
             epoch: 0,
             created_at: crate::Timestamp::now_utc(),
             last_active_at: None,
@@ -484,7 +485,7 @@ impl Core {
         let gate = self.gate(&bot);
         let _guard = self.lock_for(&bot, DELIVERY_WAIT).await?;
         // Before the start empties what the last run reported.
-        let binding = self.refresh(self.record(&bot)?).await?;
+        let mut binding = self.refresh(self.record(&bot)?).await?;
         let provider = self.provider(&binding)?;
         if binding.lifecycle == Lifecycle::Started {
             match provider.observe(&binding).await.reason {
@@ -511,6 +512,7 @@ impl Core {
         let (cancelled, _starts) = {
             let _intake = gate.intake.lock().await;
             let cancelled = self.cancel_waiting(&bot, CancelReason::BotStopped).await?;
+            binding.started_at = Some(crate::Timestamp::now_utc());
             (cancelled, gate.raise(Flag::Starting))
         };
         // From here a message is in the send log, whatever becomes of it.

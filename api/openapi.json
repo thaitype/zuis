@@ -2117,6 +2117,7 @@
           "waiting_for",
           "epoch",
           "created_at",
+          "started_at",
           "last_active_at",
           "machine"
         ],
@@ -2234,6 +2235,13 @@
                 "description": "Only in the answer to a start with a message that went out."
               }
             ]
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339: when the last start began, after the messages that the run\nbefore left waiting were cancelled. `null` if there was none."
           },
           "status": {
             "$ref": "#/components/schemas/BotStatus"

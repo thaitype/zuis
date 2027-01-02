@@ -137,6 +137,7 @@ async fn rig() -> Rig {
                 while_working: Default::default(),
                 can_steer: None,
                 agent_seen: false,
+                started_at: None,
                 epoch: 1,
                 created_at: Timestamp::from_unix_timestamp(1_800_000_000).unwrap(),
                 last_active_at: None,

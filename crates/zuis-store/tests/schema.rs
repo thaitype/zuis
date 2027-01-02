@@ -379,15 +379,16 @@ async fn a_0_7_database_upgrades_with_its_log_as_it_was() {
                 b.text("while_working").unwrap(),
                 b.opt_int("can_steer").unwrap(),
                 b.int("agent_seen").unwrap(),
+                b.opt_text("started_at").unwrap(),
             )
         })
         .collect();
     assert_eq!(
         got,
         [
-            ("ann", "queue", None, 1),
-            ("bea", "queue", None, 0),
-            ("cat", "queue", None, 0)
+            ("ann", "queue", None, 1, None),
+            ("bea", "queue", None, 0, None),
+            ("cat", "queue", None, 0, None)
         ]
     );
     let profile = &rows(&db, "SELECT * FROM profiles").await[0];

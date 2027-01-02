@@ -42,8 +42,8 @@ pub enum RegistryError {
 const SAVE: &str = "\
 INSERT INTO bots (name, profile, home, provider, kind, engine, label, expect_process,
   agent_session, config_dir, config_dir_explicit, lifecycle, epoch, created_at, last_active_at,
-  runtime, box, while_working, agent_seen, can_steer)
-VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  runtime, box, while_working, agent_seen, can_steer, started_at)
+VALUES (?, ?, ?, 'terminal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (name) DO UPDATE SET
   profile = excluded.profile, home = excluded.home, provider = excluded.provider,
   kind = excluded.kind,
@@ -53,7 +53,7 @@ ON CONFLICT (name) DO UPDATE SET
   lifecycle = excluded.lifecycle, epoch = excluded.epoch, created_at = excluded.created_at,
   last_active_at = excluded.last_active_at, runtime = excluded.runtime, box = excluded.box,
   while_working = excluded.while_working, agent_seen = excluded.agent_seen,
-  can_steer = excluded.can_steer";
+  can_steer = excluded.can_steer, started_at = excluded.started_at";
 
 fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
     let AgentBinding::Terminal(t) = &binding.agent else {
@@ -77,6 +77,11 @@ fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
         .map(|at| at.format(&Rfc3339))
         .transpose()
         .map_err(|e| e.to_string())?;
+    let started_at = binding
+        .started_at
+        .map(|at| at.format(&Rfc3339))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     Ok(Stmt::new(SAVE)
         .bind(binding.bot.to_string())
         .bind(binding.profile.to_string())
@@ -96,7 +101,8 @@ fn save_stmt(binding: &Binding) -> Result<Stmt, String> {
         .bind(binding.boxed.clone())
         .bind(binding.while_working.as_str())
         .bind(i64::from(binding.agent_seen))
-        .bind(binding.can_steer.map(i64::from)))
+        .bind(binding.can_steer.map(i64::from))
+        .bind(started_at))
 }
 
 fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
@@ -148,6 +154,10 @@ fn from_row(row: &Row, engines: &[EngineKind]) -> Result<Binding, String> {
         epoch: u32::try_from(epoch).map_err(|e| e.to_string())?,
         created_at: Timestamp::parse(text("created_at")?, &Rfc3339).map_err(|e| e.to_string())?,
         last_active_at: optional("last_active_at")?
+            .map(|at| Timestamp::parse(&at, &Rfc3339))
+            .transpose()
+            .map_err(|e| e.to_string())?,
+        started_at: optional("started_at")?
             .map(|at| Timestamp::parse(&at, &Rfc3339))
             .transpose()
             .map_err(|e| e.to_string())?,

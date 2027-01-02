@@ -758,6 +758,11 @@ export interface components {
             /** @description Whether the runtime keeps the agent from the rest of the machine. */
             sandboxed: boolean;
             sent?: null | components["schemas"]["SendResult"];
+            /**
+             * @description RFC 3339: when the last start began, after the messages that the run
+             *     before left waiting were cancelled. `null` if there was none.
+             */
+            started_at: string | null;
             status: components["schemas"]["BotStatus"];
             /**
              * @description What the runtime keeps after a remove (the name of a docker volume), or

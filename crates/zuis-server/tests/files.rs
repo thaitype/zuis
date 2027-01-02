@@ -49,6 +49,7 @@ fn binding(bot: &str) -> Binding {
         while_working: Default::default(),
         can_steer: None,
         agent_seen: false,
+        started_at: None,
         epoch: 3,
         created_at: Timestamp::from_unix_timestamp(1_800_000_000).expect("time"),
         last_active_at: Timestamp::from_unix_timestamp(1_800_000_100).ok(),
@@ -145,7 +146,7 @@ async fn t9_state_holds_no_pane_id() {
         found[0].text("n").expect("names"),
         "name,profile,home,provider,kind,engine,label,expect_process,agent_session,\
          config_dir,config_dir_explicit,lifecycle,epoch,created_at,last_active_at,runtime,box,\
-         while_working,can_steer,agent_seen"
+         while_working,can_steer,agent_seen,started_at"
     );
 }
 
@@ -165,6 +166,7 @@ async fn t12_every_field_comes_back_after_a_reopen() {
     bare.can_steer = Some(false);
     let mut full = binding("a");
     full.can_steer = Some(true);
+    full.started_at = Timestamp::from_unix_timestamp(1_800_000_050).ok();
     {
         let store = open(tmp.path()).await;
         assert!(BotRegistry::list(&store).is_empty());

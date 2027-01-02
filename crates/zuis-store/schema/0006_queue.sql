@@ -27,6 +27,8 @@ ALTER TABLE logs ADD COLUMN queued_at TEXT;
 ALTER TABLE bots ADD COLUMN while_working TEXT NOT NULL DEFAULT 'queue' CHECK (while_working IN ('queue', 'steer'));
 ALTER TABLE bots ADD COLUMN can_steer INTEGER CHECK (can_steer IN (0, 1));
 ALTER TABLE bots ADD COLUMN agent_seen INTEGER NOT NULL DEFAULT 0 CHECK (agent_seen IN (0, 1));
+-- When the last start began; null for a bot not started since 0.7.
+ALTER TABLE bots ADD COLUMN started_at TEXT;
 -- A bot that was running before the upgrade has had its agent.
 UPDATE bots SET agent_seen = 1 WHERE lifecycle = 'started';
 -- A bot in a container may interrupt: its row in the audit log says `runner`

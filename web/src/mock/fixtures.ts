@@ -26,6 +26,7 @@ export function makeBot(name: string, status: BotStatus, reason: StatusReason, e
     agent: { engine: 'herdr', label: `zuis-${name}` },
     epoch: status === 'created' ? 0 : 1,
     created_at: ago(86_400),
+    started_at: status === 'created' ? null : ago(3_600),
     last_active_at: status === 'created' ? null : ago(600),
     machine: 'this-machine',
     agent_session: status === 'created' ? null : `session-${name}-2`,

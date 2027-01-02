@@ -49,6 +49,9 @@ pub struct Binding {
     pub can_steer: Option<bool>,
     /// Whether the agent was seen running in this run.
     pub agent_seen: bool,
+    /// When the last start began, after what the run before left waiting was
+    /// cancelled: what is cancelled after it is of this run.
+    pub started_at: Option<crate::Timestamp>,
     /// Goes up by one on every successful start.
     pub epoch: u32,
     pub created_at: crate::Timestamp,

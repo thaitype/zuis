@@ -452,6 +452,11 @@ pub struct BotInfo {
     pub epoch: u32,
     /// RFC 3339.
     pub created_at: String,
+    /// RFC 3339: when the last start began, after the messages that the run
+    /// before left waiting were cancelled. `null` if there was none.
+    #[serde(default)]
+    #[schema(required)]
+    pub started_at: Option<String>,
     /// RFC 3339: the newest of the last start, message or keys through zuisd and
     /// the agent's last write to its conversation. `null` if there was none.
     #[schema(required)]
