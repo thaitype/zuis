@@ -144,6 +144,75 @@ describe('the queue on a bot’s page', () => {
   })
 })
 
+const write = (text: string) => fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: text } })
+const button = (name: string) => screen.queryByRole('button', { name })
+
+describe('sending to a bot that is not ready', () => {
+  it('queues, and the message is listed at once', async () => {
+    for (const status of ['working', 'blocked'] as const) {
+      const s = open(status)
+      s.start()
+      await screen.findByRole('textbox', { name: 'Message' })
+      write('and then the docs')
+      fireEvent.click(await screen.findByRole('button', { name: 'Send' }))
+      await waitFor(() => expect(texts()).toEqual(['and then the docs']))
+      expect(posted(s.mock)).toEqual(['POST /v1/bots/helper/messages'])
+      expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' }).value).toBe('')
+      cleanup()
+    }
+  })
+
+  it('offers the stop of the turn only while it works', async () => {
+    const s = open()
+    s.start()
+    await screen.findByRole('button', { name: 'Stop this turn' })
+    cleanup()
+    open('blocked').start()
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(button('Stop this turn')).toBeNull()
+  })
+
+  it('says a refused stop of the turn', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket)
+    const s = open('working', {}, true)
+    s.start()
+    await screen.findByRole('button', { name: 'Stop this turn' })
+    // Blocked since the page last heard of it.
+    Object.assign(s.bot, { status: 'blocked', reason: 'blocked' })
+    fireEvent.click(button('Stop this turn')!)
+    expect(await screen.findByText('The bot is blocked. Answer it in the Terminal.')).toBeTruthy()
+  })
+
+  it('says after a stop what follows, only when something waits', async () => {
+    await waiting(['one'])
+    await waitFor(() => expect(button('Stop this turn')!.title).toBe('Stops this turn. The next waiting message is sent after it.'))
+    cleanup()
+    open().start()
+    expect((await screen.findByRole('button', { name: 'Stop this turn' })).title).toBe('Stop this turn')
+  })
+
+  it('asks before Stop bot with the number that waits, and stops', async () => {
+    const { mock } = await waiting(['one', 'two'])
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Bot menu' }), { button: 0, ctrlKey: false, pointerType: 'mouse' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Stop bot' }))
+    const asked = screen.getByRole('alertdialog')
+    expect(asked.textContent).toContain('2 waiting messages are cancelled. Their text stays in Logs.')
+    fireEvent.click(within(asked).getByRole('button', { name: 'Stop bot' }))
+    await waitFor(() => expect(queue()).toBeNull())
+    expect(posted(mock)).toEqual(['POST /v1/bots/helper/stop'])
+  })
+
+  it('says the number before a switch of session too', async () => {
+    const { mock } = await waiting(['one'])
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions' }))
+    fireEvent.click(await screen.findByText('Check the sample module'))
+    const asked = screen.getByRole('alertdialog')
+    expect(asked.textContent).toContain('1 waiting message is cancelled. Its text stays in Logs.')
+    fireEvent.click(within(asked).getByRole('button', { name: 'Switch' }))
+    await waitFor(() => expect(posted(mock)).toEqual(['POST /v1/bots/helper/stop', 'POST /v1/bots/helper/start']))
+  })
+})
+
 describe('what a bot waits for, on its page', () => {
   it('is the same in the banner and the queue, also with no news of the queue', async () => {
     vi.stubGlobal('WebSocket', FakeSocket)

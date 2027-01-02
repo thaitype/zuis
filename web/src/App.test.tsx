@@ -39,7 +39,8 @@ describe('the app on the mock', () => {
   it('renders values it does not know', async () => {
     open('/bots/odd', createMock({ delay: 0, bots: [makeBot('odd', 'paused', 'on_hold')] }))
     expect((await screen.findAllByText('paused')).length).toBeGreaterThan(0)
-    expect(screen.getByText('zuis cannot tell whether the bot is ready.')).toBeTruthy()
+    // A message for it waits in the queue, so the box is open.
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeTruthy()
   })
 
   it('switches a blocked bot to the Terminal and back once it is answered', async () => {

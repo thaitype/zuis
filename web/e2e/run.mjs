@@ -73,7 +73,7 @@ const confirm = () => page.click('[role=alertdialog] button:last-of-type')
 async function stop() {
   const exits = () => stack.read('exits').split('\n').length
   const before = exits()
-  await menu('Stop')
+  await menu('Stop bot')
   await confirm()
   // zuisd waits 20 s for the agent before it closes the pane itself.
   await isStatus('stopped', 40_000)
@@ -174,7 +174,7 @@ try {
   assert.equal(await page.js(`document.querySelector('[aria-label=View] [aria-pressed=true]').textContent`), 'terminal')
   await page.click('textarea[aria-label=Message]')
   await page.type('hi')
-  assert.equal(await sendDisabled(), true, 'no send to a blocked bot')
+  assert.equal(await sendDisabled(), false, 'a blocked bot can be written to')
   if (shots) await page.shot(`${shots}/trust.png`)
   await trust()
   await page.js(`document.querySelector('textarea[aria-label=Message]').select(); document.execCommand('delete')`)
@@ -191,7 +191,8 @@ try {
   await begin('the composer grows with its text to 40% of the page, and is two lines again after a send')
   await page.size(1280, 800)
   const box = 'document.querySelector("textarea[aria-label=Message]")'
-  const height = () => page.js(`${box}.clientHeight`)
+  // Not there for a moment after a new load.
+  const height = () => page.js(`${box}?.clientHeight ?? 0`)
   const isHeight = (fits, what) => until(async () => fits(await height()), `the composer ${what}`)
   const twoLines = await height()
   const long = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n')
@@ -210,12 +211,8 @@ try {
   assert.ok(await page.js(`${box}.scrollHeight > ${box}.clientHeight`), 'and to scroll beyond that')
   await page.goto(await page.js('location.href'))
   await isHeight((h) => h === 320, 'to grow for a kept draft')
-  await page.click('[aria-label="Expand prompt"]')
-  await isHeight((h) => h === 336, 'to be 42% expanded')
   await page.js(`${box}.select(); document.execCommand('delete')`)
-  await isHeight((h) => h === 336, 'to stay expanded without text')
-  await page.click('[aria-label="Collapse prompt"]')
-  await isHeight((h) => h === twoLines, 'to be two lines once collapsed')
+  await isHeight((h) => h === twoLines, 'to be two lines when emptied again')
 
   await begin('live: the screen changes on the page without being asked for')
   await countReads()
@@ -451,14 +448,18 @@ try {
   await screenHas('Do you want to proceed?')
   await page.click('textarea[aria-label=Message]')
   await page.type('no')
-  assert.equal(await sendDisabled(), true, 'no send at a permission form')
   await see('Waits for your permission')
+  const atForm = stack.read('input')
+  await page.click('[aria-label=Send]')
+  await until(() => page.js(`!!document.querySelector('[aria-label=Queue] [title="no"]')`), 'the message in the queue')
+  await sleep(1000)
+  assert.equal(stack.read('input'), atForm, 'nothing is typed at a permission form')
   const tag = () => page.js(`document.querySelector('[data-testid=bot-row][data-status=blocked] .status-tag')?.textContent ?? ''`)
   await until(async () => (await tag()) === 'permission', 'the list to say what the bot waits for')
-  await page.js(`document.querySelector('textarea[aria-label=Message]').select(); document.execCommand('delete')`)
   await page.click('[aria-label="Send Enter key"]')
-  await isStatus('idle')
   await transcriptHas('made')
+  await until(() => stack.read('input').slice(atForm.length).includes('no'), 'the waiting message, after the answer')
+  await isStatus('idle')
 
   await begin('the transcript: it grows without being asked for, and the session is listed')
   await countReads()
@@ -482,7 +483,7 @@ try {
   if (shots) await page.shot(`${shots}/sessions.png`)
   await page.click('[aria-label=Sessions]')
 
-  await begin('7b: no send while working')
+  await begin('7b: a send while working waits, and follows a stopped turn')
   await page.click('=terminal')
   await send('work')
   await isStatus('working')
@@ -494,20 +495,22 @@ try {
   await page.lessMotion(false)
   await page.click('textarea[aria-label=Message]')
   await page.type('too soon')
-  assert.equal(await sendDisabled(), true, 'no send while working')
-  await page.js(`document.querySelector('textarea[aria-label=Message]').select(); document.execCommand('delete')`)
-  await page.click('[aria-label=Interrupt]')
+  await page.click('[aria-label=Send]')
+  await until(() => page.js(`!!document.querySelector('[aria-label=Queue] [title="too soon"]')`), 'the message in the queue')
+  await page.click('[aria-label="Stop this turn"]')
+  await until(() => stack.read('input').includes('too soon'), 'the waiting message, after the stop')
+  await until(() => page.js(`!document.querySelector('[aria-label=Queue]')`), 'the queue to be gone')
   await isStatus('idle')
 
   await begin('the queue: messages wait behind a turn, are moved and deleted, and then typed in order')
-  // Sent past the composer, which stays closed while the bot works.
-  const queueUp = (...texts) =>
-    page.js(`(async () => {
-      const session = await (await fetch('/v1/auth/session')).json()
-      for (const text of ${JSON.stringify(texts)}) {
-        await fetch('/v1/bots/claude-1/messages', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Zuis-CSRF': session.csrf ?? '' }, body: JSON.stringify({ text }) })
-      }
-    })()`)
+  const queueUp = async (...texts) => {
+    for (const text of texts) {
+      await page.click('textarea[aria-label=Message]')
+      await page.type(text)
+      await page.click('[aria-label=Send]')
+      await until(() => page.js(`document.querySelector('textarea[aria-label=Message]').value === ''`), 'the box to clear')
+    }
+  }
   const waiting = () => page.js(`[...document.querySelectorAll('[aria-label=Queue] li:not(:has(.text-status-working)) span[title]:not([title^=person])')].map((e) => e.title)`)
   const isWaiting = async (want) => {
     let seen
@@ -534,7 +537,7 @@ try {
   await isWaiting(['queued first', 'queued third'])
   if (shots) await page.shot(`${shots}/queue.png`)
   // Stopping the turn lets the queue go on.
-  await page.click('[aria-label=Interrupt]')
+  await page.click('[aria-label="Stop this turn"]')
   const sinceQueue = () => stack.read('input').slice(given)
   await until(() => sinceQueue().includes('queued third'), 'the queue to be typed', 60_000)
   assert.ok(sinceQueue().indexOf('queued first') < sinceQueue().indexOf('queued third'), 'in the order of the queue')
@@ -545,10 +548,13 @@ try {
   await isStatus('working')
   await queueUp('never one', 'never two')
   await isWaiting(['never one', 'never two'])
+  await menu('Stop bot')
+  await see('2 waiting messages are cancelled. Their text stays in Logs.')
+  await page.click('=Cancel')
   await page.click('=Delete all…')
   await page.click('[role=alertdialog] button:last-of-type')
   await until(() => page.js(`!document.querySelector('[aria-label=Queue]')`), 'the queue to be gone')
-  await page.click('[aria-label=Interrupt]')
+  await page.click('[aria-label="Stop this turn"]')
   await isStatus('idle', 40_000)
   assert.ok(!sinceQueue().includes('never'), 'nothing deleted is typed')
 
@@ -763,7 +769,7 @@ try {
   await begin('grok: Interrupt ends a long turn')
   await say('long work')
   await isStatus('working')
-  await page.click('[aria-label=Interrupt]')
+  await page.click('[aria-label="Stop this turn"]')
   await isStatus('idle', 15_000)
   assert.ok(stack.read('grok-input').includes('\x03'), 'Ctrl+C at the pane')
 

@@ -13,6 +13,7 @@ import { Avatar } from '@/components/Avatar'
 import { BotDetailsModal } from '@/components/BotDetailsModal'
 import { Composer } from '@/components/Composer'
 import { BotQueue } from '@/components/queue/BotQueue'
+import { StopBotConfirm, SwitchSessionConfirm } from '@/components/queue/Stops'
 import { NotReady } from '@/components/queue/NotReady'
 import { KeyBar } from '@/components/KeyBar'
 import { SessionPickerModal } from '@/components/SessionPickerModal'
@@ -25,7 +26,7 @@ import { Confirm } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Toast } from '@/components/ui/toast'
-import { isRunning, knownStatus, sendBlocker } from '@/lib/botState'
+import { isRunning, knownStatus } from '@/lib/botState'
 import { fullWidth } from '@/lib/composerPrefs'
 import { keyQueue } from '@/lib/captureKeys'
 import { forgetBot } from '@/lib/forget'
@@ -151,7 +152,7 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
           <DropdownMenuContent align="start">
             <DropdownMenuItem onSelect={() => setDialog('details')}>Details</DropdownMenuItem>
             <DropdownMenuItem disabled={!running} onSelect={() => setDialog('stop')}>
-              Stop
+              Stop bot
             </DropdownMenuItem>
             <DropdownMenuItem className="text-status-blocked" onSelect={() => setDialog('remove')}>
               Remove…
@@ -271,10 +272,11 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
             </div>
             <Composer
               name={name}
-              blocker={sendBlocker(bot)}
               sending={send.isPending}
               onSend={(text) => send.mutateAsync(text, failed)}
               onInterrupt={status === 'working' ? () => interrupt.mutate(undefined, failed) : undefined}
+              interrupting={interrupt.isPending}
+              queued={!!bot.waiting}
             />
           </>
         ) : (
@@ -339,11 +341,10 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
           onClose={() => setDialog(null)}
         />
       )}
-      <Confirm
+      <StopBotConfirm
         open={dialog === 'stop'}
-        title={`Stop ${name}?`}
-        description={`This will stop ${name}. You can start it again at any time.`}
-        action="Stop"
+        name={name}
+        waiting={bot.waiting ?? 0}
         onConfirm={() => stop.mutate(undefined, failed)}
         onClose={() => setDialog(null)}
       />
@@ -356,11 +357,11 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
         onConfirm={() => remove.mutate(undefined, failed)}
         onClose={() => setDialog(null)}
       />
-      <Confirm
+      <SwitchSessionConfirm
         open={session !== null}
-        title="Switch session?"
-        description={`${name} is stopped and started again with "${session?.name}".`}
-        action="Switch"
+        name={name}
+        session={session?.name ?? ''}
+        waiting={bot.waiting ?? 0}
         onConfirm={() => {
           if (session) void switchTo(session)
         }}

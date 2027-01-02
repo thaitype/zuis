@@ -1,4 +1,4 @@
-import { ArrowUp, History, Maximize2, Minimize2, MoreVertical, Square } from 'lucide-react'
+import { ArrowUp, History, MoreVertical, Square } from 'lucide-react'
 import { useLayoutEffect, useState, type RefObject, useRef } from 'react'
 import { Modal } from '@/components/Modal'
 import { Button } from '@/components/ui/button'
@@ -10,28 +10,30 @@ import { cn } from '@/lib/utils'
 
 export function Composer({
   name,
-  blocker,
   sending,
   onSend,
   onInterrupt,
+  interrupting = false,
+  queued = false,
 }: {
   name: string
-  /** Why sending is not possible now. */
-  blocker: string | null
   sending: boolean
   onSend: (text: string) => Promise<unknown>
-  /** Set while the bot works: the button then ends the turn. */
+  /** Set while a turn runs that may be stopped: a button beside Send then ends it. */
   onInterrupt?: () => void
+  /** A stop of the turn was asked for and is not answered yet. */
+  interrupting?: boolean
+  /** Messages wait in the queue, so one of them follows a stopped turn. */
+  queued?: boolean
 }) {
   const [text, setText] = useState(() => loadDraft(name))
   const [index, setIndex] = useState<number | null>(null)
-  const [expanded, setExpanded] = useState(false)
   const [history, setHistory] = useState(false)
   const enter = enterToSend.useValue()
   const wide = fullWidth.useValue()
-  const canSend = !blocker && !sending && text.trim() !== ''
+  const canSend = !sending && text.trim() !== ''
   const box = useRef<HTMLTextAreaElement>(null)
-  useGrowWithText(box, text, expanded)
+  useGrowWithText(box, text)
 
   const change = (next: string) => {
     setText(next)
@@ -57,7 +59,6 @@ export function Composer({
 
   return (
     <div className={cn('flex flex-col gap-1', !wide && 'mx-auto w-full max-w-[820px]')}>
-      {blocker && <p className="text-xs text-muted-fg">{blocker}</p>}
       <div className="rounded-xl border border-border bg-surface p-2">
         <textarea
           ref={box}
@@ -84,19 +85,10 @@ export function Composer({
               change(step.text)
             }
           }}
-          // It grows with its text; expanded, it is never less than its full size.
-          className={cn('max-h-[40vh] w-full resize-none bg-transparent text-sm focus:outline-none', expanded && 'min-h-[min(42vh,360px)]')}
+          // It grows with its text.
+          className="max-h-[40vh] w-full resize-none bg-transparent text-sm focus:outline-none"
         />
         <div className="flex items-center justify-end gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={expanded ? 'Collapse prompt' : 'Expand prompt'}
-            aria-pressed={expanded}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" aria-label="More">
@@ -115,15 +107,22 @@ export function Composer({
               </DropdownMenuCheckboxItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          {onInterrupt && text === '' ? (
-            <Button variant="danger" size="icon" aria-label="Interrupt" title="Interrupt" className="rounded-full" onClick={onInterrupt}>
-              <Square className="h-4 w-4" />
-            </Button>
-          ) : (
-            <Button size="icon" aria-label="Send" className="rounded-full" disabled={!canSend} onClick={() => void send()}>
-              <ArrowUp className="h-4 w-4" />
+          {onInterrupt && (
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label="Stop this turn"
+              title={queued ? 'Stops this turn. The next waiting message is sent after it.' : 'Stop this turn'}
+              className="rounded-full border-status-blocked text-status-blocked"
+              disabled={interrupting}
+              onClick={onInterrupt}
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
             </Button>
           )}
+          <Button size="icon" aria-label="Send" className="rounded-full" disabled={!canSend} onClick={() => void send()}>
+            <ArrowUp className="h-4 w-4" />
+          </Button>
         </div>
       </div>
       {history && (
@@ -142,7 +141,7 @@ export function Composer({
 }
 
 /** Makes the box as tall as its text. `rows` is the least, and its classes set the most. */
-function useGrowWithText(ref: RefObject<HTMLTextAreaElement | null>, text: string, expanded: boolean) {
+function useGrowWithText(ref: RefObject<HTMLTextAreaElement | null>, text: string) {
   const fit = (el: HTMLTextAreaElement) => {
     // Held while measuring: a box that shrinks for a moment would move the chat.
     const around = el.parentElement!
@@ -153,7 +152,7 @@ function useGrowWithText(ref: RefObject<HTMLTextAreaElement | null>, text: strin
   }
   useLayoutEffect(() => {
     if (ref.current) fit(ref.current)
-  }, [ref, text, expanded])
+  }, [ref, text])
   // A box of another width wraps its text anew.
   useLayoutEffect(() => {
     const el = ref.current

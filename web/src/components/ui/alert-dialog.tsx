@@ -1,4 +1,5 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
+import type { ReactNode } from 'react'
 import { buttonVariants } from '@/components/ui/button'
 
 /** A yes-or-no question before something is done. */
@@ -13,7 +14,7 @@ export function Confirm({
 }: {
   open: boolean
   title: string
-  description: string
+  description: ReactNode
   action: string
   danger?: boolean
   onConfirm: () => void
