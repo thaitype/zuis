@@ -10,6 +10,8 @@ export type NewProfile = Schemas['CreateProfile']
 export type ProfileEdit = Schemas['UpdateProfile']
 export type EditedProfile = Schemas['UpdatedProfile']
 export type NodeSettings = Schemas['Settings']
+export type BotQueue = Schemas['Queue']
+export type QueueMessage = Schemas['QueueMessage']
 /** A place where bots can run, and whether one can be made there now (`GET /v1/runtimes`). */
 export type RuntimeInfo = Schemas['RuntimeInfo']
 export type RunAs = Schemas['RunAsInfo']

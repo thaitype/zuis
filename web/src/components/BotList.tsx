@@ -1,4 +1,4 @@
-import { Bot, ChevronDown, ChevronRight, Layers, Pencil, Plus, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import { Bot, ChevronDown, ChevronRight, Layers, ListEnd, Pencil, Plus, ShieldCheck, SlidersHorizontal } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink } from 'react-router'
 import type { BotInfo } from '@/api/types'
@@ -29,6 +29,8 @@ interface Lines {
   profile: boolean
   runtime: boolean
 }
+
+const waitCount = (n: number) => (n === 1 ? '1 message waits' : `${n} messages wait`)
 
 function BotRow({ bot, lines, nested = false }: { bot: BotInfo; lines: Lines; nested?: boolean }) {
   const under = [lines.profile && bot.profile, lines.runtime && <RuntimeMark key="runtime" bot={bot} />].filter(Boolean)
@@ -65,6 +67,12 @@ function BotRow({ bot, lines, nested = false }: { bot: BotInfo; lines: Lines; ne
           </span>
         )}
       </span>
+      {!!bot.waiting && (
+        <span title={waitCount(bot.waiting)} className="inline-flex flex-none items-center gap-1 text-[11px] font-medium text-muted-fg tabular-nums">
+          <ListEnd className="h-3.5 w-3.5" aria-hidden="true" /> <span aria-hidden="true">{bot.waiting}</span>
+          <span className="sr-only">{waitCount(bot.waiting)}</span>
+        </span>
+      )}
       <RowStatus bot={bot} />
     </NavLink>
   )

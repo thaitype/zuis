@@ -1,7 +1,7 @@
 import createClient from 'openapi-fetch'
 import type { paths } from '../../../api/schema'
 import type { ErrorEnvelope, KeyItem, TeamsDoc, Transcript } from './types'
-import type { AuthSession, AuthStatus, EditedProfile, NodeSettings, ProfileEdit, BotInfo, BotRemoved, Health, LogPage, LogsQuery, NewProfile, RuntimeInfo, Screen, SendResult, StartBot } from './types'
+import type { AuthSession, AuthStatus, BotQueue, EditedProfile, NodeSettings, ProfileEdit, BotInfo, BotRemoved, Health, LogPage, LogsQuery, NewProfile, RuntimeInfo, Screen, SendResult, StartBot } from './types'
 
 export class ApiError extends Error {
   readonly code: string
@@ -100,6 +100,14 @@ export function createApi(fetch: Fetch, baseUrl: string, served: Served = EVERYT
     send: (name: string, text: string) =>
       unwrap<SendResult>(client.POST('/v1/bots/{name}/messages', { params: at(name), body: { text } })),
     interrupt: (name: string) => unwrap<void>(client.POST('/v1/bots/{name}/interrupt', { params: at(name), body: undefined })),
+    /** What waits for a bot (@ref SERVER-11). */
+    queue: (name: string) => unwrap<BotQueue>(client.GET('/v1/bots/{name}/queue', { params: at(name) })),
+    deleteQueued: (name: string, id: number) =>
+      unwrap<void>(client.DELETE('/v1/bots/{name}/queue/{id}', { params: { path: { name, id } } })),
+    clearQueue: (name: string) => unwrap<void>(client.DELETE('/v1/bots/{name}/queue', { params: at(name) })),
+    /** `before` is the message it goes before, or null for the end. */
+    moveQueued: (name: string, id: number, before: number | null) =>
+      unwrap<BotQueue>(client.POST('/v1/bots/{name}/queue/{id}/move', { params: { path: { name, id } }, body: { before } })),
     resize: (name: string, size: { cols: number; rows: number }) =>
       unwrap<void>(client.POST('/v1/bots/{name}/resize', { params: at(name), body: size })),
     keys: (name: string, keys: KeyItem[], epoch: number) =>

@@ -1,6 +1,6 @@
 // Headless Chromium over the DevTools protocol, with real clicks and typing.
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { onSignal, ownChild } from './cleanup.mjs'
@@ -37,7 +37,12 @@ function findChromium() {
 }
 
 export async function openBrowser(profile) {
-  const proc = spawn(findChromium(), ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'])
+  // Chromium leaves an empty folder in its TMPDIR at every run. Inside the
+  // profile folder it goes when that does.
+  mkdirSync(profile, { recursive: true })
+  const proc = spawn(findChromium(), ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], {
+    env: { ...process.env, TMPDIR: profile },
+  })
   // Before its profile folder goes, which is often inside a test's own folder.
   const forget = onSignal(() => proc.kill('SIGKILL'))
   proc.on('exit', forget)

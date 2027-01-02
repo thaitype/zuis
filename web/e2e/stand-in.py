@@ -142,6 +142,12 @@ with open(here + "/input", "ab", buffering=0) as log:
             if select.select([0], [], [], 8)[0]:
                 log.write(os.read(0, 65536))
             answer("done")
+        elif message == "hold":
+            # Works until it is stopped with Escape, so that what is sent waits as long as it takes.
+            draw("❯ hold", "", "✳ Working… (3s · esc to interrupt)", RULE, PROMPT, RULE, "  esc to interrupt")
+            if select.select([0], [], [], 120)[0]:
+                log.write(os.read(0, 65536))
+            answer("held")
         elif message == "later":
             idle("● waiting")
             select.select([], [], [], 6)

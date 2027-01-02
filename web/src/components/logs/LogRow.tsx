@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight, Copy, Cpu, User } from 'lucide-react'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { BotMark } from '@/components/BotMark'
-import { senderKind, senderName, type LogEntry } from '@/lib/logs'
+import { senderKind, senderName, type LogEntry, type Sender } from '@/lib/logs'
 import { cn } from '@/lib/utils'
 
 const UNCERTAIN = 'zuis typed the text, but could not confirm that the bot got it.'
@@ -23,7 +23,7 @@ const full = (iso: string) =>
   })
 
 /** The mark of a sender: a circle for a person or a bot, a rounded square with a chip for a program. */
-export function Face({ entry, bot }: { entry?: LogEntry; bot?: string }) {
+export function Face({ entry, bot }: { entry?: Sender; bot?: string }) {
   const kind = entry ? senderKind(entry) : 'bot'
   const base = 'inline-flex h-5 w-5 flex-none items-center justify-center text-[10px] font-bold'
   if (kind === 'program') {

@@ -52,13 +52,16 @@ export const isFiltering = (f: LogFilters): boolean =>
 export const filterCount = (f: LogFilters): number =>
   [f.sender.length > 0 && !isBotOnly(f), f.bot, f.from_bot, f.state].filter(Boolean).length
 
-export function senderKind(e: LogEntry): SenderKind {
+/** What says who sent a message: a row of the send log, or one that waits. */
+export type Sender = Pick<LogEntry, 'via' | 'actor' | 'from_bot'>
+
+export function senderKind(e: Sender): SenderKind {
   if (e.from_bot) return 'bot'
   return e.via === 'client-local' || e.via === 'client-oidc' ? 'program' : 'person'
 }
 
 /** Who the row says sent it. */
-export function senderName(e: LogEntry): string {
+export function senderName(e: Sender): string {
   if (e.from_bot) return e.from_bot
   if (e.via === 'web-password') return 'Browser'
   if (e.via === 'none') return 'No auth'

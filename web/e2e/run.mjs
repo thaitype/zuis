@@ -413,7 +413,10 @@ try {
   const clear = () =>
     page.js(`(() => {
       const button = document.querySelector('button[aria-label="Show bot panel"]').getBoundingClientRect()
-      return [...document.querySelectorAll('[data-testid=terminal] .xterm-screen, [data-testid=composer-dock] > *')].every((e) => e.getBoundingClientRect().left >= button.right)
+      return [...document.querySelectorAll('[data-testid=terminal] .xterm-screen, [data-testid=composer-dock] > *')]
+        // Not what is not drawn, such as the place of an empty queue: it has no box.
+        .filter((e) => e.getClientRects().length)
+        .every((e) => e.getBoundingClientRect().left >= button.right)
     })()`)
   assert.ok(await clear(), 'the button covers the terminal or the composer')
   await page.click('[aria-label="Show bot panel"]')
@@ -449,6 +452,9 @@ try {
   await page.click('textarea[aria-label=Message]')
   await page.type('no')
   assert.equal(await sendDisabled(), true, 'no send at a permission form')
+  await see('Waits for your permission')
+  const tag = () => page.js(`document.querySelector('[data-testid=bot-row][data-status=blocked] .status-tag')?.textContent ?? ''`)
+  await until(async () => (await tag()) === 'permission', 'the list to say what the bot waits for')
   await page.js(`document.querySelector('textarea[aria-label=Message]').select(); document.execCommand('delete')`)
   await page.click('[aria-label="Send Enter key"]')
   await isStatus('idle')
@@ -492,6 +498,59 @@ try {
   await page.js(`document.querySelector('textarea[aria-label=Message]').select(); document.execCommand('delete')`)
   await page.click('[aria-label=Interrupt]')
   await isStatus('idle')
+
+  await begin('the queue: messages wait behind a turn, are moved and deleted, and then typed in order')
+  // Sent past the composer, which stays closed while the bot works.
+  const queueUp = (...texts) =>
+    page.js(`(async () => {
+      const session = await (await fetch('/v1/auth/session')).json()
+      for (const text of ${JSON.stringify(texts)}) {
+        await fetch('/v1/bots/claude-1/messages', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Zuis-CSRF': session.csrf ?? '' }, body: JSON.stringify({ text }) })
+      }
+    })()`)
+  const waiting = () => page.js(`[...document.querySelectorAll('[aria-label=Queue] li:not(:has(.text-status-working)) span[title]:not([title^=person])')].map((e) => e.title)`)
+  const isWaiting = async (want) => {
+    let seen
+    await until(async () => (seen = await waiting()).join() === want.join(), `the queue ${want}`).catch(() => {
+      throw new Error(`the queue is ${seen}, not ${want}`)
+    })
+  }
+  const inRow = (text, name) =>
+    page.js(`[...document.querySelectorAll('[aria-label=Queue] li')].find((li) => li.querySelector('span[title="${text}"]')).querySelector('[aria-label="${name}"]').click()`)
+  const given = stack.read('input').length
+  await send('hold')
+  await isStatus('working')
+  await queueUp('queued first', 'queued second', 'queued third')
+  await isWaiting(['queued first', 'queued second', 'queued third'])
+  await see('3 waiting')
+  const across = (selector) =>
+    page.js(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)] })()`)
+  const dock = '[data-testid=composer-dock] textarea[aria-label=Message]'
+  const composer = await page.js(`(() => { const r = document.querySelector('${dock}').closest('.border').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)] })()`)
+  assert.deepEqual(await across('[aria-label=Queue]'), composer, 'the queue is as wide as the composer')
+  await inRow('queued third', 'Move up')
+  await isWaiting(['queued first', 'queued third', 'queued second'])
+  await inRow('queued second', 'Delete')
+  await isWaiting(['queued first', 'queued third'])
+  if (shots) await page.shot(`${shots}/queue.png`)
+  // Stopping the turn lets the queue go on.
+  await page.click('[aria-label=Interrupt]')
+  const sinceQueue = () => stack.read('input').slice(given)
+  await until(() => sinceQueue().includes('queued third'), 'the queue to be typed', 60_000)
+  assert.ok(sinceQueue().indexOf('queued first') < sinceQueue().indexOf('queued third'), 'in the order of the queue')
+  assert.ok(!sinceQueue().includes('queued second'), 'the deleted one is not typed')
+  await until(() => page.js(`!document.querySelector('[aria-label=Queue]')`), 'the queue to be gone')
+  await isStatus('idle', 40_000)
+  await send('hold')
+  await isStatus('working')
+  await queueUp('never one', 'never two')
+  await isWaiting(['never one', 'never two'])
+  await page.click('=Delete all…')
+  await page.click('[role=alertdialog] button:last-of-type')
+  await until(() => page.js(`!document.querySelector('[aria-label=Queue]')`), 'the queue to be gone')
+  await page.click('[aria-label=Interrupt]')
+  await isStatus('idle', 40_000)
+  assert.ok(!sinceQueue().includes('never'), 'nothing deleted is typed')
 
   await begin('8-10: stop, continue the same conversation')
   await stop()
@@ -733,9 +792,7 @@ try {
   await say('/new')
   await until(async () => !(await page.js(textOf('[data-testid=transcript]'))).includes('heard: work'), 'an empty conversation')
   await isStatus('idle', 20_000)
-  // A message this close behind `/new` would wait in the queue, and the page is
-  // not told when it is typed.
-  await sleep(2500)
+  // A message this close behind `/new` waits in the queue, and goes by itself.
   await say('second talk')
   await isStatus('working')
   await isStatus('idle', 20_000)

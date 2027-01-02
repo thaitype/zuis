@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import { Link, useNavigate, useParams } from 'react-router'
 import { errorText } from '@/api/errors'
+import { agentLabel } from '@/lib/labels'
 import { useApi } from '@/api/context'
 import { useAction, useSessions, useStart } from '@/api/hooks'
 import { useBotEvents } from '@/api/useBotEvents'
@@ -11,6 +12,8 @@ import type { BotInfo } from '@/api/types'
 import { Avatar } from '@/components/Avatar'
 import { BotDetailsModal } from '@/components/BotDetailsModal'
 import { Composer } from '@/components/Composer'
+import { BotQueue } from '@/components/queue/BotQueue'
+import { NotReady } from '@/components/queue/NotReady'
 import { KeyBar } from '@/components/KeyBar'
 import { SessionPickerModal } from '@/components/SessionPickerModal'
 import { SessionId, SessionList } from '@/components/Sessions'
@@ -254,6 +257,18 @@ function Bot({ bot, listPanel }: { bot: BotInfo; listPanel: BotsContext['listPan
                 )}
               </div>
             )}
+            {/* As wide as the composer, and in line with it. */}
+            <div className={cn('flex flex-col gap-2 empty:hidden', !wide && 'mx-auto w-full max-w-[820px]')}>
+              {bot.waiting_for && (
+                <NotReady
+                  waitingFor={bot.waiting_for}
+                  agent={agentLabel(bot.kind)}
+                  home={bot.home}
+                  onOpenTerminal={view === 'terminal' ? undefined : () => choose('terminal')}
+                />
+              )}
+              <BotQueue bot={bot} live={live} onError={setError} />
+            </div>
             <Composer
               name={name}
               blocker={sendBlocker(bot)}

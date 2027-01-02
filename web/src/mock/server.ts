@@ -1,6 +1,6 @@
 // zuisd in memory, behind the `fetch` the client is given. It follows the API
 // contract closely enough to drive every screen.
-import type { Turn } from '../api/types'
+import type { QueueMessage, Turn } from '../api/types'
 import type { TeamsDoc } from '../api/types'
 import type { BotInfo, BotStatus, NewProfile, NodeSettings, ProfileEdit, RuntimeInfo, StatusReason, ProfileInfo } from '../api/types'
 import type { LogEntry } from '../lib/logs'
@@ -67,6 +67,9 @@ export interface MockOptions {
   runtimes?: RuntimeInfo[]
 }
 
+/** A message the mock holds until its bot is ready. Its place is told when asked. */
+type Held = Omit<QueueMessage, 'position'>
+
 /** What a session of the mock sends back, and wants with each write. */
 export const MOCK_CSRF = 'mock-csrf-value'
 
@@ -78,6 +81,8 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
   const sizes = new Map<string, { cols: number; rows: number }>()
   const profiles = seededProfiles ?? fixtures.profiles()
   let settings: NodeSettings = { auto_trust: false }
+  const queues = new Map<string, Held[]>()
+  let queued = 0
   let teams = fixtures.teams()
   /** Every request, for tests. */
   const calls: string[] = []
@@ -90,8 +95,9 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
   let logsDown: number | null = null
   /** While set, a read of the log waits for it. */
   let logsHold: Promise<void> | null = null
-  const record = (bot: string, text: string, state = 'delivered') => {
-    ledger.push({ id: (ledger.at(-1)?.id ?? 0) + 1, ts: new Date().toISOString(), via: 'web-password', actor: null, from_bot: null, bot, text, state, error: null })
+  const record = (bot: string, text: string, state = 'delivered', error: string | null = null, from: Partial<Pick<LogEntry, 'via' | 'actor' | 'from_bot'>> = {}) => {
+    const { via = 'web-password', actor = null, from_bot = null } = from
+    ledger.push({ id: (ledger.at(-1)?.id ?? 0) + 1, ts: new Date().toISOString(), via, actor, from_bot, bot, text, state, error })
   }
 
   const find = (name: string) => {
@@ -99,10 +105,12 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
     if (!bot) throw new Refused(404, 'bot_not_found', `There is no bot named ${name}.`)
     return bot
   }
-  const set = (bot: BotInfo, status: BotStatus, reason: StatusReason) => {
+  const set = (bot: BotInfo, status: BotStatus, reason: StatusReason, waitingFor = 'permission') => {
     bot.status = status
     bot.reason = reason
+    bot.waiting_for = status === 'blocked' ? waitingFor : null
     bot.last_active_at = new Date().toISOString()
+    if (reason === 'ready') deliver(bot)
   }
   const later = (run: () => void) => (delay === 0 ? run() : void setTimeout(run, delay))
   const history = (name: string) => {
@@ -113,6 +121,93 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
       turns.set(name, list)
     }
     return list
+  }
+
+  const held = (name: string) => queues.get(name) ?? []
+  /** Keeps a queue, and on its bot the number that waits: the one being typed is not among them. */
+  const keep = (bot: BotInfo, queue: Held[]) => {
+    queues.set(bot.name, queue)
+    bot.waiting = queue.filter((m) => m.state === 'waiting').length
+  }
+  const asked = (queue: Held[]) => {
+    let position = 0
+    return queue.map((m) => ({ ...m, position: m.state === 'waiting' ? ++position : null }))
+  }
+  const queueOf = (bot: BotInfo) => ({ bot: bot.name, messages: asked(held(bot.name)), reason: bot.reason, waiting_for: bot.waiting_for })
+
+  function add(bot: BotInfo, message: Partial<Held> & { text: string }) {
+    const full: Held = { id: ++queued, via: 'web-password', actor: null, from_bot: null, mode: 'queue', state: 'waiting', queued_at: new Date().toISOString(), ...message }
+    keep(bot, [...held(bot.name), full])
+    return full
+  }
+
+  /** The agent gets a message, and works on it for a while. */
+  function type(bot: BotInfo, text: string, from: Partial<Pick<LogEntry, 'via' | 'actor' | 'from_bot'>> = {}) {
+    record(bot.name, text, 'delivered', null, from)
+    const list = history(bot.name)
+    list.push({ role: 'human', timestamp: new Date().toISOString(), text, tools: [] })
+    const run = bot.epoch
+    set(bot, 'working', 'working')
+    later(() => {
+      // A turn that was stopped, or a run that ended, has no reply.
+      if (bot.epoch !== run || bot.status !== 'working') return
+      list.push({ role: 'agent', timestamp: new Date().toISOString(), text: 'Done (a made-up reply).', tools: [] })
+      set(bot, 'idle', 'ready')
+    })
+  }
+
+  /** Types the first that waits: it is `sending` until the agent has it. */
+  function deliver(bot: BotInfo) {
+    const [head] = held(bot.name)
+    if (!head || head.state === 'sending') return
+    head.state = 'sending'
+    keep(bot, held(bot.name))
+    later(() => {
+      if (!held(bot.name).includes(head)) return
+      keep(bot, held(bot.name).filter((m) => m !== head))
+      type(bot, head.text, head)
+    })
+  }
+
+  /** Takes what waits out of the queue, into the send log. */
+  function cancel(bot: BotInfo, why: string, which: (m: Held) => boolean = () => true) {
+    const gone = held(bot.name).filter((m) => m.state === 'waiting' && which(m))
+    for (const m of gone) record(bot.name, m.text, 'cancelled', why, m)
+    keep(bot, held(bot.name).filter((m) => !gone.includes(m)))
+    return gone.length
+  }
+
+  /** The waiting message with this id: one being typed, or gone, is refused. */
+  function waiting(bot: BotInfo, id: unknown) {
+    const found = held(bot.name).find((m) => m.id === Number(id) && m.state === 'waiting')
+    if (!found) throw new Refused(409, 'queue_item_gone', 'The message is being typed, or has left the queue.')
+    return found
+  }
+
+  /** `/v1/bots/{name}/queue`, as @ref SERVER-11 says it. */
+  function queueRoute(method: string, bot: BotInfo, id: string | undefined, move: string | undefined, body: unknown): unknown {
+    if (id === undefined && method === 'GET') return queueOf(bot)
+    if (id === undefined && method === 'DELETE') {
+      cancel(bot, 'deleted')
+      return undefined
+    }
+    if (method === 'DELETE' && !move) {
+      const message = waiting(bot, id)
+      cancel(bot, 'deleted', (m) => m === message)
+      return undefined
+    }
+    if (method === 'POST' && move === 'move') {
+      const message = waiting(bot, id)
+      const { before = null } = body as { before?: number | null }
+      const target = before === null ? null : waiting(bot, before)
+      if (target !== message) {
+        const rest = held(bot.name).filter((m) => m !== message)
+        rest.splice(target ? rest.indexOf(target) : rest.length, 0, message)
+        keep(bot, rest)
+      }
+      return queueOf(bot)
+    }
+    throw new Refused(404, 'invalid_request', 'No such route.')
   }
 
   /** A change of the document raises its revision. */
@@ -128,6 +223,8 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
       case 'GET ':
         return bot
       case 'DELETE ':
+        cancel(bot, 'bot_removed')
+        queues.delete(name)
         byName.delete(name)
         turns.delete(name)
         if (bot.runtime === 'docker') {
@@ -158,27 +255,29 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
         if (!start.continue && !start.session) turns.set(name, [])
         set(bot, 'unknown', 'unknown')
         // A new home asks to be trusted.
-        later(() => (fresh ? set(bot, 'blocked', 'blocked') : set(bot, 'idle', 'ready')))
+        later(() => (fresh ? set(bot, 'blocked', 'blocked', 'trust') : set(bot, 'idle', 'ready')))
         return bot
       }
-      case 'POST stop':
+      case 'POST stop': {
+        const cancelled = cancel(bot, 'bot_stopped')
+        keep(bot, [])
         set(bot, 'stopped', 'stopped')
-        return bot
+        return cancelled ? { ...bot, cancelled } : bot
+      }
       case 'POST messages': {
-        const text = (body as { text: string }).text
-        if (bot.status === 'blocked') throw new Refused(409, 'bot_blocked')
-        if (bot.status === 'working') throw new Refused(409, 'bot_working')
+        const { text, mode = 'queue' } = body as { text: string; mode?: string }
         if (!running) throw new Refused(409, 'bot_not_running')
-        if (bot.status !== 'idle') throw new Refused(409, 'bot_not_ready')
-        record(name, text)
-        const list = history(name)
-        list.push({ role: 'human', timestamp: new Date().toISOString(), text, tools: [] })
-        set(bot, 'working', 'working')
-        later(() => {
-          list.push({ role: 'agent', timestamp: new Date().toISOString(), text: 'Done (a made-up reply).', tools: [] })
-          set(bot, 'idle', 'ready')
-        })
-        return { bot: name, at: new Date().toISOString(), outcome: 'delivered', bytes: text.length, removed_chars: 0 }
+        const sent = { bot: name, at: new Date().toISOString(), mode, bytes: text.length, removed_chars: 0 }
+        if (bot.status === 'idle' && !held(name).length) {
+          type(bot, text)
+          return { ...sent, outcome: 'delivered' }
+        }
+        // A busy or blocked bot is no refusal: the message waits.
+        const message = add(bot, { text, mode })
+        const place = asked(held(name)).find((m) => m.id === message.id)!.position
+        const answer = { ...sent, outcome: 'queued', queue_id: message.id, position: place, reason: bot.reason, waiting_for: bot.waiting_for }
+        if (bot.status === 'idle') deliver(bot)
+        return answer
       }
       case 'POST keys': {
         const { keys, epoch } = body as { keys: string[]; epoch?: number }
@@ -190,6 +289,9 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
       }
       case 'POST interrupt': {
         if (!running) throw new Refused(409, 'bot_not_running')
+        // No key is pressed into a question.
+        if (bot.status === 'blocked') throw new Refused(409, 'bot_blocked')
+        if (bot.status === 'unknown') throw new Refused(409, 'bot_not_ready')
         if (bot.status === 'working') set(bot, 'idle', 'ready')
         return undefined
       }
@@ -291,7 +393,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
 
   function route(method: string, url: URL, body: unknown, csrf: string | null): unknown {
     const parts = url.pathname.split('/').slice(2).map(decodeURIComponent)
-    const [root, name, action = ''] = parts
+    const [root, name, action = '', id, move] = parts
     if (root === 'auth' && name === 'status') {
       const ways = auth ? [...(auth.local === false ? [] : ['token', 'password']), ...(auth.oidc ? ['oidc'] : [])] : []
       return { auth: !!auth, ways, token_url: null, oidc: null }
@@ -314,6 +416,7 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
       if (runtimesDown !== null) throw new Refused(runtimesDown, 'internal', 'zuisd could not answer.')
       return { items: runtimes }
     }
+    if (root === 'bots' && name !== undefined && action === 'queue') return queueRoute(method, find(name), id, move, body)
     if (root === 'bots' && name !== undefined) return botRoute(method, name, action, url.searchParams, body)
     if (root === 'bots' && method === 'GET') {
       const after = url.searchParams.get('after')
@@ -400,6 +503,10 @@ export function createMock({ delay = 3_000, bots = fixtures.bots(), auth, logs: 
     fetch,
     calls,
     bot: find,
+    /** A message that waits, as one from a bot or a program would. Nothing is typed. */
+    addQueued: (name: string, message: Partial<Held> & { text: string }) => add(find(name), message).id,
+    /** The agent of a bot is ready: the first that waits is typed. */
+    becomeReady: (name: string) => set(find(name), 'idle', 'ready'),
     /** A message into the send log, as one sent by a bot or a program would be. */
     addLog: (entry: Partial<LogEntry> & { bot: string; text: string }) => {
       const id = (ledger.at(-1)?.id ?? 0) + 1

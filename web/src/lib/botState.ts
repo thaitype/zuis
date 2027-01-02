@@ -30,3 +30,14 @@ export function sendBlocker(bot: BotInfo): string | null {
       return 'zuis cannot tell whether the bot is ready.'
   }
 }
+
+const WAITS = new Map([
+  ['trust', 'trust'],
+  ['sign_in', 'sign in'],
+  ['permission', 'permission'],
+  ['picker', 'menu open'],
+  ['draft', 'text in box'],
+])
+
+/** What a blocked bot waits for, in the word of its list row. */
+export const waitWord = (waitingFor: string | null | undefined): string => WAITS.get(waitingFor ?? '') ?? 'blocked'
