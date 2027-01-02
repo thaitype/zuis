@@ -315,6 +315,7 @@ fn the_calls_cover_every_kind_exactly_once() {
         BotPrepare::KIND,
         BotStatus::KIND,
         BotSend::KIND,
+        BotInterrupt::KIND,
     ];
     assert_eq!(used.len(), Kind::ALL.len());
     for kind in Kind::ALL {

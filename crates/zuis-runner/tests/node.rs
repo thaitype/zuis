@@ -22,7 +22,7 @@ use zuis_core::{
     RunnerTokens, Timestamp,
 };
 use zuis_docker::RunnerLink;
-use zuis_runner_proto::calls::{PrepareReq, ProvisionReq, SendReq, SendRes};
+use zuis_runner_proto::calls::{InterruptReq, PrepareReq, ProvisionReq, SendReq, SendRes};
 use zuis_server::registry::{ProfileBase, SqliteRegistry};
 use zuis_server::runner::{RunnerHub, RunnerListener, RunnerSends, Timing};
 
@@ -45,6 +45,17 @@ impl RunnerSends for Sends {
         SendRes {
             status: 200,
             body: serde_json::json!({"outcome": "sent"}),
+        }
+    }
+
+    async fn interrupt(&self, from: &BotName, request: InterruptReq) -> SendRes {
+        self.0
+            .lock()
+            .unwrap()
+            .push((from.to_string(), request.to, "interrupt".into()));
+        SendRes {
+            status: 204,
+            body: serde_json::Value::Null,
         }
     }
 }

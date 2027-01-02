@@ -29,3 +29,25 @@ ALTER TABLE bots ADD COLUMN can_steer INTEGER CHECK (can_steer IN (0, 1));
 ALTER TABLE bots ADD COLUMN agent_seen INTEGER NOT NULL DEFAULT 0 CHECK (agent_seen IN (0, 1));
 -- A bot that was running before the upgrade has had its agent.
 UPDATE bots SET agent_seen = 1 WHERE lifecycle = 'started';
+-- A bot in a container may interrupt: its row in the audit log says `runner`
+-- (@ref SERVER-11). A CHECK cannot be changed, so the table is made again. Each
+-- row keeps its id, and the next one goes on after the highest ever given,
+-- also when no row is left.
+CREATE TABLE audit_log_new (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  via TEXT NOT NULL
+    CHECK (via IN ('web-password', 'web-oidc', 'client-local', 'client-oidc', 'setup', 'none', 'runner')),
+  actor TEXT,
+  action TEXT NOT NULL,
+  target TEXT,
+  size INTEGER CHECK (size IS NULL OR size >= 0),
+  outcome TEXT NOT NULL
+) STRICT;
+INSERT INTO audit_log_new (id, at, via, actor, action, target, size, outcome)
+  SELECT id, at, via, actor, action, target, size, outcome FROM audit_log;
+DELETE FROM sqlite_sequence WHERE name = 'audit_log_new';
+INSERT INTO sqlite_sequence (name, seq)
+  SELECT 'audit_log_new', seq FROM sqlite_sequence WHERE name = 'audit_log';
+DROP TABLE audit_log;
+ALTER TABLE audit_log_new RENAME TO audit_log;

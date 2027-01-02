@@ -18,7 +18,7 @@ use zuis_core::terminal::{
     EngineKind, Host, KindTable, StateHint, TerminalAgent, builtin_profiles,
 };
 use zuis_core::{BotName, Core, ErrorCode};
-use zuis_runner_proto::calls::SendReq;
+use zuis_runner_proto::calls::{InterruptReq, SendReq};
 use zuis_server::auth::{Auth, start_local};
 use zuis_server::home::HomeDirs;
 use zuis_server::http::{App, HostRule, Ui, router, status_of};
@@ -3693,15 +3693,71 @@ async fn a_send_of_a_runner_takes_the_mode_and_says_queued() {
         };
         RunnerSends::send(&*s.app, &from, request)
     };
-    for mode in ["soon", "steer"] {
-        let answer = send(Some(mode)).await;
-        assert_eq!(answer.status, 400, "{mode}: {}", answer.body);
-    }
-    for mode in [None, Some("queue")] {
+    let answer = send(Some("soon")).await;
+    assert_eq!(answer.status, 400, "{}", answer.body);
+    // Every mode, and without one the receiver's default (@ref SERVER-11).
+    for mode in [None, Some("queue"), Some("steer")] {
         let answer = send(mode).await;
-        assert_eq!(answer.status, 200, "{}", answer.body);
-        assert_eq!(answer.body["outcome"], "queued");
+        assert_eq!(answer.status, 200, "{mode:?}: {}", answer.body);
+        assert_eq!(answer.body["outcome"], "queued", "{mode:?}");
     }
+    // Taken as asked, not read as the default.
+    let answer = send(Some("now")).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.body["mode"], "now", "{}", answer.body);
+}
+
+// The row names the bot of the connection.
+// @proves send-socket.sender-from-connection
+#[tokio::test]
+async fn an_interrupt_of_a_runner_is_asked_by_its_bot_and_audited() {
+    let s = serve_queued().await;
+    for name in ["alice", "bob"] {
+        s.create(name).await;
+        s.start(name).await;
+    }
+    s.engine.set(vec![agent(StateHint::Idle)]);
+    let from = BotName::new("alice").expect("name");
+    let interrupt = |to: &str| {
+        let request = InterruptReq { to: to.into() };
+        RunnerSends::interrupt(&*s.app, &from, request)
+    };
+    let answer = interrupt("bob").await;
+    assert_eq!(answer.status, 204, "{}", answer.body);
+    let answer = interrupt("nobody").await;
+    assert_eq!(answer.status, 404, "{}", answer.body);
+    assert_eq!(answer.body["error"]["code"], "bot_not_found");
+    let answer = interrupt("a/b").await;
+    assert_eq!(answer.status, 400, "{}", answer.body);
+
+    let (_, log, _) = s.raw(Method::GET, "/v1/auth/log", &[], "").await;
+    let rows: Vec<_> = log["items"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter(|row| row["via"] == "runner")
+        .map(|row| {
+            let of = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
+            (of("actor"), of("action"), of("target"), of("outcome"))
+        })
+        .collect();
+    let row = |target: &str, outcome: &str| {
+        (
+            "alice".to_owned(),
+            "POST /v1/bots/{name}/interrupt (from alice)".to_owned(),
+            target.to_owned(),
+            outcome.to_owned(),
+        )
+    };
+    // The newest first.
+    assert_eq!(
+        rows,
+        [
+            row("a/b", "failed:400"),
+            row("nobody", "failed:404"),
+            row("bob", "ok")
+        ]
+    );
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 //! The socket the bot's own `zuis` reaches (@ref RUNNER-1): plain HTTP/1 on a unix
-//! socket inside the runtime. A send is taken and passed to the node; anything
-//! else is refused.
+//! socket inside the runtime. A send and an interrupt are taken and passed to the
+//! node; anything else is refused (@ref SERVER-11).
 
 use std::convert::Infallible;
 use std::path::Path;
@@ -15,15 +15,15 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::net::UnixListener;
-use zuis_runner_proto::calls::SendReq;
+use zuis_runner_proto::calls::{InterruptReq, SendReq, SendRes};
 
 use crate::link::{Outbox, SendError};
 
 /// The most a request may weigh.
 const MAX_BODY: usize = 4 * 1024 * 1024;
 
-/// What the bot's `zuis` is told for anything but a send.
-pub const REFUSED: &str = "this zuis can only send from a bot in a container";
+/// What the bot's `zuis` is told for anything but a send or an interrupt.
+pub const REFUSED: &str = "this zuis can only send and interrupt from a bot in a container";
 
 fn reply(status: StatusCode, code: &str, message: &str, retry_safe: bool) -> Response<Full<Bytes>> {
     json_reply(
@@ -40,10 +40,45 @@ fn json_reply(status: StatusCode, body: &Value) -> Response<Full<Bytes>> {
         .expect("a status and a header make a response")
 }
 
-/// The name in `/v1/bots/{name}/messages`.
-fn target(path: &str) -> Option<&str> {
-    let name = path.strip_prefix("/v1/bots/")?.strip_suffix("/messages")?;
+/// The name in `/v1/bots/{name}/{what}`.
+fn target<'a>(path: &'a str, what: &str) -> Option<&'a str> {
+    let name = path.strip_prefix("/v1/bots/")?.strip_suffix(what)?;
+    let name = name.strip_suffix('/')?;
     (!name.is_empty() && !name.contains('/')).then_some(name)
+}
+
+/// The node's answer for the bot's `zuis`, or why there is none. `done` says
+/// what may have happened when the connection broke.
+fn answered(answer: Result<SendRes, SendError>, done: &str) -> Response<Full<Bytes>> {
+    match answer {
+        Ok(answer) => {
+            let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY);
+            if status == StatusCode::NO_CONTENT {
+                let mut response = Response::new(Full::new(Bytes::new()));
+                *response.status_mut() = status;
+                return response;
+            }
+            json_reply(status, &answer.body)
+        }
+        Err(SendError::NotConnected) => reply(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "engine_unavailable",
+            "this bot has no connection to zuisd now; nothing was sent",
+            true,
+        ),
+        Err(SendError::Lost) => reply(
+            StatusCode::BAD_GATEWAY,
+            "engine_failed",
+            &format!("the connection to zuisd broke; {done}"),
+            false,
+        ),
+        Err(SendError::Node(error)) => reply(
+            StatusCode::BAD_GATEWAY,
+            "engine_failed",
+            &error.message,
+            false,
+        ),
+    }
 }
 
 async fn handle(
@@ -52,9 +87,16 @@ async fn handle(
     outbox: Arc<Outbox>,
     wait: Duration,
 ) -> Response<Full<Bytes>> {
-    let Some(to) = (request.method() == Method::POST)
-        .then(|| target(request.uri().path()))
-        .flatten()
+    let path = request.uri().path().to_owned();
+    let posted = request.method() == Method::POST;
+    // Nothing of the body is the bot's to say: the node knows who asks.
+    if let Some(to) = target(&path, "interrupt").filter(|_| posted) {
+        let request = InterruptReq { to: to.to_owned() };
+        let answer = outbox.interrupt(&bot, request, wait).await;
+        return answered(answer, "the turn may have been interrupted");
+    }
+    let Some(to) = target(&path, "messages")
+        .filter(|_| posted)
         .map(str::to_owned)
     else {
         return reply(StatusCode::FORBIDDEN, "refused", REFUSED, false);
@@ -104,30 +146,8 @@ async fn handle(
             );
         }
     };
-    match outbox.send(&bot, SendReq { to, text, mode }, wait).await {
-        Ok(answer) => {
-            let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY);
-            json_reply(status, &answer.body)
-        }
-        Err(SendError::NotConnected) => reply(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "engine_unavailable",
-            "this bot has no connection to zuisd now; nothing was sent",
-            true,
-        ),
-        Err(SendError::Lost) => reply(
-            StatusCode::BAD_GATEWAY,
-            "engine_failed",
-            "the connection to zuisd broke; the message may have arrived",
-            false,
-        ),
-        Err(SendError::Node(error)) => reply(
-            StatusCode::BAD_GATEWAY,
-            "engine_failed",
-            &error.message,
-            false,
-        ),
-    }
+    let answer = outbox.send(&bot, SendReq { to, text, mode }, wait).await;
+    answered(answer, "the message may have arrived")
 }
 
 /// Binds the socket: a file left by an earlier run is replaced, and only the

@@ -246,6 +246,12 @@ pub struct SendReq {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
 }
+/// An interrupt of a bot that the bot's `zuis` asks for; the node runs it as
+/// `POST /v1/bots/{name}/interrupt`, asked by the bot of the connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InterruptReq {
+    pub to: String,
+}
 /// The node's answer, as it is, for the runner to hand to `zuis`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendRes {
@@ -258,3 +264,4 @@ call!(BotProvision, BotProvision, ProvisionReq, ProvisionRes);
 call!(BotPrepare, BotPrepare, PrepareReq, PrepareRes);
 call!(BotStatus, BotStatus, Empty, StatusRes);
 call!(BotSend, BotSend, SendReq, SendRes);
+call!(BotInterrupt, BotInterrupt, InterruptReq, SendRes);

@@ -68,6 +68,8 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **A sandboxed bot can send text to a local bot, which is not sandboxed.** The text is typed into
   an agent that runs as you. The escape of the sender tag stops the text from naming a false
   sender, not the request it makes. Keep local agents asking before they act.
+- **A bot in a container can stop, or join, the turn of any bot,** a local one too: its `zuis` may
+  send with `--steer` or `--now`, and may interrupt. Who may do what is a later topic.
 - **zuis sets no CPU, memory or process limit on a container,** so a bot can load the machine.
 - **The agent can reach the network** the way any program in a default Docker container can. If
   `zuisd` listens on an address the container can reach, such as `0.0.0.0`, it can reach `zuisd`

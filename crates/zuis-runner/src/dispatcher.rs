@@ -131,10 +131,12 @@ impl Dispatcher {
             Kind::BotPrepare => answer::<BotPrepare, _>(frame, |r| self.prepare(r)).await,
             Kind::BotStatus => answer::<BotStatus, _>(frame, |_| self.status()).await,
             // What the runner itself sends, or what is not asked in 0.7.
-            Kind::BotHello | Kind::BotSend | Kind::TermChanged => frame.fail(&bad(format!(
-                "the runner does not take {} as a request",
-                frame.kind
-            ))),
+            Kind::BotHello | Kind::BotSend | Kind::BotInterrupt | Kind::TermChanged => {
+                frame.fail(&bad(format!(
+                    "the runner does not take {} as a request",
+                    frame.kind
+                )))
+            }
         }
     }
 

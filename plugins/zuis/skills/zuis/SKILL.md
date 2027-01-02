@@ -37,11 +37,11 @@ $ zuis ls
   its bots. `zuis` reads both. Do not set or change them.
 - With `ZUIS_BOT` empty you are not in a bot: a person's shell, a script, a cron job. Then a send
   has no `<sender>` tag.
-- **In a Docker bot, `zuis` can only send.** `ZUIS_URL` there is `unix:/run/zuis/runner.sock`, the
-  socket of the runner, and every command but `zuis send` exits 1 with "this zuis can only send
-  from a bot in a container". So there, do not run `zuis ls`, `peek`, `logs`, `keys`, `start`,
-  `stop`, `create`, `rm` or any other: use `zuis send NAME "…"` and nothing else. You cannot look at
-  another bot's screen or the send log; if a send needs a look (`uncertain`, `bot_blocked`), tell
+- **In a Docker bot, `zuis` can only send and interrupt.** `ZUIS_URL` there is
+  `unix:/run/zuis/runner.sock`, the socket of the runner, and every command but `zuis send` and
+  `zuis interrupt` exits 1 with "this zuis can only send and interrupt from a bot in a container".
+  So there, do not run `zuis ls`, `peek`, `logs`, `keys`, `start`, `stop`, `create`, `rm` or any
+  other. You cannot look at another bot's screen or the send log; if a send needs a look (`uncertain`, `bot_blocked`), tell
   the person. The rest of this skill that names other commands is for a bot that runs `local`, or
   for a shell outside a container.
 - `zuis ls` fails with exit 3 and "not reached": `zuisd` is not running or not on that address.

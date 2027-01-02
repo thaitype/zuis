@@ -84,6 +84,7 @@ kinds! {
     BotPrepare => "bot.prepare",
     BotStatus => "bot.status",
     BotSend => "bot.send",
+    BotInterrupt => "bot.interrupt",
 }
 
 impl Kind {

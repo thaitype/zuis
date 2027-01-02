@@ -4,8 +4,9 @@ Every `zuis` command with its arguments and options. `--json` and `--url` are le
 entry: `--json` prints what `zuisd` answers, and `--url` (or `ZUIS_URL`) is the address of `zuisd`.
 When this file and `zuis <command> --help` disagree, `--help` is right for the binary you have.
 
-In a Docker bot only `zuis send` works (its `ZUIS_URL` is `unix:/run/zuis/runner.sock`); any other
-command exits 1 with "this zuis can only send from a bot in a container".
+In a Docker bot only `zuis send` and `zuis interrupt` work (its `ZUIS_URL` is
+`unix:/run/zuis/runner.sock`); any other command exits 1 with "this zuis can only send and
+interrupt from a bot in a container".
 
 Exit codes: 0 done; 1 `zuisd` refused; 2 bad arguments, names or `ZUIS_CLIENT_*`; 3 `zuisd` not
 reached; 4 a message or keys may or may not have arrived. A refusal prints
@@ -27,7 +28,7 @@ reached; 4 a message or keys may or may not have arrived. A refusal prints
 | Command | Does |
 | --- | --- |
 | `zuis send NAME TEXT` | types TEXT into the bot and submits it; `-` as TEXT reads standard input, up to 5 MiB; the text itself is limited to 32 KiB; to a busy bot it says `queued` and the message waits |
-| `zuis send NAME TEXT [--queue \| --steer \| --now]` | only one of them; `--queue` waits until the bot is ready; `--steer` types into the turn under way where the bot can take that, else waits; `--now` stops the turn and types, else waits first in line; with none, as the bot was started. Not from a Docker bot |
+| `zuis send NAME TEXT [--queue \| --steer \| --now]` | only one of them; `--queue` waits until the bot is ready; `--steer` types into the turn under way where the bot can take that, else waits; `--now` stops the turn and types, else waits first in line; with none, as the bot was started |
 | `zuis queue rm NAME ID` or `zuis queue rm NAME --all` | deletes a waiting message, or every one; the one being typed stays |
 | `zuis queue move NAME ID [--before OTHER]` | puts a waiting message before another, or at the end |
 | `zuis keys NAME KEY… [--epoch N]` | presses keys in order; without `--epoch` it reads the current one first |

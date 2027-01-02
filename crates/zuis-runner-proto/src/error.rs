@@ -11,7 +11,7 @@ pub enum Code {
     /// The message is not one this side takes: a body that does not fit its
     /// kind, or a request only the other side may make.
     BadRequest,
-    /// Asked of the send-only socket of a runner: not a send.
+    /// Asked of the socket of a runner for the bot: neither a send nor an interrupt.
     Refused,
     EngineUnavailable,
     EngineNoServer,

@@ -13,8 +13,8 @@ use zuis_core::terminal::{AgentKind, SessionStore, TerminalEngine};
 use zuis_core::{BotFiles, BotName, CoreError, ErrorCode};
 use zuis_docker::RunnerLink;
 use zuis_runner_proto::calls::{
-    BotPrepare, BotProvision, BotStatus, Empty, PrepareReq, PrepareRes, ProvisionReq, ProvisionRes,
-    SendReq, SendRes,
+    BotPrepare, BotProvision, BotStatus, Empty, InterruptReq, PrepareReq, PrepareRes, ProvisionReq,
+    ProvisionRes, SendReq, SendRes,
 };
 use zuis_runner_proto::{Call, ErrorBody, Frame};
 
@@ -50,11 +50,12 @@ pub enum CallError {
     Remote(ErrorBody),
 }
 
-/// Runs the `bot.send` of a runner as `POST /v1/bots/{name}/messages` does, with
-/// `from_bot` set to the bot that sent it.
+/// Runs what a runner asks for its bot as the API does: `bot.send` with
+/// `from_bot` set to the bot, and `bot.interrupt` asked by it.
 #[async_trait]
 pub trait RunnerSends: Send + Sync {
     async fn send(&self, from: &BotName, request: SendReq) -> SendRes;
+    async fn interrupt(&self, from: &BotName, request: InterruptReq) -> SendRes;
 }
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Frame>>>>;

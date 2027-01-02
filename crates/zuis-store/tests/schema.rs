@@ -396,3 +396,66 @@ async fn a_0_7_database_upgrades_with_its_log_as_it_was() {
     assert_eq!(count(&db, "send_queue").await, 0);
     assert_eq!(count(&db, "settings").await, 0);
 }
+
+/// What the database holds of the audit log: the table, its indexes and its
+/// triggers, without what the upgrade is to change. A renamed table is stored
+/// with its name in quotes.
+async fn audit_schema(db: &SqliteDb) -> Vec<(String, String, String, String)> {
+    let of = "SELECT type, name, tbl_name, sql FROM sqlite_master \
+              WHERE tbl_name LIKE 'audit_log%' ORDER BY type, name";
+    let text = |row: &zuis_store::Row, column| {
+        let value = row.opt_text(column).expect("text");
+        value.unwrap_or_default().to_owned()
+    };
+    rows(db, of)
+        .await
+        .iter()
+        .map(|row| {
+            let sql = text(row, "sql").replace(", 'runner'", "").replace('"', "");
+            let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+            (
+                text(row, "type"),
+                text(row, "name"),
+                text(row, "tbl_name"),
+                sql,
+            )
+        })
+        .collect()
+}
+
+// The audit log is made again for its new CHECK: nothing of it is lost, and no
+// id is given twice.
+#[tokio::test]
+async fn a_0_7_audit_log_upgrades_with_its_rows_and_goes_on_numbering() {
+    let add = |via: &str| {
+        Stmt::new(
+            "INSERT INTO audit_log (at, via, actor, action, target, size, outcome) \
+             VALUES (7, ?, 'ci', 'POST /x', 'ann', 3, 'ok')",
+        )
+        .bind(via)
+    };
+    let all = "SELECT id, at, via, actor, action, target, size, outcome FROM audit_log ORDER BY id";
+    // Rows left, and none left: the highest id given was 3 in both.
+    for left in ["id < 3", "0"] {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("zuis.db");
+        make_07(&path).await;
+        let old = SqliteDb::open(&path).expect("open");
+        let delete = Stmt::new(format!("DELETE FROM audit_log WHERE NOT ({left})"));
+        old.batch(vec![add("none"), add("setup"), add("none"), delete])
+            .await
+            .expect("rows");
+        let before = rows(&old, all).await;
+        let was = audit_schema(&old).await;
+        drop(old);
+        let db = open(&path).await.expect("upgrade");
+        assert_eq!(rows(&db, all).await, before, "{left}");
+        // Only the CHECK differs, and nothing of the table that was made for
+        // the copy is left.
+        assert_eq!(audit_schema(&db).await, was, "{left}");
+        db.batch(vec![add("runner")]).await.expect("runner");
+        let newest = "SELECT max(id) AS n FROM audit_log";
+        assert_eq!(rows(&db, newest).await[0].int("n").unwrap(), 4, "{left}");
+        db.batch(vec![add("elsewhere")]).await.expect_err("unknown");
+    }
+}

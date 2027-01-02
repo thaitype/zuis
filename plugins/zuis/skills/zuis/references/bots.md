@@ -2,7 +2,7 @@
 
 ## What a bot is
 
-(In a Docker bot only `zuis send` works: the other commands below are for a `local` bot or a person's
+(In a Docker bot only `zuis send` and `zuis interrupt` work: the other commands below are for a `local` bot or a person's
 shell. See section 1 of SKILL.md.)
 
 A record in `zuisd` (name, profile, home folder), and, while it runs, an agent in a pane. The home

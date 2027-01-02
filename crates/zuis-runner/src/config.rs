@@ -68,7 +68,9 @@ impl Config {
             user_home,
             herdr_session: paths::HERDR_SESSION.into(),
             backoff: Backoff::standard(),
-            send_wait: Duration::from_secs(60),
+            // Above the longest Send now: an answer that is given up is a
+            // message sent twice.
+            send_wait: Duration::from_secs(180),
         })
     }
 }

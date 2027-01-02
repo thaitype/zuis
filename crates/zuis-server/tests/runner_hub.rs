@@ -71,6 +71,10 @@ struct Sends(Mutex<Vec<(String, String, String)>>);
 #[async_trait]
 impl RunnerSends for Sends {
     async fn send(&self, from: &BotName, request: SendReq) -> SendRes {
+        // A Send now that is a long time at its bot.
+        if request.text == "slow" {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
         self.0
             .lock()
             .unwrap()
@@ -78,6 +82,17 @@ impl RunnerSends for Sends {
         SendRes {
             status: 200,
             body: serde_json::json!({"outcome": "sent"}),
+        }
+    }
+
+    async fn interrupt(&self, from: &BotName, request: InterruptReq) -> SendRes {
+        self.0
+            .lock()
+            .unwrap()
+            .push((from.to_string(), request.to, "interrupt".into()));
+        SendRes {
+            status: 204,
+            body: serde_json::Value::Null,
         }
     }
 }
@@ -566,6 +581,35 @@ async fn a_send_of_a_bot_reaches_the_node_as_that_bot_and_not_as_another() {
         Code::UnknownBot
     );
     assert_eq!(r.sends.0.lock().unwrap().len(), 1);
+}
+
+// A Send now can take many seconds: what else the runner asks is answered
+// meanwhile.
+#[tokio::test]
+async fn a_slow_send_does_not_hold_up_an_interrupt_of_the_same_runner() {
+    let r = rig().await;
+    let (mut ws, _) = r.join("alice", PROTOCOL_VERSION, 1).await;
+    let slow = Frame::request::<BotSend>(
+        "alice",
+        7,
+        &SendReq {
+            to: "bob".into(),
+            text: "slow".into(),
+            mode: Some("now".into()),
+        },
+    );
+    ws.send(Message::Text(slow.to_text().into())).await.unwrap();
+    let interrupt =
+        Frame::request::<BotInterrupt>("alice", 8, &InterruptReq { to: "carol".into() });
+    ws.send(Message::Text(interrupt.to_text().into()))
+        .await
+        .unwrap();
+    let first = next_answer(&mut ws).await.unwrap();
+    assert_eq!(first.id, Some(8));
+    assert_eq!(first.answer::<BotInterrupt>().unwrap().unwrap().status, 204);
+    let second = next_answer(&mut ws).await.unwrap();
+    assert_eq!(second.id, Some(7));
+    assert_eq!(second.answer::<BotSend>().unwrap().unwrap().status, 200);
 }
 
 // @proves node-socket.private-state
