@@ -82,6 +82,9 @@ pub enum Composer {
 pub struct TurnKeys {
     /// Ends the turn.
     pub interrupt: Key,
+    /// With text in the box `interrupt` only empties it, so it goes to none
+    /// but a box read empty.
+    pub needs_empty_box: bool,
     /// Empties the input box, where the interrupt can fill it.
     pub clear: Option<Key>,
 }

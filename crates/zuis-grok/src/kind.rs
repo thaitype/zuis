@@ -127,6 +127,11 @@ impl AgentKind for Grok {
         screen::holds_draft(&screen.text())
     }
 
+    // @ref GROK-3.
+    fn interrupt_clears_box(&self) -> bool {
+        true
+    }
+
     fn has_composer(&self, screen: &Screen) -> bool {
         screen::has_composer(&screen.text())
     }

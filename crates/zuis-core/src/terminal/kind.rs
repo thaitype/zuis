@@ -240,6 +240,11 @@ pub trait AgentKind: Send + Sync {
     fn interrupt_key(&self) -> Key {
         Key::Escape
     }
+    /// Whether the interrupt key, with text in the input box, empties the box
+    /// and leaves the turn running. It then goes only to a box read empty.
+    fn interrupt_clears_box(&self) -> bool {
+        false
+    }
     /// The key that empties the input box of what the interrupt key brought
     /// back into it; `None` where nothing comes back.
     fn clear_key(&self) -> Option<Key> {

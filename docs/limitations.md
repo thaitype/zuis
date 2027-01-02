@@ -171,6 +171,9 @@ Code, Grok and Herdr described here was measured on Claude Code 2.1.353, Grok 2.
 - **A message that cannot be steered waits as any other,** and the answer says the mode `queue`.
   Grok takes text while it works only with `follow_up_behavior = "steer"` in its `config.toml`,
   read at the start of the bot. `/new` and `/clear` are never steered into a Grok turn.
+- **Grok cannot be interrupted while text stands in its input box,** since its `Ctrl+C` would take
+  the text and leave the turn running: send or clear the text first. Text typed in the instant
+  between zuis's look and its key is lost.
 - **An interrupt of Claude Code can clear what you typed.** When the input box was empty before the
   key, what is in it once the turn has ended counts as the prompt the key brought back, and is
   cleared, also text typed in the terminal in between.

@@ -1268,3 +1268,27 @@ async fn a_grok_screen_zuis_does_not_know_gets_no_key_and_no_steer() {
         assert!(q.typed().is_empty(), "{screen}");
     }
 }
+
+// Grok's Ctrl+C empties a box that holds text, and the turn goes on.
+// @ref GROK-3
+#[tokio::test(start_paused = true)]
+async fn groks_key_does_not_go_to_a_box_with_text() {
+    let draft = GROK_WORKING.replace("\n❯\n", "\n❯ held\n");
+    let no_box = GROK_WORKING.replace("\n❯\n", "\n");
+    let clear = "there is text in its input box, and the key would clear it; no key was \
+                 pressed. Clear or send the text in the terminal, then interrupt again.";
+    let look = "its input box cannot be read; no key was pressed. Look at the terminal.";
+    for (screen, code, says) in [
+        (draft, ErrorCode::BotBlocked, clear),
+        // A Grok screen without a box is one zuis does not know.
+        (no_box, ErrorCode::BotNotReady, look),
+    ] {
+        let q = setup("grok").await;
+        q.w.engine.script().screen = Some(screen.clone());
+        q.w.engine.set(vec![grok(StateHint::Working)]);
+        let refused = interrupt(&q).await.expect_err("refused");
+        assert_eq!(refused.code, code, "{screen}");
+        assert_eq!(refused.message, format!("a: {says}"));
+        assert!(pressed(&q).is_empty(), "{screen}");
+    }
+}

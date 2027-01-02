@@ -47,7 +47,24 @@ impl Core {
                 format!("{bot}: {why}; no key was pressed"),
             ))
         };
+        // Where the key takes a person's text and leaves the turn running
+        // (@ref PRN-10), the refusal says what to do.
+        let keeps = |code, why: &str| Err(CoreError::new(code, format!("{bot}: {why}")));
+        let unread = "its input box cannot be read; no key was pressed. Look at the terminal.";
         match &glance.turn {
+            Turn::Working if keys.needs_empty_box && glance.composer == Composer::Text => {
+                return keeps(
+                    ErrorCode::BotBlocked,
+                    "there is text in its input box, and the key would clear it; no key was \
+                     pressed. Clear or send the text in the terminal, then interrupt again.",
+                );
+            }
+            Turn::Working if keys.needs_empty_box && glance.composer == Composer::Unreadable => {
+                return keeps(ErrorCode::BotBlocked, unread);
+            }
+            Turn::Unsettled if keys.needs_empty_box && glance.composer == Composer::Unreadable => {
+                return keeps(ErrorCode::BotNotReady, unread);
+            }
             Turn::Working => {}
             // The key would act on the draft (@ref PRN-3).
             Turn::Ready if glance.composer == Composer::Text => {

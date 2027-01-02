@@ -1138,6 +1138,7 @@ impl AgentProvider for TerminalAgent {
             .ok_or_else(|| unsupported("an interrupt of this kind of agent"))?;
         Ok(TurnKeys {
             interrupt: kind.interrupt_key(),
+            needs_empty_box: kind.interrupt_clears_box(),
             clear: kind.clear_key(),
         })
     }
